@@ -12,9 +12,11 @@ import {
   deletePortalAccess,
   setPortalAccessEnabled,
   testPortalAccess,
+  syncEprocPortfolio,
   isRegionalPjeTarget,
 } from "@/server/services/portal-access.service";
 import { getPjeTarget } from "@/lib/robots/pje/targets";
+import { requestEprocBatchSync } from "@/server/services/eproc-case-sync.service";
 import { getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 
 const touch = () => revalidatePath("/evolution/juridico/fontes");
@@ -94,6 +96,27 @@ export async function testConnectionAction(id: string, rawSurface: unknown = "ev
     const { jobId } = await testPortalAccess(ctx, parse(uuidSchema, id), parse(surfaceSchema, rawSurface));
     touch();
     return { jobId };
+  });
+}
+
+export async function syncEprocPortfolioAction(id: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const { jobId } = await syncEprocPortfolio(ctx, parse(uuidSchema, id));
+    touch();
+    return { jobId };
+  });
+}
+
+/** "Sincronizar todos os processos": um login e todos os processos eproc do escritório na mesma sessão. */
+export async function syncAllEprocCasesAction(id: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const result = await requestEprocBatchSync(ctx, parse(uuidSchema, id));
+    touch();
+    return result;
   });
 }
 

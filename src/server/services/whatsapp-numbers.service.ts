@@ -9,6 +9,7 @@ import { assertMfaEnabled } from "./mfa.service";
 import { isUniqueViolation } from "./db-errors";
 import { requireCertKey } from "./whatsapp-auth";
 import { startQrSession, stopQrSession } from "./whatsapp-qr.service";
+import { getEntitlements } from "./plan.service";
 
 /**
  * 2.0-F8 — vários números de WhatsApp por escritório.
@@ -29,7 +30,9 @@ async function assertRoom(ctx: TenantContext) {
   const primary = await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true }, select: { id: true } });
   if (!primary) throw new ConflictError("Conecte primeiro o número principal; depois é possível adicionar outros.");
   const total = await db.whatsappAccount.count({ where: { organizationId: ctx.organizationId } });
-  if (total >= MAX_NUMBERS) throw new ConflictError(`O limite é de ${MAX_NUMBERS} números por escritório.`);
+  const entitlements = await getEntitlements(ctx.organizationId);
+  const limit = entitlements.limits.maxWhatsappNumbers ?? MAX_NUMBERS;
+  if (total >= limit) throw new ConflictError(`O plano ${entitlements.planName ?? "atual"} permite até ${limit} número(s) de WhatsApp. Selecione um plano maior para adicionar outro.`);
 }
 
 const cleanLabel = (raw: string) => {

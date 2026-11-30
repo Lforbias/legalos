@@ -21,13 +21,11 @@ test("cadastro → escritório → dashboard com dados reais → convite → ace
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: /O escritório inteiro/ })).toBeVisible();
   await page.goto("/inicio");
-  await expect(page.getByRole("heading", { name: /Advocacia com atenção/ })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Áreas de atuação" })).toBeVisible();
-  await expect(page.getByText(/não constituem consulta jurídica/)).toBeVisible();
+  await expect(page).toHaveURL(/\/produto$/);
   await page.goto("/clientes");
   await expect(page).toHaveURL(/\/login/);
-  await page.goto("/inicio");
-  await page.getByTestId("landing-login").click();
+  await page.goto("/");
+  await page.getByRole("link", { name: "Entrar no sistema" }).last().click();
   await expect(page).toHaveURL(/\/login/);
 
   // cadastro

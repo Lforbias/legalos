@@ -27,6 +27,10 @@ import { isRegionalPjeTarget, type PortalSecret } from "@/server/services/portal
 import { resolveTenantContext } from "@/server/services/tenant.service";
 import { getCertificateMaterial } from "@/server/services/certificate.service";
 import { PJE_SSO_ORIGIN } from "@/lib/robots/pje/targets";
+import { discoverEprocPortfolio, type EprocPortfolioDiscovery } from "@/lib/robots/eproc/portfolio";
+import { isValidCnj } from "@/lib/validation/br-documents";
+import { ConflictError } from "@/lib/permissions/check";
+import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
 
 /**
  * Executor da fila do robô. Pega UM trabalho por vez (FOR UPDATE SKIP LOCKED), abre o navegador, faz o login no portal e
@@ -47,6 +51,7 @@ export type RobotDeps = {
   /** Só para teste: troca o login e a leitura do painel por versões de mentira. */
   login?: typeof loginPje;
   probe?: typeof probePjePanel;
+  discoverPortfolio?: typeof discoverEprocPortfolio;
 };
 
 type Claimed = { id: string };
@@ -67,7 +72,7 @@ export async function claimNextJob(now: Date = new Date()): Promise<Claimed | nu
   const eprocKeys = EPROC_PORTAL_TARGETS.map((target) => target.key);
   const rows = await db.$queryRaw<Claimed[]>`
     UPDATE robot_jobs SET status = 'RUNNING', started_at = ${now}, attempts = attempts + 1
-    WHERE id = (SELECT id FROM robot_jobs WHERE status = 'QUEUED' AND run_after <= ${now} AND (${loginOnly} = false OR (kind = 'LOGIN_TEST' AND ((summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = 'pje' AND target IN (${Prisma.join(regionalPjeKeys)}))) OR (summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = ${EVOLUTION_EPROC_SYSTEM} AND target IN (${Prisma.join(eprocKeys)})))))) ORDER BY run_after, created_at FOR UPDATE SKIP LOCKED LIMIT 1)
+    WHERE id = (SELECT id FROM robot_jobs WHERE status = 'QUEUED' AND run_after <= ${now} AND (${loginOnly} = false OR ((kind = 'LOGIN_TEST' AND summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = 'pje' AND target IN (${Prisma.join(regionalPjeKeys)}))) OR (kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = ${EVOLUTION_EPROC_SYSTEM} AND target IN (${Prisma.join(eprocKeys)}))))) ORDER BY run_after, created_at FOR UPDATE SKIP LOCKED LIMIT 1)
     RETURNING id`;
   return rows[0] ?? null;
 }
@@ -109,8 +114,9 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   const isEvolutionPje = origin === EVOLUTION_PJE_JOB_ORIGIN && job.access.system === "pje" && Boolean(accessPjeTarget && isRegionalPjeTarget(accessPjeTarget));
   const isEvolutionEproc = origin === EVOLUTION_EPROC_JOB_ORIGIN && job.access.system === EVOLUTION_EPROC_SYSTEM && Boolean(accessEprocTarget);
   const isEvolutionPilot = isEvolutionPje || isEvolutionEproc;
-  if ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || job.kind !== "LOGIN_TEST")) || (!BOX_AVAILABLE && (job.kind !== "LOGIN_TEST" || !isEvolutionPilot))) {
-    await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Este trabalho não pertence ao piloto de login autorizado da Evolution.", finishedAt: now() } });
+  const allowedEvolutionEprocJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO" || job.kind === "SYNC_CASE";
+  if ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : job.kind !== "LOGIN_TEST")))) {
+    await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Este trabalho não pertence ao piloto judicial autorizado da Evolution.", finishedAt: now() } });
     return { status: "SKIPPED" };
   }
   const access = job.access;
@@ -184,6 +190,10 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   let outcome: LoginOutcome;
   let panel: Awaited<ReturnType<typeof probePjePanel>> | null = null;
   let eprocPanel: EprocPanelObservation | null = null;
+  let portfolio: (EprocPortfolioDiscovery & { imported: number; alreadyPresent: number }) | null = null;
+  let portfolioFailure: string | null = null;
+  let caseSync: CaseSyncSummary | null = null;
+  let caseSyncFailure: string | null = null;
   let rp: RobotPage | null = null;
   try {
     // O certificado do cofre só é apresentado às origens oficiais do próprio fluxo (catálogo fixo; nunca URL informada pelo usuário).
@@ -196,6 +206,139 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     outcome = isEvolutionEproc
       ? await loginEprocPortal(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
       : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress });
+    if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_PORTFOLIO") {
+      try {
+      const discovery = await (deps.discoverPortfolio ?? discoverEprocPortfolio)(rp.page, accessEprocTarget!, { onProgress: recordProgress });
+      const uniqueDiscovered = [...new Set(discovery.numbers)];
+      const numbers = uniqueDiscovered.filter(isValidCnj).slice(0, 5_000);
+      const coverageComplete = discovery.complete && numbers.length === uniqueDiscovered.length;
+      let imported = 0;
+      let alreadyPresent = 0;
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-processes:${access.organizationId}`}, 0))`;
+        // Casa pelo NÚMERO CNJ (só dígitos): processos vindos de backup/Astrea com outra máscara não são duplicados.
+        const wantedDigits = numbers.map((number) => number.replace(/\D/g, ""));
+        const existing = await tx.$queryRaw<{ id: string; digits: string; court: string | null; court_system: string | null }[]>`
+          SELECT id, regexp_replace(number, '\\D', '', 'g') AS digits, court, court_system FROM cases
+          WHERE organization_id = ${access.organizationId}::uuid AND deleted_at IS NULL AND number IS NOT NULL
+            AND regexp_replace(number, '\\D', '', 'g') = ANY(${wantedDigits}::text[])`;
+        const existingDigits = new Set(existing.map((row) => row.digits));
+        alreadyPresent = existingDigits.size;
+        // Processos que já existiam passam a fazer parte do acervo eproc: marca de origem (idempotente) e, se vazios, tribunal/sistema.
+        for (const row of existing) {
+          const display = numbers.find((number) => number.replace(/\D/g, "") === row.digits)!;
+          if (!row.court || !row.court_system) {
+            await tx.case.update({ where: { id: row.id }, data: { ...(row.court ? {} : { court: accessEprocTarget!.courtCode }), ...(row.court_system ? {} : { courtSystem: "eproc" }) } });
+          }
+          await tx.caseEvent.createMany({ data: [{
+            organizationId: access.organizationId,
+            caseId: row.id,
+            source: "IMPORTED",
+            kind: "COURT_PORTFOLIO_LINK",
+            title: `Processo encontrado no acervo ${accessEprocTarget!.courtCode}/eproc`,
+            description: "O processo já existia no LegalOS e foi vinculado ao acervo do portal autenticado pelo número CNJ. Nenhum dado do escritório foi alterado.",
+            externalKey: `eproc-portfolio:${access.target}:${display}`,
+            createdById: access.userId,
+          }], skipDuplicates: true });
+        }
+        const newNumbers = numbers.filter((number) => !existingDigits.has(number.replace(/\D/g, "")));
+        const [subscription, currentCount] = await Promise.all([
+          tx.subscription.findUnique({ where: { organizationId: access.organizationId }, select: { plan: { select: { name: true, maxProcesses: true } } } }),
+          tx.case.count({ where: { organizationId: access.organizationId, deletedAt: null } }),
+        ]);
+        const processLimit = subscription?.plan.maxProcesses;
+        if (processLimit != null && currentCount + newNumbers.length > processLimit) {
+          throw new ConflictError(`A importação encontrou ${newNumbers.length} processos novos, mas o plano permite até ${processLimit.toLocaleString("pt-BR")} processos ou casos. Atualize o plano ou importe um lote menor.`);
+        }
+        for (const number of newNumbers) {
+          const created = await tx.case.create({ data: {
+            organizationId: access.organizationId,
+            number,
+            nature: "JUDICIAL",
+            title: `Processo ${number}`,
+            court: accessEprocTarget!.courtCode,
+            courtSystem: "eproc",
+            status: "ACTIVE",
+            confidential: false,
+            createdById: access.userId,
+          }, select: { id: true } });
+          await tx.caseMember.create({ data: { organizationId: access.organizationId, caseId: created.id, userId: access.userId, role: "RESPONSIBLE" } });
+          await tx.caseEvent.create({ data: {
+            organizationId: access.organizationId,
+            caseId: created.id,
+            source: "IMPORTED",
+            kind: "COURT_PORTFOLIO_IMPORT",
+            title: `Processo localizado no acervo ${accessEprocTarget!.courtCode}/eproc`,
+            description: "Cadastro criado a partir da relação de processos do portal autenticado. Cliente e partes precisam ser vinculados pelo escritório.",
+            externalKey: `eproc-portfolio:${access.target}:${number}`,
+            createdById: access.userId,
+          } });
+          imported += 1;
+        }
+      }, { timeout: 120_000 });
+      portfolio = { ...discovery, complete: coverageComplete, message: coverageComplete ? discovery.message : discovery.message ?? "Alguns números foram descartados por validação ou pelo limite de segurança.", imported, alreadyPresent };
+      await recordProgress(`Acervo lido: ${imported} processo(s) novo(s), ${alreadyPresent} já existente(s); lista ${coverageComplete ? "completa" : "parcial"}.`, coverageComplete ? "SUCCESS" : "WARN");
+      } catch (error) {
+        portfolioFailure = error instanceof Error ? error.message.replace(/[\r\n]+/g, " ").slice(0, 240) : "Não foi possível concluir a importação do acervo.";
+        logger.warn("robot.eproc_portfolio_sync_failed", { jobId, error: sanitizeError(error) });
+        await recordProgress(`Importação interrompida: ${portfolioFailure}. O login do tribunal continua validado.`, "ERROR");
+      }
+    }
+    if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_CASE" && savedSummary.batch === true) {
+      // "Sincronizar todos": um login, vários processos na mesma sessão. Se a sessão cair, refaz o login uma vez.
+      const ids = Array.isArray(savedSummary.caseIds) ? savedSummary.caseIds.filter((id): id is string => typeof id === "string") : [];
+      const done = new Set(Array.isArray(savedSummary.batchDone) ? (savedSummary.batchDone as unknown[]).filter((id): id is string => typeof id === "string") : []);
+      const requestedBy = typeof savedSummary.requestedBy === "string" ? savedSummary.requestedBy : access.userId;
+      const requester = (await resolveTenantContext(requestedBy, access.organizationId, {})) ?? (await resolveTenantContext(access.userId, access.organizationId, {}));
+      const totals = { total: ids.length, done: done.size, complete: 0, partial: 0, failed: 0, events: 0, documents: 0 };
+      let relogins = 0;
+      if (!requester) caseSyncFailure = "A pessoa que pediu a sincronização não tem mais acesso a este escritório.";
+      for (const caseId of ids) {
+        if (!requester || done.has(caseId)) continue;
+        let result: CaseSyncSummary | null = null;
+        try {
+          result = await syncEprocCase({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: async () => undefined, maxRounds: 1 });
+          if (result.status === "failed" && /caixa de pesquisa|login|sess[aã]o/i.test(result.message) && relogins < 2) {
+            relogins += 1;
+            await recordProgress("A sessão do eproc parece ter expirado; fazendo login de novo com o cofre.", "WARN");
+            const again = await loginEprocPortal(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress });
+            if (!again.ok) { caseSyncFailure = `Novo login recusado pelo tribunal: ${again.message}`; break; }
+            result = await syncEprocCase({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: async () => undefined, maxRounds: 1 });
+          }
+        } catch (error) {
+          logger.warn("robot.eproc_batch_case_failed", { jobId, error: sanitizeError(error) });
+          result = null;
+        }
+        done.add(caseId);
+        totals.done = done.size;
+        if (!result || result.status === "failed") totals.failed += 1;
+        else { totals[result.status] += 1; totals.events += result.insertedEvents; totals.documents += result.transferredDocuments; }
+        await recordProgress(`[${totals.done}/${totals.total}] ${result?.processNumber ?? caseId}: ${result ? result.message : "falhou"}`, !result || result.status === "failed" ? "WARN" : "SUCCESS");
+        // Ponto de retomada + "batimento" (evita que o trabalho seja tratado como travado durante lotes longos).
+        jobSummary = { ...jobSummary, batchDone: [...done], batchTotals: totals };
+        await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now(), message: `Sincronizando: ${totals.done}/${totals.total} processo(s).`, summary: { ...jobSummary, terminalEvents } as never } }).catch(() => undefined);
+      }
+      caseSync = {
+        caseId: "", processNumber: null, status: totals.failed === 0 && totals.partial === 0 ? "complete" : "partial",
+        events: totals.events, insertedEvents: totals.events, documents: totals.documents, transferredDocuments: totals.documents,
+        failedDocuments: 0, pendingDocuments: 0, courtSyncId: null,
+        message: `Lote concluído: ${totals.done}/${totals.total} processo(s) — ${totals.complete} completo(s), ${totals.partial} parcial(is), ${totals.failed} com falha; ${totals.events} evento(s) novo(s) e ${totals.documents} documento(s) salvos. Rode de novo para continuar a retrocarga de anexos.`,
+      };
+    } else if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_CASE") {
+      try {
+        const caseId = typeof savedSummary.caseId === "string" ? savedSummary.caseId : null;
+        const requestedBy = typeof savedSummary.requestedBy === "string" ? savedSummary.requestedBy : access.userId;
+        // Os resultados entram em nome de quem pediu (permissões e sigilo dessa pessoa); o login usa o acesso do cofre.
+        const requester = caseId ? (await resolveTenantContext(requestedBy, access.organizationId, {})) ?? (await resolveTenantContext(access.userId, access.organizationId, {})) : null;
+        if (!caseId || !requester) throw new Error("Processo ou pessoa solicitante indisponível para esta sincronização.");
+        caseSync = await syncEprocCase({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: recordProgress });
+        if (caseSync.status === "failed") caseSyncFailure = caseSync.message;
+      } catch (error) {
+        caseSyncFailure = error instanceof Error ? error.message.replace(/[\r\n]+/g, " ").slice(0, 240) : "Não foi possível sincronizar o processo.";
+        logger.warn("robot.eproc_case_sync_failed", { jobId, error: sanitizeError(error) });
+        await recordProgress(`Sincronização do processo interrompida: ${caseSyncFailure}. O login do tribunal continua validado.`, "ERROR");
+      }
+    }
     if (outcome.ok && isEvolutionEproc && job.kind === "LOGIN_TEST") {
       try { eprocPanel = await observeEprocPanel(rp.page, accessEprocTarget!); }
       catch (error) {
@@ -239,7 +382,15 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     secret.otpSecret = null;
   }
 
-  const m = mapOutcome(outcome, job.attempts, portalLabel);
+  const m = portfolioFailure
+    ? { accessStatus: "CONNECTED" as const, jobStatus: "FAILED" as const, message: `Login validado; a importação do acervo falhou: ${portfolioFailure}` }
+    : caseSyncFailure
+      ? { accessStatus: "CONNECTED" as const, jobStatus: "FAILED" as const, message: `Login validado; a sincronização do processo falhou: ${caseSyncFailure}` }
+      : outcome.ok && caseSync
+        ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: caseSync.message }
+        : outcome.ok && portfolio
+          ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: `Acervo ${portfolio.complete ? "completo" : "parcial"}: ${portfolio.numbers.length} processo(s) no eproc; ${portfolio.imported} novo(s) criado(s), ${portfolio.alreadyPresent} já cadastrado(s).` }
+        : mapOutcome(outcome, job.attempts, portalLabel);
   await recordProgress(outcome.ok ? "Resultado: acesso confirmado pelo tribunal." : `Resultado: ${outcome.message}`, outcome.ok ? "SUCCESS" : "ERROR");
   // Evidência real do acesso (login): é isto — e não o cadastro do acesso — que sustenta o estado "conectado" na Central de Conexões.
   try {
@@ -259,7 +410,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   } catch (e) {
     logger.error("robot.evidence_failed", { jobId, error: sanitizeError(e) });
   }
-  const summary = { ...jobSummary, ...(isEvolutionPilot ? { origin: isEvolutionEproc ? EVOLUTION_EPROC_JOB_ORIGIN : EVOLUTION_PJE_JOB_ORIGIN } : {}), terminalEvents, code: outcome.ok ? "OK" : outcome.code, ...(!outcome.ok && outcome.detail ? { detail: outcome.detail } : {}), signature: outcome.signature, ...(panel ? { panel } : {}), ...(eprocPanel ? { eprocPanel } : {}) };
+  const summary = { ...jobSummary, ...(isEvolutionPilot ? { origin: isEvolutionEproc ? EVOLUTION_EPROC_JOB_ORIGIN : EVOLUTION_PJE_JOB_ORIGIN } : {}), terminalEvents, code: portfolioFailure ? "PORTFOLIO_IMPORT_FAILED" : caseSyncFailure ? "CASE_SYNC_FAILED" : outcome.ok ? "OK" : outcome.code, ...(caseSync ? { caseSync } : {}), ...(portfolioFailure ? { portfolioFailure } : {}), ...(!outcome.ok && outcome.detail ? { detail: outcome.detail } : {}), signature: outcome.signature, ...(panel ? { panel } : {}), ...(eprocPanel ? { eprocPanel } : {}), ...(portfolio ? { portfolio: { pagesRead: portfolio.pagesRead, processCount: portfolio.numbers.length, imported: portfolio.imported, alreadyPresent: portfolio.alreadyPresent, complete: portfolio.complete, message: portfolio.message } } : {}) };
   if (m.retry) {
     await recordProgress(`Tentativa encerrada: ${outcome.ok ? m.message : outcome.message}. O robô tentará novamente depois da espera de segurança.`, "WARN");
     summary.terminalEvents = terminalEvents;
@@ -271,9 +422,13 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     where: { id: access.id },
     data: {
       status: m.accessStatus,
-      statusMessage: m.message.slice(0, 400),
+      statusMessage: (job.kind === "SYNC_PORTFOLIO" && outcome.ok && portfolio
+        ? `Acervo ${portfolio.complete ? "importado" : "importado parcialmente"}: ${portfolio.imported} novo(s), ${portfolio.alreadyPresent} já cadastrado(s).`
+        : job.kind === "SYNC_CASE" && outcome.ok
+          ? "Conectado. Última sincronização de processo concluída pelo robô."
+          : m.message).slice(0, 400),
       statusAt: now(),
-      ...(outcome.ok ? { lastLoginAt: now(), ...(job.kind === "SYNC_NOTICES" ? { lastSyncAt: now() } : {}) } : {}),
+      ...(outcome.ok ? { lastLoginAt: now(), ...(["SYNC_NOTICES", "SYNC_PORTFOLIO", "SYNC_CASE"].includes(job.kind) ? { lastSyncAt: now() } : {}) } : {}),
       ...(m.disable ? { enabled: false } : {}),
     },
   });

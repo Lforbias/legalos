@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#f5f7fb" />
+  <title>Box Lab — LegalOS</title>
+  <style>
+    :root{--ink:#162338;--muted:#738198;--line:#e7ebf2;--paper:#fff;--bg:#f5f7fb;--navy:#14263f;--blue:#3569e8;--blue2:#edf3ff;--green:#1b9b70;--greenbg:#e9f8f2;--amber:#b97916;--amberbg:#fff5e4;--red:#cb4d56;--shadow:0 8px 30px rgba(25,43,73,.055)}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit}button{cursor:pointer}.shell{min-height:100vh;display:grid;grid-template-columns:244px 1fr}.sidebar{background:var(--navy);color:#c5d0df;padding:25px 16px;display:flex;flex-direction:column}.brand{display:flex;gap:11px;align-items:center;padding:2px 9px 27px;color:#fff}.brand-mark{width:36px;height:36px;border-radius:11px;background:#3569e8;display:grid;place-items:center;color:white;font-weight:800;font-size:17px;box-shadow:0 6px 18px #3569e855}.brand strong{display:block;font-size:14px;letter-spacing:.02em}.brand small{color:#8fa1ba;font-size:11px}.nav-label{font-size:10px;letter-spacing:.12em;color:#788ba4;padding:15px 10px 7px;text-transform:uppercase}.nav{display:grid;gap:4px}.nav button{border:0;background:transparent;color:#bdc9d9;text-align:left;padding:10px 11px;border-radius:8px;display:flex;gap:11px;align-items:center;font-size:13px}.nav button:hover,.nav button.active{background:#ffffff13;color:white}.nav button.active{box-shadow:inset 3px 0 #5b88ff}.ico{width:18px;text-align:center;font-size:15px;opacity:.92}.sidebar-bottom{margin-top:auto}.env{border:1px solid #ffffff1e;background:#ffffff0b;border-radius:10px;padding:12px;margin:16px 4px 12px}.env-head{display:flex;align-items:center;gap:7px;color:#fff;font-size:12px;font-weight:650}.dot{height:7px;width:7px;border-radius:50%;background:#49ce9e;display:inline-block;box-shadow:0 0 0 3px #49ce9e22}.env p{margin:8px 0 0;color:#9eacc0;font-size:11px;line-height:1.5}.user{border-top:1px solid #ffffff19;padding:15px 7px 0;display:flex;gap:10px;align-items:center}.avatar{background:#e9edff;color:#3852a4;width:31px;height:31px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700}.user strong{display:block;color:#fff;font-size:12px}.user small{color:#91a0b4;font-size:10px}.main{min-width:0}.topbar{height:68px;background:#ffffffc9;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 34px;position:sticky;top:0;z-index:5;backdrop-filter:blur(10px)}.crumb{font-size:12px;color:var(--muted)}.crumb b{color:var(--ink);font-weight:650}.top-actions{display:flex;gap:10px;align-items:center}.icon-btn{width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:#fff;color:#63728a}.badge{padding:6px 9px;border-radius:7px;background:#eef7f3;color:#277a5d;font-size:10px;font-weight:700;letter-spacing:.02em}.content{max-width:1440px;margin:auto;padding:30px 34px 48px}.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:23px}.eyebrow{color:var(--blue);font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.12em}.page-head h1{font-size:25px;letter-spacing:-.04em;margin:4px 0 5px}.page-head p{margin:0;color:var(--muted);font-size:13px}.primary{border:0;border-radius:8px;background:var(--blue);color:#fff;padding:10px 15px;font-size:12px;font-weight:650;box-shadow:0 4px 12px #3569e82b}.primary:hover{background:#2859d2}.secondary{border:1px solid var(--line);border-radius:7px;background:#fff;color:#56657d;padding:7px 10px;font-size:11px;font-weight:600}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:17px}.card{background:var(--paper);border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow)}.stat{padding:16px 17px}.stat-top{display:flex;justify-content:space-between;color:var(--muted);font-size:11px}.stat-icon{width:27px;height:27px;border-radius:8px;background:#f1f4f9;display:grid;place-items:center;color:#58708f}.stat-value{font-size:24px;font-weight:730;letter-spacing:-.04em;margin-top:11px}.stat-note{font-size:10px;color:var(--muted);margin-top:3px}.stat-note.good{color:var(--green)}.workspace{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(290px,.9fr);gap:16px;align-items:start}.card-head{padding:17px 19px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.card-head h2{font-size:13px;margin:0;font-weight:700}.card-head p{color:var(--muted);font-size:10px;margin:4px 0 0}.session{padding:17px 19px}.session-meta{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}.status{display:inline-flex;align-items:center;gap:6px;background:var(--greenbg);color:#287859;border-radius:99px;padding:5px 9px;font-weight:700;font-size:10px}.status .dot{width:6px;height:6px}.session-id{color:#8592a6;font:10px ui-monospace,monospace}.progress{display:flex;align-items:center;margin:7px 4px 17px}.step{display:flex;align-items:center;gap:7px;color:#8491a4;font-size:10px;white-space:nowrap}.step .num{height:20px;width:20px;border-radius:50%;display:grid;place-items:center;background:#eef1f6;color:#76839a;font-weight:700}.step.done{color:#47765f}.step.done .num{background:#e5f5ee;color:#25835d}.step.current{color:var(--blue);font-weight:700}.step.current .num{background:var(--blue);color:white}.connector{height:1px;background:#e5e9f0;flex:1;margin:0 9px}.session-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.detail{padding:11px 12px;border:1px solid #edf0f5;border-radius:8px}.detail label{display:block;color:#8995a7;font-size:9px;text-transform:uppercase;letter-spacing:.07em;margin-bottom:5px}.detail strong{font-size:11px;font-weight:650}.detail small{color:var(--muted);font-size:10px}.session-foot{display:flex;justify-content:space-between;align-items:center;margin-top:13px;color:#8491a4;font-size:10px}.session-foot a{color:var(--blue);font-weight:650;text-decoration:none}.right-stack{display:grid;gap:15px}.quick{padding:16px 17px}.quick h2{font-size:13px;margin:0 0 4px}.quick>p{font-size:10px;color:var(--muted);margin:0 0 14px}.field{margin:0 0 11px}.field label{display:block;font-size:10px;color:#65738a;font-weight:650;margin-bottom:5px}.field select,.field input{width:100%;border:1px solid #dfe5ee;border-radius:7px;padding:9px 10px;background:#fff;color:#35445b;font-size:11px;outline:none}.field select:focus,.field input:focus{border-color:#8da9f5;box-shadow:0 0 0 3px #3569e815}.readonly{display:flex;gap:9px;background:#f6f8fb;border:1px solid #edf0f5;padding:10px;border-radius:7px;color:#66748a;font-size:10px;margin:2px 0 12px}.readonly b{display:block;color:#44536a;margin-bottom:2px;font-size:10px}.check{color:#3b9b75;font-weight:800}.wide{width:100%;padding:10px}.tiny-note{text-align:center;color:#98a3b2;font-size:9px;margin:9px 0 0}.logs{overflow:hidden}.log-list{padding:7px 15px 10px}.log{display:grid;grid-template-columns:48px 9px 1fr;gap:9px;padding:9px 3px;border-bottom:1px solid #f0f2f6;align-items:start}.log:last-child{border-bottom:0}.time{font:9px ui-monospace,monospace;color:#8d99aa;padding-top:2px}.log-marker{width:7px;height:7px;border:2px solid #92a9f3;border-radius:50%;margin-top:4px}.log-marker.green{border-color:#57b790}.log-marker.amber{border-color:#d4a249}.log-copy{font-size:10px;color:#64728a}.log-copy b{display:block;color:#34445b;font-size:10px;margin-bottom:2px}.log-copy small{color:#98a3b2;font-size:9px}.logs-foot{padding:10px 18px;border-top:1px solid var(--line);color:var(--blue);font-size:10px;font-weight:650}.lower{margin-top:16px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:620px}th{text-align:left;color:#8793a4;font-weight:650;text-transform:uppercase;font-size:9px;letter-spacing:.06em;padding:11px 16px;border-bottom:1px solid var(--line)}td{padding:12px 16px;border-bottom:1px solid #f0f2f6;font-size:10px;color:#58677e}tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,monospace;color:#50617b}.pill{font-size:9px;padding:4px 7px;border-radius:99px;background:#eff7f3;color:#2d805f;font-weight:700}.pill.wait{background:var(--amberbg);color:var(--amber)}.toast{position:fixed;right:25px;bottom:24px;background:#172940;color:white;padding:13px 16px;border-radius:9px;box-shadow:0 12px 34px #182a4240;font-size:12px;opacity:0;transform:translateY(10px);transition:.22s;pointer-events:none;z-index:10}.toast.show{opacity:1;transform:translateY(0)}.mobile-menu{display:none}
+    dialog{width:min(760px,calc(100vw - 30px));max-height:88vh;overflow:auto;border:1px solid var(--line);border-radius:13px;padding:0;color:var(--ink);box-shadow:0 24px 80px #14263f35}dialog::backdrop{background:#101c2d75;backdrop-filter:blur(2px)}.dialog-head{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;justify-content:space-between;position:sticky;top:0;background:#fff;z-index:1}.dialog-head h2{margin:0;font-size:15px}.dialog-head p{margin:4px 0 0;color:var(--muted);font-size:11px}.dialog-body{padding:18px 20px}.dialog-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.dialog-item{padding:10px;border:1px solid #edf0f5;border-radius:8px;min-width:0}.dialog-item label{display:block;color:#8995a7;font-size:9px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}.dialog-item strong{font-size:11px;overflow-wrap:anywhere}.dialog-message{margin:13px 0 0;padding:11px 12px;border-radius:8px;background:#f5f7fb;color:#56657d;font-size:11px}.case-result{margin-top:16px}.case-result-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:11px}.case-result-head h3{margin:0;font-size:14px}.readonly-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:99px;background:var(--greenbg);color:#187352;font-size:10px;font-weight:700}.case-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.case-fact{padding:11px;border:1px solid var(--line);border-radius:9px;background:#fff;min-width:0}.case-fact label{display:block;color:#8995a7;font-size:9px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px}.case-fact strong{font-size:11px;line-height:1.45;overflow-wrap:anywhere}.timeline-title{font-size:12px;margin:18px 0 8px}.case-timeline{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.case-timeline li{display:grid;grid-template-columns:36px 122px 1fr;gap:10px;padding:11px 4px;border-bottom:1px solid var(--line);align-items:start}.timeline-number{color:#8290a4;font:10px ui-monospace,monospace;padding-top:2px}.timeline-date{color:#65758e;font-size:10px}.timeline-description{font-size:11px;line-height:1.5;white-space:pre-line}.raw-result{margin-top:14px;border:1px solid var(--line);border-radius:8px;padding:10px 12px}.raw-result summary{cursor:pointer;color:#66758c;font-size:10px;font-weight:650}.dialog-result{margin-top:10px}.dialog-result pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fb;padding:12px;border-radius:8px;color:#42516a;font:10px/1.5 ui-monospace,monospace;margin:0}.dialog-foot{padding:0 20px 18px;display:flex;justify-content:flex-end}@media(max-width:700px){.dialog-grid{grid-template-columns:1fr 1fr}.case-facts{grid-template-columns:1fr 1fr}.case-timeline li{grid-template-columns:30px 1fr;gap:7px}.timeline-description{grid-column:2}.timeline-date{grid-column:2;grid-row:2}.timeline-number{grid-row:1/3}}
+    @media(max-width:1050px){.shell{grid-template-columns:210px 1fr}.workspace{grid-template-columns:1fr}.right-stack{grid-template-columns:1fr 1fr}.content{padding:25px 23px}.stats{gap:10px}}
+    @media(max-width:720px){.shell{grid-template-columns:1fr}.sidebar{display:none}.topbar{height:58px;padding:0 16px}.mobile-menu{display:inline-grid}.content{padding:21px 15px 35px}.page-head h1{font-size:22px}.page-head{align-items:center}.page-head p{max-width:290px}.stats{grid-template-columns:1fr 1fr;gap:9px}.stat{padding:13px}.stat-value{font-size:21px}.right-stack{grid-template-columns:1fr}.progress{overflow:auto;padding-bottom:4px}.step{font-size:9px}.connector{min-width:14px;margin:0 5px}.session-grid{gap:7px}.session{padding:14px}.card-head{padding:14px}.badge{display:none}}
+    .incremental-result{margin-top:16px;padding:13px;border:1px solid #dce8e2;background:#f8fcfa;border-radius:9px}.incremental-result h4{margin:0 0 5px;font-size:12px}.incremental-result>p{margin:0;color:#66758c;font-size:10px}.incremental-event{margin-top:11px;padding-top:10px;border-top:1px solid #e4eee9}.incremental-event strong{font-size:11px}.incremental-event p{margin:4px 0 7px;font-size:10px;line-height:1.5}.incremental-docs{display:grid;gap:6px}.timeline-docs{margin-top:8px}.incremental-doc{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:7px 9px;background:#fff;border:1px solid #e7eee9;border-radius:7px;font-size:10px}.incremental-doc a{color:var(--blue);font-weight:700;text-decoration:none;white-space:nowrap}.incremental-doc small{color:var(--muted)}
+  </style>
+  <style>
+    .doc-reader{margin-top:16px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#f7f9fc}.doc-reader-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:#fff;border-bottom:1px solid var(--line)}.doc-reader-head strong{display:block;font-size:11px;overflow-wrap:anywhere}.doc-reader-head small{display:block;color:var(--muted);font-size:10px;margin-top:2px}.doc-reader-actions{display:flex;gap:7px;flex-shrink:0}.doc-reader-frame{display:block;width:100%;height:min(68vh,760px);min-height:360px;border:0;background:#fff}.doc-reader-empty{padding:26px;color:var(--muted);font-size:11px;text-align:center}.doc-preview-btn{border:1px solid #dce5f7;border-radius:6px;background:#f4f7ff;color:#315ac3;padding:5px 8px;font-size:10px;font-weight:650;white-space:nowrap}.doc-preview-btn:hover{background:#e8efff}
+  </style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">B</div><div><strong>BOX LAB</strong><small>LegalOS · ambiente de testes</small></div></div>
+    <div class="nav-label">Laboratório</div>
+    <nav class="nav">
+      <button class="active"><span class="ico">◫</span>Visão geral</button>
+      <button><span class="ico">▶</span>Execuções</button>
+      <button><span class="ico">⌘</span>Motores</button>
+      <button><span class="ico">▤</span>Logs e eventos</button>
+      <button><span class="ico">⚙</span>Configurações</button>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="nav-label">Ambiente</div>
+      <div class="env"><div class="env-head"><span class="dot"></span>Local · isolado</div><p>Este laboratório não altera dados nem configurações do LegalOS em produção.</p></div>
+      <div class="user"><div class="avatar">LF</div><div><strong>Luiz Felipe</strong><small>Administrador do laboratório</small></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div class="crumb"><button class="icon-btn mobile-menu" aria-label="Menu">☰</button> &nbsp; LegalOS <span style="color:#b6bfcb">/</span> <b>Box Lab</b></div><div class="top-actions"><span class="badge">AMBIENTE DE DESENVOLVIMENTO</span><span class="badge" id="apiBadge">API local: verificando</span><button class="icon-btn" title="Notificações">♧</button><div class="avatar">LF</div></div></header>
+    <div class="content">
+      <section class="page-head"><div><div class="eyebrow">Laboratório de integrações</div><h1>Visão geral</h1><p>Prepare consultas eproc em leitura pela sessão local autenticada. PJe continua em simulação.</p><p style="font-size:10px;margin-top:6px;color:#9b7a3a">Os indicadores e registros abaixo são dados demonstrativos.</p></div><button class="primary" id="newRun">＋ &nbsp;Novo pedido</button></section>
+      <section class="stats">
+        <article class="card stat"><div class="stat-top"><span>Pedidos recebidos nesta sessão</span><span class="stat-icon">⇧</span></div><div class="stat-value" id="statRuns">0</div><div class="stat-note" id="requestsNote">Aguardando o primeiro pedido</div></article>
+        <article class="card stat"><div class="stat-top"><span>Rotas configuradas</span><span class="stat-icon">⌘</span></div><div class="stat-value">1 <span style="font-size:12px;color:#8793a4;font-weight:500">/ 3</span></div><div class="stat-note">Contrato mock; adaptador judicial pendente</div></article>
+        <article class="card stat"><div class="stat-top"><span>Consultas executadas</span><span class="stat-icon">✓</span></div><div class="stat-value">0</div><div class="stat-note">Motor de tribunal ainda não conectado</div></article>
+        <article class="card stat"><div class="stat-top"><span>Aguardando motor PJe</span><span class="stat-icon">⌛</span></div><div class="stat-value" id="statWaitingAdapter">0</div><div class="stat-note">Pedido recebido, sem execução judicial</div></article>
+      </section>
+      <div class="workspace">
+        <section class="card">
+          <div class="card-head"><div><h2>Fluxo desta versão</h2><p>Estado real do Box Lab local</p></div><button class="secondary" id="detailsBtn">Ver detalhes</button></div>
+          <div class="session">
+            <div class="session-meta"><span class="status"><i class="dot"></i>API de recebimento</span><span class="session-id">MODO LOCAL</span></div>
+            <div class="progress"><div class="step done"><span class="num">✓</span>Receber</div><div class="connector"></div><div class="step done"><span class="num">✓</span>Validar</div><div class="connector"></div><div class="step done"><span class="num">✓</span>Registrar</div><div class="connector"></div><div class="step"><span class="num">4</span>Motor PJe</div></div>
+            <div class="session-grid">
+              <div class="detail"><label>Destino ilustrativo</label><strong>TJSP · PJe</strong><br><small>Simulação local; nenhuma conexão de rede</small></div>
+              <div class="detail"><label>Operação liberada</label><strong>process.lookup</strong><br><small>Modo somente leitura</small></div>
+              <div class="detail"><label>Estado do acesso judicial</label><strong>Nenhum acesso ao tribunal</strong><br><small>O adaptador mock só simula o contrato</small></div>
+              <div class="detail"><label>Armazenamento</label><strong>Arquivo criptografado local</strong><br><small>Pedidos permanecem após reinício da API</small></div>
+            </div>
+            <div class="session-foot"><span>PJe: simulação. TJSP/eproc: somente leitura pela sessão local.</span><a href="#logs">Ver eventos →</a></div>
+          </div>
+        </section>
+        <div class="right-stack">
+          <section class="card quick" id="new-run-card">
+            <h2>Novo pedido padronizado</h2><p id="requestHelp">PJe opera em simulação. TJSP/eproc executa consulta real somente após login local.</p>
+            <div class="field"><label for="court">Tribunal / sistema</label><select id="court"><option value="tjsp-pje">TJSP · PJe (simulação local)</option><option value="tjsp-eproc" disabled>TJSP · eproc (adaptador local)</option><option value="tjmg-eproc" disabled>TJMG · eproc (adaptador local)</option><option value="trf2-eproc" disabled>TRF2 · eproc</option><option value="trf2-pdpj" disabled>TRF2 · PDPJ (Portal Jus.br)</option><option value="trf3-pdpj" disabled>TRF3 · PDPJ (Portal Jus.br)</option><option disabled>TJSP · SAJ (adaptador não conectado)</option><option disabled>TRF3 · PJe direto (adaptador não conectado)</option><option disabled>TJMG · PJe (adaptador não conectado)</option></select></div>
+            <div id="eprocSessionPanel" hidden style="padding:11px 12px;border:1px solid #e5eaf2;border-radius:8px;background:#f8faff;margin:-2px 0 12px">
+              <div id="eprocSessionTitle" style="font-size:10px;font-weight:700;color:#44536a">Sessão local do sistema judicial</div>
+              <div id="eprocSessionStatus" style="font-size:10px;color:#738198;margin:4px 0 9px">Verificando sessão…</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="secondary" id="eprocOpenButton">Abrir janela de login</button><button class="secondary" id="eprocCheckButton">Verificar login</button></div>
+              <p style="font-size:9px;color:#8995a7;margin:8px 0 0">Faça o login manualmente na janela separada. O perfil fica neste computador; senha e certificado não passam pela API.</p>
+              <section id="portfolioPanel" hidden style="margin-top:10px;padding-top:10px;border-top:1px solid #e5eaf2"><strong style="font-size:10px">Sincronizar carteira do eproc</strong><p class="tiny-note" style="margin:4px 0 8px">Lê a “Relação de Processos”. Se a lista estiver completa, cadastra no LegalOS os processos ainda ausentes e sincroniza a carteira em fila, somente leitura. Não cria duplicados nem altera processos sigilosos.</p><button class="secondary" id="portfolioDiscover" type="button">Descobrir processos</button><div id="portfolioResult" class="tiny-note" style="margin-top:7px"></div><div id="portfolioControls" hidden style="margin-top:8px"><label for="portfolioInterval">Monitorar após a carga</label> <select id="portfolioInterval"><option value="60">Cada hora</option><option value="180">Cada 3 horas</option><option value="360">Cada 6 horas</option><option value="720">Cada 12 horas</option><option value="1440" selected>Diariamente</option></select> <button class="primary" id="portfolioStart" type="button">Sincronizar processos encontrados</button></div></section>
+            </div>
+            <div class="field"><label for="operation">Operação</label><select id="operation"><option>Consultar processo</option><option disabled>Listar movimentações · em breve</option></select></div>
+            <div class="field"><label for="process">Número do processo</label><input id="process" placeholder="0000000-00.0000.0.00.0000" inputmode="numeric" /></div>
+            <div class="readonly"><span class="check">✓</span><div><b>Modo somente leitura</b>Sem peticionamento ou alteração de dados no tribunal.</div></div>
+            <button class="primary wide" id="runBtn">⇧ &nbsp;Enviar pedido à API</button><p class="tiny-note" id="runFootnote">No PJe, o recebimento não significa que o processo foi consultado.</p>
+          </section>
+          <section class="card logs" id="logs">
+            <div class="card-head"><div><h2>Eventos recentes</h2><p>Últimos registros do laboratório</p></div><button class="secondary" id="filterBtn">Filtrar</button></div>
+            <div class="log-list" id="logList"><p class="tiny-note">Nenhum evento nesta sessão local.</p></div>
+            <div class="logs-foot">Ver todos os eventos →</div>
+          </section>
+        </div>
+      </div>
+      <section class="card lower">
+        <div class="card-head"><div><h2>Pedidos recebidos</h2><p>Recibos desta sessão local da API</p></div><button class="secondary" id="allRuns">Atualizar histórico</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Request ID</th><th>Tribunal</th><th>Operação</th><th>Recebido em</th><th>Execução</th><th>Status</th><th></th></tr></thead><tbody id="runRows"><tr><td colspan="7" style="text-align:center;color:#98a3b2">Nenhum pedido recebido nesta sessão local.</td></tr></tbody></table></div>
+      </section>
+    </div>
+  </main>
+</div>
+<dialog id="requestDialog" aria-labelledby="dialogTitle">
+  <div class="dialog-head"><div><h2 id="dialogTitle">Detalhes do pedido</h2><p id="dialogRequestId"></p></div><button class="icon-btn" id="closeDialog" aria-label="Fechar">×</button></div>
+  <div class="dialog-body"><div class="dialog-grid" id="dialogGrid"></div><p class="dialog-message" id="dialogMessage"></p><section class="case-result" id="caseResultView" hidden><div class="case-result-head"><h3 id="caseResultTitle">Processo consultado</h3><span class="readonly-pill">✓ Consulta somente leitura</span></div><div class="case-facts" id="caseFacts"></div><h4 class="timeline-title" id="timelineTitle">Histórico de movimentações</h4><ol class="case-timeline" id="caseTimeline"></ol><div id="pdpjExtras"></div><section class="incremental-result" id="incrementalResult" hidden><h4>Eventos e documentos desta sincronização</h4><p id="incrementalMessage"></p><div id="incrementalEvents"></div></section></section><section id="monitorPanel" hidden style="margin:12px 0;padding:12px;border:1px solid #dbe3ef;border-radius:9px;background:#f8faff"><strong>Sincronização automática · TJSP/eproc</strong><p id="monitorStatus" class="tiny-note" style="margin:6px 0">Somente leitura. A sessão local precisa continuar autenticada.</p><label for="monitorInterval">Intervalo</label> <select id="monitorInterval"><option value="15">15 minutos</option><option value="30">30 minutos</option><option value="60" selected>1 hora</option><option value="180">3 horas</option><option value="360">6 horas</option><option value="720">12 horas</option><option value="1440">24 horas</option></select> <button class="secondary" id="monitorEnable" type="button">Ativar monitoramento</button><button class="secondary" id="monitorRunNow" type="button" hidden>Sincronizar agora</button><button class="secondary" id="monitorPause" type="button" hidden>Pausar</button></section><section class="doc-reader" id="docReader" hidden><div class="doc-reader-head"><div><strong id="docReaderTitle">Leitor de documentos</strong><small id="docReaderType">Visualização local</small></div><div class="doc-reader-actions"><a class="secondary" id="docReaderDownload" href="#" download>Baixar</a><button class="secondary" id="docReaderClose" type="button">Fechar leitor</button></div></div><iframe class="doc-reader-frame" id="docReaderFrame" title="Visualizador de documento"></iframe></section><details class="raw-result" id="rawResultDetails"><summary>Ver resposta técnica do adaptador</summary><div class="dialog-result" id="dialogResultWrap"><pre id="dialogResult"></pre></div></details></div>
+  <div class="dialog-foot"><button class="secondary" id="retryRequestButton" type="button" hidden>Tentar novamente</button><button class="secondary" id="legalosSyncButton" type="button" hidden>Enviar resultado ao LegalOS</button><button class="secondary" id="closeDialogFooter">Fechar</button></div>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+<script>
+  const toast=document.getElementById('toast');let toastTimer;
+  function notify(message){toast.textContent=message;toast.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove('show'),3200)}
+  document.getElementById('newRun').addEventListener('click',()=>{document.getElementById('new-run-card').scrollIntoView({behavior:'smooth',block:'center'});document.getElementById('process').focus()});
+  const apiBase='http://127.0.0.1:4174';
+  const apiBadge=document.getElementById('apiBadge');
+  const courtSelect=document.getElementById('court');
+  const eprocPanel=document.getElementById('eprocSessionPanel');
+  const eprocStatus=document.getElementById('eprocSessionStatus');
+  let eprocSessionState={enabled:false,state:'disabled'};
+  let discoveredPortfolioJob=null;let portfolioProgressTimer=null;
+  const isPdpj=()=>courtSelect.value.endsWith('-pdpj');
+  const selectedEprocTribunal=()=>courtSelect.value.startsWith('tjmg-')?'TJMG':courtSelect.value.startsWith('trf3-')?'TRF3':courtSelect.value.startsWith('trf2-')?'TRF2':'TJSP';
+  const selectedSessionSlug=()=>isPdpj()?`${selectedEprocTribunal().toLowerCase()}-pdpj`:`${selectedEprocTribunal().toLowerCase()}-eproc`;
+  const selectedSystemLabel=()=>isPdpj()?`${selectedEprocTribunal()}/PDPJ · Portal Jus.br`:`${selectedEprocTribunal()}/eproc`;
+  async function refreshEprocSession(){
+    try{const response=await fetch(`${apiBase}/api/v1/${selectedSessionSlug()}/session`);eprocSessionState=await response.json();
+      const name=isPdpj()?'Portal Jus.br':'eproc';
+      const labels={disabled:`Adaptador ${name} não habilitado na API local.`,closed:`Janela do ${name} fechada.`,login_required:'Janela aberta; falta fazer login manualmente.',page_not_recognized:eprocSessionState.message,authenticated:'Login confirmado nesta sessão local.'};
+      eprocStatus.textContent=labels[eprocSessionState.state]??eprocSessionState.message??'Estado da sessão indisponível.';
+      document.getElementById('eprocOpenButton').textContent=eprocSessionState.state==='closed'?'Abrir janela de login':'Abrir/reabrir janela';
+      document.getElementById('eprocSessionTitle').textContent=isPdpj()?`Sessão local do ${selectedEprocTribunal()}/PDPJ · Jus.br`:`Sessão local do ${selectedEprocTribunal()}/eproc`;
+    }catch{eprocStatus.textContent='Não consegui verificar o estado da sessão local.';}
+  }
+  async function refreshApiStatus(){try{const response=await fetch(`${apiBase}/health`);if(!response.ok)throw new Error();const health=await response.json();const sessions=await Promise.all(['tjsp','tjmg','trf2'].map(async tribunal=>{const status=await fetch(`${apiBase}/api/v1/${tribunal}-eproc/session`);return [tribunal,(await status.json()).enabled]}));for(const [tribunal,enabled] of sessions)courtSelect.querySelector(`option[value="${tribunal}-eproc"]`).disabled=!enabled;const pdpjSessions=await Promise.all(['trf2','trf3'].map(async tribunal=>{const status=await fetch(`${apiBase}/api/v1/${tribunal}-pdpj/session`);return [tribunal,(await status.json()).enabled]}));for(const [tribunal,enabled] of pdpjSessions)courtSelect.querySelector(`option[value="${tribunal}-pdpj"]`).disabled=!enabled;const hasEproc=sessions.some(([,enabled])=>enabled);const hasPdpj=pdpjSessions.some(([,enabled])=>enabled);apiBadge.textContent=health.status==='ok'?`API local: conectada${health.adapterModes.includes('mock')?' · simulação':''}${hasEproc?' · eproc local':''}${hasPdpj?' · PDPJ local':''}`:'API local: indisponível';await refreshEprocSession();}catch{apiBadge.textContent='API local: desligada';for(const tribunal of ['tjsp','tjmg','trf2'])courtSelect.querySelector(`option[value="${tribunal}-eproc"]`).disabled=true;for(const tribunal of ['trf2','trf3'])courtSelect.querySelector(`option[value="${tribunal}-pdpj"]`).disabled=true;}}
+  courtSelect.addEventListener('change',()=>{const connected=courtSelect.value!=='tjsp-pje';eprocPanel.hidden=!connected;document.getElementById('portfolioPanel').hidden=courtSelect.value!=='tjsp-eproc';if(connected)refreshEprocSession();});
+  courtSelect.addEventListener('change',()=>{const connected=courtSelect.value!=='tjsp-pje';const label=selectedSystemLabel();document.getElementById('requestHelp').textContent=connected?`Consulta somente de leitura pelo ${label}, usando a sessão local.`:'PJe opera em simulação local; nenhum tribunal será acessado.';document.getElementById('runFootnote').textContent=connected?`O número CNJ será enviado ao ${label} após sua confirmação.`:'No PJe, o recebimento não significa que o processo foi consultado.';document.getElementById('runBtn').innerHTML=connected?`⌕ &nbsp;Consultar ${label}`:'⇧ &nbsp;Enviar pedido à API';});
+  document.getElementById('eprocOpenButton').addEventListener('click',async(event)=>{const button=event.currentTarget;button.disabled=true;try{const response=await fetch(`${apiBase}/api/v1/${selectedSessionSlug()}/session/open`,{method:'POST'});const body=await response.json();if(!response.ok)throw new Error(body.error?.message??'Não foi possível abrir a sessão local.');eprocSessionState=body;await refreshEprocSession();notify(body.message??'Janela aberta. Faça login manualmente.');}catch(error){notify(error.message);}finally{button.disabled=false;}});
+  document.getElementById('eprocCheckButton').addEventListener('click',()=>refreshEprocSession().then(()=>notify(eprocSessionState.message??'Estado atualizado.')));
+  document.getElementById('portfolioDiscover').addEventListener('click',async(event)=>{const button=event.currentTarget;const result=document.getElementById('portfolioResult');const controls=document.getElementById('portfolioControls');button.disabled=true;button.textContent='Lendo Relação de Processos…';controls.hidden=true;result.textContent='Lendo a carteira completa do eproc e verificando os cadastros no LegalOS.';try{const response=await fetch(`${apiBase}/api/v1/box/portfolio/discover`,{method:'POST'});const body=await response.json();if(!response.ok)throw new Error(body.error?.message??'Não foi possível descobrir a carteira.');discoveredPortfolioJob=body;const warning=body.completeListRead?'':` Atenção: a lista ficou incompleta; nenhum processo ausente foi cadastrado. ${body.warning??''}`;result.textContent=`eproc: ${body.processNumbers.length} processo(s) em ${body.pagesRead} página(s). Prontos para sincronizar: ${body.matches.length}; recém-cadastrados no LegalOS: ${(body.createdCases??[]).length}; não encontrados: ${body.unmatched.length}; sigilosos sem acesso: ${(body.unavailable??[]).length}; ambíguos: ${body.ambiguous.length}; falhas no cadastro: ${(body.creationFailed??[]).length}.${warning}`;if(body.matches.length){controls.hidden=false;document.getElementById('portfolioStart').disabled=!body.completeListRead;document.getElementById('portfolioStart').textContent=body.completeListRead?'Sincronizar carteira':'Lista incompleta · atualize a descoberta';result.textContent+=` Amostra: ${body.matches.slice(0,6).map(item=>item.processNumber).join(', ')}${body.matches.length>6?'…':''}.`;}if(body.creationFailed?.length){result.textContent+=` Falhas: ${body.creationFailed.slice(0,3).map(item=>`${item.processNumber}: ${item.message}`).join(' | ')}`;}notify(`Descoberta concluída: ${body.matches.length} processo(s) pronto(s), ${body.createdCases?.length??0} novo(s) cadastro(s).`);}catch(error){result.textContent=error.message;notify(error.message);}finally{button.disabled=false;button.textContent='Atualizar descoberta';}});
+  async function pollPortfolioJob(jobId){try{const response=await fetch(`${apiBase}/api/v1/box/portfolio/jobs/${encodeURIComponent(jobId)}`);const job=await response.json();if(!response.ok)throw new Error(job.error?.message??'Falha ao consultar o andamento.');const result=document.getElementById('portfolioResult');const pending=Object.values(job.processStates??{}).reduce((sum,item)=>sum+(item.pendingDocuments??0),0);result.textContent=`Sincronização ${job.status}: ${job.completed}/${job.total} processo(s) finalizados; ${job.succeeded} sincronizados; ${job.failed} com falha; ${pending} anexo(s) pendente(s).`;refreshDashboard().catch(()=>{});if(['completed','partial','failed'].includes(job.status)){clearTimeout(portfolioProgressTimer);if(job.failed)result.textContent+=` Confira as falhas no job ${job.jobId}.`;notify(`Carga da carteira ${job.status}: ${job.succeeded}/${job.total} processo(s) concluídos.`);return;}portfolioProgressTimer=setTimeout(()=>pollPortfolioJob(jobId),3000);}catch(error){document.getElementById('portfolioResult').textContent=`Acompanhamento temporariamente indisponível: ${error.message}`;portfolioProgressTimer=setTimeout(()=>pollPortfolioJob(jobId),8000);}}
+  document.getElementById('portfolioStart').addEventListener('click',async()=>{if(!discoveredPortfolioJob?.jobId)return;const count=discoveredPortfolioJob.matches.length;const created=discoveredPortfolioJob.createdCases?.length??0;if(!window.confirm(`Iniciar a consulta somente de leitura de ${count} processo(s) da carteira? ${created} cadastro(s) foram criados agora no LegalOS. O Box Lab vai processar um por vez, capturar documentos e enviar as atualizações. Isso pode levar bastante tempo. O monitoramento recorrente ficará ativo diariamente após cada primeira sincronização concluída.`))return;const button=document.getElementById('portfolioStart');button.disabled=true;try{const response=await fetch(`${apiBase}/api/v1/box/portfolio/jobs/${encodeURIComponent(discoveredPortfolioJob.jobId)}/start`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enableMonitoring:true,intervalMinutes:Number(document.getElementById('portfolioInterval').value)})});const body=await response.json();if(!response.ok)throw new Error(body.error?.message??'Não foi possível iniciar a carga da carteira.');document.getElementById('portfolioResult').textContent=`Carga iniciada: 0/${body.total} processo(s). A fila executa um por vez.`;notify(`Carga iniciada para ${body.total} processo(s).`);clearTimeout(portfolioProgressTimer);portfolioProgressTimer=setTimeout(()=>pollPortfolioJob(body.jobId),1200);}catch(error){notify(error.message);document.getElementById('portfolioResult').textContent=error.message;button.disabled=false;}});
+  function localDate(value){return new Date(value).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+  let refreshTimer;
+  async function refreshDashboard(){
+    const [requestResponse,eventResponse,queueResponse,monitorResponse]=await Promise.all([fetch(`${apiBase}/api/v1/box/requests?limit=50`),fetch(`${apiBase}/api/v1/box/events?limit=20`),fetch(`${apiBase}/api/v1/box/queue`),fetch(`${apiBase}/api/v1/box/monitors`)]);
+    if(!requestResponse.ok||!eventResponse.ok||!queueResponse.ok||!monitorResponse.ok)throw new Error('Não foi possível carregar os registros da API.');
+    const requestData=await requestResponse.json();const eventData=await eventResponse.json();const queueData=await queueResponse.json();const monitorData=await monitorResponse.json();
+    clearTimeout(refreshTimer);
+    if(queueData.counts.queued>0||queueData.counts.running>0)refreshTimer=setTimeout(()=>refreshDashboard().catch(()=>{}),700);else if((monitorData.items??[]).some(item=>item.enabled))refreshTimer=setTimeout(()=>refreshDashboard().catch(()=>{}),60_000);
+    const rows=document.getElementById('runRows');rows.replaceChildren();
+    document.getElementById('statRuns').textContent=String(requestData.count);
+    document.getElementById('requestsNote').textContent=requestData.count===0?'Aguardando o primeiro pedido':`${requestData.count} pedido(s) nesta sessão${queueData.retryWaiting?` · ${queueData.retryWaiting} aguardando retentativa`:''}`;
+    document.getElementById('statWaitingAdapter').textContent=String(queueData.counts.waiting_adapter);
+    if(requestData.items.length===0){const row=document.createElement('tr');const cell=document.createElement('td');cell.colSpan=7;cell.style.textAlign='center';cell.style.color='#98a3b2';cell.textContent='Nenhum pedido recebido nesta sessão local.';row.append(cell);rows.append(row);}
+    for(const item of requestData.items){
+      const row=document.createElement('tr');
+      const statusLabels={queued:'Na fila',running:'Executando',waiting_adapter:'Aguardando motor',simulated:'Simulação',succeeded:'Concluído',awaiting_human:'Ação humana necessária',failed:'Falhou',interrupted:'Interrompido'};
+      const executionLabels={queued:'Na fila local',running:'Em processamento',waiting_adapter:'Não iniciada',simulated:'Simulada · sem acesso judicial',succeeded:'Executada',awaiting_human:'Aguardando ação humana',failed:'Não concluída',interrupted:'Revisão necessária'};
+      const values=[item.requestId,`${item.target.tribunal} · ${item.target.system}`,item.operation,localDate(item.acceptedAt),executionLabels[item.status]??'—',statusLabels[item.status]??item.status];
+      values.forEach((value,index)=>{const cell=document.createElement('td');cell.textContent=value;if(index===0)cell.className='mono';if(index===5){const pill=document.createElement('span');pill.className='pill wait';pill.textContent=value;cell.replaceChildren(pill)}row.append(cell)});
+      const actionCell=document.createElement('td');const detailButton=document.createElement('button');detailButton.className='secondary';detailButton.textContent='Detalhes';detailButton.addEventListener('click',()=>showRequestDetails(item.requestId));actionCell.append(detailButton);row.append(actionCell);
+      rows.append(row);
+    }
+    const logs=document.getElementById('logList');logs.replaceChildren();
+    if(eventData.items.length===0){const empty=document.createElement('p');empty.className='tiny-note';empty.textContent='Nenhum evento nesta sessão local.';logs.append(empty);}
+    for(const event of eventData.items){
+      const item=document.createElement('div');item.className='log';
+      const time=document.createElement('span');time.className='time';time.textContent=new Date(event.occurredAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      const marker=document.createElement('i');marker.className='log-marker amber';
+      const copy=document.createElement('div');copy.className='log-copy';
+      const eventLabels={'request.accepted':'Pedido validado pela API','request.queued':'Pedido colocado na fila','request.requeued':'Pedido reenfileirado manualmente','request.retry_scheduled':'Retentativa agendada','request.running':'Despachante processando pedido','request.waiting_adapter':'Aguardando motor judicial','request.progress':'Progresso da consulta','request.simulated':'Simulação concluída','request.succeeded':'Operação concluída','request.awaiting_human':'Ação humana necessária','request.failed':'Falha na operação','request.interrupted':'Processamento interrompido','monitor.requested':'Monitor iniciou consulta automática','monitor.completed':'Sincronização automática concluída','monitor.failed':'Falha no ciclo automático'};
+      const title=document.createElement('b');title.textContent=event.type==='request.progress'?(event.message??eventLabels[event.type]):(eventLabels[event.type]??event.type);
+      const eventExecutionNotes={'request.accepted':'aguardando enfileiramento','request.queued':'na fila local','request.running':'processamento em andamento','request.waiting_adapter':'motor judicial não conectado','request.simulated':'simulação concluída; tribunal não acessado','request.succeeded':'operação concluída pelo adaptador','request.awaiting_human':'aguardando ação humana','request.failed':'operação não concluída','request.interrupted':'API reiniciou; revisar antes de tentar novamente'};
+      const detail=document.createElement('small');detail.textContent=`${event.requestId} · ${event.target.tribunal} ${event.target.system} · ${eventExecutionNotes[event.type]??'estado registrado'}`;
+      copy.append(title,detail);item.append(time,marker,copy);logs.append(item);
+    }
+  }
+  function renderProcessResult(result){
+    const view=document.getElementById('caseResultView');
+    const rawDetails=document.getElementById('rawResultDetails');
+    const isEprocResult=['TJSP eproc','TJMG eproc','TRF2 eproc'].includes(result?.source)&&typeof result.processNumber==='string';
+    const isPdpjResult=/^TRF[23] PDPJ \(Jus\.br\)$/.test(result?.source??'')&&typeof result.processNumber==='string';
+    view.hidden=!(isEprocResult||isPdpjResult);
+    rawDetails.hidden=!result;
+    rawDetails.open=false;
+    if(!isEprocResult&&!isPdpjResult)return;
+    document.getElementById('caseResultTitle').textContent=`Processo ${result.processNumber}`;
+    const facts=document.getElementById('caseFacts');facts.replaceChildren();
+    const values=[['Classe',result.class],['Competência',result.competence],['Situação',result.caseStatus],['Unidade judicial',result.courtUnit],['Distribuído em',result.filedAt],['Consultado em',result.retrievedAt?new Date(result.retrievedAt).toLocaleString('pt-BR'):'']];
+    for(const [label,value] of values){
+      const fact=document.createElement('div');fact.className='case-fact';
+      const heading=document.createElement('label');heading.textContent=label;
+      const content=document.createElement('strong');content.textContent=value||'Não informado';
+      fact.append(heading,content);facts.append(fact);
+    }
+    const timeline=document.getElementById('caseTimeline');timeline.replaceChildren();
+    const events=Array.isArray(result.events)?result.events:[];
+    const timelineTitle=document.getElementById('timelineTitle');
+    const eventCeiling=result.eventNumberCeiling?` · numeração até #${result.eventNumberCeiling}`:'';
+    timelineTitle.textContent=`${result.completeEventHistory?'Histórico completo':'Histórico incompleto'} · ${events.length} evento(s) · ${result.documentCount??0} anexo(s)${result.completeEventHistory?'':eventCeiling}`;
+    if(events.length===0){const empty=document.createElement('li');empty.textContent='Nenhuma movimentação retornada.';timeline.append(empty);}
+    for(const event of events){
+      const row=document.createElement('li');
+      const number=document.createElement('span');number.className='timeline-number';number.textContent=event.number?`#${event.number}`:'—';
+      const date=document.createElement('time');date.className='timeline-date';date.textContent=event.date||'Data não informada';
+      const description=document.createElement('div');description.className='timeline-description';
+      const text=document.createElement('div');text.textContent=event.description||'Movimentação sem descrição.';description.append(text);
+      const documents=event.documents??[];
+      if(documents.length){
+        const docs=document.createElement('div');docs.className='incremental-docs timeline-docs';
+        for(const doc of documents){
+          const entry=document.createElement('div');entry.className='incremental-doc';
+          const info=document.createElement('span');info.textContent=doc.label||doc.fileName||'Documento do evento';entry.append(info);
+          if(doc.status==='saved'&&doc.downloadPath){appendDocumentActions(entry,doc);}
+          else{const state=document.createElement('small');const labels={failed:'Falha ao baixar',skipped:'Limite de tamanho excedido',pending:'Pendente',not_synced:'Ainda não sincronizado'};state.textContent=`${labels[doc.status]??(doc.status||'Pendente')}${doc.lastError?`: ${doc.lastError}`:''}`;entry.append(state);}
+          docs.append(entry);
+        }
+        description.append(docs);
+      }
+      row.append(number,date,description);timeline.append(row);
+    }
+    const pdpjExtras=document.getElementById('pdpjExtras');pdpjExtras.replaceChildren();
+    if(isPdpjResult){
+      const note=document.createElement('p');note.className='dialog-message';note.textContent=result.completenessNote||'Consulta PDPJ em validação; confira o resultado diretamente no Portal Jus.br.';pdpjExtras.append(note);
+      if(Array.isArray(result.listedDocuments)&&result.listedDocuments.length){
+        const docsTitle=document.createElement('h4');docsTitle.className='timeline-title';docsTitle.textContent=`Documentos listados pelo portal · ${result.listedDocuments.length}`;pdpjExtras.append(docsTitle);
+        const docsList=document.createElement('ul');docsList.className='case-timeline';
+        for(const label of result.listedDocuments){const item=document.createElement('li');const description=document.createElement('div');description.className='timeline-description';description.textContent=label;item.append(description);docsList.append(item)}
+        pdpjExtras.append(docsList);
+      }
+    }
+    const incremental=result.incremental;
+    const incrementalView=document.getElementById('incrementalResult');
+    incrementalView.hidden=!incremental;
+    const incrementalEvents=document.getElementById('incrementalEvents');incrementalEvents.replaceChildren();
+    if(incremental){
+      document.getElementById('incrementalMessage').textContent=incremental.message||'Sem atualização incremental.';
+      for(const event of incremental.newEvents??[]){
+        const card=document.createElement('article');card.className='incremental-event';
+        const heading=document.createElement('strong');heading.textContent=`Evento #${event.number} · ${event.date||'Data não informada'}`;
+        const description=document.createElement('p');description.textContent=event.description||'Evento sem descrição.';card.append(heading,description);
+        const docs=document.createElement('div');docs.className='incremental-docs';
+        for(const doc of event.documents??[]){
+          const entry=document.createElement('div');entry.className='incremental-doc';
+          const info=document.createElement('span');info.textContent=doc.label||doc.fileName||'Documento do evento';
+          const state=document.createElement('small');state.textContent=doc.status==='saved'?'Salvo localmente':doc.status==='failed'?'Falha ao baixar':doc.status==='skipped'?'Ignorado pelo limite':'Pendente';
+          entry.append(info);
+          if(doc.status==='saved'&&doc.downloadPath){appendDocumentActions(entry,doc)}else entry.append(state);
+          docs.append(entry);
+        }
+        if((event.documents??[]).length===0){const empty=document.createElement('small');empty.textContent='Nenhum documento anexado a este evento.';docs.append(empty)}
+        card.append(docs);incrementalEvents.append(card);
+      }
+      const updates=incremental.documentsUpdated??[];
+      const historicalUpdates=updates.filter(doc=>doc.historical);
+      const freshUpdates=updates.filter(doc=>!doc.historical&&!(incremental.newEvents??[]).some(event=>String(event.number)===String(doc.eventNumber)));
+      for(const [group,title] of [[historicalUpdates,'Documentos antigos processados neste lote'],[freshUpdates,'Anexos tentados novamente']])if(group.length){
+        const card=document.createElement('article');card.className='incremental-event';const heading=document.createElement('strong');heading.textContent=title;card.append(heading);const docs=document.createElement('div');docs.className='incremental-docs';
+        for(const doc of group){const entry=document.createElement('div');entry.className='incremental-doc';const info=document.createElement('span');info.textContent=`Evento #${doc.eventNumber} · ${doc.label||doc.fileName}`;entry.append(info);if(doc.status==='saved'&&doc.downloadPath){appendDocumentActions(entry,doc)}else{const state=document.createElement('small');state.textContent=doc.lastError||'Pendente';entry.append(state)}docs.append(entry)}
+        card.append(docs);incrementalEvents.append(card);
+      }
+    }
+  }
+  function documentPreviewKind(doc){
+    const type=String(doc.contentType??doc.mimeType??doc.type??'').toLowerCase();
+    const name=String(doc.fileName??'').toLowerCase();
+    if(type.includes('application/pdf')||type==='pdf'||name.endsWith('.pdf'))return 'PDF';
+    if(type.includes('text/html')||type==='html'||name.endsWith('.html')||name.endsWith('.htm'))return 'HTML';
+    return null;
+  }
+  function appendDocumentActions(container,doc){
+    if(typeof doc.downloadPath!=='string'||!doc.downloadPath.startsWith('/api/v1/box/documents/'))return;
+    const kind=documentPreviewKind(doc);
+    if(kind){const preview=document.createElement('button');preview.type='button';preview.className='doc-preview-btn';preview.textContent='Visualizar';preview.setAttribute('aria-label',`Visualizar ${kind}: ${doc.fileName||doc.label||'documento'}`);preview.addEventListener('click',()=>openDocumentPreview(doc,kind));container.append(preview)}
+    const link=document.createElement('a');link.href=`${apiBase}${doc.downloadPath}`;link.download=doc.fileName||'documento';link.textContent='Baixar';container.append(link);
+  }
+  function openDocumentPreview(doc,kind){
+    const reader=document.getElementById('docReader');
+    const frame=document.getElementById('docReaderFrame');
+    const path=doc.downloadPath;
+    if(typeof path!=='string'||!path.startsWith('/api/v1/box/documents/'))return;
+    document.getElementById('docReaderTitle').textContent=doc.fileName||doc.label||'Documento';
+    document.getElementById('docReaderType').textContent=`${kind} · arquivo salvo nesta API local`;
+    document.getElementById('docReaderDownload').href=`${apiBase}${path}`;
+    document.getElementById('docReaderDownload').download=doc.fileName||'documento';
+    frame.title=`Visualização de ${kind}: ${doc.fileName||doc.label||'documento'}`;
+    frame.setAttribute('referrerpolicy','no-referrer');
+    if(kind==='HTML')frame.setAttribute('sandbox','');else frame.removeAttribute('sandbox');
+    frame.src=`${apiBase}${path}?view=1`;
+    reader.hidden=false;
+    reader.scrollIntoView({behavior:'smooth',block:'nearest'});
+  }
+  function closeDocumentPreview(){document.getElementById('docReaderFrame').src='about:blank';document.getElementById('docReader').hidden=true;}
+  async function showRequestDetails(requestId){
+    try{
+      const response=await fetch(`${apiBase}/api/v1/box/requests/${encodeURIComponent(requestId)}`);const detail=await response.json();
+      if(!response.ok)throw new Error(detail.error?.message||'Não foi possível carregar o pedido.');
+      document.getElementById('dialogRequestId').textContent=detail.requestId;
+      const grid=document.getElementById('dialogGrid');grid.replaceChildren();
+      const fields=[['Estado',detail.status],['Tribunal',`${detail.target.tribunal} · ${detail.target.system}`],['Operação',detail.operation],['Adaptador',detail.adapterId??'Nenhum'],['Tentativas',`${detail.totalAttempts??detail.attempts??0}${detail.maxAttempts?` / ${detail.maxAttempts} automáticas`:''}`],...(detail.nextAttemptAt? [['Próxima tentativa',new Date(detail.nextAttemptAt).toLocaleTimeString('pt-BR')]]:[])];
+      for(const [label,value] of fields){const item=document.createElement('div');item.className='dialog-item';const heading=document.createElement('label');heading.textContent=label;const content=document.createElement('strong');content.textContent=value;item.append(heading,content);grid.append(item)}
+      const transfer=detail.legalosTransfer;const transferLabel={running:'envio automático em andamento',succeeded:'envio automático concluído',partial:'envio automático parcial',failed:'envio automático falhou'};
+      document.getElementById('dialogMessage').textContent=[detail.message??'Sem mensagem adicional.',transfer?`LegalOS: ${transferLabel[transfer.status]??transfer.status}${transfer.transferredDocuments!=null?` · ${transfer.transferredDocuments} anexo(s) enviado(s)`:''}${transfer.failedDocuments?` · ${transfer.failedDocuments} anexo(s) com falha`:''}${transfer.message?` · ${transfer.message}`:''}`:''].filter(Boolean).join(' ');
+      const retryButton=document.getElementById('retryRequestButton');retryButton.dataset.requestId=requestId;retryButton.hidden=detail.current?.portfolioJobId!=null||detail.portfolioJobId!=null||!['failed','interrupted','waiting_adapter'].includes(detail.status);retryButton.disabled=false;
+      renderProcessResult(detail.result);
+      document.getElementById('dialogResult').textContent=detail.result?JSON.stringify(detail.result,null,2):'';
+      const syncButton=document.getElementById('legalosSyncButton');syncButton.dataset.requestId=requestId;syncButton.hidden=detail.status!=='succeeded'||detail.result?.readOnly!==true||['running','succeeded'].includes(transfer?.status);syncButton.disabled=false;syncButton.textContent=transfer?'Tentar novamente o envio pendente':'Enviar resultado ao LegalOS';
+      const monitorPanel=document.getElementById('monitorPanel');const canMonitor=detail.status==='succeeded'&&detail.result?.readOnly===true&&detail.result?.source==='TJSP eproc';monitorPanel.hidden=!canMonitor;monitorPanel.dataset.process=(detail.result?.processNumber??'').replace(/\D/g,'');monitorPanel.dataset.requestId=requestId;
+      if(canMonitor){try{const response=await fetch(`${apiBase}/api/v1/box/monitors`);const body=await response.json();const monitor=(body.items??[]).find(item=>item.processKey===monitorPanel.dataset.process);const status=document.getElementById('monitorStatus');document.getElementById('monitorEnable').hidden=Boolean(monitor?.enabled);document.getElementById('monitorPause').hidden=!monitor?.enabled;document.getElementById('monitorRunNow').hidden=!monitor?.enabled;if(monitor){document.getElementById('monitorInterval').value=String(monitor.intervalMinutes);status.textContent=monitor.enabled?`Ativo · próxima consulta ${new Date(monitor.nextRunAt).toLocaleString('pt-BR')}${monitor.lastError?` · ${monitor.lastError}`:''}`:`Pausado · ${monitor.lastError??'último ciclo: '+(monitor.lastStatus??'—')}`;}else status.textContent='Ative após confirmar que a sincronização inicial já foi enviada ao LegalOS.';}catch{document.getElementById('monitorStatus').textContent='Não foi possível carregar o estado do monitor.';}}
+      document.getElementById('requestDialog').showModal();
+    }catch(error){notify(error.message);}
+  }
+  refreshApiStatus();refreshDashboard().catch(()=>{});
+  document.getElementById('runBtn').addEventListener('click',async()=>{
+    const button=document.getElementById('runBtn');const field=document.getElementById('process');const process=field.value.trim();const useConnector=courtSelect.value!=='tjsp-pje';const tribunal=selectedEprocTribunal();const system=isPdpj()?'PDPJ':(useConnector?'EPROC':'PJE');
+    if(!process){field.focus();notify('Informe o número do processo para continuar.');return}
+    if(useConnector){await refreshEprocSession();if(eprocSessionState.state!=='authenticated'){notify(eprocSessionState.message??'Abra a janela separada e conclua o login no sistema antes de enviar a consulta.');return}if(!window.confirm(`Autoriza consultar o processo ${process} no ${selectedSystemLabel()} usando a sessão local autenticada? A consulta é somente de leitura.`))return}
+    const idempotencyKey=crypto.randomUUID();button.disabled=true;button.textContent='Enviando pedido…';
+    try{
+      const response=await fetch(`${apiBase}/api/v1/box/requests`,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':idempotencyKey},body:JSON.stringify({schemaVersion:'1.0',idempotencyKey,requestedAt:new Date().toISOString(),actor:{type:'human',id:'local-user'},target:{tribunal:useConnector?tribunal:'TJSP',system,environment:useConnector?'LIVE_READ_ONLY':'SIMULACAO'},operation:'process.lookup',input:{processNumber:process},options:{mode:'read_only'}})});
+      const body=await response.json();
+      if(!response.ok){const details=body.error?.details?.join(' ');throw new Error(details||body.error?.message||'A API recusou o pedido.');}
+      await refreshDashboard();
+      notify(useConnector?`Consulta enviada ao ${selectedSystemLabel()}: ${body.requestId}.`:`Pedido recebido: ${body.requestId}. O tribunal ainda não foi consultado.`);
+    }catch(error){notify(error instanceof TypeError?'Não consegui conectar à API local. Inicie node server.mjs.':error.message);refreshApiStatus();}
+    finally{button.disabled=false;button.innerHTML='⇧ &nbsp;Enviar pedido à API';}
+  });
+  document.getElementById('detailsBtn').addEventListener('click',()=>{const first=document.querySelector('#runRows button');if(first)first.click();else notify('Ainda não há pedido recebido para detalhar.');});
+  document.getElementById('filterBtn').addEventListener('click',()=>notify('Filtro de eventos: todas as categorias.'));
+  document.getElementById('allRuns').addEventListener('click',()=>refreshDashboard().then(()=>notify('Histórico atualizado pela API local.')).catch(()=>notify('Não consegui atualizar. Verifique se a API está ligada.')));
+  document.getElementById('closeDialog').addEventListener('click',()=>document.getElementById('requestDialog').close());
+  document.getElementById('closeDialogFooter').addEventListener('click',()=>document.getElementById('requestDialog').close());
+  document.getElementById('legalosSyncButton').addEventListener('click',async(event)=>{const button=event.currentTarget;const requestId=button.dataset.requestId;if(!requestId)return;button.disabled=true;button.textContent='Enviando eventos e documentos…';try{const response=await fetch(`${apiBase}/api/v1/box/requests/${encodeURIComponent(requestId)}/sync-to-legalos`,{method:'POST'});const body=await response.json();if(!response.ok)throw new Error(body.error?.message??'Não foi possível sincronizar com o LegalOS.');const failed=(body.documents??[]).filter(item=>item.status==='failed').length;notify(`${body.insertedEvents??0} evento(s) novo(s), ${body.updatedEvents??0} atualizado(s), ${body.transferredDocuments??0} documento(s) transferido(s)${failed?`, ${failed} falha(s) de documento`:''}.`);button.textContent='Sincronização concluída';button.hidden=true;}catch(error){notify(error.message);button.disabled=false;button.textContent='Tentar novamente o envio pendente';}});
+  document.getElementById('retryRequestButton').addEventListener('click',async(event)=>{const button=event.currentTarget;const requestId=button.dataset.requestId;if(!requestId)return;button.disabled=true;button.textContent='Reenfileirando…';try{const response=await fetch(`${apiBase}/api/v1/box/requests/${encodeURIComponent(requestId)}/retry`,{method:'POST'});const body=await response.json();if(!response.ok)throw new Error(body.error?.message??'Não foi possível retentar o pedido.');button.hidden=true;document.getElementById('dialogMessage').textContent=body.message??'Pedido reenfileirado.';notify('Pedido reenfileirado com segurança.');await refreshDashboard();}catch(error){notify(error.message);button.disabled=false;button.textContent='Tentar novamente';}});
+  document.getElementById('monitorEnable').addEventListener('click',async()=>{const panel=document.getElementById('monitorPanel');const processNumber=panel.dataset.process;const requestId=panel.dataset.requestId;if(!processNumber||!requestId)return;if(!window.confirm('Confirma que este processo já foi sincronizado ao LegalOS? O Box Lab usará este resultado como linha de base e enviará somente alterações futuras. A consulta automática é somente de leitura e depende de a sessão local do eproc continuar autenticada.'))return;const button=document.getElementById('monitorEnable');button.disabled=true;try{const response=await fetch(`${apiBase}/api/v1/box/monitors`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,baselineConfirmed:true,intervalMinutes:Number(document.getElementById('monitorInterval').value)})});const body=await response.json();if(!response.ok)throw new Error(body.error?.message??'Não foi possível ativar o monitor.');document.getElementById('monitorStatus').textContent=`Ativo · próxima consulta ${new Date(body.nextRunAt).toLocaleString('pt-BR')}`;button.hidden=true;document.getElementById('monitorPause').hidden=false;document.getElementById('monitorRunNow').hidden=false;notify('Monitoramento automático ativado.');}catch(error){notify(error.message)}finally{button.disabled=false}});
+  document.getElementById('monitorPause').addEventListener('click',async()=>{const panel=document.getElementById('monitorPanel');const button=document.getElementById('monitorPause');button.disabled=true;try{const response=await fetch(`${apiBase}/api/v1/box/monitors/${panel.dataset.process}/pause`,{method:'POST'});const body=await response.json();if(!response.ok)throw new Error(body.error?.message??'Não foi possível pausar.');document.getElementById('monitorStatus').textContent='Pausado. Nenhuma consulta será iniciada até você retomar o monitoramento.';button.hidden=true;document.getElementById('monitorRunNow').hidden=true;document.getElementById('monitorEnable').hidden=false;notify('Monitoramento pausado.');}catch(error){notify(error.message)}finally{button.disabled=false}});
+  document.getElementById('monitorRunNow').addEventListener('click',async()=>{const panel=document.getElementById('monitorPanel');const button=document.getElementById('monitorRunNow');button.disabled=true;try{const response=await fetch(`${apiBase}/api/v1/box/monitors/${panel.dataset.process}/run`,{method:'POST'});const body=await response.json();if(!response.ok)throw new Error(body.error?.message??'Não foi possível iniciar a sincronização.');document.getElementById('monitorStatus').textContent='Consulta agendada para iniciar agora; acompanhe o pedido nos eventos recentes.';notify('Consulta automática colocada para execução.');}catch(error){notify(error.message)}finally{button.disabled=false}});
+  document.getElementById('docReaderClose').addEventListener('click',closeDocumentPreview);
+  document.getElementById('requestDialog').addEventListener('close',closeDocumentPreview);
+  document.getElementById('requestDialog').addEventListener('click',event=>{if(event.target===event.currentTarget)event.currentTarget.close()});
+  document.querySelectorAll('.nav button:not(.active)').forEach(button=>button.addEventListener('click',()=>notify(`${button.textContent.trim()} será disponibilizado nas próximas etapas.`)));
+</script>
+</body>
+</html>

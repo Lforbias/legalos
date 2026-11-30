@@ -1,10 +1,23 @@
 import fs from "node:fs";
 
+/** Excel brasileiro salva com ";". Troca o separador fora de aspas só quando o cabeçalho não tem ",". */
+export function normalizeDelimiter(text: string): string {
+  const first = text.split(/\r?\n/, 1)[0] ?? "";
+  if (!first.includes(";") || first.includes(",")) return text;
+  let out = "";
+  let q = false;
+  for (const ch of text) {
+    if (ch === '"') q = !q;
+    out += ch === ";" && !q ? "," : ch;
+  }
+  return out;
+}
+
 /**
  * Leitor de CSV (RFC 4180): campos entre aspas, aspas duplicadas ("") e quebras de linha dentro de campos.
  * Remove BOM. Retorna objetos indexados pelo cabeçalho. Não interpreta tipos.
  */
-export function parseCsv(text: string): Record<string, string>[] {
+export function parseCsv(text: string, delimiter = ","): Record<string, string>[] {
   const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const rows: string[][] = [];
   let row: string[] = [];
@@ -32,7 +45,7 @@ export function parseCsv(text: string): Record<string, string>[] {
     if (ch === '"') {
       quoted = true;
       i++;
-    } else if (ch === ",") {
+    } else if (ch === delimiter) {
       row.push(field);
       field = "";
       i++;

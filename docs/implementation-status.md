@@ -290,11 +290,9 @@ Todas (ver `integrations.md`). Nenhuma ativa.
 ### Implantação (guia pronto, não executado)
 VPS `187.127.59.92` e domínio `legalossync.tech` informados; `docs/deploy-vps.md` traz o passo a passo (DNS, Docker, Caddy/HTTPS, chaves, migrações, cron, backups). Nenhum acesso ao servidor foi feito por nós.
 
-### Página pública do escritório (concluída)
-- Visitante sem cookie em `/` vê a vitrine (`/inicio`, reescrita no `proxy.ts`; a URL continua `/`): áreas de atuação, como trabalhamos, portal do cliente, botão **Entrar**, aviso de caráter informativo (sem promessa de resultado) e nota de LGPD. Quem já tem sessão continua indo ao painel. Indexável por buscadores (o resto do sistema segue `noindex`).
-- **Nada inventado:** telefone/WhatsApp, e-mail, endereço e número da OAB só aparecem se definidos no ambiente: `PUBLIC_CONTACT_WHATSAPP` (só dígitos com DDI+DDD, ex. 5571999999999), `PUBLIC_CONTACT_EMAIL`, `PUBLIC_CONTACT_ADDRESS`, `PUBLIC_OAB`, `PUBLIC_FIRM_NAME`. Textos das áreas em `src/config/site.ts`.
-- **Limites honestos:** a OAB (Provimento 205/2021) restringe publicidade; **revise os textos antes de divulgar**. O cadastro de novos escritórios (`/register`) continua aberto a qualquer visitante: em produção, avalie fechá-lo.
-- E2E `fundacao.spec.ts` atualizado (vitrine na raiz, `/clientes` vai ao login, botão Entrar).
+### Página pública principal
+- A raiz `/` mostra a vitrine do produto LegalOS, reescrita para `/produto` no `proxy.ts`.
+- A antiga página genérica de escritório em `/inicio` foi removida; o endereço redireciona permanentemente para `/produto`.
 
 ### LegalOS Func e LegalOS Box — dois lados, dois painéis (concluído)
 - **Func** (gestão do escritório, estilo Astrea/Advbox): visão geral, processos, clientes, prazos, tarefas, agenda, documentos, financeiro, CRM, relatórios, equipe, automações, IA. **Box** (estilo LegalMail): caixa de entrada de intimações (e equipes), peticionamento, certificados digitais e integrações (capturas DJEN/MNI, chaves de API, webhooks).

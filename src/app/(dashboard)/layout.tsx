@@ -11,6 +11,7 @@ import { listUserOrganizations } from "@/server/services/organization.service";
 import { getEntitlements } from "@/server/services/plan.service";
 import { requireTenant } from "@/server/session";
 import { unreadTotal } from "@/server/services/whatsapp.service";
+import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview";
 
 const PLAN_NOTICE: Partial<Record<string, (days: number | null) => string>> = {
   trial_ending: (d) => `Seu período de teste termina ${d === 0 ? "hoje" : d === 1 ? "amanhã" : `em ${d} dias`}. Fale com a administração para contratar um plano.`,
@@ -36,7 +37,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }).map((n) => n.key);
 
   const evolutionKeys = EVOLUTION_NAV.filter((item) =>
-    item.permissionAny ? item.permissionAny.some((permission) => can(ctx, permission)) : !item.permission || can(ctx, item.permission),
+    (!(item.key === "evo-juridico-acervo" || item.key === "evo-juridico-entrada-legalmail") || legalMailArchivePreviewEnabled()) &&
+    (item.permissionAny ? item.permissionAny.some((permission) => can(ctx, permission)) : !item.permission || can(ctx, item.permission)),
   ).map((item) => item.key);
 
   return (

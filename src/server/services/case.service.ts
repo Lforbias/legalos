@@ -21,6 +21,7 @@ import { PAGE_SIZE } from "./client.service";
 import { isUniqueViolation } from "./db-errors";
 import { runWorkflows } from "./workflow.service";
 import { todayYmd } from "@/lib/dates/ymd";
+import { assertProcessCapacity } from "./plan.service";
 
 /**
  * Visibilidade de processos. Processos sigilosos só aparecem para membros da equipe do processo e para quem
@@ -51,6 +52,7 @@ export type CaseListFilters = {
   clientId?: string;
   /** 3.0-F1: "only" = só o acervo; padrão = só a carteira ativa (fora do acervo); "all" = tudo. */
   acervo?: "only" | "all";
+  sort?: "asc" | "desc";
   page?: number;
   /** Visão em quadro: traz até 200 processos sem paginação. */
   board?: boolean;
@@ -93,11 +95,13 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
     db.case.count({ where }),
     db.case.findMany({
       where,
-      orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+      orderBy: f.acervo === "only"
+        ? [{ archivedAt: f.sort ?? "desc" }, { id: "asc" }]
+        : [{ updatedAt: "desc" }, { id: "asc" }],
       skip: f.board ? 0 : (page - 1) * PAGE_SIZE,
       take,
       select: {
-        id: true, number: true, legacyNumber: true, title: true, area: true, nature: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true,
+        id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true,
         parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
         members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
       },
@@ -235,6 +239,7 @@ export async function createCase(ctx: TenantContext, raw: CreateCaseInput) {
 
   try {
     const created = await db.$transaction(async (tx) => {
+      await assertProcessCapacity(tx, ctx.organizationId);
       const departmentId = await resolveDepartment(tx, ctx, data.area, input.departmentId);
       const c = await tx.case.create({ data: { ...data, nature: input.nature ?? (data.number ? "JUDICIAL" : "CASE"), departmentId, organizationId: ctx.organizationId, createdById: ctx.userId } });
       await tx.caseMember.create({ data: { caseId: c.id, organizationId: ctx.organizationId, userId: responsibleId, role: "RESPONSIBLE" } });
@@ -478,9 +483,76 @@ export async function listCaseEvents(ctx: TenantContext, caseId: string, source?
     take: 300,
   });
   const ids = [...new Set(events.map((e) => e.createdById).filter((v): v is string => Boolean(v)))];
-  const users = ids.length ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+  const includeDocuments = can(ctx, "documents:read");
+  const [users, attachedDocuments, courtSyncs] = await Promise.all([
+    ids.length ? db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : Promise.resolve([]),
+    includeDocuments && events.length ? db.caseEventDocument.findMany({
+      where: { organizationId: ctx.organizationId, caseId, caseEventId: { in: events.map((event) => event.id) }, document: { deletedAt: null } },
+      select: { caseEventId: true, document: { select: { id: true, name: true, mimeType: true, sizeBytes: true, externalKey: true } } },
+    }) : Promise.resolve([]),
+    includeDocuments ? db.courtSync.findMany({
+      where: { organizationId: ctx.organizationId, caseId },
+      orderBy: { retrievedAt: "desc" },
+      select: { source: true, documentManifest: true },
+    }) : Promise.resolve([]),
+  ]);
   const names = new Map(users.map((u) => [u.id, u.name]));
-  return events.map((e) => ({ ...e, authorName: e.createdById ? (names.get(e.createdById) ?? null) : null }));
+  const documentsByEvent = new Map<string, Array<{
+    id: string | null; externalId: string | null; label: string | null; name: string; mimeType: string | null;
+    sizeBytes: number | null; status: "captured" | "pending" | "failed" | "not_available"; error: string | null;
+  }>>();
+  const pushDocument = (eventKey: string, document: NonNullable<ReturnType<typeof documentsByEvent.get>>[number]) => {
+    documentsByEvent.set(eventKey, [...(documentsByEvent.get(eventKey) ?? []), document]);
+  };
+
+  for (const linked of attachedDocuments) {
+    pushDocument(linked.caseEventId, {
+      id: linked.document.id, externalId: null, label: null, name: linked.document.name,
+      mimeType: linked.document.mimeType, sizeBytes: linked.document.sizeBytes, status: "captured", error: null,
+    });
+  }
+
+  if (includeDocuments) {
+    const eventByExternalKey = new Map(events.filter((event) => event.externalKey).map((event) => [event.externalKey!, event.id]));
+    const attachedByExternalKey = new Map(attachedDocuments.filter((linked) => linked.document.externalKey).map((linked) => [linked.document.externalKey!, linked.document]));
+    const knownManifestDocs = new Set<string>();
+    for (const sync of courtSyncs) {
+      if (!Array.isArray(sync.documentManifest)) continue;
+      for (const raw of sync.documentManifest) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const entry = raw as Record<string, unknown>;
+        const externalId = typeof entry.externalId === "string" ? entry.externalId : null;
+        const eventExternalId = typeof entry.eventExternalId === "string" ? entry.eventExternalId : null;
+        if (!externalId || !eventExternalId) continue;
+        const eventId = eventByExternalKey.get(`court:${sync.source}:${eventExternalId}`);
+        if (!eventId) continue;
+        const externalKey = `court:${sync.source}:${caseId}:${externalId}`;
+        if (knownManifestDocs.has(externalKey)) continue;
+        knownManifestDocs.add(externalKey);
+        const saved = attachedByExternalKey.get(externalKey);
+        if (saved) continue;
+        const status = entry.retrievalStatus === "downloaded" ? "pending"
+          : entry.retrievalStatus === "failed" ? "failed"
+            : entry.retrievalStatus === "not_available" ? "not_available" : "pending";
+        const errorValue = entry.error && typeof entry.error === "object" && !Array.isArray(entry.error)
+          ? (entry.error as Record<string, unknown>).message : null;
+        pushDocument(eventId, {
+          id: null, externalId, label: typeof entry.label === "string" ? entry.label : null,
+          name: typeof entry.fileName === "string" ? entry.fileName : typeof entry.label === "string" ? entry.label : "Documento do tribunal",
+          mimeType: typeof entry.mediaType === "string" ? entry.mediaType : null,
+          sizeBytes: typeof entry.sizeBytes === "number" ? entry.sizeBytes : null,
+          status, error: typeof errorValue === "string" ? errorValue : null,
+        });
+      }
+    }
+  }
+
+  return events.map((e) => ({
+    ...e,
+    authorName: e.createdById ? (names.get(e.createdById) ?? null) : null,
+    courtEventNumber: e.externalKey?.startsWith("court:") ? (e.externalKey.split(":").at(-1) ?? null) : null,
+    documents: (documentsByEvent.get(e.id) ?? []).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
+  }));
 }
 
 /** Anotação interna (registro humano). Andamentos importados de tribunais só existirão a partir da Fase 4/8. */

@@ -1,9 +1,13 @@
 import { base32Decode, base32Encode } from "@/lib/security/totp";
 import { ValidationError } from "@/lib/permissions/check";
+import { isOtpMigrationUri, otpMigrationToOtpauth } from "./otp-migration";
 
 /** Only the declared supported Keycloak/TOTP profile. Never guess parameters. */
 export function parseCourtOtpSecret(raw: string): string {
   let secret = raw.trim();
+  if (isOtpMigrationUri(secret)) {
+    try { secret = otpMigrationToOtpauth(secret); } catch (e) { throw new ValidationError(e instanceof Error ? e.message : "QR de exportação do autenticador inválido."); }
+  }
   if (secret.startsWith("otpauth://")) {
     let uri: URL;
     try { uri = new URL(secret); } catch { throw new ValidationError("Endereço de autenticador inválido."); }

@@ -7,6 +7,7 @@
  *  - sem "entrar como" outro usuário.
  */
 import type { Prisma } from "@prisma/client";
+import { LEGALOS_PLANS } from "@/config/pricing";
 import { asaasConfigFromEnv } from "@/lib/billing/asaas";
 import { db } from "@/lib/db/client";
 import { smtpConfigFromEnv } from "@/lib/mail/mailer";
@@ -264,12 +265,97 @@ export async function integrationsHealth(pc: PlatformCtx): Promise<IntegrationHe
   };
 }
 
-export async function listPlans(pc: PlatformCtx) {
+export type PlatformBoxOffice = {
+  id: string;
+  name: string;
+  slug: string;
+  suspended: boolean;
+  certificates: { label: string; ownerName: string; ownerEmail: string; notAfter: Date; status: "ACTIVE" | "EXPIRING" | "EXPIRED" | "REVOKED" }[];
+  syncs30d: number;
+  latestSyncs: { source: string; status: string; eventsCoverage: string; documentsCoverage: string; retrievedAt: Date; actorName: string; actorEmail: string; counts: { events: number; documents: number; downloaded: number; pending: number; failed: number } }[];
+  runtimes: { label: string; status: string; sessionState: string; adapters: string[]; automaticTransfer: boolean; lastSyncAt: Date | null; lastHeartbeatAt: Date }[];
+};
+
+/** Read-only cross-office Box operations view. Shows operational metadata, never certificate material or case content. */
+export async function platformBoxOverview(pc: PlatformCtx): Promise<{ offices: PlatformBoxOffice[]; totals: { offices: number; certificates: number; expiringCertificates: number; syncs30d: number } }> {
   await assertPlatform(pc);
-  return db.plan.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, key: true, name: true, maxUsers: true, maxStorageMb: true, maxAiTokensMonth: true, priceCents: true } });
+  const now = new Date();
+  const soon = new Date(now.getTime() + 30 * 86_400_000);
+  const since = new Date(now.getTime() - 30 * 86_400_000);
+  const offices = await db.organization.findMany({
+    where: { deletedAt: null }, orderBy: { name: "asc" }, take: 500,
+    select: { id: true, name: true, slug: true, suspendedAt: true },
+  });
+  const ids = offices.map((office) => office.id);
+  if (!ids.length) return { offices: [], totals: { offices: 0, certificates: 0, expiringCertificates: 0, syncs30d: 0 } };
+
+  const [certificates, recentSyncs, syncCounts, runtimes] = await Promise.all([
+    db.certificate.findMany({
+      where: { organizationId: { in: ids } }, orderBy: [{ organizationId: "asc" }, { notAfter: "asc" }],
+      select: { organizationId: true, label: true, notAfter: true, revokedAt: true, owner: { select: { name: true, email: true } } },
+    }),
+    db.courtSync.findMany({
+      where: { organizationId: { in: ids } }, orderBy: { retrievedAt: "desc" }, take: 1500,
+      select: { organizationId: true, source: true, status: true, eventsCoverage: true, documentsCoverage: true, counts: true, retrievedAt: true, createdById: true },
+    }),
+    db.courtSync.groupBy({ by: ["organizationId"], where: { organizationId: { in: ids }, createdAt: { gte: since } }, _count: { _all: true } }),
+    db.boxLabRuntime.findMany({ where: { organizationId: { in: ids } }, orderBy: { lastHeartbeatAt: "desc" }, select: { organizationId: true, label: true, sessionState: true, adapters: true, automaticTransfer: true, lastSyncAt: true, lastHeartbeatAt: true } }),
+  ]);
+  const actorIds = [...new Set(recentSyncs.map((sync) => sync.createdById).filter((id): id is string => Boolean(id)))];
+  const actors = actorIds.length ? await db.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true, email: true } }) : [];
+  const actorById = new Map(actors.map((actor) => [actor.id, actor]));
+  const certsByOrg = new Map<string, PlatformBoxOffice["certificates"]>();
+  for (const cert of certificates) {
+    const status = cert.revokedAt ? "REVOKED" : cert.notAfter <= now ? "EXPIRED" : cert.notAfter <= soon ? "EXPIRING" : "ACTIVE";
+    const list = certsByOrg.get(cert.organizationId) ?? [];
+    list.push({ label: cert.label, ownerName: cert.owner.name, ownerEmail: cert.owner.email, notAfter: cert.notAfter, status });
+    certsByOrg.set(cert.organizationId, list);
+  }
+  const syncsByOrg = new Map<string, PlatformBoxOffice["latestSyncs"]>();
+  for (const sync of recentSyncs) {
+    const list = syncsByOrg.get(sync.organizationId) ?? [];
+    if (list.length >= 5) continue;
+    const actor = sync.createdById ? actorById.get(sync.createdById) : null;
+    const raw = sync.counts && typeof sync.counts === "object" && !Array.isArray(sync.counts) ? sync.counts as Record<string, unknown> : {};
+    const number = (key: string) => Number.isFinite(Number(raw[key])) ? Number(raw[key]) : 0;
+    list.push({
+      source: sync.source, status: sync.status, eventsCoverage: sync.eventsCoverage, documentsCoverage: sync.documentsCoverage,
+      retrievedAt: sync.retrievedAt, actorName: actor?.name ?? "Conector", actorEmail: actor?.email ?? "",
+      counts: { events: number("events"), documents: number("documents"), downloaded: number("downloaded"), pending: number("pending"), failed: number("failed") },
+    });
+    syncsByOrg.set(sync.organizationId, list);
+  }
+  const countByOrg = new Map(syncCounts.map((row) => [row.organizationId, row._count._all]));
+  const runtimesByOrg = new Map<string, PlatformBoxOffice["runtimes"]>();
+  for (const runtime of runtimes) {
+    const list = runtimesByOrg.get(runtime.organizationId) ?? [];
+    list.push({ label: runtime.label, status: now.getTime() - runtime.lastHeartbeatAt.getTime() <= 150_000 ? "online" : "offline", sessionState: runtime.sessionState, adapters: runtime.adapters, automaticTransfer: runtime.automaticTransfer, lastSyncAt: runtime.lastSyncAt, lastHeartbeatAt: runtime.lastHeartbeatAt });
+    runtimesByOrg.set(runtime.organizationId, list);
+  }
+  const result = offices.map((office) => ({
+    id: office.id, name: office.name, slug: office.slug, suspended: Boolean(office.suspendedAt),
+    certificates: certsByOrg.get(office.id) ?? [], syncs30d: countByOrg.get(office.id) ?? 0,
+    latestSyncs: syncsByOrg.get(office.id) ?? [],
+    runtimes: runtimesByOrg.get(office.id) ?? [],
+  }));
+  return {
+    offices: result,
+    totals: {
+      offices: result.length,
+      certificates: certificates.filter((cert) => !cert.revokedAt && cert.notAfter > now).length,
+      expiringCertificates: certificates.filter((cert) => !cert.revokedAt && cert.notAfter > now && cert.notAfter <= soon).length,
+      syncs30d: syncCounts.reduce((sum, row) => sum + row._count._all, 0),
+    },
+  };
 }
 
-export type PlanEditInput = { priceCents: number | null; maxUsers: number | null; maxStorageMb: number | null; maxAiTokensMonth: number | null };
+export async function listPlans(pc: PlatformCtx) {
+  await assertPlatform(pc);
+  const plans = await db.plan.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, key: true, name: true, isPublic: true, maxUsers: true, maxProcesses: true, maxWhatsappNumbers: true, maxStorageMb: true, maxAiTokensMonth: true, priceCents: true } });
+  return plans.map((plan) => ({ ...plan, official: LEGALOS_PLANS.some((item) => item.id === plan.key) }));
+}
+
+export type PlanEditInput = { priceCents: number | null; maxUsers: number | null; maxProcesses: number | null; maxWhatsappNumbers: number | null; maxStorageMb: number | null; maxAiTokensMonth: number | null };
 
 /** Edita preço mensal (centavos de real) e limites de um plano. Vazio = sem preço (não contratável) / sem limite. Afeta já os escritórios no plano. */
 export async function updatePlan(pc: PlatformCtx, key: string, input: PlanEditInput) {
@@ -282,11 +368,14 @@ export async function updatePlan(pc: PlatformCtx, key: string, input: PlanEditIn
   const data = {
     priceCents: intOrNull(input.priceCents, 100, 100_000_000, "priceCents"),
     maxUsers: intOrNull(input.maxUsers, 1, 100_000, "maxUsers"),
+    maxProcesses: intOrNull(input.maxProcesses, 1, 1_000_000, "maxProcesses"),
+    maxWhatsappNumbers: intOrNull(input.maxWhatsappNumbers, 0, 100, "maxWhatsappNumbers"),
     maxStorageMb: intOrNull(input.maxStorageMb, 1, 100_000_000, "maxStorageMb"),
     maxAiTokensMonth: intOrNull(input.maxAiTokensMonth, 0, 2_000_000_000, "maxAiTokensMonth"),
   };
   const plan = await db.plan.findUnique({ where: { key } });
   if (!plan) throw new NotFoundError("Plano não encontrado.");
+  if (LEGALOS_PLANS.some((item) => item.id === key)) throw new ConflictError("Os planos oficiais são definidos em src/config/pricing.ts e aplicados por migração para manter preço, checkout e limites alinhados.");
   await db.$transaction(async (tx) => {
     await tx.plan.update({ where: { key }, data });
     await audit({ action: "platform.plan_update", userId: pc.userId, resourceType: "plan", resourceId: plan.id, metadata: { key, from: { priceCents: plan.priceCents, maxUsers: plan.maxUsers, maxStorageMb: plan.maxStorageMb, maxAiTokensMonth: plan.maxAiTokensMonth }, to: data }, meta: pc.meta }, tx);

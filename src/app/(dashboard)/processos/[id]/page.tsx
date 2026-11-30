@@ -3,7 +3,7 @@ import { CASE_NATURE_LABEL } from "@/modules/cases/schemas";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Bot, Lock, Pencil, PenLine, Server } from "lucide-react";
+import { Lock, Pencil } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { RecordBackLink } from "@/components/layout/record-back-link";
@@ -18,7 +18,7 @@ import { formatCnj, CNJ_SEGMENTS, isValidCnj, parseCnj } from "@/lib/validation/
 import { uuidSchema } from "@/lib/validation/common";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { ArchiveCaseButton, MembersPanel, NoteForm, PartiesPanel, StatusControl } from "@/modules/cases/case-panels";
-import { CASE_STATUS_LABEL, EVENT_KIND_LABEL } from "@/modules/cases/schemas";
+import { CASE_STATUS_LABEL } from "@/modules/cases/schemas";
 import { deadlineDue, DUE_BADGE, dueText, STATUS_TONE } from "@/modules/deadlines/tone";
 import { DEADLINE_STATUS_LABEL } from "@/modules/deadlines/schemas";
 import { TASK_STATUS_LABEL } from "@/modules/tasks/schemas";
@@ -43,10 +43,8 @@ import { DatajudSyncButton } from "@/modules/cases/datajud-button";
 import { datajudStatus } from "@/server/services/datajud.service";
 import { getCase, listAssignableMembers, listCaseEvents } from "@/server/services/case.service";
 import { listDocuments } from "@/server/services/document.service";
-import { ConversationsCard } from "@/modules/whatsapp/conversations-card";
 import { SendClientCard } from "@/modules/whatsapp/send-client-card";
 import { caseMessageTargets } from "@/server/services/chat-send.service";
-import { conversationsOfCase } from "@/server/services/chat-links.service";
 import { RunPackageCard } from "@/modules/kanban/packages-ui";
 import { listPackages, listRunsForCase } from "@/server/services/workflow-package.service";
 import { listBoards } from "@/server/services/kanban.service";
@@ -65,21 +63,14 @@ import { listPortalUpdatesForCase } from "@/server/services/portal-plus.service"
 import { listCalculations } from "@/server/services/calculation.service";
 import { CALC_KINDS, CALC_KIND_LABEL } from "@/modules/calculos/schemas";
 import { requireTenant } from "@/server/session";
+import { TimelineTree } from "@/modules/cases/timeline-tree";
+import { ConsolidatedHistoryPanel } from "@/modules/cases/consolidated-history-panel";
+import { CaseChatPanel } from "@/modules/whatsapp/case-chat-panel";
+import { TjspEprocSyncButton } from "@/modules/cases/tjsp-eproc-sync-button";
 
 export const metadata: Metadata = { title: "Processo" };
 
 const TONE = { ACTIVE: "success", SUSPENDED: "warning", ARCHIVED: "neutral", CLOSED: "neutral" } as const;
-
-const SOURCE = {
-  IMPORTED: { label: "Importado do tribunal", tone: "info" as const, Icon: Server },
-  INTERNAL: { label: "Registro interno", tone: "accent" as const, Icon: PenLine },
-  AUTOMATIC: { label: "Automático do sistema", tone: "neutral" as const, Icon: Bot },
-};
-
-/** Anotações com data informada são gravadas ao meio-dia UTC (sem hora); nesse caso exibimos apenas a data. */
-function isDateOnly(d: Date) {
-  return d.getUTCHours() === 12 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
-}
 
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -95,7 +86,7 @@ export default async function CaseDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ aba?: string; fonte?: string }>;
+  searchParams: Promise<{ aba?: string; fonte?: string; conversa?: string }>;
 }) {
   const { ctx, organization } = await requireTenant();
   if (!can(ctx, "cases:read")) return <AccessDenied />;
@@ -178,6 +169,7 @@ export default async function CaseDetailPage({
             ) : null}
             {canSyncLegalMail ? <LegalMailHistoryButton caseId={c.id} /> : null}
             {showDatajud ? <DatajudSyncButton caseId={c.id} /> : null}
+            {canWrite && (/\bTJSP\b/i.test(c.court ?? "") || (c.number ?? "").replace(/\D/g, "").slice(13, 16) === "826") ? <TjspEprocSyncButton caseId={c.id} /> : null}
             {c.datajudSyncedAt && (c.datajudClass || c.datajudCourtUnit) ? <p className="mt-2 text-xs text-muted">DataJud · {[c.datajudClass ? `Classe ${c.datajudClass}` : null, c.datajudCourtUnit].filter(Boolean).join(" · ")}</p> : null}
             {mni ? <MniConsultButton caseId={c.id} label={mni.label} /> : null}
             {mni && can(ctx, "documents:write") ? <MniAutosButton caseId={c.id} label={mni.label} /> : null}
@@ -220,7 +212,6 @@ export default async function CaseDetailPage({
           </Card>
           <div className="space-y-4">
             <SendClientCard targets={await caseMessageTargets(ctx, c.id, organization.name)} source="case" caseId={c.id} />
-            <ConversationsCard rows={await conversationsOfCase(ctx, c.id)} />
             <Card>
               <CardHeader title="Situação" />
               <CardBody className="space-y-2">
@@ -258,6 +249,16 @@ export default async function CaseDetailPage({
             {can(ctx, "cases:delete") ? <ArchiveCaseButton caseId={c.id} /> : null}
           </div>
         </div>
+      ) : null}
+
+      {tab === "resumo" && can(ctx, "whatsapp:read") ? (
+        <section className="mt-5 space-y-2" aria-labelledby="case-chat-heading">
+          <div>
+            <h2 id="case-chat-heading" className="text-lg font-semibold">Chat do processo</h2>
+            <p className="text-sm text-muted">Acompanhe e responda às conversas vinculadas sem sair desta visão geral.</p>
+          </div>
+          <CaseChatPanel ctx={ctx} caseId={c.id} selectedConversationId={sp.conversa} />
+        </section>
       ) : null}
 
       {tab === "notas" && caseNotes ? (
@@ -576,19 +577,9 @@ export default async function CaseDetailPage({
 
       {tab === "historico" && history ? (
         <Card>
-          <CardHeader title="Histórico consolidado" description="Tudo do processo numa linha só: registros, tarefas, prazos, intimações, petições, recursos, documentos e lançamentos. Cada fonte aparece conforme as suas permissões." />
+          <CardHeader title="Histórico consolidado" description="Registros do processo à esquerda; documentos abrem no painel fixo à direita. Cada fonte aparece conforme suas permissões." />
           <CardBody>
-            {history.length === 0 ? <p className="text-sm text-muted">Sem registros.</p> : null}
-            <ol className="relative space-y-3 border-l border-border pl-5">
-              {history.map((h, i) => (
-                <li key={i} className="relative text-sm">
-                  <span className="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full bg-primary" aria-hidden />
-                  <div className="flex flex-wrap items-center gap-2"><Badge>{h.source}</Badge><span className="text-xs text-muted">{formatDateTime(new Date(h.at))}</span></div>
-                  <p className="mt-0.5">{h.href ? <Link className="text-primary-text hover:underline" href={h.href}>{h.title}</Link> : h.title}</p>
-                  {h.detail ? <p className="text-xs text-muted">{h.detail}</p> : null}
-                </li>
-              ))}
-            </ol>
+            <ConsolidatedHistoryPanel items={history} timezone={tz} />
           </CardBody>
         </Card>
       ) : null}
@@ -626,7 +617,7 @@ async function Timeline({ caseId, ctx, tz, source, canWrite }: { caseId: string;
         </Card>
       ) : null}
       <Card>
-        <CardHeader title="Linha do tempo" description="Andamentos importados, registros internos e ações automáticas deste processo." />
+        <CardHeader title="Linha do tempo" description="Eventos e documentos vinculados, organizados como uma árvore. Abra um evento para visualizar os arquivos capturados." />
         <CardBody>
           <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por origem">
             {filters.map((f) => (
@@ -641,28 +632,10 @@ async function Timeline({ caseId, ctx, tz, source, canWrite }: { caseId: string;
             ))}
           </div>
           {events.length === 0 ? <p className="text-sm text-muted">Nenhum evento para este filtro.</p> : null}
-          <ol className="relative space-y-4 border-l border-border pl-5">
-            {events.map((e) => {
-              const s = SOURCE[e.source];
-              return (
-                <li key={e.id} className="relative">
-                  <span className="absolute -left-[27px] top-1 flex h-4 w-4 items-center justify-center rounded-full border border-border bg-surface">
-                    <s.Icon className="h-2.5 w-2.5 text-muted" aria-hidden />
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium">{e.title}</p>
-                    <Badge tone={s.tone}>{e.kind === "DATAJUD_MOVEMENT" ? "DataJud · CNJ" : s.label}</Badge>
-                    {e.kind !== "NOTE" ? <span className="text-xs text-muted">{EVENT_KIND_LABEL[e.kind] ?? e.kind}</span> : null}
-                  </div>
-                  {e.description ? <p className="mt-1 whitespace-pre-wrap text-sm text-muted">{e.description}</p> : null}
-                  <p className="mt-1 text-xs text-muted">
-                    {isDateOnly(e.occurredAt) ? formatDate(e.occurredAt, "UTC") : formatDateTime(e.occurredAt, tz)}
-                    {e.authorName ? ` · ${e.authorName}` : ""}
-                  </p>
-                </li>
-              );
-            })}
-          </ol>
+          <TimelineTree
+            timezone={tz}
+            events={events.map((event) => ({ ...event, occurredAt: event.occurredAt.toISOString() }))}
+          />
         </CardBody>
       </Card>
     </div>

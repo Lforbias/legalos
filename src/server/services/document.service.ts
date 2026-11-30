@@ -31,6 +31,8 @@ export const ALLOWED_TYPES: Record<string, { mime: string; sniff: Sniff }> = {
   xls: { mime: "application/vnd.ms-excel", sniff: startsWith([0xd0, 0xcf, 0x11, 0xe0]) },
   txt: { mime: "text/plain; charset=utf-8", sniff: textLike },
   csv: { mime: "text/csv; charset=utf-8", sniff: textLike },
+  html: { mime: "text/html; charset=utf-8", sniff: textLike },
+  htm: { mime: "text/html; charset=utf-8", sniff: textLike },
 };
 
 export function sanitizeFileName(name: string): string {
@@ -92,6 +94,29 @@ export async function listDocuments(ctx: TenantContext, owner: Owner) {
     orderBy: { createdAt: "desc" },
     take: 200,
     select: LIST_SELECT,
+  });
+}
+
+/** Documentos dos processos visíveis de um cliente, carregados em lote para a pasta compartilhada. */
+export async function listDocumentsForClientCases(ctx: TenantContext, clientId: string) {
+  assertCan(ctx, "documents:read");
+  assertCan(ctx, "cases:read");
+  const cases = await db.case.findMany({
+    where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, parties: { some: { clientId } } }, caseVisibility(ctx)] },
+    select: { id: true },
+    take: 100,
+  });
+  if (!cases.length) return [];
+  return db.document.findMany({
+    where: {
+      organizationId: ctx.organizationId,
+      deletedAt: null,
+      caseId: { in: cases.map((item) => item.id) },
+      case: { is: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, parties: { some: { clientId } } }, caseVisibility(ctx)] } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 5000,
+    select: { ...LIST_SELECT, caseId: true },
   });
 }
 

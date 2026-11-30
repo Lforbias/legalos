@@ -130,7 +130,7 @@ export async function listMyPortalAccesses(ctx: TenantContext, surface: PortalAc
   });
 }
 
-async function enqueue(organizationId: string, accessId: string, kind: "LOGIN_TEST" | "SYNC_NOTICES", origin?: string) {
+async function enqueue(organizationId: string, accessId: string, kind: "LOGIN_TEST" | "SYNC_NOTICES" | "SYNC_PORTFOLIO", origin?: string) {
   const open = await db.robotJob.findFirst({
     where: {
       accessId,
@@ -226,6 +226,24 @@ export async function connectEprocPortal(ctx: TenantContext, raw: unknown) {
 export async function connectEprocTjmg(ctx: TenantContext, raw: unknown) {
   const input = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {};
   return connectEprocPortal(ctx, { ...input, targetKey: "tjmg-1g" });
+}
+
+/** Enfileira a leitura inicial do acervo eproc depois de um login já validado. */
+export async function syncEprocPortfolio(ctx: TenantContext, id: string) {
+  assertPortalSurface("evolution-eproc");
+  assertCan(ctx, "integrations:manage");
+  assertCan(ctx, "cases:write");
+  const access = await db.portalAccess.findFirst({
+    where: { id, organizationId: ctx.organizationId, userId: ctx.userId, system: EVOLUTION_EPROC_SYSTEM, target: { in: EPROC_PORTAL_TARGETS.map((target) => target.key) } },
+    select: { id: true, target: true, enabled: true, status: true },
+  });
+  if (!access) throw new NotFoundError("Acesso eproc não encontrado.");
+  if (!access.enabled) throw new ConflictError("Ligue este acesso antes de importar o acervo.");
+  if (access.status !== "CONNECTED") throw new ConflictError("Valide o login do tribunal antes de importar o acervo.");
+  const jobId = await enqueue(ctx.organizationId, access.id, "SYNC_PORTFOLIO", EVOLUTION_EPROC_JOB_ORIGIN);
+  await db.portalAccess.update({ where: { id: access.id }, data: { status: "SYNCING", statusMessage: "Importação do acervo na fila.", statusAt: new Date() } });
+  await audit({ action: "portal_access.sync_portfolio", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: access.id, metadata: { system: EVOLUTION_EPROC_SYSTEM, target: access.target }, meta: ctx.meta });
+  return { jobId };
 }
 
 /** Enfileira um novo teste de login (no máximo um por minuto por acesso). */

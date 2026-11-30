@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "@/lib/auth/cookie";
 import { BOX_AVAILABLE, BOX_UNAVAILABLE_MESSAGE, isBoxPath } from "@/lib/box-retirement";
+import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview";
 
 // /api/cron e /api/v1 não usam cookie de sessão: autenticam por conta própria (segredo do agendador / chave de API).
-const PUBLIC_PREFIXES = ["/blog", "/ferramentas", "/comunidade", "/acesso", "/minha-conta", "/transparencia", "/sair-das-novidades", "/api/audience", "/sitemap.xml", "/robots.txt", "/brand", "/inicio", "/produto", "/login", "/register", "/forgot-password", "/reset-password", "/accept-invite", "/verify-email", "/api/health", "/api/ready", "/api/cron", "/api/v1", "/api/mcp", "/api/oauth", "/.well-known", "/api/billing/asaas/webhook", "/api/webhooks/fees", "/api/whatsapp/webhook"];
+const PUBLIC_PREFIXES = ["/blog", "/ferramentas", "/comunidade", "/acesso", "/minha-conta", "/transparencia", "/sair-das-novidades", "/api/audience", "/sitemap.xml", "/robots.txt", "/brand", "/produto", "/login", "/register", "/forgot-password", "/reset-password", "/accept-invite", "/verify-email", "/api/health", "/api/ready", "/api/cron", "/api/v1", "/api/court-sync", "/api/box-lab", "/api/mcp", "/api/oauth", "/.well-known", "/api/billing/asaas/webhook", "/api/webhooks/fees", "/api/whatsapp/webhook"];
 
 /**
  * Proxy (middleware do Next 16): correlation id + redirecionamento rápido de visitantes sem cookie.
@@ -42,12 +43,27 @@ export function proxy(request: NextRequest) {
   headers.set("content-security-policy", csp);
 
   const { pathname, search } = request.nextUrl;
-  if (!BOX_AVAILABLE && isBoxPath(pathname)) {
+  const isLegalMailPreviewPath = ["/caixa-de-entrada/arquivo", "/caixa-de-entrada/entrada"].includes(pathname)
+    || /^\/caixa-de-entrada\/entrada\/[0-9a-f-]{36}$/i.test(pathname);
+  const isLegalMailPreview = isLegalMailPreviewPath && legalMailArchivePreviewEnabled();
+  // The first Box product pilot is a separate, tenant-authenticated job API. Keep the retired
+  // Box surfaces blocked globally; only these two job routes bypass the blanket retirement gate.
+  const isBoxPilotJobApi = pathname === "/api/box/jobs" || /^\/api\/box\/jobs\/[0-9a-f-]{36}$/i.test(pathname);
+  if (!BOX_AVAILABLE && isBoxPath(pathname) && !isLegalMailPreview && !isBoxPilotJobApi) {
     const res = pathname.startsWith("/api/")
       ? NextResponse.json({ error: { code: "box_removed", message: BOX_UNAVAILABLE_MESSAGE } }, { status: 410 })
       : new NextResponse(BOX_UNAVAILABLE_MESSAGE, { status: 404 });
     res.headers.set("Cache-Control", "no-store");
     res.headers.set("Content-Security-Policy", csp);
+    return res;
+  }
+  // A página antiga do escritório foi removida; conserve apenas o endereço como atalho para a vitrine do produto.
+  if (pathname === "/inicio") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/produto";
+    const res = NextResponse.redirect(url, 308);
+    res.headers.set("x-request-id", requestId);
+    res.headers.set("content-security-policy", csp);
     return res;
   }
   // A raiz apresenta o produto para visitantes e usuários autenticados.
@@ -79,5 +95,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|manifest.webmanifest|sw.js|offline.html|pwa/).*)"],
+  matcher: ["/((?!api/importacoes/astrea$|_next/static|_next/image|favicon.ico|icon.svg|manifest.webmanifest|sw.js|offline.html|pwa/).*)"],
 };

@@ -6,7 +6,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import { connectAccount, deleteQuickReply, removeAccount, saveQuickReply, setAccountEnabled, syncTemplates, updateSettings } from "@/server/services/whatsapp-account.service";
-import { attachMessageToDocuments, caseOptions, createDeadlineFromConversation, createEventFromConversation, createLeadFromConversation, createTaskFromConversation, linkCase, type CaseOption } from "@/server/services/chat-links.service";
+import { attachMessageToDocuments, caseOptions, createDeadlineFromConversation, createEventFromConversation, createLeadFromConversation, createTaskFromConversation, linkCase, unlinkCase, type CaseOption } from "@/server/services/chat-links.service";
 import { deleteQueue, distributePending, saveQueue, setMyAvailability, transferToQueue } from "@/server/services/chat-queue.service";
 import { deleteAutomation, saveAutomation, setAutomationActive } from "@/server/services/chat-automation.service";
 import { setSwitch, stopAllMessaging, SWITCH_KEYS } from "@/server/services/chat-switches.service";
@@ -17,9 +17,25 @@ import { sendToClient } from "@/server/services/chat-send.service";
 import { billingPreview, removeOptout, saveBillingSettings, sendBillingNow } from "@/server/services/chat-billing.service";
 import { deleteField, deleteLabel, saveField, saveLabel, setConversationLabels, setFieldValues } from "@/server/services/chat-meta.service";
 import { connectQr, disconnectQr, getQrStatus, restartQr, type QrStatus } from "@/server/services/whatsapp-qr.service";
-import { addNote, assignConversation, linkClient, searchClientsForLink, sendMessage, sendTemplateMessage, setConversationStatus, startConversation } from "@/server/services/whatsapp.service";
+import { addNote, assignConversation, linkClient, readOlderMessages, searchClientsForLink, sendMessage, sendTemplateMessage, setConversationStatus, startClientWhatsapp, startConversation, startLeadWhatsapp } from "@/server/services/whatsapp.service";
 
 const text = z.string().max(5000);
+
+export async function readOlderMessagesAction(conversationId: string, beforeId: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const page = await readOlderMessages(ctx, parse(uuidSchema, conversationId), parse(uuidSchema, beforeId));
+    return {
+      historyCursor: page.historyCursor,
+      messages: page.messages.map(({ direction, author, createdAt, ...message }) => ({
+        ...message,
+        direction: direction === "IN" ? "IN" as const : direction === "OUT" ? "OUT" as const : "NOTE" as const,
+        authorName: author?.name ?? null,
+        createdAt: createdAt.toISOString(),
+      })),
+    };
+  });
+}
 
 export async function sendMessageAction(conversationId: string, body: string): Promise<ActionState<{ status: string; error: string | null }>> {
   return runAction(async () => {
@@ -88,6 +104,28 @@ export async function startConversationAction(phone: string, clientId: string | 
     const r = await startConversation(ctx, { phone: parse(z.string().min(8).max(30), phone), clientId: parse(uuidSchema.nullable(), clientId) });
     revalidatePath("/atendimento");
     return r;
+  });
+}
+
+export async function startClientWhatsappAction(clientId: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const id = parse(uuidSchema, clientId);
+    await startClientWhatsapp(ctx, id);
+    revalidatePath(`/clientes/${id}`);
+    revalidatePath("/atendimento");
+    return undefined;
+  });
+}
+
+export async function startLeadWhatsappAction(leadId: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const id = parse(uuidSchema, leadId);
+    await startLeadWhatsapp(ctx, id);
+    revalidatePath(`/crm/${id}`);
+    revalidatePath("/atendimento");
+    return undefined;
   });
 }
 
@@ -221,30 +259,39 @@ export async function linkCaseAction(conversationId: string, caseId: string | nu
   });
 }
 
-export async function createTaskFromChatAction(conversationId: string, input: { title: string; description?: string; dueDate?: string; priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT"; assigneeId?: string; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
+export async function unlinkCaseAction(conversationId: string, caseId: string): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const i = parse(z.object({ title: z.string().max(200), description: z.string().max(3000).optional(), dueDate: z.union([ymd, z.literal("")]).optional(), priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), assigneeId: z.union([z.string().uuid(), z.literal("")]).optional(), messageId: optId }), input);
+    await unlinkCase(ctx, parse(uuidSchema, conversationId), parse(uuidSchema, caseId));
+    revalidatePath("/atendimento");
+    return undefined;
+  });
+}
+
+export async function createTaskFromChatAction(conversationId: string, input: { title: string; description?: string; dueDate?: string; priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT"; assigneeId?: string; caseId?: string | null; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const i = parse(z.object({ title: z.string().max(200), description: z.string().max(3000).optional(), dueDate: z.union([ymd, z.literal("")]).optional(), priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), assigneeId: z.union([z.string().uuid(), z.literal("")]).optional(), caseId: uuidSchema.nullable().optional(), messageId: optId }), input);
     const r = await createTaskFromConversation(ctx, parse(uuidSchema, conversationId), { ...i, assigneeId: i.assigneeId || undefined });
     revalidatePath("/atendimento");
     return r;
   });
 }
 
-export async function createEventFromChatAction(conversationId: string, input: { title: string; date: string; kind?: "HEARING" | "MEETING" | "DILIGENCE" | "OTHER"; startTime?: string; endTime?: string; allDay?: boolean; description?: string; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
+export async function createEventFromChatAction(conversationId: string, input: { title: string; date: string; kind?: "HEARING" | "MEETING" | "DILIGENCE" | "OTHER"; startTime?: string; endTime?: string; allDay?: boolean; description?: string; caseId?: string | null; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const i = parse(z.object({ title: z.string().max(200), date: ymd, kind: z.enum(["HEARING", "MEETING", "DILIGENCE", "OTHER"]).optional(), startTime: z.union([hhmm, z.literal("")]).optional(), endTime: z.union([hhmm, z.literal("")]).optional(), allDay: z.boolean().optional(), description: z.string().max(1500).optional(), messageId: optId }), input);
+    const i = parse(z.object({ title: z.string().max(200), date: ymd, kind: z.enum(["HEARING", "MEETING", "DILIGENCE", "OTHER"]).optional(), startTime: z.union([hhmm, z.literal("")]).optional(), endTime: z.union([hhmm, z.literal("")]).optional(), allDay: z.boolean().optional(), description: z.string().max(1500).optional(), caseId: uuidSchema.nullable().optional(), messageId: optId }), input);
     const r = await createEventFromConversation(ctx, parse(uuidSchema, conversationId), i);
     revalidatePath("/atendimento");
     return r;
   });
 }
 
-export async function createDeadlineFromChatAction(conversationId: string, input: { title: string; dueDate: string; notes?: string; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
+export async function createDeadlineFromChatAction(conversationId: string, input: { title: string; dueDate: string; notes?: string; caseId?: string | null; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const i = parse(z.object({ title: z.string().max(200), dueDate: ymd, notes: z.string().max(1500).optional(), messageId: optId }), input);
+    const i = parse(z.object({ title: z.string().max(200), dueDate: ymd, notes: z.string().max(1500).optional(), caseId: uuidSchema.nullable().optional(), messageId: optId }), input);
     const r = await createDeadlineFromConversation(ctx, parse(uuidSchema, conversationId), i);
     revalidatePath("/atendimento");
     return r;
@@ -261,10 +308,10 @@ export async function createLeadFromChatAction(conversationId: string, input: { 
   });
 }
 
-export async function attachToDocumentsAction(messageId: string, target: "case" | "client"): Promise<ActionState<{ id: string }>> {
+export async function attachToDocumentsAction(messageId: string, target: "case" | "client", caseId?: string | null): Promise<ActionState<{ id: string }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const r = await attachMessageToDocuments(ctx, parse(uuidSchema, messageId), parse(z.enum(["case", "client"]), target));
+    const r = await attachMessageToDocuments(ctx, parse(uuidSchema, messageId), parse(z.enum(["case", "client"]), target), parse(uuidSchema.nullable().optional(), caseId));
     revalidatePath("/atendimento");
     return r;
   });

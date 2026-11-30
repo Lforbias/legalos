@@ -1,0 +1,164 @@
+import { db } from "@/lib/db/client";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
+import { EVOLUTION_EPROC_JOB_ORIGIN, EVOLUTION_EPROC_SYSTEM, assertEvolutionJudicialLoginEnabled } from "@/lib/evolution-judicial-login";
+import { EPROC_PORTAL_TARGETS, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
+import { isValidCnj, onlyDigits } from "@/lib/validation/br-documents";
+import { assertCan, type TenantContext } from "@/server/context";
+import { assertCaseVisible, caseVisibility } from "./case.service";
+import { audit } from "./audit.service";
+
+/**
+ * "Sincronizar" dentro do processo, usando o MESMO acesso do cofre (certificado + autenticador) que conecta o tribunal e
+ * importa o acervo. Cria um trabalho SYNC_CASE na fila do robô; o worker faz login, consulta o processo e grava eventos e
+ * documentos no próprio processo. Resposta no formato que o botão do processo já entende.
+ */
+
+/** J.TR do CNJ → tribunal (só os que têm captura eproc validada no adaptador). */
+const JTR_TO_COURT: Record<string, string> = { "826": "TJSP", "813": "TJMG", "402": "TRF2" };
+
+function courtOf(kase: { number: string | null; court: string | null }): string | null {
+  const named = kase.court?.toUpperCase().match(/\b(TJ[A-Z]{2}|TRF\d)\b/)?.[1];
+  if (named) return named;
+  const d = onlyDigits(kase.number ?? "");
+  return d.length === 20 ? JTR_TO_COURT[d.slice(13, 16)] ?? null : null;
+}
+
+/** 1º grau por padrão; acervo de 2º grau importado guarda o destino no evento de importação (fora do escopo do beta). */
+function targetKeyFor(court: string) {
+  return EPROC_PORTAL_TARGETS.find((t) => t.courtCode === court && t.degree === "1")?.key ?? null;
+}
+
+async function pickAccess(ctx: TenantContext, targetKey: string) {
+  const where = { organizationId: ctx.organizationId, system: EVOLUTION_EPROC_SYSTEM, target: targetKey, enabled: true, status: { in: ["CONNECTED", "SYNCING"] } };
+  // Primeiro o acesso da própria pessoa; no beta, se ela não tiver, usa um acesso conectado do escritório.
+  return (await db.portalAccess.findFirst({ where: { ...where, userId: ctx.userId }, select: { id: true, userId: true } }))
+    ?? (await db.portalAccess.findFirst({ where, orderBy: { lastLoginAt: "desc" }, select: { id: true, userId: true } }));
+}
+
+export async function requestEprocCaseSync(ctx: TenantContext, caseId: string) {
+  assertEvolutionJudicialLoginEnabled();
+  assertCan(ctx, "cases:write");
+  const visible = await assertCaseVisible(ctx, caseId);
+  const kase = await db.case.findFirst({
+    where: { id: visible.id, organizationId: ctx.organizationId, deletedAt: null, ...caseVisibility(ctx) },
+    select: { id: true, number: true, court: true },
+  });
+  if (!kase) throw new NotFoundError("Processo não encontrado.");
+  if (!kase.number || !isValidCnj(kase.number)) throw new ValidationError("Este processo não tem um número CNJ válido para consultar no tribunal.");
+  const court = courtOf(kase);
+  const targetKey = court ? targetKeyFor(court) : null;
+  if (!targetKey || !getEprocPortalTarget(targetKey)) throw new ConflictError("A sincronização pelo eproc está disponível, neste beta, para processos do TJSP.");
+  const access = await pickAccess(ctx, targetKey);
+  if (!access) throw new ConflictError("Conecte o eproc deste tribunal em Integrações (certificado + autenticador) e valide o login antes de sincronizar.");
+
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`eproc-case-sync:${ctx.organizationId}:${caseId}`}))`;
+    const open = await tx.robotJob.findFirst({
+      where: { organizationId: ctx.organizationId, kind: "SYNC_CASE", status: { in: ["QUEUED", "RUNNING"] }, summary: { path: ["caseId"], equals: caseId } },
+      select: { id: true, status: true, message: true },
+    });
+    if (open) return open;
+    const job = await tx.robotJob.create({
+      data: {
+        organizationId: ctx.organizationId,
+        accessId: access.id,
+        kind: "SYNC_CASE",
+        message: "Na fila: aguardando o robô entrar no tribunal com o certificado do cofre.",
+        summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, caseId, requestedBy: ctx.userId, terminalEvents: [{ at: new Date().toISOString(), level: "INFO", message: "Sincronização do processo solicitada." }] },
+      },
+      select: { id: true, status: true, message: true },
+    });
+    await audit({ action: "court.case_sync_request", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { target: targetKey, jobId: job.id, readOnly: true }, meta: ctx.meta }, tx);
+    return job;
+  });
+}
+
+type Summary = { caseSync?: { events?: number; documents?: number; transferredDocuments?: number; failedDocuments?: number; pendingDocuments?: number }; caseId?: string };
+
+function present(job: { id: string; status: string; message: string | null; summary: unknown; createdAt: Date; finishedAt: Date | null }) {
+  const s = (job.summary && typeof job.summary === "object" ? job.summary : {}) as Summary;
+  return {
+    id: job.id,
+    caseId: s.caseId ?? null,
+    status: job.status,
+    message: job.message,
+    progress: s.caseSync ? { events: s.caseSync.events, documents: s.caseSync.documents, transferredDocuments: s.caseSync.transferredDocuments, failedDocuments: s.caseSync.failedDocuments, pendingDocuments: s.caseSync.pendingDocuments } : null,
+    createdAt: job.createdAt,
+    finishedAt: job.finishedAt,
+  };
+}
+
+export async function getLatestEprocCaseSync(ctx: TenantContext, caseId: string) {
+  assertCan(ctx, "cases:read");
+  await assertCaseVisible(ctx, caseId);
+  const job = await db.robotJob.findFirst({
+    where: { organizationId: ctx.organizationId, kind: "SYNC_CASE", summary: { path: ["caseId"], equals: caseId } },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, status: true, message: true, summary: true, createdAt: true, finishedAt: true },
+  });
+  return job ? present(job) : null;
+}
+
+export async function getEprocCaseSyncJob(ctx: TenantContext, jobId: string) {
+  assertCan(ctx, "cases:read");
+  const job = await db.robotJob.findFirst({
+    where: { id: jobId, organizationId: ctx.organizationId, kind: "SYNC_CASE" },
+    select: { id: true, status: true, message: true, summary: true, createdAt: true, finishedAt: true },
+  });
+  if (!job) throw new NotFoundError("Sincronização não encontrada.");
+  const out = present(job);
+  if (out.caseId) await assertCaseVisible(ctx, out.caseId);
+  return out;
+}
+
+/** Casos do escritório que estão no eproc deste tribunal: importados do acervo, marcados como eproc ou já sincronizados. */
+async function eprocCaseIds(organizationId: string, court: string, targetKey: string) {
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT c.id FROM cases c
+    WHERE c.organization_id = ${organizationId}::uuid AND c.deleted_at IS NULL AND c.number IS NOT NULL
+      AND (
+        (lower(coalesce(c.court_system, '')) = 'eproc' AND upper(coalesce(c.court, '')) LIKE ${`%${court}%`})
+        OR EXISTS (SELECT 1 FROM eproc_case_sync_states s WHERE s.case_id = c.id AND s.organization_id = c.organization_id AND s.target = ${targetKey})
+        OR EXISTS (SELECT 1 FROM case_events e WHERE e.case_id = c.id AND e.organization_id = c.organization_id AND e.external_key LIKE ${`eproc-portfolio:${targetKey}:%`})
+      )
+    ORDER BY EXISTS (SELECT 1 FROM eproc_case_sync_states s2 WHERE s2.case_id = c.id AND s2.target = ${targetKey}) ASC, c.updated_at DESC
+    LIMIT 2000`;
+  return rows.map((r) => r.id).filter((id) => id);
+}
+
+/** "Sincronizar todos": UM login e todos os processos eproc do escritório na mesma sessão (1 rodada de anexos por processo). */
+export async function requestEprocBatchSync(ctx: TenantContext, accessId: string) {
+  assertEvolutionJudicialLoginEnabled();
+  assertCan(ctx, "integrations:manage");
+  assertCan(ctx, "cases:write");
+  const access = await db.portalAccess.findFirst({
+    where: { id: accessId, organizationId: ctx.organizationId, system: EVOLUTION_EPROC_SYSTEM, enabled: true },
+    select: { id: true, target: true, status: true },
+  });
+  if (!access) throw new NotFoundError("Acesso eproc não encontrado ou desligado.");
+  if (!["CONNECTED", "SYNCING"].includes(access.status)) throw new ConflictError("Valide o login do tribunal antes de sincronizar os processos.");
+  const target = getEprocPortalTarget(access.target);
+  if (!target) throw new ConflictError("Destino eproc desconhecido.");
+  const caseIds = await eprocCaseIds(ctx.organizationId, target.courtCode, target.key);
+  if (!caseIds.length) throw new ConflictError("Nenhum processo deste tribunal no LegalOS. Importe o acervo primeiro.");
+  const open = await db.robotJob.findFirst({
+    where: { organizationId: ctx.organizationId, accessId: access.id, kind: "SYNC_CASE", status: { in: ["QUEUED", "RUNNING"] }, summary: { path: ["batch"], equals: true } },
+    select: { id: true },
+  });
+  if (open) return { jobId: open.id, total: caseIds.length };
+  const job = await db.robotJob.create({
+    data: {
+      organizationId: ctx.organizationId,
+      accessId: access.id,
+      kind: "SYNC_CASE",
+      message: `Na fila: sincronizar ${caseIds.length} processo(s) com um único login.`,
+      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, batch: true, caseIds, requestedBy: ctx.userId, terminalEvents: [{ at: new Date().toISOString(), level: "INFO", message: `Sincronização em lote solicitada: ${caseIds.length} processo(s).` }] },
+    },
+    select: { id: true },
+  });
+  await db.portalAccess.update({ where: { id: access.id }, data: { status: "SYNCING", statusMessage: `Sincronizando ${caseIds.length} processo(s) em lote.`, statusAt: new Date() } });
+  await audit({ action: "court.case_sync_batch_request", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: access.id, metadata: { target: access.target, jobId: job.id, total: caseIds.length, readOnly: true }, meta: ctx.meta });
+  return { jobId: job.id, total: caseIds.length };
+}
+
+export const EPROC_CASE_SYNC_ENGINE = () => (process.env.BOX_CASE_SYNC_ENGINE === "boxlab" ? "boxlab" : "vault");
