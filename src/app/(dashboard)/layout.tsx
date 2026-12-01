@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { needsPilotTerms } from "@/server/services/pilot-terms.service";
+import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview";
 import { AppShell } from "@/components/layout/app-shell";
 import { EVOLUTION_NAV } from "@/config/evolution-navigation";
 import { NAV_ITEMS } from "@/config/navigation";
@@ -44,7 +45,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }).map((n) => n.key);
 
   const evolutionKeys = EVOLUTION_NAV.filter((item) =>
-    item.permissionAny ? item.permissionAny.some((permission) => can(ctx, permission)) : !item.permission || can(ctx, item.permission),
+    (!(item.key === "evo-juridico-acervo" || item.key === "evo-juridico-entrada-legalmail") || legalMailArchivePreviewEnabled()) &&
+    (item.permissionAny ? item.permissionAny.some((permission) => can(ctx, permission)) : !item.permission || can(ctx, item.permission)),
   ).map((item) => item.key);
 
   return (

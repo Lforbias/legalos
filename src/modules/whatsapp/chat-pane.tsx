@@ -28,7 +28,7 @@ export type ChatView = {
   backHref?: string;
   profilePhoto?: boolean;
   id: string; title: string; phone: string; status: string; serviceStatus?:string; client: { id: string; name: string } | null; assignedToId: string | null;
-  case: Links["case"]; lead: Links["lead"]; can: Can;
+  case: Links["case"]; cases: Links["cases"]; actionCaseId?: string; lead: Links["lead"]; can: Can;
   windowOpen: boolean; windowClosesAt: string | null; canWrite: boolean; canLinkClient: boolean; me: string;
   queueId: string | null;
 };
@@ -104,6 +104,8 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
   const [tpl, setTpl] = React.useState("");
   const [panel, setPanel] = React.useState<Panel>(null);
   const [panelN, setPanelN] = React.useState(0);
+  const defaultActionCase = chat.cases.length === 1 ? chat.cases[0]!.id : chat.cases.length === 0 ? chat.case?.id ?? "" : "";
+  const [targetCaseId, setTargetCaseId] = React.useState(chat.actionCaseId ?? defaultActionCase);
   const [detailsOpen, setDetailsOpen] = React.useState<boolean>();
   const detailsId = React.useId();
   const showDetails = React.useRef<HTMLButtonElement>(null);
@@ -121,7 +123,14 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
     setPanel(p);
     if (p && side) setDetailsOpen(true);
   };
-  const links: Links = { client: chat.client, case: chat.case, lead: chat.lead };
+  const links: Links = { client: chat.client, case: chat.case, cases: chat.cases, lead: chat.lead };
+  // Processo-alvo padrão recalculado quando a conversa ou seus vínculos mudam (ajuste de estado no render, sem efeito em cascata).
+  const targetKey = `${chat.id}|${chat.actionCaseId ?? ""}|${chat.cases.map((c) => c.id).join(",")}`;
+  const [targetKeySeen, setTargetKeySeen] = React.useState("");
+  if (targetKeySeen !== targetKey) {
+    setTargetKeySeen(targetKey);
+    setTargetCaseId(chat.actionCaseId ? chat.actionCaseId : chat.cases.length === 1 ? chat.cases[0]!.id : chat.cases.length === 0 ? chat.case?.id ?? "" : "");
+  }
   const [params, setParams] = React.useState<string[]>([]);
   const [q, setQ] = React.useState("");
   const [found, setFound] = React.useState<{ id: string; name: string }[]>([]);
@@ -248,7 +257,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
           controls={controls}
           extras={extras || tools ? <>{extras ? <ConversationExtras d={extras} /> : null}{tools ? <ConversationTools d={tools} /> : null}</> : null}
           meta={chat.canWrite && meta ? <MetaPanel key={JSON.stringify([meta.selected, meta.values])} chatId={chat.id} labels={meta.labels} selected={meta.selected} fields={meta.fields} values={meta.values} onMsg={setMsg} /> : null}
-          actions={chat.canWrite ? <ChatActions key={`${panel?.kind ?? "-"}:${panel?.messageId ?? ""}:${panelN}`} chatId={chat.id} title={chat.title} links={links} can={chat.can} team={team} me={chat.me} panel={panel} setPanel={openPanel} onMsg={setMsg} /> : <p className="px-3 pb-3 text-xs text-muted">Sem permissão para criar a partir da conversa.</p>}
+          actions={chat.canWrite ? <ChatActions key={`${panel?.kind ?? "-"}:${panel?.messageId ?? ""}:${panelN}`} chatId={chat.id} title={chat.title} links={links} targetCaseId={targetCaseId} setTargetCaseId={setTargetCaseId} can={chat.can} team={team} me={chat.me} panel={panel} setPanel={openPanel} onMsg={setMsg} /> : <p className="px-3 pb-3 text-xs text-muted">Sem permissão para criar a partir da conversa.</p>}
         />
   ) : null;
 
@@ -298,7 +307,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
 
         {!embedded && !side ? (
           <>
-            {chat.canWrite ? <ChatActions key={`${panel?.kind ?? "-"}:${panel?.messageId ?? ""}:${panelN}`} chatId={chat.id} title={chat.title} links={links} can={chat.can} team={team} me={chat.me} panel={panel} setPanel={openPanel} onMsg={setMsg} /> : null}
+            {chat.canWrite ? <ChatActions key={`${panel?.kind ?? "-"}:${panel?.messageId ?? ""}:${panelN}`} chatId={chat.id} title={chat.title} links={links} targetCaseId={targetCaseId} setTargetCaseId={setTargetCaseId} can={chat.can} team={team} me={chat.me} panel={panel} setPanel={openPanel} onMsg={setMsg} /> : null}
             {chat.canWrite && meta ? <MetaPanel key={JSON.stringify([meta.selected, meta.values])} chatId={chat.id} labels={meta.labels} selected={meta.selected} fields={meta.fields} values={meta.values} onMsg={setMsg} /> : null}
           </>
         ) : null}
@@ -309,7 +318,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
           {grouped.map((g) => (
             <div key={g.key} className="space-y-1.5">
               <div className="sticky top-0 z-[1] flex justify-center py-1"><span className="rounded-md bg-surface/90 px-3 py-0.5 text-xs font-medium text-muted shadow-sm">{g.label}</span></div>
-              {g.items.map((m) => <Bubble key={m.id} m={m} transcript={transcripts?.[m.id]} canTranscribe={canTranscribe} actions={(!embedded || chat.can.documents) && chat.canWrite && m.direction !== "NOTE" ? <MessageActions messageId={m.id} excerpt={m.body ?? ""} hasMedia={m.hasMedia} links={links} can={chat.can} onPanel={openPanel} onDone={setMsg} /> : undefined} />)}
+              {g.items.map((m) => <Bubble key={m.id} m={m} transcript={transcripts?.[m.id]} canTranscribe={canTranscribe} actions={(!embedded || chat.can.documents) && chat.canWrite && m.direction !== "NOTE" ? <MessageActions messageId={m.id} excerpt={m.body ?? ""} hasMedia={m.hasMedia} links={links} targetCaseId={targetCaseId} can={chat.can} onPanel={openPanel} onDone={setMsg} /> : undefined} />)}
             </div>
           ))}
         </div>

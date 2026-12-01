@@ -196,6 +196,10 @@ model Organization {
   clients                 Client[]
   caseDepartments         CaseDepartment[]
   cases                   Case[]
+  caseEventDocuments      CaseEventDocument[]
+  courtSyncs              CourtSync[]
+  boxLabRuntimes           BoxLabRuntime[]
+  boxJobs                 BoxJob[]
   partyRegistry           PartyRegistry[]
   customFieldDefs         CustomFieldDef[]
   letterheads             Letterhead[]
@@ -617,7 +621,11 @@ model Case {
   parties               CaseParty[]
   members               CaseMember[]
   events                CaseEvent[]
+  eventDocuments        CaseEventDocument[]
+  courtSyncs            CourtSync[]
+  boxJobs               BoxJob[]
   whatsappConversations WhatsappConversation[] @relation("WhatsappCase")
+  whatsappConversationLinks WhatsappConversationCase[]
   documents             Document[]
   tasks                 Task[]
   kanbanCards           KanbanCard[]
@@ -703,10 +711,98 @@ model CaseEvent {
   createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
 
   case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  documents CaseEventDocument[]
 
+  @@unique([organizationId, caseId, externalKey], map: "case_events_org_case_external_key_key")
+  @@unique([id, organizationId, caseId], map: "case_events_id_org_case_key")
   @@index([caseId, occurredAt(sort: Desc)])
   @@index([organizationId])
   @@map("case_events")
+}
+
+/// Receipts from read-only court syncs. Keeps document retrieval failures retryable without treating them as Documents.
+model CourtSync {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  caseId            String   @map("case_id") @db.Uuid
+  source            String
+  externalSyncId    String   @map("external_sync_id")
+  contractVersion   String   @map("contract_version")
+  status            String
+  eventsCoverage    String   @map("events_coverage")
+  documentsCoverage String   @map("documents_coverage")
+  cursor            String?
+  counts            Json
+  processMetadata   Json     @map("process_metadata")
+  documentManifest  Json     @map("document_manifest")
+  startedAt         DateTime @map("started_at") @db.Timestamptz(3)
+  completedAt       DateTime? @map("completed_at") @db.Timestamptz(3)
+  retrievedAt       DateTime @map("retrieved_at") @db.Timestamptz(3)
+  createdById       String?  @map("created_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  case         Case         @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, caseId, source, externalSyncId], map: "court_syncs_org_case_source_sync_key")
+  @@index([organizationId, caseId, retrievedAt(sort: Desc)])
+  @@map("court_syncs")
+}
+
+/// Safe operational heartbeat for one installed Box Lab runtime per office.
+model BoxLabRuntime {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  installationId    String   @map("installation_id") @db.Uuid
+  label             String
+  status            String   @default("online")
+  sessionState      String   @map("session_state")
+  adapters          String[] @default([])
+  automaticTransfer Boolean  @default(false) @map("automatic_transfer")
+  lastSyncAt        DateTime? @map("last_sync_at") @db.Timestamptz(3)
+  lastHeartbeatAt   DateTime @default(now()) @map("last_heartbeat_at") @db.Timestamptz(3)
+  apiKeyId          String?  @map("api_key_id") @db.Uuid
+  updatedById       String?  @map("updated_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  jobs         BoxJob[]
+
+  @@unique([organizationId, installationId], map: "box_lab_runtimes_org_installation_key")
+  @@index([organizationId, lastHeartbeatAt(sort: Desc)])
+  @@map("box_lab_runtimes")
+}
+
+/// Read-only tribunal work requested from the LegalOS process workspace and executed by an office-bound Box runtime.
+model BoxJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  caseId         String    @map("case_id") @db.Uuid
+  runtimeId      String    @map("runtime_id") @db.Uuid
+  requestKey     String    @map("request_key")
+  target         String    @default("tjsp-eproc")
+  operation      String    @default("process.lookup")
+  status         String    @default("QUEUED")
+  attempts       Int       @default(0)
+  progress       Json      @default("{}")
+  message        String?
+  errorCode      String?   @map("error_code")
+  startedAt      DateTime? @map("started_at") @db.Timestamptz(3)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(3)
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  caseRecord   Case          @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  runtime      BoxLabRuntime @relation(fields: [runtimeId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, requestKey], map: "box_jobs_org_request_key")
+  @@index([organizationId, caseId, createdAt(sort: Desc)])
+  @@index([runtimeId, status, createdAt])
+  @@map("box_jobs")
 }
 
 model Document {
@@ -743,10 +839,33 @@ model Document {
   bookmarks           DocumentBookmark[]
   classifications     DocumentClassification[]
   reviews             DocumentReview[]
+  eventLinks          CaseEventDocument[]
 
   @@unique([organizationId, externalKey])
+  @@unique([id, organizationId, caseId], map: "documents_id_org_case_key")
   @@index([organizationId])
   @@map("documents")
+}
+
+/// Relação explícita entre o andamento do tribunal e seus documentos.
+/// O banco também confere que evento e documento pertencem ao mesmo escritório e processo.
+model CaseEventDocument {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  caseId         String   @map("case_id") @db.Uuid
+  caseEventId    String   @map("case_event_id") @db.Uuid
+  documentId     String   @map("document_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  case         Case         @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  caseEvent    CaseEvent    @relation(fields: [caseEventId, organizationId, caseId], references: [id, organizationId, caseId], onDelete: Cascade)
+  document     Document     @relation(fields: [documentId, organizationId, caseId], references: [id, organizationId, caseId], onDelete: Cascade)
+
+  @@unique([caseEventId, documentId], map: "case_event_documents_event_document_key")
+  @@index([organizationId, caseId])
+  @@index([documentId])
+  @@map("case_event_documents")
 }
 
 // ============================ Fase 3: tarefas, prazos, agenda, notificações ============================
@@ -1110,6 +1229,7 @@ enum PetitionStatus {
 enum DocumentVersionSource {
   UPLOAD
   TEMPLATE
+  COURT
 }
 
 model DocumentTemplate {
@@ -2072,6 +2192,7 @@ model WhatsappConversation {
   account        WhatsappAccount             @relation(fields: [accountId], references: [id], onDelete: Cascade)
   client         Client?                     @relation(fields: [clientId], references: [id], onDelete: SetNull)
   case           Case?                       @relation("WhatsappCase", fields: [caseId], references: [id], onDelete: SetNull)
+  caseLinks      WhatsappConversationCase[]
   lead           Lead?                       @relation("WhatsappLead", fields: [leadId], references: [id], onDelete: SetNull)
   queue          WhatsappQueue?              @relation(fields: [queueId], references: [id], onDelete: SetNull)
   assignedTo     User?                       @relation("WhatsappAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
@@ -2090,6 +2211,23 @@ model WhatsappConversation {
   @@index([caseId])
   @@index([leadId])
   @@map("whatsapp_conversations")
+}
+
+/// Uma conversa pertence ao cliente e pode estar relacionada a vários processos.
+/// `WhatsappConversation.caseId` permanece como vínculo principal legado.
+model WhatsappConversationCase {
+  organizationId  String   @map("organization_id") @db.Uuid
+  conversationId  String   @map("conversation_id") @db.Uuid
+  caseId          String   @map("case_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  conversation WhatsappConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  case         Case                 @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, caseId])
+  @@index([organizationId, caseId])
+  @@index([organizationId, conversationId])
+  @@map("whatsapp_conversation_cases")
 }
 
 model WhatsappQueue {

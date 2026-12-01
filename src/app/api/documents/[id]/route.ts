@@ -7,7 +7,7 @@ import { getTenant } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 
-/** Download autenticado; prévia inline apenas para PDF/imagens passivas. */
+/** Download autenticado; prévia inline para PDF/imagens e HTML em sandbox. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const tenant = await getTenant();
@@ -18,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const version = vParam && /^[0-9]{1,5}$/.test(vParam) ? Number(vParam) : undefined;
     const doc = await getDocumentForDownload(tenant.ctx, parsed.data, version);
     const inline = req.nextUrl.searchParams.get("inline") === "1";
-    if (inline && !["application/pdf", "image/png", "image/jpeg"].includes(doc.mimeType)) return NextResponse.json({ error: "Este formato só está disponível para download." }, { status: 415 });
+    if (inline && !["application/pdf", "image/png", "image/jpeg", "text/html"].includes(doc.mimeType)) return NextResponse.json({ error: "Este formato só está disponível para download." }, { status: 415 });
     const stream = await getObjectStream(doc.storageKey).catch(() => null);
     if (!stream) return NextResponse.json({ error: "Arquivo indisponível no armazenamento." }, { status: 410 });
     const asciiName = doc.name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");
@@ -29,7 +29,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(doc.name)}`,
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": inline ? "SAMEORIGIN" : "DENY",
-        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'self'",
+        "Content-Security-Policy": inline && doc.mimeType === "text/html"
+          ? "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox; frame-ancestors 'self'"
+          : "default-src 'none'; frame-ancestors 'self'",
         "Cache-Control": "private, no-store",
       },
     });

@@ -8,7 +8,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Plug, CheckCircle2, Clock, AlertTriangle, XCircle, Plus } from "lucide-react";
 import { listAvailableTargetsAction, listConnectionsAction, listPortalCertificatesAction, type AvailableTarget, type ConnectionInfo } from "./connection-actions";
-import { testConnectionAction, toggleConnectionAction, deleteConnectionAction } from "./connect-adapter-actions";
+import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction } from "./connect-adapter-actions";
 import { ConnectAdapterForm } from "./connect-form";
 import { PortalCertificateUpload } from "./portal-certificate-upload";
 
@@ -18,6 +18,7 @@ function statusBadge(status: string | null, enabled: boolean) {
     case "CONNECTED": return <Badge tone="success">Login validado</Badge>;
     case "PENDING":
     case "CONNECTING": return <Badge tone="info">Conectando…</Badge>;
+    case "SYNCING": return <Badge tone="info">Importando acervo…</Badge>;
     case "NEEDS_ACTION": return <Badge tone="warning">Ação necessária</Badge>;
     default: return <Badge tone="danger">Erro</Badge>;
   }
@@ -29,12 +30,13 @@ function statusIcon(status: string | null, enabled: boolean) {
     case "CONNECTED": return <CheckCircle2 className="h-4 w-4 text-success" />;
     case "PENDING":
     case "CONNECTING": return <Clock className="h-4 w-4 text-info" />;
+    case "SYNCING": return <Clock className="h-4 w-4 text-info" />;
     case "NEEDS_ACTION": return <AlertTriangle className="h-4 w-4 text-warning" />;
     default: return <XCircle className="h-4 w-4 text-danger" />;
   }
 }
 
-const BUSY = new Set(["PENDING", "CONNECTING"]);
+const BUSY = new Set(["PENDING", "CONNECTING", "SYNCING"]);
 
 function ConnectionRow({ target, conn, pilotEnabled, onUpdate }: { target: AvailableTarget; conn: ConnectionInfo; pilotEnabled: boolean; onUpdate: () => void }) {
   const router = useRouter();
@@ -96,9 +98,46 @@ function ConnectionRow({ target, conn, pilotEnabled, onUpdate }: { target: Avail
         </pre>
         <p className="border-t border-slate-700 px-3 py-1.5 text-[10px] text-slate-400">Senhas, códigos do autenticador e dados privados do certificado nunca são exibidos aqui.</p>
       </details>
+      {conn.eprocReports?.map(({ label, rows, truncated }) => (
+        <details key={label} className="rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">{label} · {rows.length} registros lidos</summary>
+          {truncated && <p className="mt-2 text-xs text-muted">Exibindo os primeiros 200 registros desta página.</p>}
+          {rows.length > 0 && <div className="mt-2 overflow-auto">
+            <table className="w-full text-left text-xs">
+              <thead><tr><th scope="col">Processo</th><th scope="col">Evento</th><th scope="col">Data e hora</th></tr></thead>
+              <tbody>
+                {rows.map((row, index) => <tr key={`${row.processNumber}-${index}`} className="border-t">
+                  <td className="whitespace-nowrap px-2 py-1">{row.processNumber}</td>
+                  <td className="px-2 py-1">{row.event ?? "—"}</td>
+                  <td className="whitespace-nowrap px-2 py-1">{row.eventDate ?? "—"}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>}
+        </details>
+      ))}
+      {pilotEnabled && target.adapterKey === "eproc-portal" && target.targetKey === "tjsp-1g" && (
+        <p className={`max-w-3xl rounded-md border px-3 py-2 text-xs ${conn.status === "CONNECTED" ? "border-success/40 text-success" : "text-muted"}`} role="status">
+          {conn.status === "CONNECTED"
+            ? "Passo 1 concluído: o tribunal aceitou o login (certificado + autenticador). Passo 2: “Importar acervo no LegalOS”. Passo 3: “Sincronizar todos os processos” (um login só; eventos e um lote de anexos por processo — repita para continuar a retrocarga). Para um processo específico, use “Sincronizar TJSP/eproc” dentro dele."
+            : conn.status === "SYNCING"
+              ? "Importando o acervo… acompanhe no terminal acima."
+              : "Passo 1: valide o login. O robô entra no eproc com o certificado e o autenticador; quando aparecer “Login validado”, o botão de importar o acervo é liberado."}
+        </p>
+      )}
       <div className="flex flex-wrap items-start gap-2">
         <Button size="sm" variant="secondary" disabled={pending} onClick={onUpdate}>Atualizar certificado e autenticador</Button>
         {pilotEnabled && <>
+          {target.adapterKey === "eproc-portal" && target.targetKey === "tjsp-1g" && conn.status === "CONNECTED" && (
+            <Button size="sm" variant="primary" loading={pending} disabled={pending} onClick={() => act(() => syncEprocPortfolioAction(conn.id!))}>
+              Importar acervo no LegalOS
+            </Button>
+          )}
+          {target.adapterKey === "eproc-portal" && target.targetKey === "tjsp-1g" && conn.status === "CONNECTED" && (
+            <Button size="sm" variant="secondary" loading={pending} disabled={pending || working} onClick={() => act(() => syncAllEprocCasesAction(conn.id!))}>
+              Sincronizar todos os processos
+            </Button>
+          )}
           <Button
             size="sm"
             variant="secondary"
@@ -106,7 +145,7 @@ function ConnectionRow({ target, conn, pilotEnabled, onUpdate }: { target: Avail
             disabled={!conn.enabled || working}
             onClick={() => act(() => testConnectionAction(conn.id!, surface))}
           >
-            Testar de novo
+            {target.targetKey === "tjmg-1g" && target.adapterKey === "eproc-portal" ? "Ler relatórios do eproc" : target.targetKey === "tjsp-1g" && target.adapterKey === "eproc-portal" ? "Validar login de novo" : target.adapterKey === "eproc-portal" ? "Mapear listas do eproc" : "Testar de novo"}
           </Button>
           <Button
             size="sm"

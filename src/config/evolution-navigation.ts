@@ -26,6 +26,8 @@ import {
   Globe,
   LayoutDashboard,
   FolderKanban,
+  Archive,
+  Inbox,
 } from "lucide-react";
 import type { PermissionKey } from "@/lib/permissions/catalog";
 
@@ -75,6 +77,8 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   { key: "evo-juridico-ia", department: "juridico", label: "Inteligência artificial", href: "/ia", icon: Bot, permission: "ai:use" },
 
   { key: "evo-juridico-alertas", department: "juridico", label: "Central de alertas", href: "/alertas", icon: ShieldCheck },
+  { key: "evo-juridico-entrada-legalmail", department: "juridico", label: "Caixa de entrada", href: "/caixa-de-entrada/entrada", icon: Inbox, permission: "cases:read" },
+  { key: "evo-juridico-acervo", department: "juridico", label: "Acervo judicial", href: "/caixa-de-entrada/arquivo", icon: Archive, permission: "cases:read" },
   { key: "evo-juridico-publicacoes", department: "juridico", label: "Central Judicial", href: "/evolution/juridico/publicacoes", icon: Newspaper, permission: "cases:read" },
   { key: "evo-juridico-fontes", department: "juridico", label: "Fontes e conexões", href: "/evolution/juridico/fontes", icon: Globe, permission: "integrations:manage" },
 

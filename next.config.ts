@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
   // Para imagens Docker/implantação enxuta: BUILD_STANDALONE=1 npm run build, depois node .next/standalone/server.js
   ...(process.env.BUILD_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   // Baileys é ESM puro e usa módulos nativos opcionais: não pode ser empacotado.
-  serverExternalPackages: ["@whiskeysockets/baileys", "pino", "qrcode", "web-push"],
+  serverExternalPackages: ["@whiskeysockets/baileys", "pino", "qrcode", "web-push", "playwright-core"],
   poweredByHeader: false,
   reactStrictMode: true,
   async headers() {

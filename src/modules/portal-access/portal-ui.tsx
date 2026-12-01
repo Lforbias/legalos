@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input } from "@/components/ui/form";
+import { readCourtOtpQr } from "./otp-qr";
 import { connectPjeAction, deletePortalAccessAction, setPortalAccessEnabledAction, testPortalAccessAction } from "./actions";
 import type { PortalAccessSurface } from "@/server/services/portal-access.service";
 
@@ -33,25 +34,6 @@ function statusBadge(r: PortalRowView) {
     case "NEEDS_ACTION": return <Badge tone="warning">Precisa da sua ação</Badge>;
     default: return <Badge tone="danger">Não conectou</Badge>;
   }
-}
-
-/** Lê o QR Code do autenticador direto no navegador: a imagem NUNCA sai deste computador, só o texto da chave vai (cifrado) ao salvar. */
-async function readQr(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
-  const w = Math.max(1, Math.round(bitmap.width * scale));
-  const h = Math.max(1, Math.round(bitmap.height * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const c2d = canvas.getContext("2d", { willReadFrequently: true });
-  if (!c2d) throw new Error("Seu navegador não conseguiu abrir a imagem.");
-  c2d.drawImage(bitmap, 0, 0, w, h);
-  const { default: jsQR } = await import("jsqr");
-  const found = jsQR(c2d.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "attemptBoth" });
-  if (!found) throw new Error("Não consegui ler o QR Code nesta imagem. Tente um print mais nítido ou cole a chave em texto.");
-  if (!found.data.startsWith("otpauth://")) throw new Error("Esse QR Code não é de um autenticador (2º fator).");
-  return found.data;
 }
 
 export function PjeConnectForm({ targets, hasAccess, surface = "legacy" }: { targets: { key: string; label: string }[]; hasAccess: boolean; surface?: PortalAccessSurface }) {
@@ -132,7 +114,7 @@ export function PjeConnectForm({ targets, hasAccess, surface = "legacy" }: { tar
             if (!file) return;
             setError(undefined);
             try {
-              setOtp(await readQr(file));
+              setOtp(await readCourtOtpQr(file));
               setOtpMode("qr");
               setOtpNote("QR Code lido. A chave ficou guardada neste formulário e será cifrada ao salvar.");
             } catch (err) {

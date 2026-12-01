@@ -1,9 +1,10 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
+import { readCourtOtpQr } from "@/modules/portal-access/otp-qr";
 import { connectAdapterAction, type ConnectAdapterInput } from "./connect-adapter-actions";
 import type { AvailableTarget } from "./connection-actions";
 
@@ -19,10 +20,12 @@ export function ConnectAdapterForm({
   const router = useRouter();
   const [selectedTarget, setSelectedTarget] = useState("");
   const [otp, setOtp] = useState("");
+  const [otpNote, setOtpNote] = useState<string>();
   const [certificateId, setCertificateId] = useState("");
   const [error, setError] = useState<string>();
   const [done, setDone] = useState<string>();
   const [pending, start] = useTransition();
+  const otpFileRef = useRef<HTMLInputElement>(null);
 
   const selection = targets.length === 1
     ? `${targets[0]!.adapterKey}|${targets[0]!.targetKey}`
@@ -58,6 +61,7 @@ export function ConnectAdapterForm({
             return;
           }
           setOtp("");
+          setOtpNote(undefined);
           setCertificateId("");
           setDone(
             "Salvo. O teste de conexão foi colocado na fila. O resultado aparece quando o worker processar.",
@@ -104,19 +108,47 @@ export function ConnectAdapterForm({
           <Field
             label="Chave do autenticador (obrigatória)"
             htmlFor="adapter-otp"
-            hint="Informe a chave de configuração Base32 ou o endereço otpauth do aplicativo autenticador. O Legal OS gera o código temporário e guarda a chave cifrada."
+            hint="Envie o print do QR Code do aplicativo autenticador ou cole a chave. O QR é lido neste computador; o LegalOS guarda a chave cifrada."
           >
             <Input
               id="adapter-otp"
               type="password"
               required
               value={otp}
-              onChange={(e) => setOtp(e.target.value)}
+              onChange={(e) => { setOtp(e.target.value); setOtpNote(undefined); }}
               autoComplete="off"
               maxLength={2048}
               disabled={pending}
             />
           </Field>
+
+          <div className="-mt-2 flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => otpFileRef.current?.click()}>
+              Enviar print do QR Code
+            </Button>
+            {otp ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => { setOtp(""); setOtpNote(undefined); }}>Limpar chave</Button> : null}
+            <input
+              ref={otpFileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                setError(undefined);
+                try {
+                  setOtp(await readCourtOtpQr(file));
+                  setOtpNote("QR Code lido no navegador. A chave será cifrada ao conectar.");
+                } catch (cause) {
+                  setOtp("");
+                  setOtpNote(undefined);
+                  setError(cause instanceof Error ? cause.message : "Não consegui ler o QR Code.");
+                }
+              }}
+            />
+            {otpNote ? <span className="text-xs text-success" role="status">{otpNote}</span> : null}
+          </div>
 
           <div className="rounded-xl border border-dashed border-border p-3 text-xs text-muted">
             <p>

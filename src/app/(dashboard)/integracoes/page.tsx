@@ -30,6 +30,7 @@ import { datajudStatus } from "@/server/services/datajud.service";
 import { DriveSettingsPanel } from "@/modules/google/google-ui";
 import { getDriveSettings } from "@/server/services/google-drive.service";
 import { requireTenant } from "@/server/session";
+import { getTjspEprocRuntimeStatus } from "@/server/services/box-runtime.service";
 
 export const metadata: Metadata = { title: "Integrações" };
 
@@ -82,6 +83,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   ` : [];
   const scopeOptions = Object.entries(API_SCOPES).filter(([key, v]) => key !== "legalmail:ingest" && (BOX_AVAILABLE || (!key.startsWith("pje:") && !isBoxPermission(v.permission)))).map(([key, v]) => ({ key, label: v.label, allowed: can(ctx, v.permission) }));
   const [hooks, deliveries] = await Promise.all([listWebhooks(ctx), recentDeliveries(ctx)]);
+  const tjspEprocRuntime = await getTjspEprocRuntimeStatus(ctx);
   const eventLabels: Record<string, string> = { ...WEBHOOK_EVENTS, ping: "Teste" };
   const eventOptions = Object.entries(WEBHOOK_EVENTS).filter(([key]) => BOX_AVAILABLE || !isBoxEvent(key)).map(([key, label]) => ({ key, label }));
   const active = s.keyConfigured && s.orgEnabled;
@@ -97,6 +99,20 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         ) : null}
         {sp.google === "ok" ? <Alert tone="success">Google conectado. Falta só ligar o Drive neste escritório.</Alert> : null}
         {sp.google === "erro" ? <Alert tone="error">Não foi possível conectar ao Google{sp.msg ? `: ${sp.msg.slice(0, 160)}` : "."}</Alert> : null}
+        <Card>
+          <CardHeader
+            title="TJSP/eproc — conexão do Box"
+            action={tjspEprocRuntime.state === "READY" ? <Badge tone="success">Pronta</Badge> : tjspEprocRuntime.state === "OFFLINE" ? <Badge tone="danger">Offline</Badge> : <Badge tone="warning">Configuração pendente</Badge>}
+          />
+          <CardBody className="space-y-2 text-sm">
+            {tjspEprocRuntime.runtime ? <>
+              <p className="font-medium">{tjspEprocRuntime.runtime.label}</p>
+              <p className="text-muted">Worker {tjspEprocRuntime.runtime.workerOnline ? "online" : "sem contato recente"} · sessão do tribunal {tjspEprocRuntime.runtime.sessionState === "authenticated" ? "autenticada" : "precisa de atenção"} · envio automático {tjspEprocRuntime.runtime.automaticTransfer ? "ligado" : "desligado"}</p>
+              <p className="text-xs text-muted">Último sinal: {formatDateTime(tjspEprocRuntime.runtime.lastHeartbeatAt, ctx.timezone)}{tjspEprocRuntime.runtime.lastSyncAt ? ` · última sincronização: ${formatDateTime(tjspEprocRuntime.runtime.lastSyncAt, ctx.timezone)}` : ""}</p>
+            </> : <p className="text-muted">Este escritório ainda não tem um worker TJSP/eproc conectado.</p>}
+            {tjspEprocRuntime.state === "READY" ? <p className="text-xs text-muted">A conexão está pronta para receber consultas. O resultado e a cobertura de eventos/documentos aparecem no processo depois de cada sincronização.</p> : <p className="text-xs text-muted">A tela mostra o estado reportado pelo worker; ela não considera a conexão pronta até haver sessão autenticada e heartbeat recente.</p>}
+          </CardBody>
+        </Card>
         <Card>
           <CardHeader title="Google Drive / Docs (opcional)" action={drive.enabled ? <Badge tone="success">Ligado</Badge> : <Badge tone="warning">Desligado</Badge>} />
           <CardBody className="space-y-3 text-sm">

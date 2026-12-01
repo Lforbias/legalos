@@ -181,7 +181,7 @@ export async function getValuation(ctx: TenantContext, caseId: string) {
 
 // ======================= histórico consolidado =======================
 
-export type HistoryItem = { at: string; source: string; title: string; detail?: string; href?: string };
+export type HistoryItem = { at: string; source: string; title: string; detail?: string; href?: string; documentId?: string; documentMimeType?: string; documentSizeBytes?: number };
 
 /**
  * Tudo que aconteceu no processo, numa linha só: andamentos e registros, tarefas, prazos, intimações, petições, recursos,
@@ -227,7 +227,7 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
     }));
   if (can(ctx, "documents:read"))
     jobs.push(db.document.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Documento", title: r.name });
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Documento", title: r.name, documentId: r.id, documentMimeType: r.mimeType, documentSizeBytes: r.sizeBytes });
     }));
   if (can(ctx, "finance:read"))
     jobs.push(db.financeEntry.findMany({ where: { caseId, organizationId: org, status: { not: "CANCELED" } }, orderBy: { createdAt: "desc" }, take }).then((rows) => {

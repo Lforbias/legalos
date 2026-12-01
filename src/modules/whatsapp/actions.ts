@@ -6,7 +6,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import { connectAccount, deleteQuickReply, removeAccount, saveQuickReply, setAccountEnabled, syncTemplates, updateSettings } from "@/server/services/whatsapp-account.service";
-import { attachMessageToDocuments, caseOptions, createDeadlineFromConversation, createEventFromConversation, createLeadFromConversation, createTaskFromConversation, linkCase, type CaseOption } from "@/server/services/chat-links.service";
+import { attachMessageToDocuments, caseOptions, createDeadlineFromConversation, createEventFromConversation, createLeadFromConversation, createTaskFromConversation, linkCase, unlinkCase, type CaseOption } from "@/server/services/chat-links.service";
 import { deleteQueue, distributePending, saveQueue, setMyAvailability, transferToQueue } from "@/server/services/chat-queue.service";
 import { deleteAutomation, saveAutomation, setAutomationActive } from "@/server/services/chat-automation.service";
 import { setSwitch, stopAllMessaging, SWITCH_KEYS } from "@/server/services/chat-switches.service";
@@ -259,30 +259,39 @@ export async function linkCaseAction(conversationId: string, caseId: string | nu
   });
 }
 
-export async function createTaskFromChatAction(conversationId: string, input: { title: string; description?: string; dueDate?: string; priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT"; assigneeId?: string; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
+export async function unlinkCaseAction(conversationId: string, caseId: string): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const i = parse(z.object({ title: z.string().max(200), description: z.string().max(3000).optional(), dueDate: z.union([ymd, z.literal("")]).optional(), priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), assigneeId: z.union([z.string().uuid(), z.literal("")]).optional(), messageId: optId }), input);
+    await unlinkCase(ctx, parse(uuidSchema, conversationId), parse(uuidSchema, caseId));
+    revalidatePath("/atendimento");
+    return undefined;
+  });
+}
+
+export async function createTaskFromChatAction(conversationId: string, input: { title: string; description?: string; dueDate?: string; priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT"; assigneeId?: string; caseId?: string | null; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const i = parse(z.object({ title: z.string().max(200), description: z.string().max(3000).optional(), dueDate: z.union([ymd, z.literal("")]).optional(), priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(), assigneeId: z.union([z.string().uuid(), z.literal("")]).optional(), caseId: uuidSchema.nullable().optional(), messageId: optId }), input);
     const r = await createTaskFromConversation(ctx, parse(uuidSchema, conversationId), { ...i, assigneeId: i.assigneeId || undefined });
     revalidatePath("/atendimento");
     return r;
   });
 }
 
-export async function createEventFromChatAction(conversationId: string, input: { title: string; date: string; kind?: "HEARING" | "MEETING" | "DILIGENCE" | "OTHER"; startTime?: string; endTime?: string; allDay?: boolean; description?: string; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
+export async function createEventFromChatAction(conversationId: string, input: { title: string; date: string; kind?: "HEARING" | "MEETING" | "DILIGENCE" | "OTHER"; startTime?: string; endTime?: string; allDay?: boolean; description?: string; caseId?: string | null; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const i = parse(z.object({ title: z.string().max(200), date: ymd, kind: z.enum(["HEARING", "MEETING", "DILIGENCE", "OTHER"]).optional(), startTime: z.union([hhmm, z.literal("")]).optional(), endTime: z.union([hhmm, z.literal("")]).optional(), allDay: z.boolean().optional(), description: z.string().max(1500).optional(), messageId: optId }), input);
+    const i = parse(z.object({ title: z.string().max(200), date: ymd, kind: z.enum(["HEARING", "MEETING", "DILIGENCE", "OTHER"]).optional(), startTime: z.union([hhmm, z.literal("")]).optional(), endTime: z.union([hhmm, z.literal("")]).optional(), allDay: z.boolean().optional(), description: z.string().max(1500).optional(), caseId: uuidSchema.nullable().optional(), messageId: optId }), input);
     const r = await createEventFromConversation(ctx, parse(uuidSchema, conversationId), i);
     revalidatePath("/atendimento");
     return r;
   });
 }
 
-export async function createDeadlineFromChatAction(conversationId: string, input: { title: string; dueDate: string; notes?: string; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
+export async function createDeadlineFromChatAction(conversationId: string, input: { title: string; dueDate: string; notes?: string; caseId?: string | null; messageId?: string | null }): Promise<ActionState<{ id: string }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const i = parse(z.object({ title: z.string().max(200), dueDate: ymd, notes: z.string().max(1500).optional(), messageId: optId }), input);
+    const i = parse(z.object({ title: z.string().max(200), dueDate: ymd, notes: z.string().max(1500).optional(), caseId: uuidSchema.nullable().optional(), messageId: optId }), input);
     const r = await createDeadlineFromConversation(ctx, parse(uuidSchema, conversationId), i);
     revalidatePath("/atendimento");
     return r;
@@ -299,10 +308,10 @@ export async function createLeadFromChatAction(conversationId: string, input: { 
   });
 }
 
-export async function attachToDocumentsAction(messageId: string, target: "case" | "client"): Promise<ActionState<{ id: string }>> {
+export async function attachToDocumentsAction(messageId: string, target: "case" | "client", caseId?: string | null): Promise<ActionState<{ id: string }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const r = await attachMessageToDocuments(ctx, parse(uuidSchema, messageId), parse(z.enum(["case", "client"]), target));
+    const r = await attachMessageToDocuments(ctx, parse(uuidSchema, messageId), parse(z.enum(["case", "client"]), target), parse(uuidSchema.nullable().optional(), caseId));
     revalidatePath("/atendimento");
     return r;
   });

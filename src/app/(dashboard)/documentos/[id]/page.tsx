@@ -69,6 +69,22 @@ export default async function DocumentPage({ params, searchParams }: { params: P
       <div className="mb-4"><ReviewPanel documentId={doc.id} version={doc.currentVersion} reviews={reviews} canWrite={canWrite} userId={ctx.userId} /></div>
       <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
         <div className="space-y-4">
+          {["application/pdf", "text/html"].includes(doc.mimeType) ? (
+            <Card>
+              <CardHeader
+                title="Prévia do documento"
+                description={doc.mimeType === "text/html" ? "HTML isolado em sandbox; scripts e conteúdo externo não são executados." : "Visualização do PDF dentro do LegalOS."}
+              />
+              <CardBody>
+                <iframe
+                  src={`/api/documents/${doc.id}?inline=1`}
+                  title={`Prévia de ${doc.name}`}
+                  sandbox={doc.mimeType === "text/html" ? "" : undefined}
+                  className="h-[75vh] min-h-[32rem] w-full rounded-md border border-border bg-white"
+                />
+              </CardBody>
+            </Card>
+          ) : null}
           <Card>
             <CardHeader title="Histórico de versões" description="Cada envio gera uma nova versão; as anteriores continuam disponíveis para download." />
             <ul className="divide-y divide-border">

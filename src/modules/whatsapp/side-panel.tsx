@@ -114,24 +114,27 @@ export function SidePanel({ title, phone, data, meta, actions, controls, extras 
         ) : null}
 
         {tab === "processo" ? (
-          <Section title="Processo vinculado">
-            {d.caseInfo ? (
-              <div className="space-y-1" data-testid="side-case">
-                <Link href={`/processos/${d.caseInfo.id}`} className="text-sm font-medium underline">{d.caseInfo.number ?? d.caseInfo.title}</Link>
-                {d.caseInfo.number ? <div className="text-xs">{d.caseInfo.title}</div> : null}
-                <Row k="Situação" v={label(CASE_STATUS_LABEL, d.caseInfo.status)} />
-                {d.caseInfo.area ? <Row k="Área" v={d.caseInfo.area} /> : null}
-                {d.caseInfo.court ? <Row k="Tribunal" v={d.caseInfo.court} /> : null}
-                {d.caseInfo.phase ? <Row k="Fase" v={d.caseInfo.phase} /> : null}
-                {d.caseInfo.claimValue ? <Row k="Valor da causa" v={formatMoneyBR(d.caseInfo.claimValue)} /> : null}
+          <Section title={(d.caseInfos?.length ?? (d.caseInfo ? 1 : 0)) > 1 ? `${d.caseInfos.length} processos do cliente` : "Processos do cliente"}>
+            {(d.caseInfos?.length ? d.caseInfos : d.caseInfo ? [d.caseInfo] : []).length ? (d.caseInfos?.length ? d.caseInfos : [d.caseInfo!]).map((item) => (
+              <div key={item.id} className="space-y-1 border-b border-border pb-3 last:border-0" data-testid="side-case">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link href={`/processos/${item.id}`} className="text-sm font-medium underline">{item.number ?? item.title}</Link>
+                  <Badge tone={item.conversationLinked ? "success" : "neutral"}>{item.conversationLinked ? "Vinculado ao chat" : "Outro processo do cliente"}</Badge>
+                </div>
+                {item.number ? <div className="text-xs">{item.title}</div> : null}
+                <Row k="Situação" v={label(CASE_STATUS_LABEL, item.status)} />
+                {item.area ? <Row k="Área" v={item.area} /> : null}
+                {item.court ? <Row k="Tribunal" v={item.court} /> : null}
+                {item.phase ? <Row k="Fase" v={item.phase} /> : null}
+                {item.claimValue ? <Row k="Valor da causa" v={formatMoneyBR(item.claimValue)} /> : null}
                 <div className="pt-2 text-xs font-medium">Últimos andamentos</div>
-                {d.caseInfo.recent.length === 0 ? <Empty>Sem andamentos registrados.</Empty> : (
+                {item.recent.length === 0 ? <Empty>Sem andamentos registrados.</Empty> : (
                   <ul className="space-y-1">
-                    {d.caseInfo.recent.map((e) => <li key={e.id} className="text-xs"><span className="text-muted">{dt(e.at)}</span> — {e.title}</li>)}
+                    {item.recent.map((e) => <li key={e.id} className="text-xs"><span className="text-muted">{dt(e.at)}</span> — {e.title}</li>)}
                   </ul>
                 )}
               </div>
-            ) : <Empty>Nenhum processo vinculado (ou você não tem acesso). Use “Vincular processo” em Ações rápidas.</Empty>}
+            )) : <Empty>Nenhum processo vinculado (ou você não tem acesso). Use “Vincular processo” em Ações rápidas.</Empty>}
           </Section>
         ) : null}
 

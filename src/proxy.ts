@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "@/lib/auth/cookie";
 import { BOX_AVAILABLE, BOX_UNAVAILABLE_MESSAGE, isBoxPath } from "@/lib/box-retirement";
+import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview";
 import { liveKitCspOrigins } from "@/server/cowork/livekit";
 import { THEME_SCRIPT_CSP_HASH } from "@/lib/theme-script";
 
 // /api/cron e /api/v1 não usam cookie de sessão: autenticam por conta própria (segredo do agendador / chave de API).
-const PUBLIC_PREFIXES = ["/blog", "/ferramentas", "/comunidade", "/acesso", "/minha-conta", "/transparencia", "/sair-das-novidades", "/api/audience", "/sitemap.xml", "/robots.txt", "/brand", "/inicio", "/produto", "/apresentacao", "/login", "/register", "/forgot-password", "/reset-password", "/accept-invite", "/verify-email", "/api/health", "/api/ready", "/api/cron", "/api/v1", "/api/mcp", "/api/oauth", "/.well-known", "/api/billing/asaas/webhook", "/api/webhooks/fees", "/api/whatsapp/webhook", "/api/cowork/livekit/webhook"];
+const PUBLIC_PREFIXES = ["/blog", "/ferramentas", "/comunidade", "/acesso", "/minha-conta", "/transparencia", "/sair-das-novidades", "/api/audience", "/sitemap.xml", "/robots.txt", "/brand", "/inicio", "/produto", "/apresentacao", "/login", "/register", "/forgot-password", "/reset-password", "/accept-invite", "/verify-email", "/api/health", "/api/ready", "/api/cron", "/api/v1", "/api/court-sync", "/api/box-lab", "/api/mcp", "/api/oauth", "/.well-known", "/api/billing/asaas/webhook", "/api/webhooks/fees", "/api/whatsapp/webhook", "/api/cowork/livekit/webhook"];
 
 /**
  * Proxy (middleware do Next 16): correlation id + redirecionamento rápido de visitantes sem cookie.
@@ -44,7 +45,13 @@ export function proxy(request: NextRequest) {
   headers.set("content-security-policy", csp);
 
   const { pathname, search } = request.nextUrl;
-  if (!BOX_AVAILABLE && isBoxPath(pathname)) {
+  const isLegalMailPreviewPath = ["/caixa-de-entrada/arquivo", "/caixa-de-entrada/entrada"].includes(pathname)
+    || /^\/caixa-de-entrada\/entrada\/[0-9a-f-]{36}$/i.test(pathname);
+  const isLegalMailPreview = isLegalMailPreviewPath && legalMailArchivePreviewEnabled();
+  // The first Box product pilot is a separate, tenant-authenticated job API. Keep the retired
+  // Box surfaces blocked globally; only these two job routes bypass the blanket retirement gate.
+  const isBoxPilotJobApi = pathname === "/api/box/jobs" || /^\/api\/box\/jobs\/[0-9a-f-]{36}$/i.test(pathname);
+  if (!BOX_AVAILABLE && isBoxPath(pathname) && !isLegalMailPreview && !isBoxPilotJobApi) {
     const res = pathname.startsWith("/api/")
       ? NextResponse.json({ error: { code: "box_removed", message: BOX_UNAVAILABLE_MESSAGE } }, { status: 410 })
       : new NextResponse(BOX_UNAVAILABLE_MESSAGE, { status: 404 });

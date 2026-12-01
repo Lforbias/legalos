@@ -7,6 +7,7 @@ const LINKS = [
   { href: "/admin/conteudo", label: "Conteúdo e audiência" },
   { href: "/admin/comercial", label: "Comercial" },
   { href: "/admin/escritorios", label: "Escritórios" },
+  { href: "/admin/box", label: "Box Lab C" },
   { href: "/admin/planos", label: "Planos e preços" },
   { href: "/admin/onboarding", label: "Ativação Welcome" },
   { href: "/admin/codigos", label: "Códigos-presente" },

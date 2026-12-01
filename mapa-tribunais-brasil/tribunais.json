@@ -1,0 +1,1208 @@
+[
+  {
+    "code": "TJAC",
+    "name": "Tribunal de Justiça do Acre",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "AC"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjac.jus.br"
+  },
+  {
+    "code": "TJAL",
+    "name": "Tribunal de Justiça de Alagoas",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "AL"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjal.jus.br"
+  },
+  {
+    "code": "TJAP",
+    "name": "Tribunal de Justiça do Amapá",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "AP"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjap.jus.br"
+  },
+  {
+    "code": "TJAM",
+    "name": "Tribunal de Justiça do Amazonas",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "AM"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjam.jus.br"
+  },
+  {
+    "code": "TJBA",
+    "name": "Tribunal de Justiça da Bahia",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "BA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjba.jus.br"
+  },
+  {
+    "code": "TJCE",
+    "name": "Tribunal de Justiça do Ceará",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "CE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjce.jus.br"
+  },
+  {
+    "code": "TJDFT",
+    "name": "Tribunal de Justiça do Distrito Federal e dos Territórios",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "DF"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjdft.jus.br"
+  },
+  {
+    "code": "TJES",
+    "name": "Tribunal de Justiça do Espírito Santo",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "ES"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjes.jus.br"
+  },
+  {
+    "code": "TJGO",
+    "name": "Tribunal de Justiça de Goiás",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "GO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjgo.jus.br"
+  },
+  {
+    "code": "TJMA",
+    "name": "Tribunal de Justiça do Maranhão",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "MA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjma.jus.br"
+  },
+  {
+    "code": "TJMT",
+    "name": "Tribunal de Justiça de Mato Grosso",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "MT"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjmt.jus.br"
+  },
+  {
+    "code": "TJMS",
+    "name": "Tribunal de Justiça de Mato Grosso do Sul",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "MS"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjms.jus.br"
+  },
+  {
+    "code": "TJMG",
+    "name": "Tribunal de Justiça de Minas Gerais",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "MG"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjmg.jus.br"
+  },
+  {
+    "code": "TJPA",
+    "name": "Tribunal de Justiça do Pará",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "PA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjpa.jus.br"
+  },
+  {
+    "code": "TJPB",
+    "name": "Tribunal de Justiça da Paraíba",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "PB"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjpb.jus.br"
+  },
+  {
+    "code": "TJPR",
+    "name": "Tribunal de Justiça do Paraná",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "PR"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjpr.jus.br"
+  },
+  {
+    "code": "TJPE",
+    "name": "Tribunal de Justiça de Pernambuco",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "PE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjpe.jus.br"
+  },
+  {
+    "code": "TJPI",
+    "name": "Tribunal de Justiça do Piauí",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "PI"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjpi.jus.br"
+  },
+  {
+    "code": "TJRJ",
+    "name": "Tribunal de Justiça do Rio de Janeiro",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "RJ"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjrj.jus.br"
+  },
+  {
+    "code": "TJRN",
+    "name": "Tribunal de Justiça do Rio Grande do Norte",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "RN"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjrn.jus.br"
+  },
+  {
+    "code": "TJRS",
+    "name": "Tribunal de Justiça do Rio Grande do Sul",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "RS"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjrs.jus.br"
+  },
+  {
+    "code": "TJRO",
+    "name": "Tribunal de Justiça de Rondônia",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "RO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjro.jus.br"
+  },
+  {
+    "code": "TJRR",
+    "name": "Tribunal de Justiça de Roraima",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "RR"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjrr.jus.br"
+  },
+  {
+    "code": "TJSC",
+    "name": "Tribunal de Justiça de Santa Catarina",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "SC"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjsc.jus.br"
+  },
+  {
+    "code": "TJSP",
+    "name": "Tribunal de Justiça de São Paulo",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "SP"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjsp.jus.br"
+  },
+  {
+    "code": "TJSE",
+    "name": "Tribunal de Justiça de Sergipe",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "SE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjse.jus.br"
+  },
+  {
+    "code": "TJTO",
+    "name": "Tribunal de Justiça do Tocantins",
+    "branch": "ESTADUAL",
+    "ufs": [
+      "TO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjto.jus.br"
+  },
+  {
+    "code": "TRF1",
+    "name": "Tribunal Regional Federal da 1ª Região",
+    "branch": "FEDERAL",
+    "ufs": [
+      "AC",
+      "AM",
+      "AP",
+      "BA",
+      "DF",
+      "GO",
+      "MA",
+      "MT",
+      "PA",
+      "PI",
+      "RO",
+      "RR",
+      "TO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trf1.jus.br"
+  },
+  {
+    "code": "TRF2",
+    "name": "Tribunal Regional Federal da 2ª Região",
+    "branch": "FEDERAL",
+    "ufs": [
+      "ES",
+      "RJ"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trf2.jus.br"
+  },
+  {
+    "code": "TRF3",
+    "name": "Tribunal Regional Federal da 3ª Região",
+    "branch": "FEDERAL",
+    "ufs": [
+      "MS",
+      "SP"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trf3.jus.br"
+  },
+  {
+    "code": "TRF4",
+    "name": "Tribunal Regional Federal da 4ª Região",
+    "branch": "FEDERAL",
+    "ufs": [
+      "PR",
+      "RS",
+      "SC"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trf4.jus.br"
+  },
+  {
+    "code": "TRF5",
+    "name": "Tribunal Regional Federal da 5ª Região",
+    "branch": "FEDERAL",
+    "ufs": [
+      "AL",
+      "CE",
+      "PB",
+      "PE",
+      "RN",
+      "SE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trf5.jus.br"
+  },
+  {
+    "code": "TRF6",
+    "name": "Tribunal Regional Federal da 6ª Região",
+    "branch": "FEDERAL",
+    "ufs": [
+      "MG"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trf6.jus.br"
+  },
+  {
+    "code": "TRT1",
+    "name": "Tribunal Regional do Trabalho da 1ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "RJ"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt1.jus.br"
+  },
+  {
+    "code": "TRT2",
+    "name": "Tribunal Regional do Trabalho da 2ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "SP"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt2.jus.br"
+  },
+  {
+    "code": "TRT3",
+    "name": "Tribunal Regional do Trabalho da 3ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "MG"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt3.jus.br"
+  },
+  {
+    "code": "TRT4",
+    "name": "Tribunal Regional do Trabalho da 4ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "RS"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt4.jus.br"
+  },
+  {
+    "code": "TRT5",
+    "name": "Tribunal Regional do Trabalho da 5ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "BA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt5.jus.br"
+  },
+  {
+    "code": "TRT6",
+    "name": "Tribunal Regional do Trabalho da 6ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "PE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt6.jus.br"
+  },
+  {
+    "code": "TRT7",
+    "name": "Tribunal Regional do Trabalho da 7ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "CE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt7.jus.br"
+  },
+  {
+    "code": "TRT8",
+    "name": "Tribunal Regional do Trabalho da 8ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "AP",
+      "PA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt8.jus.br"
+  },
+  {
+    "code": "TRT9",
+    "name": "Tribunal Regional do Trabalho da 9ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "PR"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt9.jus.br"
+  },
+  {
+    "code": "TRT10",
+    "name": "Tribunal Regional do Trabalho da 10ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "DF",
+      "TO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt10.jus.br"
+  },
+  {
+    "code": "TRT11",
+    "name": "Tribunal Regional do Trabalho da 11ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "AM",
+      "RR"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt11.jus.br"
+  },
+  {
+    "code": "TRT12",
+    "name": "Tribunal Regional do Trabalho da 12ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "SC"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt12.jus.br"
+  },
+  {
+    "code": "TRT13",
+    "name": "Tribunal Regional do Trabalho da 13ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "PB"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt13.jus.br"
+  },
+  {
+    "code": "TRT14",
+    "name": "Tribunal Regional do Trabalho da 14ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "AC",
+      "RO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt14.jus.br"
+  },
+  {
+    "code": "TRT15",
+    "name": "Tribunal Regional do Trabalho da 15ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "SP"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt15.jus.br"
+  },
+  {
+    "code": "TRT16",
+    "name": "Tribunal Regional do Trabalho da 16ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "MA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt16.jus.br"
+  },
+  {
+    "code": "TRT17",
+    "name": "Tribunal Regional do Trabalho da 17ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "ES"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt17.jus.br"
+  },
+  {
+    "code": "TRT18",
+    "name": "Tribunal Regional do Trabalho da 18ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "GO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt18.jus.br"
+  },
+  {
+    "code": "TRT19",
+    "name": "Tribunal Regional do Trabalho da 19ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "AL"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt19.jus.br"
+  },
+  {
+    "code": "TRT20",
+    "name": "Tribunal Regional do Trabalho da 20ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "SE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt20.jus.br"
+  },
+  {
+    "code": "TRT21",
+    "name": "Tribunal Regional do Trabalho da 21ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "RN"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt21.jus.br"
+  },
+  {
+    "code": "TRT22",
+    "name": "Tribunal Regional do Trabalho da 22ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "PI"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt22.jus.br"
+  },
+  {
+    "code": "TRT23",
+    "name": "Tribunal Regional do Trabalho da 23ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "MT"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt23.jus.br"
+  },
+  {
+    "code": "TRT24",
+    "name": "Tribunal Regional do Trabalho da 24ª Região",
+    "branch": "TRABALHO",
+    "ufs": [
+      "MS"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.trt24.jus.br"
+  },
+  {
+    "code": "TRE-AC",
+    "name": "Tribunal Regional Eleitoral do Acre",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "AC"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-ac.jus.br"
+  },
+  {
+    "code": "TRE-AL",
+    "name": "Tribunal Regional Eleitoral do Alagoas",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "AL"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-al.jus.br"
+  },
+  {
+    "code": "TRE-AP",
+    "name": "Tribunal Regional Eleitoral do Amapá",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "AP"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-ap.jus.br"
+  },
+  {
+    "code": "TRE-AM",
+    "name": "Tribunal Regional Eleitoral do Amazonas",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "AM"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-am.jus.br"
+  },
+  {
+    "code": "TRE-BA",
+    "name": "Tribunal Regional Eleitoral do Bahia",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "BA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-ba.jus.br"
+  },
+  {
+    "code": "TRE-CE",
+    "name": "Tribunal Regional Eleitoral do Ceará",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "CE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-ce.jus.br"
+  },
+  {
+    "code": "TRE-DF",
+    "name": "Tribunal Regional Eleitoral do Distrito Federal",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "DF"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-df.jus.br"
+  },
+  {
+    "code": "TRE-ES",
+    "name": "Tribunal Regional Eleitoral do Espírito Santo",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "ES"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-es.jus.br"
+  },
+  {
+    "code": "TRE-GO",
+    "name": "Tribunal Regional Eleitoral do Goiás",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "GO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-go.jus.br"
+  },
+  {
+    "code": "TRE-MA",
+    "name": "Tribunal Regional Eleitoral do Maranhão",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "MA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-ma.jus.br"
+  },
+  {
+    "code": "TRE-MT",
+    "name": "Tribunal Regional Eleitoral do Mato Grosso",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "MT"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-mt.jus.br"
+  },
+  {
+    "code": "TRE-MS",
+    "name": "Tribunal Regional Eleitoral do Mato Grosso do Sul",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "MS"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-ms.jus.br"
+  },
+  {
+    "code": "TRE-MG",
+    "name": "Tribunal Regional Eleitoral do Minas Gerais",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "MG"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-mg.jus.br"
+  },
+  {
+    "code": "TRE-PA",
+    "name": "Tribunal Regional Eleitoral do Pará",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "PA"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-pa.jus.br"
+  },
+  {
+    "code": "TRE-PB",
+    "name": "Tribunal Regional Eleitoral do Paraíba",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "PB"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-pb.jus.br"
+  },
+  {
+    "code": "TRE-PR",
+    "name": "Tribunal Regional Eleitoral do Paraná",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "PR"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-pr.jus.br"
+  },
+  {
+    "code": "TRE-PE",
+    "name": "Tribunal Regional Eleitoral do Pernambuco",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "PE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-pe.jus.br"
+  },
+  {
+    "code": "TRE-PI",
+    "name": "Tribunal Regional Eleitoral do Piauí",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "PI"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-pi.jus.br"
+  },
+  {
+    "code": "TRE-RJ",
+    "name": "Tribunal Regional Eleitoral do Rio de Janeiro",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "RJ"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-rj.jus.br"
+  },
+  {
+    "code": "TRE-RN",
+    "name": "Tribunal Regional Eleitoral do Rio Grande do Norte",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "RN"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-rn.jus.br"
+  },
+  {
+    "code": "TRE-RS",
+    "name": "Tribunal Regional Eleitoral do Rio Grande do Sul",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "RS"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-rs.jus.br"
+  },
+  {
+    "code": "TRE-RO",
+    "name": "Tribunal Regional Eleitoral do Rondônia",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "RO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-ro.jus.br"
+  },
+  {
+    "code": "TRE-RR",
+    "name": "Tribunal Regional Eleitoral do Roraima",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "RR"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-rr.jus.br"
+  },
+  {
+    "code": "TRE-SC",
+    "name": "Tribunal Regional Eleitoral do Santa Catarina",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "SC"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-sc.jus.br"
+  },
+  {
+    "code": "TRE-SP",
+    "name": "Tribunal Regional Eleitoral do São Paulo",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "SP"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-sp.jus.br"
+  },
+  {
+    "code": "TRE-SE",
+    "name": "Tribunal Regional Eleitoral do Sergipe",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "SE"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-se.jus.br"
+  },
+  {
+    "code": "TRE-TO",
+    "name": "Tribunal Regional Eleitoral do Tocantins",
+    "branch": "ELEITORAL",
+    "ufs": [
+      "TO"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tre-to.jus.br"
+  },
+  {
+    "code": "TJMSP",
+    "name": "Tribunal de Justiça Militar de São Paulo",
+    "branch": "MILITAR_ESTADUAL",
+    "ufs": [
+      "SP"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjmsp.jus.br"
+  },
+  {
+    "code": "TJMMG",
+    "name": "Tribunal de Justiça Militar de Minas Gerais",
+    "branch": "MILITAR_ESTADUAL",
+    "ufs": [
+      "MG"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjmmg.jus.br"
+  },
+  {
+    "code": "TJMRS",
+    "name": "Tribunal de Justiça Militar do Rio Grande do Sul",
+    "branch": "MILITAR_ESTADUAL",
+    "ufs": [
+      "RS"
+    ],
+    "degrees": [
+      "1",
+      "2"
+    ],
+    "portalUrl": "https://www.tjmrs.jus.br"
+  },
+  {
+    "code": "STJ",
+    "name": "Superior Tribunal de Justiça",
+    "branch": "SUPERIOR",
+    "ufs": [],
+    "degrees": [
+      "ORIGINARIO"
+    ],
+    "portalUrl": "https://www.stj.jus.br"
+  },
+  {
+    "code": "TST",
+    "name": "Tribunal Superior do Trabalho",
+    "branch": "SUPERIOR",
+    "ufs": [],
+    "degrees": [
+      "ORIGINARIO"
+    ],
+    "portalUrl": "https://www.tst.jus.br"
+  },
+  {
+    "code": "TSE",
+    "name": "Tribunal Superior Eleitoral",
+    "branch": "SUPERIOR",
+    "ufs": [],
+    "degrees": [
+      "ORIGINARIO"
+    ],
+    "portalUrl": "https://www.tse.jus.br"
+  },
+  {
+    "code": "STM",
+    "name": "Superior Tribunal Militar",
+    "branch": "SUPERIOR",
+    "ufs": [],
+    "degrees": [
+      "ORIGINARIO"
+    ],
+    "portalUrl": "https://www.stm.jus.br"
+  },
+  {
+    "code": "STF",
+    "name": "Supremo Tribunal Federal",
+    "branch": "REFERENCIA",
+    "ufs": [],
+    "degrees": [
+      "ORIGINARIO"
+    ],
+    "portalUrl": "https://portal.stf.jus.br"
+  }
+]

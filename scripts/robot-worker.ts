@@ -17,7 +17,12 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stoppi
 let browser: Browser | null = null;
 const deps: RobotDeps = {
   openPage: async (certificate) => {
-    browser ??= await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] });
+    // Local/beta: ROBOT_HEADLESS=0 mostra a janela; ROBOT_CHROME_CHANNEL=chrome usa o Google Chrome instalado no Mac.
+    browser ??= await chromium.launch({
+      headless: process.env.ROBOT_HEADLESS !== "0",
+      ...(process.env.ROBOT_CHROME_CHANNEL ? { channel: process.env.ROBOT_CHROME_CHANNEL } : {}),
+      args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+    });
     const clientCertificates = certificate ? certificate.origins.map((origin) => ({ origin, pfx: pfxForTls(certificate.pfx, certificate.passphrase), passphrase: certificate.passphrase })) : [];
     const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates });
     // só o necessário para entrar: sem imagens, fontes ou mídia (menos memória e menos tráfego)

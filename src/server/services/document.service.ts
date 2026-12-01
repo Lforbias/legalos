@@ -31,6 +31,8 @@ export const ALLOWED_TYPES: Record<string, { mime: string; sniff: Sniff }> = {
   xls: { mime: "application/vnd.ms-excel", sniff: startsWith([0xd0, 0xcf, 0x11, 0xe0]) },
   txt: { mime: "text/plain; charset=utf-8", sniff: textLike },
   csv: { mime: "text/csv; charset=utf-8", sniff: textLike },
+  html: { mime: "text/html; charset=utf-8", sniff: textLike },
+  htm: { mime: "text/html; charset=utf-8", sniff: textLike },
 };
 
 export function sanitizeFileName(name: string): string {

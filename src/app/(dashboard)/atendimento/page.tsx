@@ -255,6 +255,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 status: opened.conversation.status, serviceStatus:opened.conversation.serviceStatus,
                 client: opened.conversation.client,
                 case: opened.conversation.case,
+                cases: opened.conversation.caseLinks.map(({ case: linkedCase }) => linkedCase),
                 lead: opened.conversation.lead,
                 can: { cases: can(ctx, "cases:read"), tasks: can(ctx, "tasks:write"), events: can(ctx, "deadlines:write") || can(ctx, "tasks:write"), deadlines: can(ctx, "deadlines:write"), leads: can(ctx, "crm:write"), documents: can(ctx, "documents:write") },
                 assignedToId: opened.conversation.assignedTo?.id ?? null,

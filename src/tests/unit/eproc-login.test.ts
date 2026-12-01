@@ -2,6 +2,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { detectEprocState, loginEprocPortal, loginEprocTjmg } from "@/lib/robots/eproc/login";
 import { pageSerializable } from "@/lib/robots/pje/signature";
+import { observeEprocPanel } from "@/lib/robots/eproc/panel";
+import { getTjmgReportLink, readTjmgReport } from "@/lib/robots/eproc/report";
 import { EPROC_PORTAL_TARGETS, eprocAllowedOrigins, getEprocPortalTarget, type EprocPortalTarget } from "@/lib/robots/eproc/targets";
 import { base32Encode, totpCode, totpStep, verifyTotp } from "@/lib/security/totp";
 
@@ -9,6 +11,7 @@ const ORIGIN = "https://eproc1g.tjmg.jus.br";
 const EPROC = `${ORIGIN}/eproc`;
 /** SSO oficial do catálogo do TJSP; só serve aqui para provar o redirecionamento para uma segunda origem permitida. */
 const SSO = "https://sso.tjsp.jus.br";
+const CERT_SSO = "https://certificado-sso.tjsp.jus.br";
 const FOREIGN = "https://portal-falso.example.com";
 const SECRET = base32Encode(Buffer.from("12345678901234567890"));
 const T0 = Date.UTC(2027, 0, 1, 12, 0, 5);
@@ -27,6 +30,7 @@ const certificateErrorHtml = `<!doctype html><html><head><title>:: eproc - Não 
 const captchaHtml = `<!doctype html><html><head><title>:: eproc ::</title></head><body><h1>Verificação de segurança</h1><div class="g-recaptcha" data-sitekey="chave-publica-de-teste" style="width:300px;height:80px"></div></body></html>`;
 const maintenanceHtml = `<!doctype html><html><head><title>Manutenção 0001234-56.2024.8.13.0024 — TALITA</title></head><body><h1>Sistema em manutenção</h1><input name="txtPrefill" value="SEGREDO-ABC123"><input type="button" value="Voltar"></body></html>`;
 const foreignOtpHtml = `<!doctype html><html><body><h1>Login</h1><label for="txtCodigo">Código</label><input id="txtCodigo" name="txtCodigo"><button id="btnValidar" type="submit">Validar</button></body></html>`;
+const eprocPanelHtml = `<!doctype html><html><head><title>Painel do Advogado</title></head><body><table><tr><td>Processos com prazo em aberto</td><td>4</td></tr><tr><td>Processos pendentes de citação/intimação</td><td>2</td></tr></table><a href="${EPROC}/controlador.php?acao=relacao_processos&num_processo_bi=123456789">Relação de Processos</a><a href="${EPROC}/controlador.php?acao=ultimas_movimentacoes">Últimas Movimentações</a></body></html>`;
 
 type Reply = { status?: number; body?: string; delayMs?: number };
 type Log = { posts: string[]; certForms: URLSearchParams[]; otpHosts: string[]; foreignPosts: string[]; requests: string[] };
@@ -35,6 +39,7 @@ type FixtureOptions = {
   afterCert?: Reply;
   /** Rotas extras (têm prioridade sobre as padrão). */
   handler?: (url: URL, method: string) => Reply | undefined;
+  abort?: (url: URL, method: string) => boolean;
   login?: Parameters<typeof loginHtml>[0];
   invalidPassword?: boolean;
 };
@@ -54,17 +59,18 @@ async function fixture(fn: (page: Page, log: Log) => Promise<void>, options: Fix
     const url = new URL(request.url());
     const method = request.method();
     log.requests.push(`${method} ${url.host}${url.pathname}`);
+    if (options.abort?.(url, method)) return route.abort("connectionfailed");
     const form = new URLSearchParams(request.postData() ?? "");
     let reply: Reply | undefined = options.handler?.(url, method);
     if (!reply && method === "POST" && url.origin === FOREIGN) log.foreignPosts.push(url.pathname);
-    if (!reply && (url.origin === ORIGIN || url.origin === SSO)) {
+    if (!reply && [ORIGIN, SSO, CERT_SSO].includes(url.origin)) {
       if (method === "GET" && url.pathname === "/eproc/") reply = { body: loginHtml(options.login) };
       else if (method === "GET" && url.pathname === "/eproc/controlador.php") reply = { body: appHtml };
       else if (method === "GET" && url.searchParams.get("acao") === "token") reply = { body: otpHtml() };
       else if (method === "GET" && url.searchParams.get("acao") === "token_subfrm") reply = { body: otpHtml("", "externo_controlador.php?acao=token_validar") };
       else if (method === "GET" && url.searchParams.get("acao") === "erro_carregar_certificado_digital") reply = { body: slowCertificateHtml };
       else if (method === "GET" && url.searchParams.get("acao") === "erro_certificado_digital") reply = { body: certificateErrorHtml };
-      else if (method === "GET" && url.origin === SSO && url.pathname === "/auth/otp") reply = { body: otpHtml("", `${SSO}/auth/otp`) };
+      else if (method === "GET" && [SSO, CERT_SSO].includes(url.origin) && url.pathname === "/auth/otp") reply = { body: otpHtml("", `${url.origin}/auth/otp`) };
       else if (method === "POST" && url.searchParams.get("acao") === "login_cert") {
         log.posts.push("cert");
         log.certForms.push(form);
@@ -104,6 +110,46 @@ function runCertificate(page: Page, extra: Record<string, unknown> = {}) {
 const sso = () => ({ ...getEprocPortalTarget("tjsp-1g")!, loginUrl: `${EPROC}/` }) satisfies EprocPortalTarget;
 
 describe.skipIf(!browser)("login eproc TJMG", () => {
+  it("aguarda o redirecionamento lento de index.php depois do código sem reenviá-lo", async () => {
+    await fixture(async (page, log) => {
+      const { outcome, why } = await runCertificate(page);
+      expect(outcome, why).toMatchObject({ ok: true });
+      expect(log.requests.filter((request) => request.startsWith(`POST ${new URL(ORIGIN).host}/eproc/index.php`))).toHaveLength(1);
+    }, {
+      handler: (url, method) => method === "POST" && url.pathname === "/eproc/index.php"
+        ? { body: `<p>Aguarde</p><script>setTimeout(() => location.replace("${EPROC}/controlador.php?acao=principal"), 2400)</script>` }
+        : undefined,
+    });
+  });
+
+  it("lê o relatório vinculado à sessão sem abrir autos ou registrar ciência", async () => {
+    const context = await browser!.newContext();
+    try {
+      const page = await context.newPage();
+      const requests: string[] = [];
+      const action = "relatorio_processo_procurador_listar";
+      await context.route(`${EPROC}/**`, async (route) => {
+        const url = new URL(route.request().url());
+        const operation = url.searchParams.get("acao") ?? "";
+        requests.push(operation);
+        await route.fulfill({ contentType: "text/html; charset=utf-8", body: operation === action
+          ? "<table><tr><th>Número Processo</th><th>Último Evento</th><th>Data/Hora Ult. Evento</th></tr><tr><td><a href='?acao=abrir_prazo'>1234567-<br>00.2026.8.13.0001</a></td><td>Juntada</td><td>16/11/2026 12:00</td></tr></table>"
+          : `<a href='?acao=abrir_prazo'>Relação de Processos</a><a href='?acao=${action}&amp;hash=ficticio'>Relação de Processos</a>` });
+      });
+      await page.goto(`${EPROC}/controlador.php?acao=painel_adv_listar`);
+      const link = await getTjmgReportLink(page);
+      expect(link).toContain("hash=ficticio");
+      expect(await readTjmgReport(page, link!)).toEqual({
+        recognized: true, truncated: false,
+        rows: [{ processNumber: "1234567-00.2026.8.13.0001", event: "Juntada", eventDate: "16/11/2026 12:00" }],
+      });
+      expect(requests).toEqual(["painel_adv_listar", action]);
+      expect(context.pages()).toEqual([page]);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("classifica o formulário dentro do Chromium sem depender do runtime Node", async () => {
     await fixture(async (page) => {
       await page.goto(`${EPROC}/`, { waitUntil: "domcontentloaded" });
@@ -263,6 +309,16 @@ describe.skipIf(!browser)("login eproc TJMG", () => {
         expect(stored).not.toMatch(/SEGREDO-ABC123|segredo-hash|hash=|0001234|TALITA/i);
       }, { afterCert: redirect(`${EPROC}/externo_controlador.php?acao=manutencao&hash=segredo-hash`), handler: (url) => (url.pathname === "/eproc/externo_controlador.php" && url.searchParams.get("acao") === "manutencao" ? { body: maintenanceHtml } : undefined) });
     }, 20_000);
+
+    it("identifica falha de navegação TLS do navegador sem tratá-la como redirecionamento externo", async () => {
+      await fixture(async (page) => {
+        const { outcome, events } = await runCertificate(page);
+        expect(outcome).toMatchObject({ ok: false, code: "UNKNOWN_PAGE" });
+        expect(outcome.ok ? "" : outcome.message).toMatch(/eproc1g\.tjmg\.jus\.br.*ERR_CONNECTION_FAILED/i);
+        expect(outcome.ok ? "" : outcome.message).not.toMatch(/não está na lista oficial/i);
+        expect(events.join("\n")).toContain("Diagnóstico da tela");
+      }, { abort: (url, method) => method === "POST" && url.searchParams.get("acao") === "login_cert" });
+    }, 20_000);
   });
 
   describe("classificação das telas", () => {
@@ -302,7 +358,22 @@ describe("origens oficiais do fluxo eproc", () => {
   });
 
   it("inclui o SSO oficial quando o tribunal usa um", () => {
-    expect(eprocAllowedOrigins(getEprocPortalTarget("tjsp-1g")!)).toEqual(["https://eproc1g.tjsp.jus.br", "https://sso.tjsp.jus.br"]);
+    expect(eprocAllowedOrigins(getEprocPortalTarget("tjsp-1g")!)).toEqual(["https://eproc1g.tjsp.jus.br", "https://sso.tjsp.jus.br", CERT_SSO]);
+  });
+
+  it("TJSP: acompanha o host de certificado apontado pelo botão oficial do SSO", async () => {
+    await fixture(async (page, log) => {
+      const events: string[] = [];
+      const outcome = await loginEprocPortal(page, sso(), certCredentials, { ...base(), onProgress: (message) => { events.push(message); } });
+      expect(outcome, events.join(" / ")).toMatchObject({ ok: true });
+      expect(log.posts).toEqual(["cert", "otp"]);
+      expect(log.otpHosts).toEqual(["certificado-sso.tjsp.jus.br"]);
+    }, { afterCert: redirect(`${CERT_SSO}/auth/otp`) });
+  }, 20_000);
+
+  it("apresenta o certificado somente em hosts .jus.br fixados no catálogo", () => {
+    expect(eprocAllowedOrigins(getEprocPortalTarget("tjsp-2g")!)).toContain(CERT_SSO);
+    expect(EPROC_PORTAL_TARGETS.every((target) => eprocAllowedOrigins(target).every((origin) => new URL(origin).hostname.endsWith(".jus.br")))).toBe(true);
   });
 
   it("todo destino do catálogo é https e .jus.br", () => {
@@ -315,10 +386,24 @@ describe("origens oficiais do fluxo eproc", () => {
     }
   });
 
+  it("lê somente rótulos, contagens e caminhos do painel, sem coletar valores dos processos", async () => {
+    await fixture(async (page) => {
+      await page.goto(`${EPROC}/painel`, { waitUntil: "domcontentloaded" });
+      const observed = await observeEprocPanel(page, getEprocPortalTarget("tjmg-1g")!);
+      expect(observed?.sections).toEqual(expect.arrayContaining([
+        expect.objectContaining({ label: "Processos com prazo em aberto", count: 4 }),
+        expect.objectContaining({ label: "Processos pendentes de citação/intimação", count: 2 }),
+        expect.objectContaining({ label: "Relação de Processos", count: null, path: "/eproc/controlador.php", queryKeys: ["acao", "num_processo_bi"] }),
+      ]));
+      expect(JSON.stringify(observed)).not.toContain("123456789");
+    }, { handler: (url) => (url.pathname === "/eproc/painel" ? { body: eprocPanelHtml } : undefined) });
+  });
+
   it("recusa origem que não seja oficial (nunca vem de URL informada por usuário)", () => {
     const tjmg = getEprocPortalTarget("tjmg-1g")!;
     expect(() => eprocAllowedOrigins({ ...tjmg, ssoOrigin: "https://sso.exemplo.com" })).toThrow(/oficial/i);
     expect(() => eprocAllowedOrigins({ ...tjmg, ssoOrigin: "http://sso.tjmg.jus.br" })).toThrow(/oficial/i);
     expect(() => eprocAllowedOrigins({ ...tjmg, ssoOrigin: "https://www.certisign.com.br" })).toThrow(/oficial/i);
+    expect(() => eprocAllowedOrigins({ ...tjmg, authOrigins: ["https://autenticador.certisign.com.br"] })).toThrow(/oficial/i);
   });
 });

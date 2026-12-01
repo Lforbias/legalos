@@ -28,7 +28,8 @@ export type PanelData = {
   client: { id: string; name: string; type: string; status: string; document: string | null; email: string | null; phone: string | null } | null;
   lead: { id: string; name: string; stage: string; interest: string | null; estimatedValue: string | null; nextActionDate: string | null } | null;
   otherConversations: { id: string; phone: string; status: string; lastMessageAt: Date | null }[];
-  caseInfo: { id: string; number: string | null; title: string; status: string; area: string | null; court: string | null; phase: string | null; claimValue: string | null; recent: { id: string; title: string; kind: string; at: Date }[] } | null;
+  caseInfo: { id: string; number: string | null; title: string; status: string; area: string | null; court: string | null; phase: string | null; claimValue: string | null; recent: { id: string; title: string; kind: string; at: Date }[]; conversationLinked: boolean } | null;
+  caseInfos: { id: string; number: string | null; title: string; status: string; area: string | null; court: string | null; phase: string | null; claimValue: string | null; recent: { id: string; title: string; kind: string; at: Date }[]; conversationLinked: boolean }[];
   agenda: {
     tasks: { id: string; title: string; status: string; priority: string; due: string | null; overdue: boolean }[];
     deadlines: { id: string; title: string; status: string; due: string; caseId: string; overdue: boolean }[];
@@ -43,18 +44,32 @@ const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 export async function conversationPanel(ctx: TenantContext, conversationId: string): Promise<PanelData> {
   assertCan(ctx, "whatsapp:read");
   const org = ctx.organizationId;
-  const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: org }, select: { id: true, createdAt: true, lastInboundAt: true, clientId: true, caseId: true, leadId: true } });
+  const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: org }, select: { id: true, createdAt: true, lastInboundAt: true, clientId: true, caseId: true, caseLinks: { select: { caseId: true } }, leadId: true } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
   const today = todayYmd(ctx.timezone);
   const todayDate = new Date(`${today}T00:00:00Z`);
 
-  const [counts, firstIn, client, lead, others, caseRow, runs, sends, audits, bot] = await Promise.all([
+  const linkedCaseIds = [...new Set([...(conv.caseId ? [conv.caseId] : []), ...conv.caseLinks.map((item) => item.caseId)])];
+  const [counts, firstIn, client, lead, others, caseRows, runs, sends, audits, bot] = await Promise.all([
     db.whatsappMessage.groupBy({ by: ["direction"], where: { conversationId, organizationId: org }, _count: { _all: true } }),
     db.whatsappMessage.findFirst({ where: { conversationId, organizationId: org, direction: "IN" }, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
     conv.clientId && can(ctx, "clients:read") ? db.client.findFirst({ where: { id: conv.clientId, organizationId: org, deletedAt: null }, select: { id: true, name: true, type: true, status: true, document: true, email: true, phone: true } }) : null,
     conv.leadId && can(ctx, "crm:read") ? db.lead.findFirst({ where: { id: conv.leadId, organizationId: org, deletedAt: null }, select: { id: true, name: true, stage: true, interest: true, estimatedValue: true, nextActionDate: true } }) : null,
     conv.clientId ? db.whatsappConversation.findMany({ where: { organizationId: org, clientId: conv.clientId, id: { not: conversationId } }, orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 5, select: { id: true, waId: true, status: true, lastMessageAt: true } }) : [],
-    conv.caseId && can(ctx, "cases:read") ? db.case.findFirst({ where: { AND: [{ id: conv.caseId, organizationId: org, deletedAt: null }, caseVisibility(ctx)] }, select: { id: true, number: true, title: true, status: true, area: true, court: true, phase: true, claimValue: true } }) : null,
+    can(ctx, "cases:read") && (linkedCaseIds.length > 0 || conv.clientId) ? db.case.findMany({
+      where: {
+        AND: [
+          { organizationId: org, deletedAt: null },
+          caseVisibility(ctx),
+          { OR: [
+            ...(linkedCaseIds.length ? [{ id: { in: linkedCaseIds } }] : []),
+            ...(conv.clientId ? [{ parties: { some: { clientId: conv.clientId } } }] : []),
+          ] },
+        ],
+      },
+      orderBy: { updatedAt: "desc" },
+      select: { id: true, number: true, title: true, status: true, area: true, court: true, phase: true, claimValue: true },
+    }) : [],
     db.whatsappAutomationRun.findMany({ where: { conversationId, organizationId: org }, orderBy: { createdAt: "desc" }, take: 20, select: { id: true, status: true, message: true, createdAt: true, automation: { select: { name: true } } } }),
     can(ctx, "finance:read") ? db.whatsappBillingSend.findMany({ where: { conversationId, organizationId: org }, orderBy: { createdAt: "desc" }, take: 20, select: { id: true, status: true, kind: true, offsetDays: true, createdAt: true } }) : [],
     db.auditLog.findMany({ where: { organizationId: org, resourceType: "whatsapp_conversation", resourceId: conversationId, action: { in: Object.keys(AUDIT_LABEL) } }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, action: true, createdAt: true, user: { select: { name: true } } } }),
@@ -112,14 +127,21 @@ export async function conversationPanel(ctx: TenantContext, conversationId: stri
     ...(bot ? [{ id: "bot", at: bot.startedAt, kind: "BOT" as const, text: `Menu de triagem iniciado${bot.state === "DONE" ? " e concluído" : " (em andamento)"}` }] : []),
   ].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 40);
 
+  const caseInfos: PanelData["caseInfos"] = await Promise.all(caseRows.map(async (caseRow) => ({
+    id: caseRow.id, number: caseRow.number, title: caseRow.title, status: caseRow.status,
+    area: caseRow.area, court: caseRow.court, phase: caseRow.phase,
+    claimValue: caseRow.claimValue?.toString() ?? null,
+    conversationLinked: linkedCaseIds.includes(caseRow.id),
+    recent: await db.caseEvent.findMany({ where: { caseId: caseRow.id, organizationId: org }, orderBy: { occurredAt: "desc" }, take: 5, select: { id: true, title: true, kind: true, occurredAt: true } }).then((r) => r.map((e) => ({ id: e.id, title: e.title, kind: e.kind, at: e.occurredAt }))),
+  })));
+
   return {
     stats: { firstContact: conv.createdAt, lastInboundAt: conv.lastInboundAt, incoming: count("IN"), outgoing: count("OUT"), notes: count("NOTE"), firstReplyMinutes },
     client: client ? { ...client, type: client.type, status: client.status } : null,
     lead: lead ? { id: lead.id, name: lead.name, stage: lead.stage, interest: lead.interest, estimatedValue: lead.estimatedValue?.toString() ?? null, nextActionDate: ymd(lead.nextActionDate) } : null,
     otherConversations: others.map((o) => ({ id: o.id, phone: formatWaId(o.waId), status: o.status, lastMessageAt: o.lastMessageAt })),
-    caseInfo: caseRow
-      ? { id: caseRow.id, number: caseRow.number, title: caseRow.title, status: caseRow.status, area: caseRow.area, court: caseRow.court, phase: caseRow.phase, claimValue: caseRow.claimValue?.toString() ?? null, recent: await db.caseEvent.findMany({ where: { caseId: caseRow.id, organizationId: org }, orderBy: { occurredAt: "desc" }, take: 5, select: { id: true, title: true, kind: true, occurredAt: true } }).then((r) => r.map((e) => ({ id: e.id, title: e.title, kind: e.kind, at: e.occurredAt }))) }
-      : null,
+    caseInfo: caseInfos.find((item) => item.id === conv.caseId) ?? caseInfos[0] ?? null,
+    caseInfos,
     agenda,
     finance,
     history,

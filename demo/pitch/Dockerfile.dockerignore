@@ -1,0 +1,12 @@
+**
+!package.json
+!package-lock.json
+!prisma/**
+!tsconfig.json
+!next.config.ts
+!postcss.config.mjs
+!src/**
+!public/**
+!scripts/**
+!demo/pitch/prepare.ts
+!demo/pitch/Dockerfile

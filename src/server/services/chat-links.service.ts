@@ -28,6 +28,22 @@ async function loadConv(ctx: TenantContext, id: string) {
   return c;
 }
 
+/** Ação originada no chat só pode usar um processo vinculado à conversa e visível ao usuário. */
+async function actionCase(ctx: TenantContext, conversationId: string, caseId?: string | null) {
+  if (!caseId) return null;
+  const linked = await db.whatsappConversationCase.findFirst({
+    where: { organizationId: ctx.organizationId, conversationId, caseId },
+    select: { caseId: true },
+  });
+  const conversation = linked ? null : await db.whatsappConversation.findFirst({
+    where: { id: conversationId, organizationId: ctx.organizationId, caseId },
+    select: { id: true },
+  });
+  if (!linked && !conversation) throw new ConflictError("Esse processo não está vinculado a esta conversa.");
+  await assertCaseVisible(ctx, caseId);
+  return caseId;
+}
+
 const nameOf = (c: { contactName: string | null; client: { name: string } | null; waId: string }) => c.client?.name ?? c.contactName ?? formatWaId(c.waId);
 
 async function note(ctx: TenantContext, conversationId: string, body: string) {
@@ -70,8 +86,11 @@ export async function linkCase(ctx: TenantContext, conversationId: string, caseI
   assertCan(ctx, "whatsapp:write");
   const c = await loadConv(ctx, conversationId);
   if (!caseId) {
-    await db.whatsappConversation.update({ where: { id: conversationId }, data: { caseId: null } });
-    await audit({ action: "whatsapp.link_case", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { caseId: null }, meta: ctx.meta });
+    await db.$transaction(async (tx) => {
+      await tx.whatsappConversationCase.deleteMany({ where: { organizationId: ctx.organizationId, conversationId } });
+      await tx.whatsappConversation.update({ where: { id: conversationId }, data: { caseId: null } });
+      await audit({ action: "whatsapp.link_case", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { caseId: null }, meta: ctx.meta }, tx);
+    });
     return;
   }
   assertCan(ctx, "cases:read");
@@ -83,47 +102,75 @@ export async function linkCase(ctx: TenantContext, conversationId: string, caseI
     if (parties.length === 1) clientId = parties[0]!.clientId;
   }
   await db.$transaction(async (tx) => {
-    await tx.whatsappConversation.update({ where: { id: conversationId }, data: { caseId, ...(clientId && !c.clientId ? { clientId } : {}) } });
+    await tx.whatsappConversationCase.upsert({
+      where: { conversationId_caseId: { conversationId, caseId } },
+      create: { organizationId: ctx.organizationId, conversationId, caseId },
+      update: {},
+    });
+    await tx.whatsappConversation.update({ where: { id: conversationId }, data: { ...(c.caseId ? {} : { caseId }), ...(clientId && !c.clientId ? { clientId } : {}) } });
     await logCaseEvent(tx, ctx, caseId, { kind: "WHATSAPP", title: `Conversa de WhatsApp vinculada: ${nameOf(c)}` });
-    await audit({ action: "whatsapp.link_case", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { caseId }, meta: ctx.meta }, tx);
+    await audit({ action: "whatsapp.link_case", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { caseId, clientId }, meta: ctx.meta }, tx);
   });
   await note(ctx, conversationId, `Conversa vinculada ao processo ${found.number ?? found.title}.`);
 }
 
+export async function unlinkCase(ctx: TenantContext, conversationId: string, caseId: string) {
+  assertCan(ctx, "whatsapp:write");
+  assertCan(ctx, "cases:read");
+  const c = await loadConv(ctx, conversationId);
+  const found = await assertCaseVisible(ctx, caseId);
+  await db.$transaction(async (tx) => {
+    await tx.whatsappConversationCase.deleteMany({ where: { organizationId: ctx.organizationId, conversationId, caseId } });
+    if (c.caseId === caseId) {
+      const remaining = await tx.whatsappConversationCase.findFirst({
+        where: { organizationId: ctx.organizationId, conversationId },
+        orderBy: { createdAt: "asc" },
+        select: { caseId: true },
+      });
+      await tx.whatsappConversation.update({ where: { id: conversationId }, data: { caseId: remaining?.caseId ?? null } });
+    }
+    await audit({ action: "whatsapp.link_case", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { caseId: null, removedCaseId: caseId }, meta: ctx.meta }, tx);
+  });
+  await note(ctx, conversationId, `Vínculo com o processo ${found.number ?? found.title} removido.`);
+}
+
 // ---------------- criar a partir da conversa ----------------
 
-export type TaskFromChat = { title: string; description?: string; dueDate?: string; priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT"; assigneeId?: string; messageId?: string | null };
+export type TaskFromChat = { title: string; description?: string; dueDate?: string; priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT"; assigneeId?: string; caseId?: string | null; messageId?: string | null };
 
 export async function createTaskFromConversation(ctx: TenantContext, conversationId: string, i: TaskFromChat) {
   assertCan(ctx, "whatsapp:write");
   assertCan(ctx, "tasks:write");
   const c = await loadConv(ctx, conversationId);
+  const caseId = await actionCase(ctx, conversationId, i.caseId === undefined ? c.caseId : i.caseId);
   const description = `${(i.description ?? "").trim()}${await quoted(ctx, conversationId, i.messageId)}${origin(conversationId)}`.trim().slice(0, 4000);
-  const t = await createTask(ctx, { ...EMPTY_TASK, title: i.title, description, dueDate: i.dueDate ?? "", priority: i.priority ?? "NORMAL", assigneeId: i.assigneeId ?? ctx.userId, clientId: c.clientId ?? "", caseId: c.caseId ?? "" });
+  const t = await createTask(ctx, { ...EMPTY_TASK, title: i.title, description, dueDate: i.dueDate ?? "", priority: i.priority ?? "NORMAL", assigneeId: i.assigneeId ?? ctx.userId, clientId: c.clientId ?? "", caseId: caseId ?? "" });
   await note(ctx, conversationId, `Tarefa criada: “${t.title}”${t.dueDate ? ` (vence ${t.dueDate.toISOString().slice(0, 10).split("-").reverse().join("/")})` : ""}. Veja em Tarefas.`);
   return { id: t.id };
 }
 
-export type EventFromChat = Partial<Pick<EventInput, "kind" | "allDay" | "startTime" | "endTime" | "location" | "description">> & { title: string; date: string; messageId?: string | null };
+export type EventFromChat = Partial<Pick<EventInput, "kind" | "allDay" | "startTime" | "endTime" | "location" | "description">> & { title: string; date: string; caseId?: string | null; messageId?: string | null };
 
 export async function createEventFromConversation(ctx: TenantContext, conversationId: string, i: EventFromChat) {
   assertCan(ctx, "whatsapp:write");
   if (!can(ctx, "deadlines:write") && !can(ctx, "tasks:write")) assertCan(ctx, "deadlines:write");
   const c = await loadConv(ctx, conversationId);
+  const caseId = await actionCase(ctx, conversationId, i.caseId === undefined ? c.caseId : i.caseId);
   const description = `${(i.description ?? "").trim()}${await quoted(ctx, conversationId, i.messageId)}${origin(conversationId)}`.trim().slice(0, 2000);
-  const e = await createEvent(ctx, { ...EMPTY_EVENT, ...i, description, location: i.location ?? "", clientId: c.clientId ?? "", caseId: c.caseId ?? "" });
+  const e = await createEvent(ctx, { ...EMPTY_EVENT, ...i, description, location: i.location ?? "", clientId: c.clientId ?? "", caseId: caseId ?? "" });
   await note(ctx, conversationId, `Compromisso marcado na Agenda: “${e.title}” em ${i.date.split("-").reverse().join("/")}${i.allDay ? "" : ` às ${i.startTime ?? EMPTY_EVENT.startTime}`}.`);
   return { id: e.id };
 }
 
 /** Prazo nasce RASCUNHO e exige validação humana (regra do sistema). Precisa de processo. */
-export async function createDeadlineFromConversation(ctx: TenantContext, conversationId: string, i: { title: string; dueDate: string; notes?: string; messageId?: string | null }) {
+export async function createDeadlineFromConversation(ctx: TenantContext, conversationId: string, i: { title: string; dueDate: string; notes?: string; caseId?: string | null; messageId?: string | null }) {
   assertCan(ctx, "whatsapp:write");
   assertCan(ctx, "deadlines:write");
   const c = await loadConv(ctx, conversationId);
-  if (!c.caseId) throw new ConflictError("Vincule a conversa a um processo antes de criar o prazo.");
+  const caseId = await actionCase(ctx, conversationId, i.caseId === undefined ? c.caseId : i.caseId);
+  if (!caseId) throw new ConflictError("Vincule a conversa a um processo antes de criar o prazo.");
   const notes = `${(i.notes ?? "").trim()}${await quoted(ctx, conversationId, i.messageId)}${origin(conversationId)}`.trim().slice(0, 2000);
-  const d = await createDeadline(ctx, { caseId: c.caseId, title: i.title, kind: "", startDate: "", days: "", countType: "", dueDate: i.dueDate, internalDueDate: "", responsibleId: ctx.userId, notes, calculationNote: "" });
+  const d = await createDeadline(ctx, { caseId, title: i.title, kind: "", startDate: "", days: "", countType: "", dueDate: i.dueDate, internalDueDate: "", responsibleId: ctx.userId, notes, calculationNote: "" });
   await note(ctx, conversationId, `Prazo cadastrado (aguardando validação): “${d.title}”, data fatal ${i.dueDate.split("-").reverse().join("/")}. Valide em Prazos.`);
   return { id: d.id };
 }
@@ -145,7 +192,7 @@ export async function createLeadFromConversation(ctx: TenantContext, conversatio
 }
 
 /** Guarda o arquivo recebido na conversa nos documentos do processo (ou do cliente). */
-export async function attachMessageToDocuments(ctx: TenantContext, messageId: string, target: "case" | "client") {
+export async function attachMessageToDocuments(ctx: TenantContext, messageId: string, target: "case" | "client", targetCaseId?: string | null) {
   assertCan(ctx, "whatsapp:write");
   assertCan(ctx, "documents:write");
   const m = await db.whatsappMessage.findFirst({
@@ -154,7 +201,8 @@ export async function attachMessageToDocuments(ctx: TenantContext, messageId: st
   });
   if (!m?.mediaKey) throw new NotFoundError("Arquivo não encontrado.");
   const c = await loadConv(ctx, m.conversationId);
-  const owner = target === "case" ? { caseId: c.caseId } : { clientId: c.clientId };
+  const selectedCaseId = target === "case" ? await actionCase(ctx, m.conversationId, targetCaseId === undefined ? c.caseId : targetCaseId) : null;
+  const owner = target === "case" ? { caseId: selectedCaseId } : { clientId: c.clientId };
   if (!owner.caseId && !owner.clientId) throw new ConflictError(target === "case" ? "Vincule a conversa a um processo primeiro." : "Vincule a conversa a um cliente primeiro.");
   const chunks: Uint8Array[] = [];
   const reader = (await getObjectStream(m.mediaKey)).getReader();
@@ -183,7 +231,21 @@ export async function conversationsOfClient(ctx: TenantContext, clientId: string
 export async function conversationsOfCase(ctx: TenantContext, caseId: string) {
   if (!can(ctx, "whatsapp:read")) return [];
   await assertCaseVisible(ctx, caseId);
-  return db.whatsappConversation.findMany({ where: { organizationId: ctx.organizationId, caseId }, orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 10, select: rowSelect });
+  const clients = await db.caseParty.findMany({ where: { caseId, clientId: { not: null } }, select: { clientId: true } });
+  const clientIds = clients.flatMap((party) => party.clientId ? [party.clientId] : []);
+  return db.whatsappConversation.findMany({
+    where: {
+      organizationId: ctx.organizationId,
+      OR: [
+        { caseId },
+        { caseLinks: { some: { caseId, organizationId: ctx.organizationId } } },
+        ...(clientIds.length ? [{ clientId: { in: clientIds } }] : []),
+      ],
+    },
+    orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } },
+    take: 25,
+    select: rowSelect,
+  });
 }
 
 export async function conversationsOfLead(ctx: TenantContext, leadId: string) {
