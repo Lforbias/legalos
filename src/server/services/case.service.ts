@@ -369,7 +369,7 @@ export async function changeCaseStatus(ctx: TenantContext, id: string, status: C
 
 // ---------- pré-processual ----------
 
-/** Muda a etapa de um caso pré-processual. Só vale para natureza "Caso / pré-processual". */
+/** Muda a etapa de um caso pré-processual. Só vale para natureza "Caso (pré-processual)". */
 export async function changePreStage(ctx: TenantContext, id: string, stage: PreStage) {
   assertCan(ctx, "cases:write");
   await assertCaseVisible(ctx, id);

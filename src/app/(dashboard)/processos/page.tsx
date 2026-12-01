@@ -10,7 +10,7 @@ import { Input, Select } from "@/components/ui/form";
 import { Pagination } from "@/components/ui/pagination";
 import { cn } from "@/lib/utils";
 import { formatMoneyBR } from "@/lib/validation/money";
-import { CASE_AREAS, CASE_NATURE_LABEL, CASE_NATURES, CASE_STATUS_LABEL, CASE_STATUSES } from "@/modules/cases/schemas";
+import { CASE_AREAS, CASE_NATURE_LABEL, CASE_NATURES, CASE_STATUS_LABEL, CASE_STATUSES, PRE_STAGE_LABEL, type PreStage } from "@/modules/cases/schemas";
 import { StatusControl } from "@/modules/cases/case-panels";
 import { CaseActionsMenu } from "@/modules/cases/case-actions-menu";
 import { can } from "@/server/context";
@@ -162,7 +162,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
                           {c.confidential ? <Lock className="mr-1 inline h-3 w-3 text-warning" aria-label="Sigiloso" /> : null}
                           {c.title}
                         </Link>
-                        <p className="mt-0.5 text-xs text-muted">{CASE_NATURE_LABEL[c.nature as keyof typeof CASE_NATURE_LABEL]} · {c.number ?? c.legacyNumber ?? "Sem número"}</p>
+                        <p className="mt-0.5 text-xs text-muted">{CASE_NATURE_LABEL[c.nature as keyof typeof CASE_NATURE_LABEL]}{c.nature === "CASE" && c.preStage ? ` · ${PRE_STAGE_LABEL[c.preStage as PreStage]}` : ""} · {c.number ?? c.legacyNumber ?? "Sem número"}</p>
                         <p className="mt-1 truncate text-xs text-muted">{c.parties.map((p) => p.client?.name ?? p.name).join(", ") || "Sem cliente vinculado"}</p>
                         <div className="mt-2 flex items-center justify-between gap-2">
                           <span className="truncate text-[11px] text-muted">{c.responsible?.name ?? "Sem responsável"}</span>
@@ -201,7 +201,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
                           {c.confidential ? <Lock className="mr-1 inline h-3.5 w-3.5 text-warning" aria-label="Sigiloso" /> : null}
                           {c.title}
                         </Link>
-                        <p className="text-xs tabular-nums text-muted">{CASE_NATURE_LABEL[c.nature as keyof typeof CASE_NATURE_LABEL]} · {c.number ?? c.legacyNumber ?? "Sem número"}</p>
+                        <p className="text-xs tabular-nums text-muted">{CASE_NATURE_LABEL[c.nature as keyof typeof CASE_NATURE_LABEL]}{c.nature === "CASE" && c.preStage ? ` · ${PRE_STAGE_LABEL[c.preStage as PreStage]}` : ""} · {c.number ?? c.legacyNumber ?? "Sem número"}</p>
                       </td>
                       <td className="hidden px-4 py-2.5 text-xs text-muted md:table-cell">{c.parties.map((p) => p.client?.name ?? p.name).join(", ") || "—"}</td>
                       <td className="hidden px-4 py-2.5 text-xs text-muted lg:table-cell">
