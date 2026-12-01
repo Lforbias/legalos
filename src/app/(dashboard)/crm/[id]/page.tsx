@@ -14,8 +14,8 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { formatPhone } from "@/lib/format/phone";
 import { uuidSchema } from "@/lib/validation/common";
 import { formatMoneyBR } from "@/lib/validation/money";
-import { ActivityForm, ConvertForm, DeleteLeadButton, LostForm, OpenPreCaseForm, ReopenButton, StageSelect } from "@/modules/crm/lead-controls";
-import { CASE_NATURE_LABEL, PRE_STAGE_LABEL, type PreStage } from "@/modules/cases/schemas";
+import { ActivityForm, ConvertForm, DeleteLeadButton, LostForm, ReopenButton, StageSelect } from "@/modules/crm/lead-controls";
+import { CASE_NATURE_LABEL } from "@/modules/cases/schemas";
 import { ProposalControls } from "@/modules/crm/proposal-controls";
 import { ACTIVITY_LABEL, LEAD_STAGE_LABEL, LEAD_STAGE_TONE, PROPOSAL_STATUS_LABEL, type LeadStageKey, type ProposalStatusKey } from "@/modules/crm/schemas";
 import { can } from "@/server/context";
@@ -41,7 +41,6 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   }) : null;
   const tz = organization.timezone;
   const leadCases = await listLeadCases(ctx, l.id);
-  const defaultCaseTitle = (l.interest ?? "").trim().length >= 3 ? l.interest!.trim().slice(0, 200) : `Caso de ${l.name}`.slice(0, 200);
   const stage = l.stage as LeadStageKey;
   const open = stage !== "WON" && stage !== "LOST";
   const canWrite = can(ctx, "crm:write");
@@ -81,26 +80,20 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
           {!l.clientId || client ? <ClientWhatsappCard ctx={ctx} leadId={l.id} client={client ?? { id: null, name: l.name, phone: l.phone }} /> : null}
           {client ? <ClientDocuments ctx={ctx} clientId={client.id} revalidate={`/crm/${l.id}`} /> : null}
 
-          {leadCases.length > 0 || (stage === "WON" && l.clientId && can(ctx, "cases:write")) ? (
+          {leadCases.length > 0 ? (
             <Card>
-              <CardHeader title="Casos e processos" description="Nascidos deste lead. O pré-processual segue para processo judicial quando a ação for distribuída." />
+              <CardHeader title="Casos e processos" description="Nascidos deste lead." />
               <ul className="divide-y divide-border">
                 {leadCases.map((c) => (
                   <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                     <Link href={`/processos/${c.id}`} className="text-sm font-medium underline-offset-2 hover:underline">{c.title}</Link>
                     <span className="flex items-center gap-2">
                       <Badge>{CASE_NATURE_LABEL[c.nature as keyof typeof CASE_NATURE_LABEL] ?? c.nature}</Badge>
-                      {c.nature === "CASE" && c.preStage ? <Badge tone="info">{PRE_STAGE_LABEL[c.preStage as PreStage]}</Badge> : null}
+                      
                     </span>
                   </li>
                 ))}
               </ul>
-              {stage === "WON" && l.clientId && can(ctx, "cases:write") && canWrite ? (
-                <CardBody className="border-t border-border">
-                  <p className="mb-2 text-sm font-medium">Abrir novo caso pré-processual</p>
-                  <OpenPreCaseForm leadId={l.id} defaultTitle={defaultCaseTitle} />
-                </CardBody>
-              ) : null}
             </Card>
           ) : null}
 
@@ -151,7 +144,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                   <CardBody><StageSelect leadId={l.id} stage={l.stage} /></CardBody>
                 </Card>
                 {can(ctx, "clients:write") ? (
-                  <Card><CardBody><ConvertForm canReadClients={can(ctx, "clients:read")} canWriteCases={can(ctx, "cases:write")} defaultCaseTitle={defaultCaseTitle} leadId={l.id} type={l.type} /></CardBody></Card>
+                  <Card><CardBody><ConvertForm canReadClients={can(ctx, "clients:read")} leadId={l.id} type={l.type} /></CardBody></Card>
                 ) : null}
                 <Card><CardBody><LostForm leadId={l.id} /></CardBody></Card>
               </>
