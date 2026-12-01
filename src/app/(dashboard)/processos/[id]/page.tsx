@@ -631,7 +631,6 @@ async function Timeline({ caseId, ctx, tz, source, canWrite }: { caseId: string;
               </Link>
             ))}
           </div>
-          {events.length === 0 ? <p className="text-sm text-muted">Nenhum evento para este filtro.</p> : null}
           <TimelineTree
             timezone={tz}
             events={events.map((event) => ({ ...event, occurredAt: event.occurredAt.toISOString() }))}

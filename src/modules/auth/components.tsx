@@ -124,11 +124,7 @@ export function RegisterForm({ inviteToken, inviteEmail, needsCode = false }: { 
   });
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <div className="space-y-1">
-        <p className="text-xs font-medium uppercase tracking-wide text-primary-text">LegalOS · {inviteToken ? "Convite para equipe" : "Comece por aqui · 1 de 2"}</p>
-        <h1 className="text-lg font-semibold">{inviteToken ? "Entre na sua equipe" : "Crie seu acesso"}</h1>
-        <p className="text-sm text-muted">{inviteToken ? "Confirme seus dados para aceitar o convite. Você entrará no escritório existente." : "Depois, vamos preparar seu espaço de trabalho em poucas etapas. O período de teste atual não registra cobrança."}</p>
-      </div>
+      <h1 className="text-lg font-semibold">Criar conta</h1>
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Field label="Nome completo" htmlFor="name" error={fieldError(form, "name")}>
         <Input id="name" autoComplete="name" aria-invalid={!!form.formState.errors.name} {...form.register("name")} />

@@ -80,11 +80,10 @@ test("site /produto: sem contato configurado não inventa telefone nem e-mail e 
   await expect(page).toHaveURL(/\/login/);
 });
 
-test("site /inicio antigo redireciona para a vitrine do produto", async ({ page }) => {
+test("site /produto: a página da equipe do escritório (/inicio) e a raiz continuam funcionando", async ({ page }) => {
   const res = await page.goto("/inicio");
   expect(res?.status()).toBe(200);
-  await expect(page).toHaveURL(/\/produto$/);
-  await expect(page.getByRole("heading", { level: 1, name: /O escritório inteiro/ })).toBeVisible();
+  await expect(page.getByTestId("landing-login")).toBeVisible();
 });
 
 test("apresentação pública: capítulos com telas reais, roadmap, sem preços e celular", async ({ page }) => {

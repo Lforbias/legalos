@@ -59,15 +59,6 @@ export function proxy(request: NextRequest) {
     res.headers.set("Content-Security-Policy", csp);
     return res;
   }
-  // A página antiga do escritório foi removida; conserve apenas o endereço como atalho para a vitrine do produto.
-  if (pathname === "/inicio") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/produto";
-    const res = NextResponse.redirect(url, 308);
-    res.headers.set("x-request-id", requestId);
-    res.headers.set("content-security-policy", csp);
-    return res;
-  }
   // A raiz apresenta o produto para visitantes e usuários autenticados.
   if (pathname === "/") {
     const url = request.nextUrl.clone();
