@@ -596,6 +596,13 @@ model Case {
   organizationId String     @map("organization_id") @db.Uuid
   number         String?
   nature String @default("CASE")
+  /// Pré-processual: etapa antes de virar ação (TRIAGEM, DOCUMENTACAO, NEGOCIACAO, NOTIFICACAO, PREPARO_INICIAL, RESOLVIDO_SEM_ACAO).
+  preStage String? @map("pre_stage")
+  /// Lead do CRM que originou o caso.
+  leadId String? @map("lead_id") @db.Uuid
+  lead Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  /// Quando o caso pré-processual virou processo judicial.
+  judicializedAt DateTime? @map("judicialized_at") @db.Timestamptz(3)
   departmentId String? @map("department_id") @db.Uuid
   department CaseDepartment? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   legacyNumber   String?    @map("legacy_number")
@@ -1424,6 +1431,7 @@ model Lead {
   proposals    Proposal[]
 
   whatsappConversations WhatsappConversation[] @relation("WhatsappLead")
+  cases                 Case[]
 
   @@index([organizationId, stage])
   @@map("leads")

@@ -2,9 +2,12 @@ import type { Prisma } from "@prisma/client";
 import { emitWebhookEvent } from "./webhook.service";
 import { db, type Tx } from "@/lib/db/client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
-import { onlyDigits } from "@/lib/validation/br-documents";
+import { formatCnj, onlyDigits } from "@/lib/validation/br-documents";
 import {
   CASE_STATUS_LABEL,
+  PRE_STAGE_LABEL,
+  preCaseSchema,
+  promoteSchema,
   createCaseSchema,
   caseSchema,
   noteSchema,
@@ -14,6 +17,9 @@ import {
   type CreateCaseInput,
   type NoteInput,
   type PartyInput,
+  type PreCaseInput,
+  type PreStage,
+  type PromoteInput,
 } from "@/modules/cases/schemas";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
@@ -111,7 +117,7 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
       skip: f.board ? 0 : (page - 1) * PAGE_SIZE,
       take,
       select: {
-        id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true,
+        id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, preStage: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true,
         parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
         members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
       },
@@ -133,6 +139,7 @@ export async function getCase(ctx: TenantContext, id: string) {
     where: { AND: [{ id, organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)] },
     include: {
       department: true,
+      lead: { select: { id: true, name: true } },
       parties: { orderBy: [{ isOurClient: "desc" }, { createdAt: "asc" }], include: { client: { select: { id: true, name: true, deletedAt: true } } } },
       members: { orderBy: [{ role: "asc" }, { createdAt: "asc" }], include: { user: { select: { id: true, name: true, email: true } } } },
     },
@@ -251,7 +258,8 @@ export async function createCase(ctx: TenantContext, raw: CreateCaseInput) {
     const created = await db.$transaction(async (tx) => {
       await assertProcessCapacity(tx, ctx.organizationId);
       const departmentId = await resolveDepartment(tx, ctx, data.area, input.departmentId);
-      const c = await tx.case.create({ data: { ...data, nature: input.nature ?? (data.number ? "JUDICIAL" : "CASE"), departmentId, organizationId: ctx.organizationId, createdById: ctx.userId } });
+      const nature = input.nature ?? (data.number ? "JUDICIAL" : "CASE");
+      const c = await tx.case.create({ data: { ...data, nature, preStage: nature === "CASE" ? "TRIAGEM" : null, departmentId, organizationId: ctx.organizationId, createdById: ctx.userId } });
       await tx.caseMember.create({ data: { caseId: c.id, organizationId: ctx.organizationId, userId: responsibleId, role: "RESPONSIBLE" } });
       // quem cadastra sempre mantém acesso (relevante para processos sigilosos)
       if (responsibleId !== ctx.userId) {
@@ -302,7 +310,18 @@ export async function updateCase(ctx: TenantContext, id: string, raw: CaseInput)
     await db.$transaction(async (tx) => {
       const departmentId = input.departmentId === undefined && data.area === existing.area
         ? existing.departmentId : await resolveDepartment(tx, ctx, data.area, input.departmentId);
-      await tx.case.update({ where: { id }, data: { ...data, departmentId } });
+      const nextNature = data.nature ?? existing.nature;
+      const becameJudicial = existing.nature === "CASE" && nextNature === "JUDICIAL";
+      const becamePre = existing.nature !== "CASE" && nextNature === "CASE";
+      await tx.case.update({
+        where: { id },
+        data: {
+          ...data, departmentId,
+          ...(becameJudicial ? { judicializedAt: new Date() } : {}),
+          ...(becamePre && !existing.preStage ? { preStage: "TRIAGEM" } : {}),
+        },
+      });
+      if (becameJudicial) await logCaseEvent(tx, ctx, id, { kind: "JUDICIALIZED", title: "Caso pré-processual virou processo judicial", description: data.number ? `Número ${data.number}.` : null });
       if (departmentId !== existing.departmentId) await logCaseEvent(tx, ctx, id, { kind: "DEPARTMENT_CHANGED", title: "Departamento alterado" });
       if (input.responsibleId) {
         const current = await tx.caseMember.findFirst({ where: { caseId: id, role: "RESPONSIBLE" }, select: { userId: true } });
@@ -346,6 +365,92 @@ export async function changeCaseStatus(ctx: TenantContext, id: string, status: C
     });
     await audit({ action: "case.status_change", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: id, metadata: { from: existing.status, to: status }, meta: ctx.meta }, tx);
   });
+}
+
+// ---------- pré-processual ----------
+
+/** Muda a etapa de um caso pré-processual. Só vale para natureza "Caso / pré-processual". */
+export async function changePreStage(ctx: TenantContext, id: string, stage: PreStage) {
+  assertCan(ctx, "cases:write");
+  await assertCaseVisible(ctx, id);
+  const existing = await db.case.findFirstOrThrow({ where: { id, organizationId: ctx.organizationId }, select: { nature: true, preStage: true } });
+  if (existing.nature !== "CASE") throw new ValidationError("A etapa pré-processual só existe em casos pré-processuais.");
+  if (existing.preStage === stage) return;
+  await db.$transaction(async (tx) => {
+    await tx.case.update({ where: { id }, data: { preStage: stage, ...(stage === "RESOLVIDO_SEM_ACAO" ? { status: "CLOSED" } : {}) } });
+    const from = existing.preStage ? PRE_STAGE_LABEL[existing.preStage as PreStage] : null;
+    await logCaseEvent(tx, ctx, id, {
+      kind: "PRE_STAGE_CHANGED",
+      title: `Etapa pré-processual: "${PRE_STAGE_LABEL[stage]}"`,
+      description: from ? `De "${from}" para "${PRE_STAGE_LABEL[stage]}".` : null,
+    });
+    await audit({ action: "case.pre_stage_change", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: id, metadata: { from: existing.preStage, to: stage }, meta: ctx.meta }, tx);
+  });
+}
+
+/**
+ * Converte um caso pré-processual em processo judicial, preservando tudo o que já existe (linha do tempo,
+ * documentos, tarefas, partes, vínculo com o lead). Grava o número CNJ e a data da conversão.
+ */
+export async function promoteToJudicial(ctx: TenantContext, id: string, raw: PromoteInput) {
+  assertCan(ctx, "cases:write");
+  await assertCaseVisible(ctx, id);
+  const input = promoteSchema.parse(raw);
+  const existing = await db.case.findFirstOrThrow({ where: { id, organizationId: ctx.organizationId }, select: { nature: true, status: true } });
+  if (existing.nature !== "CASE") throw new ValidationError("Só casos pré-processuais podem ser convertidos em processo judicial.");
+  const number = formatCnj(input.number);
+  await assertNumberFree(ctx, number, id);
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.case.update({
+        where: { id },
+        data: {
+          nature: "JUDICIAL", number, judicializedAt: new Date(),
+          court: input.court.trim() || undefined,
+          courtUnit: input.courtUnit.trim() || undefined,
+          courtState: input.courtState ? input.courtState.toUpperCase() : undefined,
+          distributedAt: input.distributedAt ? new Date(`${input.distributedAt}T00:00:00Z`) : undefined,
+          ...(existing.status === "CLOSED" || existing.status === "ARCHIVED" ? { status: "ACTIVE" } : {}),
+        },
+      });
+      await logCaseEvent(tx, ctx, id, { kind: "JUDICIALIZED", title: "Caso pré-processual virou processo judicial", description: `Número ${number}.` });
+      await audit({ action: "case.judicialize", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: id, metadata: { number }, meta: ctx.meta }, tx);
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new ConflictError("Já existe um processo com este número neste escritório.");
+    throw err;
+  }
+}
+
+/**
+ * Cria um caso pré-processual dentro de uma transação já aberta (usado pelo CRM ao fechar um lead).
+ * O cliente entra como parte (nosso cliente) e quem cria fica responsável.
+ */
+export async function createPreCaseTx(tx: Tx, ctx: TenantContext, p: { clientId: string; leadId: string | null; input: PreCaseInput }) {
+  assertCan(ctx, "cases:write");
+  const input = preCaseSchema.parse(p.input);
+  const client = await tx.client.findFirst({ where: { id: p.clientId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, name: true, document: true } });
+  if (!client) throw new ValidationError("Cliente não encontrado.");
+  await assertProcessCapacity(tx, ctx.organizationId);
+  const area = input.area.trim() || null;
+  const departmentId = await resolveDepartment(tx, ctx, area, undefined);
+  const c = await tx.case.create({
+    data: {
+      organizationId: ctx.organizationId, nature: "CASE", preStage: "TRIAGEM", leadId: p.leadId, title: input.title.trim(), area,
+      subject: input.subject.trim() || null, status: "ACTIVE", confidential: false, departmentId, createdById: ctx.userId,
+    },
+  });
+  await tx.caseMember.create({ data: { caseId: c.id, organizationId: ctx.organizationId, userId: ctx.userId, role: "RESPONSIBLE" } });
+  await tx.caseParty.create({ data: { caseId: c.id, organizationId: ctx.organizationId, clientId: client.id, role: "PLAINTIFF", name: client.name, document: client.document, isOurClient: true } });
+  await logCaseEvent(tx, ctx, c.id, { kind: "CASE_CREATED", title: p.leadId ? "Caso pré-processual aberto a partir do CRM" : "Caso pré-processual cadastrado no sistema" });
+  await audit({ action: "case.create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: c.id, metadata: { confidential: false, nature: "CASE", leadId: p.leadId }, meta: ctx.meta }, tx);
+  return c;
+}
+
+/** Avisos externos depois que o caso pré-processual foi criado (fora da transação). */
+export async function afterPreCaseCreated(ctx: TenantContext, c: { id: string; title: string }, clientId: string) {
+  await emitWebhookEvent(ctx.organizationId, "case.created", { caseId: c.id });
+  await runWorkflows(ctx, "CASE_CREATED", { type: "case", id: c.id, userId: ctx.userId, label: c.title, baseDate: todayYmd(ctx.timezone), caseId: c.id, clientId });
 }
 
 /** 3.0-F1: move o processo para o acervo (ou de volta à carteira). Não exclui nada. */

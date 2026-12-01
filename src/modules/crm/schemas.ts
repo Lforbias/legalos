@@ -50,7 +50,14 @@ export type ActivityInput = z.infer<typeof activitySchema>;
 export const lostSchema = z.object({ reason: z.string().trim().min(3, "Informe o motivo.").max(500) });
 export type LostInput = z.infer<typeof lostSchema>;
 
-export const convertSchema = z.object({ document: text(24), existingClientId: uuidOrEmpty.optional() });
+export const convertSchema = z.object({
+  document: text(24),
+  existingClientId: uuidOrEmpty.optional(),
+  /** Abre junto um caso pré-processual ligado ao cliente e ao lead. */
+  openCase: z.boolean().optional(),
+  caseTitle: text(200).optional(),
+  caseArea: text(60).optional(),
+}).refine((v) => !v.openCase || (v.caseTitle ?? "").trim().length >= 3, { message: "Informe um título para o caso.", path: ["caseTitle"] });
 export type ConvertInput = z.infer<typeof convertSchema>;
 
 export const PROPOSAL_STATUS_LABEL = { DRAFT: "Rascunho", SENT: "Enviada", ACCEPTED: "Aceita", REJECTED: "Recusada" } as const;

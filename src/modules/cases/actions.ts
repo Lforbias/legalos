@@ -11,14 +11,16 @@ import {
   addParty,
   archiveCase,
   changeCaseStatus,
+  changePreStage,
   createCase,
+  promoteToJudicial,
   renameCaseDepartment,
   removeCaseMember,
   removeParty,
   updateCase,
 } from "@/server/services/case.service";
 import { deleteDocument } from "@/server/services/document.service";
-import { CASE_MEMBER_ROLES, CASE_STATUSES, caseSchema, createCaseSchema, noteSchema, partySchema } from "./schemas";
+import { PRE_STAGES, promoteSchema, CASE_MEMBER_ROLES, CASE_STATUSES, caseSchema, createCaseSchema, noteSchema, partySchema } from "./schemas";
 
 const touch = (id: string) => {
   revalidatePath("/processos");
@@ -47,6 +49,24 @@ export async function changeCaseStatusAction(id: string, status: string): Promis
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await changeCaseStatus(ctx, parse(uuidSchema, id), parse(z.enum(CASE_STATUSES), status));
+    touch(id);
+    return undefined;
+  });
+}
+
+export async function changePreStageAction(id: string, stage: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await changePreStage(ctx, parse(uuidSchema, id), parse(z.enum(PRE_STAGES), stage));
+    touch(id);
+    return undefined;
+  });
+}
+
+export async function promoteToJudicialAction(id: string, input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await promoteToJudicial(ctx, parse(uuidSchema, id), parse(promoteSchema, input));
     touch(id);
     return undefined;
   });

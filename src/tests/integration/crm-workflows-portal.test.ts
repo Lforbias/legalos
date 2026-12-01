@@ -45,7 +45,7 @@ describe("CRM, automações e portal (Fase 6)", () => {
       const client = await createClient(A.ctx, clientInput("Cadastro preservado"));
       const l = await createLead(A.ctx, lead("Nome do lead diferente"));
       const before = await db.client.count({ where: { organizationId: A.org.id } });
-      expect(await convertLead(A.ctx, l.id, "", client.id)).toEqual({ clientId: client.id });
+      expect(await convertLead(A.ctx, l.id, "", client.id)).toEqual({ clientId: client.id, caseId: null });
       expect(await db.client.count({ where: { organizationId: A.org.id } })).toBe(before);
       expect((await db.client.findUniqueOrThrow({ where: { id: client.id } })).name).toBe("Cadastro preservado");
       expect((await getLead(A.ctx, l.id)).lead.stage).toBe("WON");
