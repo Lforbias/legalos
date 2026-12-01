@@ -1,40 +1,47 @@
 import { expect, test } from "@playwright/test";
 
-test("site /produto: páginas públicas abrem sem login, imagens carregam e as abas de módulos funcionam", async ({ page }) => {
+test("site /produto: landing de lançamento com contagem, departamentos, formulário de interesse e celular", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "O sistema operacional do escritório de advocacia" })).toBeVisible();
   await page.goto("/produto");
   await expect(page).toHaveURL(/\/produto$/);
-  await expect(page.getByRole("heading", { level: 1, name: /O escritório inteiro/ })).toBeVisible();
-  await expect(page.getByText("Estas são telas reais do LegalOS, com dados de demonstração. Nenhum cliente real aparece aqui.")).toBeVisible();
+  await expect(page.getByText(/Lançamento em 05\.01\.2027/)).toBeVisible();
+  await expect(page.getByTestId("launch-countdown")).toHaveAttribute("aria-label", /Faltam \d+ dias para o lançamento/);
 
-  // futuro: deixa claro que ainda não existe
-  const ai = page.getByTestId("future-ai");
-  await expect(ai).toContainText("RUTE");
-  await expect(ai).toContainText("Disponível");
-  await expect(ai).toContainText("Nasce desligada");
+  // caminhos para entrar e criar conta (o servidor de testes tem o cadastro aberto)
+  await expect(page.getByTestId("site-entrar")).toHaveAttribute("href", "/login");
+  await expect(page.getByTestId("site-criar-conta")).toHaveAttribute("href", "/register");
+  // sem WhatsApp configurado, o botão não aparece (nada inventado)
+  await expect(page.getByTestId("cta-whatsapp")).toHaveCount(0);
 
-  const desktop = page.getByTestId("produto-desktop");
-  await desktop.scrollIntoViewIfNeeded();
-  await expect(desktop.getByRole("img", { name: "LegalOS Desktop", exact: true }).filter({ visible: true })).toHaveCount(1);
-  await expect(desktop).toContainText("Uso exclusivo em computador");
-  await expect(desktop.getByRole("link", { name: "Conhecer o LegalOS Desktop" })).toHaveAttribute("href", "/produto/desktop");
+  for (const slug of ["mesa", "juridico", "atendimento", "comercial", "financeiro", "administracao"]) await expect(page.getByTestId(`home-area-${slug}`)).toHaveCount(1);
+  await expect(page.getByTestId("home-rute")).toContainText("Uma pessoa decide");
+  await expect(page.getByText(/LegalOS Func|LegalOS Box|Func e Chat/)).toHaveCount(0);
+  const shot = page.getByRole("img", { name: /Lobby do LegalOS/ });
+  await shot.scrollIntoViewIfNeeded();
+  await expect.poll(() => shot.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
 
-  // seção do aplicativo (PWA): só o que existe; os avisos no celular são opcionais e sem dados de cliente
-  const pwa = page.getByTestId("produto-pwa");
-  await expect(pwa).toContainText("No celular, como aplicativo");
-  await expect(pwa).toContainText("Instala em Android e iPhone");
-  await expect(pwa).toContainText("Avisos de vencimento no celular");
-  await expect(pwa).toContainText("nunca nome de cliente");
+  // formulário de interesse: valida, grava e confirma
+  await page.getByTestId("cta-interesse").click();
+  await expect(page).toHaveURL(/#interesse$/);
+  const submit = page.getByRole("button", { name: /Registrar interesse/ });
+  await submit.click();
+  await expect(page.getByText("Informe o seu nome.")).toBeVisible();
+  await expect(page.getByText("É preciso autorizar o contato para registrar o interesse.")).toBeVisible();
+  const email = `evento-${crypto.randomUUID().slice(0, 8)}@example.test`;
+  await page.getByLabel("Nome", { exact: true }).fill("Pessoa do Evento");
+  await page.getByLabel("Escritório", { exact: true }).fill("Escritório do Evento");
+  await page.getByLabel("E-mail", { exact: true }).fill(email);
+  await page.getByLabel("WhatsApp (com DDD)").fill("(11) 98888-7777");
+  await page.getByLabel(/Autorizo o LegalOS/).check();
+  await submit.click();
+  await expect(page.getByTestId("interest-done")).toContainText("Interesse registrado");
 
-  // vitrine de módulos: troca de aba muda o conteúdo e a imagem carrega
-  await page.getByRole("tab", { name: "Financeiro" }).scrollIntoViewIfNeeded();
-  await page.getByRole("tab", { name: "Financeiro" }).click();
-  await expect(page.getByRole("heading", { name: "Honorários e despesas sob controle" })).toBeVisible();
-  const img = page.getByRole("tabpanel").getByRole("img");
-  await expect(img).toBeVisible();
-  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
-  await expect(page.getByRole("tab", { name: "Intimações" })).toHaveCount(0);
-  await page.getByRole("tab", { name: "LegalOS Chat" }).click();
-  await expect(page.getByRole("tab", { name: "LegalOS Chat" })).toHaveAttribute("aria-selected", "true");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   for (const [path, h1] of [["/produto/recursos", /Tudo o que o escritório/], ["/produto/roadmap", /Tudo o que temos/], ["/produto/seguranca", /Privado/], ["/produto/sobre", /Feito por quem/], ["/produto/contato", /Vamos/]] as const) {
     const res = await page.goto(path);
@@ -78,4 +85,38 @@ test("site /inicio antigo redireciona para a vitrine do produto", async ({ page 
   expect(res?.status()).toBe(200);
   await expect(page).toHaveURL(/\/produto$/);
   await expect(page.getByRole("heading", { level: 1, name: /O escritório inteiro/ })).toBeVisible();
+});
+
+test("apresentação pública: capítulos com telas reais, roadmap, sem preços e celular", async ({ page }) => {
+  const res = await page.goto("/apresentacao");
+  expect(res?.status()).toBe(200);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("O escritório inteiro");
+  await expect(page.getByText(/Lançamento em 05\.01\.2027/)).toBeVisible();
+  for (const id of ["mesa", "juridico", "atendimento", "financeiro", "gestao", "cowork"]) {
+    const ch = page.getByTestId(`apres-${id}`);
+    await expect(ch).toHaveCount(1);
+    const img = ch.getByRole("img");
+    await img.scrollIntoViewIfNeeded();
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  }
+  await expect(page.locator("#rute")).toContainText("Uma pessoa decide");
+  await expect(page.locator("#roadmap")).toContainText("Central Judicial");
+  // funcionalidades especiais
+  await expect(page.getByTestId("apres-especial")).toHaveCount(6);
+  await expect(page.getByTestId("apres-especial").filter({ hasText: "Google Drive integrado" })).toContainText("Disponível");
+  // protocolo nos tribunais: em desenvolvimento, NÃO prometido para o lançamento (MVP)
+  await expect(page.getByTestId("apres-protocolo")).toContainText("Em breve · depois do lançamento");
+  await expect(page.getByTestId("apres-protocolo")).not.toContainText("Disponível no lançamento");
+  await expect(page.getByTestId("apres-especial").filter({ hasText: "Protocolo" })).toHaveCount(0);
+  // preços ainda não são divulgados na apresentação
+  await expect(page.locator("main")).not.toContainText("R$");
+  await expect(page.locator("#planos")).toHaveCount(0);
+  await expect(page.getByText(/LegalOS Func|LegalOS Box|Func e Chat/)).toHaveCount(0);
+  // sem contato configurado: só o registro de interesse, nada inventado
+  await expect(page.getByTestId("apres-whatsapp")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Registrar interesse/ })).toHaveAttribute("href", "/produto#interesse");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+  }
 });

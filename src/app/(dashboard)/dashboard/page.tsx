@@ -8,12 +8,12 @@ import { formatDateTime } from "@/lib/dates/format";
 import { dateToYmd, formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { fromCents, toCents } from "@/lib/finance/money";
-import { AwaitingReplyCard } from "@/modules/whatsapp/awaiting-reply-card";
+import { getWelcomeActivationState } from "@/server/services/welcome-onboarding.service";
 import { ActivationChecklist } from "@/modules/welcome/activation-checklist";
+import { AwaitingReplyCard } from "@/modules/whatsapp/awaiting-reply-card";
 import { can } from "@/server/context";
 import { getOfficeOverview } from "@/server/services/office-overview.service";
 import { requireTenant } from "@/server/session";
-import { getWelcomeActivationState } from "@/server/services/welcome-onboarding.service";
 
 export const metadata: Metadata = { title: "Visão geral" };
 

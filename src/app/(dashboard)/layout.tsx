@@ -1,17 +1,20 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { needsPilotTerms } from "@/server/services/pilot-terms.service";
+import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview";
 import { AppShell } from "@/components/layout/app-shell";
 import { EVOLUTION_NAV } from "@/config/evolution-navigation";
 import { NAV_ITEMS } from "@/config/navigation";
 import { can } from "@/server/context";
 import { prototypesEnabled } from "@/modules/prototypes/registry";
 import { ResendVerificationButton } from "@/modules/auth/components";
+import { LoginIntro } from "@/modules/auth/login-intro-overlay";
 import { listNotifications, syncDueNotifications, unreadCount } from "@/server/services/notification.service";
 import { listUserOrganizations } from "@/server/services/organization.service";
 import { getEntitlements } from "@/server/services/plan.service";
 import { requireTenant } from "@/server/session";
 import { unreadTotal } from "@/server/services/whatsapp.service";
-import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview";
+import { coworkUnreadTotal } from "@/server/services/cowork-channel.service";
 
 const PLAN_NOTICE: Partial<Record<string, (days: number | null) => string>> = {
   trial_ending: (d) => `Seu período de teste termina ${d === 0 ? "hoje" : d === 1 ? "amanhã" : `em ${d} dias`}. Fale com a administração para contratar um plano.`,
@@ -24,12 +27,17 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const { session, ctx } = await requireTenant();
   // cliente externo só usa o portal; o painel interno não é para ele
   if (ctx.roleKey === "CLIENT") redirect("/portal");
-  const organizations = await listUserOrganizations(session.user.id);
-  // avisos de vencimento são gerados sob demanda (no máximo 1x/min por usuário); falha aqui nunca derruba a página
-  await syncDueNotifications(ctx).catch(() => 0);
-  const [unread, latest] = await Promise.all([unreadCount(ctx), listNotifications(ctx, { take: 8 })]);
-  const chatBadge = can(ctx, "whatsapp:read") ? await unreadTotal(ctx).catch(() => 0) : 0;
-  const ent = await getEntitlements(ctx.organizationId).catch(() => null);
+  // MVP: termos do piloto com aceite registrado (LEGALOS_PILOT_TERMS=1)
+  if (await needsPilotTerms(ctx.userId)) redirect("/termos-do-piloto");
+  // consultas independentes em paralelo (antes eram 6 em sequência a cada navegação)
+  const [organizations, [unread, latest], chatBadge, coworkBadge, ent] = await Promise.all([
+    listUserOrganizations(session.user.id),
+    // avisos de vencimento são gerados sob demanda (no máximo 1x/min por usuário); falha aqui nunca derruba a página
+    syncDueNotifications(ctx).catch(() => 0).then(() => Promise.all([unreadCount(ctx), listNotifications(ctx, { take: 8 })])),
+    can(ctx, "whatsapp:read") ? unreadTotal(ctx).catch(() => 0) : Promise.resolve(0),
+    can(ctx, "cowork:read") ? coworkUnreadTotal(ctx).catch(() => 0) : Promise.resolve(0),
+    getEntitlements(ctx.organizationId).catch(() => null),
+  ]);
   const planNotice = ent ? PLAN_NOTICE[ent.state]?.(ent.trialDaysLeft) ?? null : null;
   const visibleKeys = NAV_ITEMS.filter((n) => {
     const permitted = n.permissionAny ? n.permissionAny.some((permission) => can(ctx, permission)) : !n.permission || can(ctx, n.permission);
@@ -48,6 +56,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       activeOrganizationId={ctx.organizationId}
       visibleKeys={visibleKeys}
       chatBadge={chatBadge}
+      coworkBadge={coworkBadge}
       evolutionKeys={evolutionKeys}
       canInvite={can(ctx, "members:invite")}
       canCreateClient={can(ctx, "clients:write")}
@@ -66,6 +75,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         )
       }
     >
+      <LoginIntro name={session.user.name} />
       {children}
     </AppShell>
   );

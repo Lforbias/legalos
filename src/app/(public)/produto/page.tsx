@@ -1,225 +1,144 @@
-import { ArrowRight, BellRing, CalendarClock, MessageCircle, ShieldCheck, Sparkles } from "lucide-react";
+/* eslint-disable @next/next/no-img-element -- logos SVG e a tela do produto já otimizada; sem processamento de imagem. */
 import Link from "next/link";
-import { COMING_SOON, FACTS, RUTE_INFO, HONESTY, INTEGRATIONS, MODULES, PWA, SPACES } from "@/config/showcase";
-import { PHASES_2 } from "@/lib/updates";
-import { CtaLink, Eyebrow, SectionTitle } from "./_parts";
-import { ModuleTabs, Reveal } from "./showcase-client";
-import { ProductHero } from "./product-hero";
-import { DesktopShowcase } from "./desktop-showcase";
+import { OFFICE_AREAS, areaInfo } from "@/config/office-map";
+import { LAUNCH_AT, LAUNCH_LABEL, launchCountdown } from "@/lib/launch";
+import { Countdown } from "@/modules/launch/countdown";
+import { InterestForm } from "@/modules/launch/interest-form";
+import { contact } from "./_parts";
+import { canSignUp } from "./site-shell";
+import s from "./landing.module.css";
 
 export const dynamic = "force-dynamic";
 
-const STATS = [
-  { n: String(FACTS.spaces), label: "espaços integrados", sub: "Func e Chat" },
-  { n: String(FACTS.permissions), label: "permissões granulares", sub: "mínimo de acesso por padrão" },
-  { n: `${FACTS.tests}+`, label: "testes automatizados", sub: `mais ${FACTS.e2e} testes de ponta a ponta` },
-  { n: `${FACTS.tables}`, label: "estruturas de dados", sub: "tudo isolado por escritório" },
+const LETTERS = ["L", "E", "G", "A", "L", "O", "S"];
+
+const NOTES = [
+  { when: "08:02 · Minha Mesa", text: "Você tem 3 prazos nesta semana. O de quinta ainda não foi conferido." },
+  { when: "10:30 · Atendimento", text: "A cliente perguntou do processo. O último andamento foi ontem." },
+  { when: "16:45 · Cowork", text: "Reunião da equipe às 17h, na sala do processo." },
 ];
 
-const DAY = [
-  { t: "08:02", icon: CalendarClock, title: "Organize o dia", text: "Confira os compromissos e as tarefas do escritório." },
-  { t: "08:03", icon: Sparkles, title: "Vai para quem trata", text: "A tarefa é atribuída à pessoa responsável pelo caso." },
-  { t: "08:10", icon: CalendarClock, title: "Vira prazo", text: "O prazo é calculado, fica como rascunho e só vale depois de conferido por uma pessoa." },
-  { t: "09:30", icon: MessageCircle, title: "O cliente pergunta", text: "A conversa de WhatsApp já mostra o processo, as tarefas e o financeiro daquele cliente." },
-  { t: "17:00", icon: BellRing, title: "Nada se perde", text: "Prazos e tarefas do dia aparecem para cada pessoa, com aviso dentro do sistema." },
-];
+export default function LaunchLanding() {
+  const now = new Date().getTime();
+  const launched = launchCountdown(new Date(now), LAUNCH_AT).done;
+  const signUp = canSignUp();
+  const wa = contact().whatsapp;
 
-export default function ProdutoHome() {
-  const upcoming = [...PHASES_2.filter((p) => p.status !== "feita").map((p) => p.title), ...COMING_SOON].slice(0, 10);
   return (
-    <>
-      {/* HERO — escuro */}
-      <section className="force-dark relative overflow-hidden text-fg" style={{ background: "#08090b", color: "#f5f5f7" }}>
-        <div className="prod-grid-bg pointer-events-none absolute inset-0" aria-hidden />
-        <div className="prod-glow pointer-events-none absolute -top-40 left-1/2 h-[520px] w-[820px] -translate-x-1/2 rounded-full bg-[#ffe168]/10 blur-[120px]" aria-hidden />
-        <div className="prod-glow pointer-events-none absolute top-40 -right-40 h-[420px] w-[420px] rounded-full bg-white/5 blur-[110px]" aria-hidden />
-        <div className="relative mx-auto max-w-7xl px-4 pb-16 pt-16 md:pt-24">
-          <div className="prod-hero-in mx-auto max-w-4xl text-center">
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs text-white/80 backdrop-blur">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#34d399]" aria-hidden /> Feito dentro de um escritório de advocacia, para escritórios de advocacia
-            </span>
-            <h1 className="mt-7 text-5xl font-semibold leading-[1.02] tracking-tight md:text-7xl">
-              O escritório inteiro.<br /><span style={{ background: "linear-gradient(110deg, #fff 15%, #ffe168 85%)", backgroundClip: "text", color: "transparent" }}>Num só sistema.</span>
-            </h1>
-            <p className="mx-auto mt-6 max-w-2xl text-lg text-white/70 md:text-xl">
-              Processos, tarefas, prazos, financeiro e WhatsApp conversando entre si. Menos aba aberta, menos prazo na cabeça, mais tempo para advogar.
-            </p>
-            <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-              <CtaLink variant="solid" />
-              <Link href="/produto/recursos" className="inline-flex h-11 items-center gap-2 rounded-full border border-white/20 px-6 text-sm font-semibold text-white transition hover:bg-white/10">Ver os recursos</Link>
-              <Link href="/produto/precos" className="inline-flex h-11 items-center gap-2 px-4 text-sm font-medium text-white/75 underline underline-offset-4 transition hover:text-white">Comparar recursos e planos</Link>
-            </div>
+    <div className={s.page}>
+      <div className={s.grain} aria-hidden="true" />
+      <a href="#interesse" className={s.srOnly}>Ir para o formulário de interesse</a>
+      <p className={`${s.bar} ${s.mono}`}>
+        {launched ? <strong>O LegalOS chegou</strong> : <><strong>Lançamento em {LAUNCH_LABEL}</strong> · Conheça o LegalOS no nosso estande</>}
+      </p>
+
+      <header className={s.hero}>
+        <nav className={s.nav} aria-label="Principal">
+          <div className={s.navLeft}>
+            <a className={`${s.mono} ${s.navLink}`} href="#produto">Produto</a>
+            <a className={`${s.mono} ${s.navLink}`} href="#departamentos">Departamentos</a>
+            <a className={`${s.mono} ${s.navLink}`} href="#interesse">Interesse</a>
           </div>
-
-          <ProductHero />
-          <p className="mt-5 text-center text-[11px] text-white/40">Composição ilustrativa do ecossistema com tela real e dados fictícios.</p>
-        </div>
-      </section>
-
-      {/* NÚMEROS */}
-      <section className="border-b border-border bg-surface">
-        <div className="mx-auto grid max-w-7xl grid-cols-2 gap-px px-4 py-12 md:grid-cols-4">
-          {STATS.map((s, i) => (
-            <Reveal key={s.label} delay={i * 80} className="px-4 py-2 text-center">
-              <p className="text-4xl font-semibold tracking-tight md:text-5xl">{s.n}</p>
-              <p className="mt-1 text-sm font-medium">{s.label}</p>
-              <p className="text-xs text-muted">{s.sub}</p>
-            </Reveal>
-          ))}
-        </div>
-      </section>
-
-      {/* PROBLEMA */}
-      <section className="mx-auto max-w-5xl px-4 py-24 text-center">
-        <Reveal>
-          <h2 className="text-3xl font-semibold leading-[1.15] tracking-tight md:text-6xl">
-            Planilha aqui. <span className="text-muted">WhatsApp ali.</span> Prazo <span className="text-muted">na cabeça.</span>
-          </h2>
-          <p className="mx-auto mt-6 max-w-2xl text-lg text-muted">
-            O escritório funciona quando tudo conversa. No LegalOS, o processo reúne os prazos, a tarefa aparece na conversa do cliente e o honorário fica no processo.
-          </p>
-        </Reveal>
-      </section>
-
-      {/* ESPAÇOS */}
-      <section className="mx-auto max-w-7xl px-4 pb-24">
-        <SectionTitle center eyebrow="LegalOS Evolution" title="Cada rotina no seu lugar. Tudo ligado." />
-        <div className="mt-14 grid gap-5 md:grid-cols-2">
-          {SPACES.map((s, i) => (
-            <Reveal key={s.name} delay={i * 100}>
-              <article className="group relative h-full overflow-hidden rounded-3xl border border-border bg-surface p-7 transition hover:-translate-y-1 hover:shadow-2xl hover:shadow-black/10">
-                <div className="absolute -right-10 -top-10 h-40 w-40 rounded-full opacity-20 blur-3xl transition group-hover:opacity-40" style={{ background: s.tone }} aria-hidden />
-                <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-white" style={{ background: s.tone }} aria-hidden><ShieldCheck className="h-5 w-5" /></span>
-                <h3 className="relative mt-5 text-xl font-semibold">{s.name}</h3>
-                <p className="relative mt-2 text-sm text-muted">{s.text}</p>
-                <ul className="relative mt-5 space-y-2 text-sm">
-                  {s.items.map((it) => <li key={it} className="flex items-center gap-2"><span className="h-1.5 w-1.5 rounded-full" style={{ background: s.tone }} aria-hidden />{it}</li>)}
-                </ul>
-              </article>
-            </Reveal>
-          ))}
-        </div>
-        <Reveal delay={300}>
-          <article className="force-dark relative mt-5 overflow-hidden rounded-3xl border border-white/10 bg-[#0b0b0f] p-7 text-fg md:p-9" data-testid="future-ai">
-            <div className="absolute -right-16 -top-16 h-64 w-64 rounded-full opacity-30 blur-3xl" style={{ background: RUTE_INFO.tone }} aria-hidden />
-            <div className="relative grid gap-8 md:grid-cols-[1.2fr_1fr] md:items-center">
-              <div>
-                <div className="flex items-center gap-3">
-                  <svg viewBox="0 0 48 48" width="44" height="44" role="img" aria-label="Logotipo da RUTE" className="shrink-0">
-                    <rect width="48" height="48" rx="12" fill="#0b0b0f" stroke="#ffffff" strokeOpacity="0.25" />
-                    <path d="M24 9 L27.2 20.8 L39 24 L27.2 27.2 L24 39 L20.8 27.2 L9 24 L20.8 20.8 Z" fill="#ffffff" />
-                    <circle cx="36" cy="12" r="4" fill={RUTE_INFO.tone} />
-                  </svg>
-                  <h3 className="text-2xl font-semibold">{RUTE_INFO.name}</h3>
-                  <span className="rounded-full border border-white/25 px-2.5 py-0.5 text-xs font-medium" style={{ color: "#7ee0a0" }}>Disponível</span>
-                </div>
-                <p className="mt-4 max-w-xl text-sm text-muted">{RUTE_INFO.text}</p>
-                <p className="mt-3 text-xs text-muted">Nasce desligada em cada escritório e só funciona com a chave real do provedor e a autorização de quem administra.</p>
-              </div>
-              <ul className="space-y-2.5 text-sm">
-                {RUTE_INFO.items.map((it) => <li key={it} className="flex items-center gap-2"><span className="h-1.5 w-1.5 rounded-full" style={{ background: RUTE_INFO.tone }} aria-hidden />{it}</li>)}
-              </ul>
-            </div>
-          </article>
-        </Reveal>
-      </section>
-
-      <section className="mx-auto max-w-7xl px-4 py-12"><Link href="/produto/novidades" className="block rounded-2xl border border-border bg-surface p-6 transition hover:bg-surface-2"><p className="text-xs uppercase tracking-widest text-muted">Novidades do Chat</p><h2 className="mt-3 text-2xl font-semibold tracking-tight">WhatsApp, e-mail e um copiloto para a equipe.</h2><p className="mt-3 text-sm text-muted">Conheça as novas rotinas de atendimento, campanhas, API e o que precisa ser configurado no seu escritório.</p><span className="mt-4 inline-block text-sm font-medium">Ver a atualização →</span></Link></section>
-      <DesktopShowcase />
-
-      {/* MÓDULOS */}
-      <section className="border-y border-border bg-surface-2/60 py-24">
-        <div className="mx-auto max-w-7xl px-4">
-          <SectionTitle center eyebrow="O produto por dentro" title="Veja o sistema de verdade." text="Estas são telas reais do LegalOS, com dados de demonstração. Nenhum cliente real aparece aqui." />
-          <div className="mt-12"><ModuleTabs modules={MODULES} /></div>
-          <p className="mt-10 text-center"><Link href="/produto/recursos" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-text hover:underline">Todos os recursos <ArrowRight className="h-4 w-4" aria-hidden /></Link></p>
-        </div>
-      </section>
-
-      {/* UM DIA */}
-      <section className="mx-auto max-w-5xl px-4 py-24">
-        <SectionTitle eyebrow="Exemplo ilustrativo" title="Um dia no escritório, sem perder o fio." />
-        <ol className="relative mt-12 space-y-8 border-l border-border pl-8">
-          {DAY.map((d, i) => (
-            <Reveal key={d.t} delay={i * 70}>
-              <li className="relative">
-                <span className="absolute -left-[3.05rem] flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface text-primary-text shadow-sm"><d.icon className="h-4 w-4" aria-hidden /></span>
-                <p className="font-mono text-xs text-muted">{d.t}</p>
-                <h3 className="text-lg font-semibold">{d.title}</h3>
-                <p className="mt-1 text-sm text-muted">{d.text}</p>
-              </li>
-            </Reveal>
-          ))}
-        </ol>
-      </section>
-
-      {/* PRINCÍPIOS */}
-      <section className="border-y border-border bg-surface py-24">
-        <div className="mx-auto max-w-7xl px-4">
-          <SectionTitle center eyebrow="Princípios" title="Honesto. Privado. Sob o seu controle." />
-          <div className="mt-12 grid gap-5 md:grid-cols-3">
-            {HONESTY.map((h, i) => (
-              <Reveal key={h.title} delay={i * 90}>
-                <article className="h-full rounded-3xl border border-border bg-bg p-7">
-                  <h3 className="text-lg font-semibold">{h.title}</h3>
-                  <p className="mt-2 text-sm text-muted">{h.text}</p>
-                </article>
-              </Reveal>
-            ))}
+          <Link href="/produto" aria-label="LegalOS, página inicial"><img className={s.logo} src="/brand/legalos-horizontal-dark.svg" alt="LegalOS" width={96} height={24} /></Link>
+          <div className={s.navRight}>
+            <Link className={`${s.mono} ${s.navLink} ${s.navAccent}`} href="/login" data-testid="site-entrar">Entrar</Link>
+            {signUp ? <Link className={`${s.mono} ${s.navLink}`} href="/register" data-testid="site-criar-conta">Criar conta</Link> : null}
           </div>
-          <p className="mt-10 text-center"><Link href="/produto/seguranca" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-text hover:underline">Como protegemos os dados do escritório <ArrowRight className="h-4 w-4" aria-hidden /></Link></p>
-        </div>
-      </section>
+        </nav>
 
-      {/* INTEGRAÇÕES */}
-      <section className="overflow-hidden py-20" aria-label="Integrações">
-        <div className="mx-auto max-w-7xl px-4"><SectionTitle center eyebrow="Conecta com o que você já usa" title="Integrações" /></div>
-        <div className="relative mt-10">
-          <div className="prod-marquee flex w-max gap-4 whitespace-nowrap">
-            {[...INTEGRATIONS, ...INTEGRATIONS].map((x, i) => (
-              <span key={i} className="rounded-full border border-border bg-surface px-6 py-3 text-sm font-medium shadow-sm" aria-hidden={i >= INTEGRATIONS.length}>
-                {x.name}{x.note ? <span className="ml-2 text-xs font-normal text-muted">({x.note})</span> : null}
-              </span>
-            ))}
+        <div className={s.word} aria-hidden="true">
+          {LETTERS.map((l, i) => <span key={i} style={{ animationDelay: `${i * 80}ms` }}>{l}</span>)}
+        </div>
+        <div className={s.planet} aria-hidden="true" />
+        <div className={s.mark} aria-hidden="true"><i className={s.block} /><i className={`${s.block} ${s.dot}`} /><i className={s.block} /><i className={s.block} /></div>
+
+        <div className={s.heroFoot}>
+          <div>
+            <h1 className={s.heroTitle}>O sistema operacional do escritório de advocacia</h1>
+            <ul className={`${s.chips} ${s.mono}`} aria-label="Destaques">
+              <li className={s.chip}>Por departamentos</li>
+              <li className={s.chip}>RUTE · IA supervisionada</li>
+              <li className={s.chip}>Cowork da equipe</li>
+              <li className={s.chip}>WhatsApp integrado</li>
+            </ul>
+          </div>
+          <div className={s.cta}>
+            <p className={`${s.tag} ${s.mono}`}>{launched ? "Disponível agora" : "Lista de interesse aberta"}</p>
+            {launched ? null : <><p className={s.srOnly}>Lançamento em 5 de janeiro de 2027.</p><Countdown className={`${s.count} ${s.mono}`} initialNow={now} /></>}
+            <a className={`${s.btn} ${s.btnRed}`} href="#interesse" data-testid="cta-interesse">Registrar interesse →</a>
+            {wa ? <a className={`${s.btn} ${s.btnLine}`} href={wa} target="_blank" rel="noopener noreferrer" data-testid="cta-whatsapp">Falar no WhatsApp</a> : null}
           </div>
         </div>
-      </section>
+      </header>
 
-      {/* O QUE VEM */}
-      <section className="mx-auto max-w-5xl px-4 py-24" data-testid="produto-pwa">
-        <SectionTitle eyebrow="Aplicativo" title={PWA.title} text={PWA.text} />
-        <div className="mt-10 grid gap-4 sm:grid-cols-2">
-          {PWA.points.map((p) => (
-            <div key={p.title} className="rounded-xl border border-border bg-surface p-5">
-              <h3 className="font-semibold">{p.title}</h3>
-              <p className="mt-1 text-sm text-muted">{p.text}</p>
+      <main>
+        <section id="produto" className={s.section} aria-labelledby="produto-titulo">
+          <div className={`${s.wrap} ${s.split}`}>
+            <div>
+              <p className={`${s.kicker} ${s.mono}`}>01 / Produto</p>
+              <h2 id="produto-titulo" className={s.h2}>Cada área no seu lugar. Todas conversando.</h2>
+              <p className={s.lead}>Processos, prazos, atendimento por WhatsApp, CRM, financeiro e a equipe num só sistema, organizado do jeito que o escritório trabalha.</p>
+              <p style={{ marginTop: 28 }}><a className={`${s.btn} ${s.btnRed}`} href="#interesse">Quero conhecer →</a></p>
             </div>
-          ))}
-        </div>
-      </section>
+            <figure style={{ margin: 0 }}>
+              <div className={s.frame}><img src="/produto/lobby.webp" alt="Lobby do LegalOS com o resumo do dia e os departamentos do escritório" width={1440} height={900} loading="lazy" /></div>
+              <figcaption className={`${s.caption} ${s.mono}`}>Tela real · dados fictícios</figcaption>
+            </figure>
+          </div>
+        </section>
 
-      <section className="mx-auto max-w-5xl px-4 pb-24">
-        <SectionTitle eyebrow="Em construção" title="E o sistema continua evoluindo." text="Próximas entregas já planejadas:" />
-        <ul className="mt-8 grid gap-3 md:grid-cols-2">
-          {upcoming.map((t) => (
-            <li key={t} className="flex items-start gap-3 rounded-2xl border border-border bg-surface px-5 py-4 text-sm">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden /> {t}
-            </li>
-          ))}
-        </ul>
-        <p className="mt-6 text-sm"><Link href="/produto/roadmap" className="font-semibold text-primary-text hover:underline">Ver tudo o que já temos e tudo o que estamos construindo →</Link></p>
-      </section>
+        <section id="departamentos" className={s.section} aria-labelledby="dep-titulo">
+          <div className={s.wrap}>
+            <p className={`${s.kicker} ${s.mono}`}>02 / Departamentos</p>
+            <h2 id="dep-titulo" className={s.h2}>O menu segue a rotina do escritório.</h2>
+            <ul className={s.grid}>
+              {OFFICE_AREAS.map((d) => {
+                const info = areaInfo(d);
+                return (
+                  <li key={d} className={s.cell} data-testid={`home-area-${d}`}>
+                    <span className={s.swatch} style={{ background: info.color }} aria-hidden="true" />
+                    <div><h3>{info.name}</h3><p>{info.summary}</p></div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </section>
 
-      {/* CTA FINAL — escuro */}
-      <section className="force-dark relative overflow-hidden bg-[#0a0c13] text-fg">
-        <div className="prod-glow pointer-events-none absolute left-1/2 top-0 h-[360px] w-[760px] -translate-x-1/2 rounded-full bg-[#FF3B4E]/25 blur-[120px]" aria-hidden />
-        <div className="relative mx-auto max-w-4xl px-4 py-24 text-center">
-          <Eyebrow>Vamos conversar</Eyebrow>
-          <h2 className="mt-4 text-4xl font-semibold leading-[1.05] tracking-tight md:text-6xl">Conheça o LegalOS <span className="prod-gradient-text">no seu escritório.</span></h2>
-          <p className="mx-auto mt-5 max-w-xl text-lg text-white/70">Mostramos o sistema funcionando e respondemos o que for preciso.</p>
-          <div className="mt-9 flex flex-wrap justify-center gap-3"><CtaLink variant="solid" /><Link href="/produto/contato" className="inline-flex h-11 items-center rounded-full border border-white/20 px-6 text-sm font-semibold text-white hover:bg-white/10">Outras formas de contato</Link></div>
-        </div>
-      </section>
-    </>
+        <section className={`${s.section} ${s.dark}`} aria-labelledby="rute-titulo" data-testid="home-rute">
+          <div className={s.wrap}>
+            <p className={`${s.kicker} ${s.mono}`}>03 / Inteligência</p>
+            <h2 id="rute-titulo" className={s.h2}>A RUTE propõe.<br />Uma pessoa decide.</h2>
+            <p className={s.lead}>A IA do escritório consulta o sistema com as permissões de quem pergunta e mostra de onde tirou cada resposta. Nada é criado ou enviado sem confirmação.</p>
+            <ul className={s.notes} aria-label="Exemplos ilustrativos">
+              {NOTES.map((n) => <li key={n.when} className={s.note}><span className={s.mono}>{n.when}</span><p>{n.text}</p></li>)}
+            </ul>
+            <p className={s.fine}>Exemplos ilustrativos. A RUTE nasce desligada em cada escritório e só funciona depois que a administração configura e autoriza.</p>
+          </div>
+        </section>
+
+        <section id="interesse" className={s.section} aria-labelledby="interesse-titulo">
+          <div className={`${s.wrap} ${s.split}`} style={{ alignItems: "start" }}>
+            <div>
+              <p className={`${s.kicker} ${s.mono}`}>04 / Lançamento · {LAUNCH_LABEL}</p>
+              <h2 id="interesse-titulo" className={s.h2}>Seja um dos primeiros escritórios.</h2>
+              <p className={s.lead}>Deixe seu contato e o nosso comercial fala com você antes do lançamento, com uma demonstração no seu escritório.</p>
+            </div>
+            <InterestForm s={{ form: s.form, row: s.row, field: s.field, input: s.input, error: s.error, consent: s.consent, trap: s.trap, btn: s.btn, btnRed: s.btnRed, done: s.done, mono: s.mono }} />
+          </div>
+        </section>
+      </main>
+
+      <footer className={`${s.footer} ${s.mono}`}>
+        <img className={s.logo} src="/brand/legalos-horizontal-light.svg" alt="LegalOS" width={88} height={22} style={{ height: 22 }} />
+        <nav aria-label="Rodapé">
+          <Link href="/login">Entrar</Link>
+          {signUp ? <Link href="/register">Criar conta</Link> : null}
+          <Link href="/produto/seguranca">Segurança</Link>
+          <Link href="/produto/contato">Contato</Link>
+        </nav>
+        <span>© {new Date().getFullYear()} LegalOS</span>
+      </footer>
+    </div>
   );
 }

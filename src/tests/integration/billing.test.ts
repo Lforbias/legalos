@@ -6,7 +6,6 @@ import { totpCode, totpStep } from "@/lib/security/totp";
 import { confirmEnrollment, startEnrollment } from "@/server/services/mfa.service";
 import { billingAvailable, cancelSubscription, contractPlan, getBillingOverview, handleAsaasWebhook, refreshBilling, runBillingSweep, saveBillingProfile, WebhookAuthError } from "@/server/services/billing.service";
 import { listPlans, updatePlan, type PlatformCtx } from "@/server/services/platform.service";
-import { LEGALOS_PLANS } from "@/config/pricing";
 import { startFakeAsaas } from "./fake-asaas";
 import { addMember, META, makeOrgWithOwner, makeUser } from "./helpers";
 
@@ -37,14 +36,8 @@ describe("cobrança automática (Asaas simulado)", () => {
     const url = await fake.start();
     Object.assign(process.env, { ASAAS_API_URL: url, ASAAS_API_KEY: "chave-de-teste", ASAAS_WEBHOOK_TOKEN: TOKEN, ASAAS_ENV: "sandbox" });
     const s = randomUUID().slice(0, 6);
-    // Só planos do catálogo oficial (src/config/pricing.ts) podem ser contratados; os testes usam esses planos.
-    const canonical = async (id: (typeof LEGALOS_PLANS)[number]["id"]) => {
-      const c = LEGALOS_PLANS.find((plan) => plan.id === id)!;
-      const data = { name: c.name, priceCents: c.price * 100, maxUsers: c.users, maxProcesses: c.processes, maxWhatsappNumbers: c.whatsappNumbers, isPublic: true };
-      return db.plan.upsert({ where: { key: id }, create: { key: id, features: [], ...data }, update: data, select: { id: true, key: true } });
-    };
-    planPro = await canonical("intermediario");
-    planMax = await canonical("avancado");
+    planPro = await db.plan.findUniqueOrThrow({ where: { key: "intermediario" }, select: { id: true, key: true } });
+    planMax = await db.plan.findUniqueOrThrow({ where: { key: "avancado" }, select: { id: true, key: true } });
     planFree = await db.plan.create({ data: { key: `semprecp-${s}`, name: "Sob consulta", features: [], isPublic: true } });
     const admin = await makeUser("bill-admin");
     await withMfa(admin.id, admin.email);
@@ -93,7 +86,7 @@ describe("cobrança automática (Asaas simulado)", () => {
       await expect(contractPlan(A.ctx, planPro.key)).rejects.toThrow(/dados de cobrança/);
       await saveBillingProfile(A.ctx, profile);
       expect((await sub(A.org.id)).billingDocument).toBe("52998224725");
-      await expect(contractPlan(A.ctx, planFree.key)).rejects.toThrow(/sendo atualizado/);
+      await expect(contractPlan(A.ctx, planFree.key)).rejects.toThrow(/Este plano está sendo atualizado/);
       await expect(contractPlan(A.ctx, "nao-existe")).rejects.toBeInstanceOf(ValidationError);
       const noMfa = await makeOrgWithOwner("bill-nomfa");
       await saveBillingProfile(noMfa.ctx, profile);

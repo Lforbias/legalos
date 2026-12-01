@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
+import { completeWelcomeOnboarding } from "./support/welcome";
 
 test("Evolution: cinco departamentos com Jurídico integrado, navegação, Desktop e permissões", async ({ page }, testInfo) => {
   const id = crypto.randomUUID().slice(0, 8);
@@ -9,14 +10,24 @@ test("Evolution: cinco departamentos com Jurídico integrado, navegação, Deskt
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
   await page.getByRole("button", { name: "Criar conta", exact: true }).click();
-  await page.getByLabel("Nome do escritório").fill(`Escritório Evolution ${id}`);
-  await page.getByRole("button", { name: "Criar escritório", exact: true }).click();
+  await completeWelcomeOnboarding(page, `Escritório Evolution ${id}`);
   await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 900 });
   await page.getByRole("button", { name: "Abrir menu", exact: true }).click();
   await page.getByRole("dialog", { name: "Menu", exact: true }).getByRole("link", { name: "Lobby", exact: true }).click();
   await expect(page).toHaveURL(/\/evolution$/);
+  // Lobby repaginado: saudação, resumo pessoal, mapa de departamentos e nada da versão antiga.
+  const lobby = page.getByRole("main");
+  await expect(lobby.getByRole("heading", { level: 1, name: /^(Bom dia|Boa tarde|Boa noite), Pessoa$/ })).toBeVisible();
+  await expect(lobby.getByRole("link", { name: /Abrir Minha Mesa/ })).toHaveAttribute("href", "/evolution/mesa");
+  for (const slug of ["juridico", "atendimento", "comercial", "financeiro", "administracao"]) {
+    await expect(lobby.getByTestId(`lobby-area-${slug}`)).toHaveAttribute("href", `/evolution/${slug}`);
+  }
+  await expect(lobby.getByTestId("lobby-area-cowork")).toHaveAttribute("href", "/cowork");
+  await expect(lobby.getByText(/Evolution 1\.0|Ethos/)).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("lobby-390.png"), fullPage: true });
 
   const departments = [
     ["juridico", "Jurídico", "/processos"],
