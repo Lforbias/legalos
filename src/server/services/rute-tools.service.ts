@@ -154,7 +154,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "buscar_processos", title: "Buscar processos", scope: "read", permission: "cases:read",
-    description: "Busca casos e processos por número, título, natureza ou departamento. Natureza CASE = pré-processual, ADMINISTRATIVE = caso administrativo, JUDICIAL = processo judicial. Respeita o sigilo e o acesso de quem consulta.",
+    description: "Busca casos e processos por número, título, natureza ou departamento. Natureza CASE = caso, ADMINISTRATIVE = caso administrativo, JUDICIAL = processo judicial. Respeita o sigilo e o acesso de quem consulta.",
     input: { type: "object", properties: { q: S("parte do número ou do título"), status: S("ACTIVE, SUSPENDED, ARCHIVED..."), clientId: S("filtrar por cliente"), nature: { type: "string", enum: [...CASE_NATURES] }, departmentId: S("ID do departamento"), limit: { type: "integer" } } },
     schema: z.object({ q: z.string().max(80).optional(), status: z.string().max(20).optional(), clientId: uuid.optional(), nature: z.enum(CASE_NATURES).optional(), departmentId: uuid.optional(), limit: lim }),
     subject: (a) => ({ clientId: a.clientId as string | undefined }),
