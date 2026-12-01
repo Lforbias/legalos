@@ -5,7 +5,9 @@ import { onlyDigits, normalizeDocument } from "@/lib/validation/br-documents";
 import { parseMoneyBR } from "@/lib/validation/money";
 import { ymdToDate, todayYmd } from "@/lib/dates/ymd";
 import { activitySchema, leadSchema, LEAD_STAGES, OPEN_STAGES, proposalSchema, type ActivityInput, type LeadInput, type ProposalInput } from "@/modules/crm/schemas";
-import { assertCan, type TenantContext } from "@/server/context";
+import { assertCan, can, type TenantContext } from "@/server/context";
+import type { PreCaseInput } from "@/modules/cases/schemas";
+import { afterPreCaseCreated, caseVisibility, createPreCaseTx } from "./case.service";
 import { audit } from "./audit.service";
 import { isUniqueViolation } from "./db-errors";
 import { userNames } from "./members";
@@ -149,9 +151,10 @@ export async function addLeadActivity(ctx: TenantContext, id: string, raw: Activ
  * Converte o lead em cliente (ganho). Tudo em uma transação: o cliente nasce com status ATIVO,
  * o lead passa a GANHO e fica vinculado ao cliente. Documento (CPF/CNPJ) é opcional, validado e único.
  */
-export async function convertLead(ctx: TenantContext, id: string, rawDocument: string, existingClientId?: string) {
+export async function convertLead(ctx: TenantContext, id: string, rawDocument: string, existingClientId?: string, preCase?: PreCaseInput) {
   assertCan(ctx, "crm:write");
   assertCan(ctx, "clients:write");
+  if (preCase) assertCan(ctx, "cases:write");
   const lead = await loadOpen(ctx, id);
   if (lead.stage === "WON" || lead.stage === "LOST") throw new ConflictError("O lead já foi encerrado.");
   const docInput = rawDocument.trim();
@@ -165,6 +168,7 @@ export async function convertLead(ctx: TenantContext, id: string, rawDocument: s
     if (dup) throw new ConflictError(`Já existe um cliente com este documento neste escritório: ${dup.name}.`);
   }
   let clientId: string;
+  let openedCase: { id: string; title: string } | null = null;
   try {
     clientId = await db.$transaction(async (tx) => {
       const claimed = await tx.lead.updateMany({ where: { id, organizationId: ctx.organizationId, deletedAt: null, stage: { in: [...OPEN_STAGES] }, clientId: null }, data: { stage: "NEW" } });
@@ -188,7 +192,11 @@ export async function convertLead(ctx: TenantContext, id: string, rawDocument: s
       });
       await tx.lead.update({ where: { id }, data: { stage: "WON", clientId: client.id, closedAt: new Date() } });
       await tx.leadActivity.create({ data: { organizationId: ctx.organizationId, leadId: id, kind: "STAGE", body: existingClientId ? "Ganho: vinculado ao cliente existente, preservando seu cadastro." : "Ganho: convertido em cliente.", createdById: ctx.userId } });
-      await audit({ action: "lead.convert", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "lead", resourceId: id, metadata: { clientId: client.id, existingClient: Boolean(existingClientId) }, meta: ctx.meta }, tx);
+      if (preCase) {
+        openedCase = await createPreCaseTx(tx, ctx, { clientId: client.id, leadId: id, input: preCase });
+        await tx.leadActivity.create({ data: { organizationId: ctx.organizationId, leadId: id, kind: "NOTE", body: `Caso pré-processual aberto: ${openedCase.title}.`, createdById: ctx.userId } });
+      }
+      await audit({ action: "lead.convert", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "lead", resourceId: id, metadata: { clientId: client.id, existingClient: Boolean(existingClientId), caseId: openedCase?.id ?? null }, meta: ctx.meta }, tx);
       return client.id;
     });
   } catch (err) {
@@ -198,7 +206,36 @@ export async function convertLead(ctx: TenantContext, id: string, rawDocument: s
   // Chat: as conversas do lead passam a pertencer ao novo cliente.
   await db.whatsappConversation.updateMany({ where: { organizationId: ctx.organizationId, leadId: id, clientId: null }, data: { clientId } });
   await runWorkflows(ctx, "LEAD_WON", { type: "lead", id, userId: ctx.userId, label: lead.name, baseDate: todayYmd(ctx.timezone), clientId });
-  return { clientId };
+  const created = openedCase as { id: string; title: string } | null;
+  if (created) await afterPreCaseCreated(ctx, created, clientId);
+  return { clientId, caseId: created?.id ?? null };
+}
+
+/** Abre um caso pré-processual para um lead já ganho (cliente já criado), mantendo o vínculo com o lead. */
+export async function openPreCaseForLead(ctx: TenantContext, id: string, input: PreCaseInput) {
+  assertCan(ctx, "crm:write");
+  assertCan(ctx, "cases:write");
+  const lead = await db.lead.findFirst({ where: { id, organizationId: ctx.organizationId, deletedAt: null }, select: { stage: true, clientId: true } });
+  if (!lead) throw new NotFoundError("Lead não encontrado.");
+  if (lead.stage !== "WON" || !lead.clientId) throw new ValidationError("Converta o lead em cliente antes de abrir o caso.");
+  const clientId = lead.clientId;
+  const c = await db.$transaction(async (tx) => {
+    const created = await createPreCaseTx(tx, ctx, { clientId, leadId: id, input });
+    await tx.leadActivity.create({ data: { organizationId: ctx.organizationId, leadId: id, kind: "NOTE", body: `Caso pré-processual aberto: ${created.title}.`, createdById: ctx.userId } });
+    return created;
+  });
+  await afterPreCaseCreated(ctx, c, clientId);
+  return { caseId: c.id };
+}
+
+/** Casos e processos que nasceram deste lead (respeitando sigilo). */
+export async function listLeadCases(ctx: TenantContext, leadId: string) {
+  if (!can(ctx, "cases:read")) return [];
+  return db.case.findMany({
+    where: { AND: [{ organizationId: ctx.organizationId, leadId, deletedAt: null }, caseVisibility(ctx)] },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, title: true, nature: true, preStage: true, number: true, status: true },
+  });
 }
 
 export async function deleteLead(ctx: TenantContext, id: string) {

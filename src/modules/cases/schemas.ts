@@ -12,6 +12,44 @@ export const CASE_NATURE_LABEL: Record<(typeof CASE_NATURES)[number], string> = 
   CASE: "Caso / pré-processual", ADMINISTRATIVE: "Caso administrativo", JUDICIAL: "Processo judicial",
 };
 
+/** Etapas do caso pré-processual (antes de existir ação judicial). */
+export const PRE_STAGES = ["TRIAGEM", "DOCUMENTACAO", "NEGOCIACAO", "NOTIFICACAO", "PREPARO_INICIAL", "RESOLVIDO_SEM_ACAO"] as const;
+export type PreStage = (typeof PRE_STAGES)[number];
+export const PRE_STAGE_LABEL: Record<PreStage, string> = {
+  TRIAGEM: "Análise inicial",
+  DOCUMENTACAO: "Coleta de documentos",
+  NEGOCIACAO: "Negociação / tentativa de acordo",
+  NOTIFICACAO: "Notificação extrajudicial",
+  PREPARO_INICIAL: "Preparando a ação",
+  RESOLVIDO_SEM_ACAO: "Resolvido sem ação",
+};
+export const PRE_STAGE_HINT: Record<PreStage, string> = {
+  TRIAGEM: "Entender o problema e decidir se há caso.",
+  DOCUMENTACAO: "Reunir provas e documentos do cliente.",
+  NEGOCIACAO: "Contato com a outra parte para resolver sem processo.",
+  NOTIFICACAO: "Notificação enviada; aguardando resposta.",
+  PREPARO_INICIAL: "Decidido entrar com a ação; redigindo a inicial.",
+  RESOLVIDO_SEM_ACAO: "Encerrado por acordo ou desistência, sem processo.",
+};
+
+/** Abrir um caso pré-processual (a partir do CRM ou do zero). */
+export const preCaseSchema = z.object({
+  title: z.string().trim().min(3, "Informe um título para o caso.").max(200),
+  area: text(60),
+  subject: text(2000),
+});
+export type PreCaseInput = z.infer<typeof preCaseSchema>;
+
+/** Converter um caso pré-processual em processo judicial. */
+export const promoteSchema = z.object({
+  number: z.string().trim().min(1, "Informe o número CNJ do processo.").max(30).refine((v) => isValidCnj(v), "Número CNJ inválido. Verifique os dígitos (NNNNNNN-DD.AAAA.J.TR.OOOO)."),
+  court: text(120),
+  courtUnit: text(120),
+  courtState: text(2).refine((v) => v === "" || isUf(v.toUpperCase()), "UF inválida."),
+  distributedAt: text(10).refine((v) => v === "" || isDate(v), "Data inválida."),
+});
+export type PromoteInput = z.infer<typeof promoteSchema>;
+
 export const CASE_STATUSES = ["ACTIVE", "SUSPENDED", "ARCHIVED", "CLOSED"] as const;
 export const PARTY_ROLES = ["PLAINTIFF", "DEFENDANT", "THIRD_PARTY", "OTHER"] as const;
 export const CASE_MEMBER_ROLES = ["RESPONSIBLE", "COLLABORATOR"] as const;
@@ -108,6 +146,8 @@ export function toCaseData(input: CaseInput) {
 
 export const EVENT_KIND_LABEL: Record<string, string> = {
   CASE_CREATED: "Caso ou processo cadastrado",
+  PRE_STAGE_CHANGED: "Etapa pré-processual alterada",
+  JUDICIALIZED: "Caso virou processo judicial",
   DEPARTMENT_CHANGED: "Departamento alterado",
   CASE_UPDATED: "Dados atualizados",
   STATUS_CHANGED: "Situação alterada",

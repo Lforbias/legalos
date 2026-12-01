@@ -1,5 +1,6 @@
 import { BOX_AVAILABLE } from "@/lib/box-retirement";
-import { CASE_NATURE_LABEL } from "@/modules/cases/schemas";
+import { CASE_NATURE_LABEL, type PreStage } from "@/modules/cases/schemas";
+import { PreStageControl, PromoteToJudicialForm } from "@/modules/cases/pre-case-ui";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -212,6 +213,24 @@ export default async function CaseDetailPage({
           </Card>
           <div className="space-y-4">
             <SendClientCard targets={await caseMessageTargets(ctx, c.id, organization.name)} source="case" caseId={c.id} />
+            {c.nature === "CASE" ? (
+              <Card>
+                <CardHeader title="Pré-processual" description="Antes de existir ação judicial." />
+                <CardBody className="space-y-3">
+                  <PreStageControl caseId={c.id} stage={(c.preStage ?? "TRIAGEM") as PreStage} canWrite={canWrite} />
+                  {canWrite ? <PromoteToJudicialForm caseId={c.id} defaults={{ court: c.court ?? "", courtUnit: c.courtUnit ?? "", courtState: c.courtState ?? "" }} /> : null}
+                </CardBody>
+              </Card>
+            ) : null}
+            {c.judicializedAt || c.lead ? (
+              <Card>
+                <CardHeader title="Origem" />
+                <CardBody className="space-y-1 text-sm">
+                  {c.lead ? <p>Veio do CRM: {can(ctx, "crm:read") ? <Link href={`/crm/${c.lead.id}`} className="underline">{c.lead.name}</Link> : c.lead.name}</p> : null}
+                  {c.judicializedAt ? <p className="text-xs text-muted">Pré-processual convertido em processo judicial em {formatDate(c.judicializedAt, tz)}.</p> : null}
+                </CardBody>
+              </Card>
+            ) : null}
             <Card>
               <CardHeader title="Situação" />
               <CardBody className="space-y-2">
