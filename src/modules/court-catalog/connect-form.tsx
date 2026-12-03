@@ -33,6 +33,8 @@ export function ConnectAdapterForm({
   const selected = targets.find(
     (t) => `${t.adapterKey}|${t.targetKey}` === selection,
   );
+  // eproc sempre pede o autenticador; no PJe por certificado o SSO só pede quando a conta tem 2º fator.
+  const otpRequired = selected?.adapterKey !== "pje-portal";
 
   return (
     <form
@@ -106,7 +108,7 @@ export function ConnectAdapterForm({
           </div>
 
           <Field
-            label="Chave do autenticador (obrigatória)"
+            label={otpRequired ? "Chave do autenticador (obrigatória)" : "Chave do autenticador (só se o PJe pedir o código)"}
             htmlFor="adapter-otp"
             hint="Envie o print do QR Code do aplicativo autenticador ou cole a chave. O QR é lido neste computador; o LegalOS guarda a chave cifrada."
           >
@@ -167,7 +169,7 @@ export function ConnectAdapterForm({
         <Button
           type="submit"
           loading={pending}
-          disabled={!selection || !certificateId || !otp || (certificates.length === 0)}
+          disabled={!selection || !certificateId || (otpRequired && !otp) || (certificates.length === 0)}
         >
           Salvar e conectar
         </Button>

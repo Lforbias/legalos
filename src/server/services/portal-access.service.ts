@@ -57,7 +57,7 @@ export const connectPjeSchema = z.object({
   document: z.string().trim().max(20).optional(),
   password: z.string().max(200).optional(),
   certificateId: z.uuid().optional(),
-  /** Chave Base32 ou endereço otpauth lido do QR Code do 2º fator. Obrigatória nos logins do piloto. */
+  /** Chave Base32 ou endereço otpauth lido do QR Code do 2º fator. Obrigatória no eproc; no PJe por certificado, só se a conta tiver 2º fator. */
   otp: z.string().trim().max(2048).optional(),
 }).strict();
 
@@ -154,7 +154,6 @@ export async function connectPje(ctx: TenantContext, raw: unknown, surface: Port
   const input = connectPjeSchema.parse(raw);
   const certificatePilot = surface !== "legacy";
   if (certificatePilot && !input.certificateId) throw new ValidationError("Selecione um certificado digital válido.", { certificateId: ["O certificado é obrigatório neste acesso."] });
-  if (certificatePilot && !input.otp) throw new ValidationError("Informe a chave do autenticador.", { otp: ["A chave do autenticador é obrigatória."] });
   if (!input.certificateId && !input.password) throw new ValidationError("Informe a senha ou selecione um certificado.", { password: ["A senha é obrigatória quando não há certificado."] });
   const key = requireKey();
   await requireOwnMfa(ctx.userId);

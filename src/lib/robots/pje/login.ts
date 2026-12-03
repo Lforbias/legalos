@@ -2,6 +2,7 @@ import type { Page } from "playwright-core";
 import { totpCode, totpStep, TOTP_PERIOD } from "@/lib/security/totp";
 import { onlyDigits } from "@/lib/validation/br-documents";
 import { pageSerializable, sanitizeSignature, type PageSignature } from "./signature";
+import { submitCertificateLogin, type PjeOfficeSigner } from "./pjeoffice";
 import { PJE_SSO_ORIGIN, pjeLoginUrl, type PjeTarget } from "./targets";
 
 /**
@@ -26,6 +27,8 @@ export type LoginOptions = {
   stepTimeoutMs?: number;
   /** Atualizações sanitizadas para o terminal de acompanhamento; nunca recebe valores dos campos. */
   onProgress?: LoginProgress;
+  /** Assinador A1 do cofre: faz o papel do PJeOffice no login por certificado do SSO. */
+  certificateSigner?: PjeOfficeSigner;
 };
 
 type PageState = { kind: "PJE_HOME" | "LOGIN_FORM" | "OTP" | "OTP_SETUP" | "CAPTCHA" | "APP" | "UNKNOWN"; host: string; errorText: string };
@@ -134,9 +137,20 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   if (creds.certificateAuth && s.kind === "LOGIN_FORM") {
     let certificateButton = page.getByRole("button", { name: /certificado\s+digital/i }).first();
     if (!(await certificateButton.count())) certificateButton = page.locator("input[type='button'][value*='Certificado' i], button:has-text('Certificado Digital'), a:has-text('Certificado Digital')").first();
-    if (!(await certificateButton.count())) return failWithLog("CERTIFICATE_REQUIRED", "O PJe abriu a tela de senha sem oferecer entrada por certificado. O certificado foi apresentado pelo navegador, mas o portal não iniciou a autenticação.", false);
-    await opts.onProgress?.("Selecionando a opção de entrada por certificado digital.");
-    await certificateButton.click();
+    if (!opts.certificateSigner && !(await certificateButton.count())) return failWithLog("CERTIFICATE_REQUIRED", "O PJe abriu a tela de senha sem oferecer entrada por certificado. O certificado foi apresentado pelo navegador, mas o portal não iniciou a autenticação.", false);
+    if (opts.certificateSigner) {
+      await opts.onProgress?.("Assinando o desafio do PJe com o certificado A1 do cofre (no lugar do PJeOffice).");
+      const step = await submitCertificateLogin(page, opts.certificateSigner);
+      if (!step.ok) {
+        if (step.reason === "NO_CHALLENGE") return failWithLog("UNKNOWN_PAGE", "A tela de login do PJe não trouxe o desafio do certificado. O robô parou para não errar.", false, step.detail);
+        if (step.reason === "CALLBACK_REFUSED") return failWithLog("CERTIFICATE_REJECTED", "O PJe recusou a assinatura do certificado digital. Confira se o certificado está válido e cadastrado no PJe.", false, step.detail);
+        return failWithLog("NETWORK", "Não foi possível enviar a assinatura do certificado ao PJe agora. O sistema tentará de novo.", true, step.detail);
+      }
+      await opts.onProgress?.("Assinatura aceita pelo SSO; enviando o formulário de entrada.");
+    } else {
+      await opts.onProgress?.("Selecionando a opção de entrada por certificado digital.");
+      await certificateButton.click();
+    }
     s = await waitFor(page, target, (x) => x.kind !== "LOGIN_FORM" || Boolean(x.errorText), timeout, sleep);
     if (!s) return failWithLog("TIMEOUT", "O PJe demorou demais para iniciar o login por certificado.", true);
     if (s.kind === "LOGIN_FORM") return failWithLog("CERTIFICATE_REJECTED", "O PJe recusou o certificado digital.", false);
