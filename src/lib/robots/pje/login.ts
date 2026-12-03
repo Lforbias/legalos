@@ -54,7 +54,14 @@ export function detectState({ ssoHost, appHost }: { ssoHost: string; appHost: st
   if (any("input[name='otp'], input#otp")) return { kind: "OTP", host, errorText };
   if (any("#username") && any("#password")) return { kind: "LOGIN_FORM", host, errorText };
   if (host === appHost && any("#btnSsoPdpj, button[aria-label*='PDPJ'], button[title*='PDPJ']")) return { kind: "PJE_HOME", host, errorText };
-  if (host === appHost) return { kind: "APP", host, errorText };
+  // Área logada só com sinal positivo: fora da página de login e com conteúdo. Página vazia no endereço do PJe
+  // (bloqueio 403 por país/rede, tela em branco ou redirecionamento em curso) não é login.
+  if (host === appHost) {
+    const onLoginPage = /\/login\.seam$/i.test(location.pathname);
+    const text = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+    const blocked = /\b403\b|forbidden|access denied|acesso negado|request blocked/i.test(`${document.title} ${text.slice(0, 300)}`);
+    return { kind: onLoginPage || blocked || text.length < 10 ? "UNKNOWN" : "APP", host, errorText };
+  }
   if (host !== ssoHost) return { kind: "UNKNOWN", host, errorText };
   return { kind: "UNKNOWN", host, errorText };
 }
@@ -115,7 +122,8 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
 
   try {
     await opts.onProgress?.(`Abrindo o portal oficial do ${target.key.toUpperCase()}.`);
-    await page.goto(pjeLoginUrl(target), { waitUntil: "domcontentloaded", timeout: 45_000 });
+    const response = await page.goto(pjeLoginUrl(target), { waitUntil: "domcontentloaded", timeout: 45_000 });
+    if (response?.status() === 403) return failWithLog("NETWORK", "O PJe recusou o acesso desta rede (HTTP 403). Fora do Brasil o portal bloqueia: ligue a VPN Brasil e tente de novo.", false, "HTTP 403 na página de login");
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
     const net = raw.match(/net::ERR_[A-Z_]+/)?.[0];
