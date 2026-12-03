@@ -1,6 +1,7 @@
 import { OPERATION_KINDS, OPERATION_SCHEMAS, prepareOperation, executeOperation, type OperationKind } from "./rute-operations.service";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
+import { logger } from "@/lib/logging/logger";
 import { calculateDeadline } from "@/lib/deadlines/calculator";
 import { isYmd } from "@/lib/dates/ymd";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
@@ -52,7 +53,7 @@ export const PROPOSAL_SCHEMAS = {
 export const TTL_DAYS = 14;
 const MAX_PENDING = 30;
 
-export type ProposalOrigin = { via: "MCP" | "ASSISTANT" | "API"; connection?: string | null };
+export type ProposalOrigin = { via: "MCP" | "ASSISTANT" | "API"; connection?: string | null; traceId?: string | null };
 
 function parsePayload(kind: ProposalKind, raw: unknown): Record<string, unknown> {
   const r = PROPOSAL_SCHEMAS[kind].safeParse(raw);
@@ -93,10 +94,10 @@ export async function createProposal(ctx: TenantContext, origin: ProposalOrigin,
   if (pending >= MAX_PENDING) throw new ConflictError(`Há ${MAX_PENDING} propostas aguardando confirmação. Confirme ou recuse algumas antes de pedir novas.`);
   const title = (input.title?.trim() || (payload.title as string) || KINDS[kind].label).slice(0, 200);
   const row = await db.aiProposal.create({
-    data: { organizationId: ctx.organizationId, userId: ctx.userId, via: origin.via, connection: origin.connection ?? null, kind, title, payload: payload as never, caseId, clientId, expiresAt: new Date(Date.now() + TTL_DAYS * 86_400_000) },
+    data: { organizationId: ctx.organizationId, userId: ctx.userId, via: origin.via, connection: origin.connection ?? null, traceId: origin.traceId ?? null, kind, title, payload: payload as never, caseId, clientId, expiresAt: new Date(Date.now() + TTL_DAYS * 86_400_000) },
     select: { id: true },
   });
-  await audit({ action: "rute.proposal_create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "ai_proposal", resourceId: row.id, metadata: { kind, via: origin.via }, meta: ctx.meta });
+  await audit({ action: "rute.proposal_create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "ai_proposal", resourceId: row.id, metadata: { kind, via: origin.via, ...(origin.traceId ? { traceId: origin.traceId } : {}) }, meta: ctx.meta });
   return { id: row.id, kind, status: "PENDING" as const, message: "Proposta registrada em RUTE → Propostas. Uma pessoa precisa confirmar antes de qualquer coisa ser criada." };
 }
 
@@ -203,14 +204,26 @@ export async function approveProposal(ctx: TenantContext, id: string, opts: { co
   const fresh = await getProposal(ctx, id);
   const claimed = await db.aiProposal.updateMany({ where: { id, organizationId: ctx.organizationId, status: "PENDING" }, data: { status: "APPROVED", decidedById: ctx.userId, decidedAt: new Date() } });
   if (claimed.count === 0) throw new ConflictError("Esta proposta já foi decidida.");
+  let res: { type: string; id: string };
   try {
-    const res = await execute(ctx, fresh.kind, fresh.payload, id);
+    res = await execute(ctx, fresh.kind, fresh.payload, id);
     await db.aiProposal.update({ where: { id }, data: { resultType: res.type, resultId: res.id } });
     await audit({ action: "rute.proposal_approve", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "ai_proposal", resourceId: id, metadata: { kind: fresh.kind, via: fresh.via, proposerId: fresh.proposerId, resultType: res.type, resultId: res.id }, meta: ctx.meta });
-    return res;
   } catch (e) {
     await db.aiProposal.update({ where: { id }, data: { status: "PENDING", decidedById: null, decidedAt: null } });
     throw e;
+  }
+  await resumeAgentRun(ctx.organizationId, id);
+  return res;
+}
+
+/** Fase 2 do MCP Central: a decisão sobre uma proposta retoma a execução do agente que a criou. Nunca desfaz a decisão. */
+async function resumeAgentRun(organizationId: string, proposalId: string) {
+  try {
+    const { resumeFromProposal } = await import("@/server/agents/orchestrator/engine");
+    await resumeFromProposal(organizationId, proposalId);
+  } catch (e) {
+    logger.error("agent.resume_failed", { proposalId, error: e instanceof Error ? e.message : String(e) });
   }
 }
 
@@ -221,6 +234,7 @@ export async function rejectProposal(ctx: TenantContext, id: string, note?: stri
   const r = await db.aiProposal.updateMany({ where: { id, organizationId: ctx.organizationId, status: "PENDING" }, data: { status: "REJECTED", decidedById: ctx.userId, decidedAt: new Date(), decisionNote: note?.trim().slice(0, 500) || null } });
   if (r.count === 0) throw new ConflictError("Esta proposta já foi decidida.");
   await audit({ action: "rute.proposal_reject", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "ai_proposal", resourceId: id, metadata: { kind: p.kind }, meta: ctx.meta });
+  await resumeAgentRun(ctx.organizationId, id);
 }
 
 export async function pendingProposalCount(ctx: TenantContext): Promise<number> {

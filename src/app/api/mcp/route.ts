@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { originAllowed, resourceMetadataUrl } from "@/lib/mcp/http";
-import { handleRpc, type RpcRequest, type RpcResponse } from "@/lib/mcp/protocol";
+import { handleRpc, type McpMode, type RpcRequest, type RpcResponse } from "@/lib/mcp/protocol";
 import { limiters } from "@/lib/security/rate-limit";
 import { ConflictError } from "@/lib/permissions/check";
 import { authenticateMcpBearer } from "@/server/services/mcp-auth.service";
@@ -28,6 +28,8 @@ export async function POST(req: Request) {
   } catch (e) {
     return rpcError(403, -32002, e instanceof ConflictError ? e.message : "RUTE indisponível.");
   }
+  // Opt-in por conexão: a URL configurada no cliente de IA escolhe o modo (ex.: /api/mcp?modo=setores).
+  const mode: McpMode = new URL(req.url).searchParams.get("modo") === "setores" ? "setores" : "lista";
   const text = await req.text();
   if (text.length > MAX_BODY) return rpcError(413, -32600, "Corpo grande demais.");
   let parsed: unknown;
@@ -40,12 +42,12 @@ export async function POST(req: Request) {
     if (parsed.length === 0 || parsed.length > 20) return rpcError(400, -32600, "Lote inválido.");
     const out: RpcResponse[] = [];
     for (const m of parsed) {
-      const r = await handleRpc(principal, m as RpcRequest);
+      const r = await handleRpc(principal, m as RpcRequest, mode);
       if (r) out.push(r);
     }
     return out.length ? NextResponse.json(out, { headers: H }) : new NextResponse(null, { status: 202, headers: H });
   }
-  const r = await handleRpc(principal, parsed as RpcRequest);
+  const r = await handleRpc(principal, parsed as RpcRequest, mode);
   return r ? NextResponse.json(r, { headers: H }) : new NextResponse(null, { status: 202, headers: H });
 }
 

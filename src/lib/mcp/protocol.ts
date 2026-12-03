@@ -1,6 +1,16 @@
 import { callExternalTool, IDEMPOTENCY_SCHEMA } from "@/server/services/external-tool-request.service";
 import { toolList } from "@/server/services/rute-tools.service";
 import type { McpPrincipal } from "@/server/services/mcp-auth.service";
+import { callMetaTool, META_INSTRUCTIONS, META_TOOL_SPECS } from "@/server/agents/gateway/meta-tools";
+import type { GatewaySession } from "@/server/agents/registry/types";
+
+/**
+ * "lista": modo original, todas as ferramentas permitidas de uma vez (padrão, mantém as conexões existentes).
+ * "setores": MCP Central — só as 3 meta-ferramentas; schemas por setor sob demanda; escrita sempre vira proposta.
+ */
+export type McpMode = "lista" | "setores";
+
+const sessionOf = (p: McpPrincipal): GatewaySession => ({ tenant: p.ctx, channel: "MCP", connection: p.connection, provider: "MCP", principalId: p.id, scopes: p.scopes });
 
 /** Núcleo do protocolo MCP (JSON-RPC 2.0, transporte HTTP "streamable" só com resposta JSON). Sem estado de sessão. */
 export const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
@@ -21,7 +31,7 @@ const err = (id: Id, code: number, message: string): RpcResponse => ({ jsonrpc: 
 const validId = (v: unknown): v is Id => v === null || typeof v === "string" || typeof v === "number";
 
 /** Devolve null para notificações (sem resposta). */
-export async function handleRpc(p: McpPrincipal, msg: RpcRequest): Promise<RpcResponse | null> {
+export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode = "lista"): Promise<RpcResponse | null> {
   if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return err(validId(msg?.id) ? (msg.id as Id) : null, -32600, "Requisição inválida.");
   const isNotification = !("id" in msg);
   if (isNotification) return null;
@@ -33,11 +43,12 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest): Promise<RpcRe
     case "initialize": {
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
       const version = (SUPPORTED_VERSIONS as readonly string[]).includes(asked) ? asked : SUPPORTED_VERSIONS[0];
-      return ok(id, { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: SERVER_INSTRUCTIONS });
+      return ok(id, { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: mode === "setores" ? `${SERVER_INSTRUCTIONS} ${META_INSTRUCTIONS}` : SERVER_INSTRUCTIONS });
     }
     case "ping":
       return ok(id, {});
     case "tools/list": {
+      if (mode === "setores") return ok(id, { tools: META_TOOL_SPECS });
       const tools = toolList(p.ctx, p.scopes).map((t) => ({
         name: t.name,
         title: t.title,
@@ -50,6 +61,10 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest): Promise<RpcRe
     case "tools/call": {
       const name = params.name;
       if (typeof name !== "string") return err(id, -32602, "Informe o nome da ferramenta.");
+      if (mode === "setores") {
+        const r = await callMetaTool(sessionOf(p), name, params.arguments);
+        return ok(id, { content: [{ type: "text", text: r.text }], isError: !r.ok, _meta: r.code ? { "legalos/error-code": r.code } : {} });
+      }
       const raw = params.arguments;
       const args = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw as Record<string, unknown> } : raw;
       const meta = params._meta && typeof params._meta === "object" ? params._meta as Record<string, unknown> : {};
