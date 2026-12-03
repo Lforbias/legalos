@@ -18,6 +18,7 @@ import { MAX_ATTEMPTS, backoffMs, mapOutcome } from "@/lib/robots/pje/outcome";
 import { failureCodeForLogin } from "@/lib/judicial/robot-evidence";
 import { recordEvidence } from "@/server/judicial/evidence.service";
 import { probePjePanel } from "@/lib/robots/pje/panel";
+import { createA1Signer } from "@/lib/robots/pje/pjeoffice";
 import { getPjeTarget, PJE_TARGETS } from "@/lib/robots/pje/targets";
 import { EPROC_PORTAL_TARGETS, eprocAllowedOrigins, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 import { openBytes, certKey } from "@/lib/security/pfx";
@@ -149,7 +150,8 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     return { status: "FAILED" };
   }
   await recordProgress("Acesso protegido aberto no cofre; segredo e código não são exibidos.");
-  if (isEvolutionPilot && !secret.otpSecret) {
+  // No eproc o autenticador é obrigatório; no PJe por certificado o SSO só pede o código quando a conta tem 2º fator.
+  if (isEvolutionEproc && !secret.otpSecret) {
     const msg = "Cadastre a chave do autenticador antes de conectar ao tribunal.";
     await finishJob("FAILED", msg, { origin, code: "OTP_MISSING" });
     await db.portalAccess.update({ where: { id: access.id }, data: { status: "NEEDS_ACTION", statusMessage: msg, statusAt: now() } });
@@ -205,7 +207,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     const credentials = { document: secret.document, password: secret.password, otpSecret: secret.otpSecret, certificateAuth: isEvolutionPilot };
     outcome = isEvolutionEproc
       ? await loginEprocPortal(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
-      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress });
+      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
     if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_PORTFOLIO") {
       try {
       const discovery = await (deps.discoverPortfolio ?? discoverEprocPortfolio)(rp.page, accessEprocTarget!, { onProgress: recordProgress });

@@ -289,7 +289,7 @@ export function ConnectionPanel() {
         <Card>
           <CardHeader
             title="Tribunais disponíveis"
-            description="Acessos dos tribunais listados por certificado digital A1 e chave do autenticador obrigatória."
+            description="Acessos dos tribunais listados por certificado digital A1. A chave do autenticador é obrigatória no eproc; no PJe, só se a conta pedir código."
           />
           <CardBody className="space-y-4">
             {!showForm && (

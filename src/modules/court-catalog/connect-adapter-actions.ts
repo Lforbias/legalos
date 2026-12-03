@@ -42,8 +42,8 @@ export async function connectAdapterAction(raw: unknown) {
     const { ctx } = await requireTenant();
     assertCan(ctx, "integrations:manage");
     const input = connectSchema.parse(raw);
-    if (!input.otp) throw new ValidationError("Informe a chave do autenticador.", { otp: ["A chave do autenticador é obrigatória."] });
     if (input.adapterKey === "eproc-portal") {
+      if (!input.otp) throw new ValidationError("Informe a chave do autenticador.", { otp: ["A chave do autenticador é obrigatória."] });
       const target = getEprocPortalTarget(input.targetKey);
       if (!target || target.courtCode !== input.courtCode || target.degree !== input.degree) throw new ValidationError("Destino eproc inválido.", { targetKey: ["Escolha um destino da lista."] });
       const { id, jobId } = await connectEprocPortal(ctx, { targetKey: target.key, username: input.document, password: input.password, certificateId: input.certificateId, otp: input.otp });
@@ -61,7 +61,7 @@ export async function connectAdapterAction(raw: unknown) {
       document: input.document,
       password: input.password,
       certificateId: input.certificateId,
-      otp: input.otp,
+      otp: input.otp || undefined,
     }, "evolution");
 
     touch();

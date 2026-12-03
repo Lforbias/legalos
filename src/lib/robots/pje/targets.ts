@@ -26,6 +26,8 @@ export const PJE_TARGETS: readonly PjeTarget[] = [
   { key: "trt9-2g", label: "TRT9 · 2º grau", origin: "https://pje.trt9.jus.br", loginPath: "/segundograu/login.seam", clientId: "pje-trt9-2g" },
   { key: "trt12-1g", label: "TRT12 · 1º grau", origin: "https://pje.trt12.jus.br", loginPath: "/primeirograu/login.seam", clientId: "pje-trt12-1g" },
   { key: "trt12-2g", label: "TRT12 · 2º grau", origin: "https://pje.trt12.jus.br", loginPath: "/segundograu/login.seam", clientId: "pje-trt12-2g" },
+  { key: "trt14-1g", label: "TRT14 · 1º grau (Rondônia e Acre)", origin: "https://pje.trt14.jus.br", loginPath: "/primeirograu/login.seam", clientId: "pje-trt14-1g" },
+  { key: "trt14-2g", label: "TRT14 · 2º grau (Rondônia e Acre)", origin: "https://pje.trt14.jus.br", loginPath: "/segundograu/login.seam", clientId: "pje-trt14-2g" },
   { key: "trt15-1g", label: "TRT15 · 1º grau", origin: "https://pje.trt15.jus.br", loginPath: "/primeirograu/login.seam", clientId: "pje-trt15-1g" },
   { key: "trt15-2g", label: "TRT15 · 2º grau", origin: "https://pje.trt15.jus.br", loginPath: "/segundograu/login.seam", clientId: "pje-trt15-2g" },
   { key: "trt17-1g", label: "TRT17 · 1º grau", origin: "https://pje.trt17.jus.br", loginPath: "/primeirograu/login.seam", clientId: "pje-trt17-1g" },
