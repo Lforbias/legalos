@@ -134,7 +134,7 @@ describe.skipIf(!browser)("robô de login do PJe (réplica do SSO)", () => {
     });
   });
 
-  it("página vazia no endereço do PJe não conta como área autenticada", async () => {
+  it("página vazia no endereço do PJe não conta como área autenticada", { timeout: 25_000 }, async () => {
     await withFixture({ password: "segredo", blankAfterLogin: true }, async (p) => {
       const r = await run(p, creds());
       expect(r.ok).toBe(false);

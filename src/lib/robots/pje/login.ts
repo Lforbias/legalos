@@ -57,7 +57,8 @@ export function detectState({ ssoHost, appHost }: { ssoHost: string; appHost: st
   // Área logada só com sinal positivo: fora da página de login e com conteúdo. Página vazia no endereço do PJe
   // (bloqueio 403 por país/rede, tela em branco ou redirecionamento em curso) não é login.
   if (host === appHost) {
-    const onLoginPage = /\/login\.seam$/i.test(location.pathname);
+    // Pré-cadastro: o SSO aceitou, mas a pessoa não tem cadastro neste PJe. Não é área logada.
+    const onLoginPage = /\/login\.seam$/i.test(location.pathname) || /\/publico\/usuario\/(cadastro|ssoCadastroCallback)/i.test(location.pathname);
     const text = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
     const blocked = /\b403\b|forbidden|access denied|acesso negado|request blocked/i.test(`${document.title} ${text.slice(0, 300)}`);
     return { kind: onLoginPage || blocked || text.length < 10 ? "UNKNOWN" : "APP", host, errorText };
@@ -120,6 +121,21 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     return fail(code, message, retryable, detail);
   };
 
+  /** Trecho do texto visível da tela (sem números, e-mails nem nome da pessoa), para diagnosticar telas desconhecidas. */
+  const screenText = async () => {
+    try {
+      const raw = await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 400));
+      return redactText(raw, names).slice(0, 200);
+    } catch {
+      return "";
+    }
+  };
+  const failUnknown = async (message: string) => {
+    const text = await screenText();
+    if (text) await opts.onProgress?.(`Texto da tela: "${text}"`, "WARN");
+    return failWithLog("UNKNOWN_PAGE", message, false, text ? `texto: ${text}`.slice(0, 240) : undefined);
+  };
+
   try {
     await opts.onProgress?.(`Abrindo o portal oficial do ${target.key.toUpperCase()}.`);
     const response = await page.goto(pjeLoginUrl(target), { waitUntil: "domcontentloaded", timeout: 45_000 });
@@ -173,9 +189,11 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       await opts.onProgress?.("Selecionando a opção de entrada por certificado digital.");
       await certificateButton.click();
     }
-    s = await waitFor(page, target, (x) => x.kind !== "LOGIN_FORM" || Boolean(x.errorText), timeout, sleep);
+    // Depois do envio o SSO pode passar por telas intermediárias (redirecionamentos, carregamento): espera uma tela reconhecível.
+    s = (await waitFor(page, target, (x) => (x.kind !== "LOGIN_FORM" && x.kind !== "UNKNOWN") || Boolean(x.errorText), timeout, sleep)) ?? (await state(page, target));
     if (!s) return failWithLog("TIMEOUT", "O PJe demorou demais para iniciar o login por certificado.", true);
-    if (s.kind === "LOGIN_FORM") return failWithLog("CERTIFICATE_REJECTED", "O PJe recusou o certificado digital.", false);
+    if (s.kind === "LOGIN_FORM") return failWithLog("CERTIFICATE_REJECTED", `O PJe recusou o certificado digital.${s.errorText ? ` Mensagem do portal: ${redactText(s.errorText, names).slice(0, 160)}` : ""}`, false);
+    if (s.kind === "UNKNOWN") return failUnknown("Depois do certificado o PJe mostrou uma tela que o robô não reconhece. Ele parou para não errar.");
   }
   if (creds.certificateAuth && s.kind === "APP") {
     await page.waitForLoadState("load", { timeout: 20_000 }).catch(() => undefined);
@@ -183,7 +201,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     await opts.onProgress?.("Login confirmado pelo portal; área autenticada detectada.", "SUCCESS");
     return { ok: true, signature: final ?? { host: s.host, path: "", title: "", headings: [], fields: [], buttons: [] } };
   }
-  if (s.kind !== "LOGIN_FORM" && !(creds.certificateAuth && (s.kind === "OTP" || s.kind === "OTP_SETUP"))) return failWithLog("UNKNOWN_PAGE", "A tela de login do PJe está diferente do esperado. O robô parou para não errar.", false);
+  if (s.kind !== "LOGIN_FORM" && !(creds.certificateAuth && (s.kind === "OTP" || s.kind === "OTP_SETUP"))) return failUnknown("A tela de login do PJe está diferente do esperado. O robô parou para não errar.");
 
   if (!creds.certificateAuth) {
     await opts.onProgress?.("Enviando a autenticação configurada; valores de acesso ficam ocultos.");
@@ -193,7 +211,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   }
 
   await opts.onProgress?.("Aguardando a resposta do portal à autenticação.");
-  s = await waitFor(page, target, (x) => x.kind !== "LOGIN_FORM" || Boolean(x.errorText), timeout, sleep);
+  s = (await waitFor(page, target, (x) => (x.kind !== "LOGIN_FORM" && x.kind !== "UNKNOWN") || Boolean(x.errorText), timeout, sleep)) ?? (await state(page, target));
   if (!s) return failWithLog("TIMEOUT", "O PJe demorou demais para responder ao login.", true);
   if (s.kind === "LOGIN_FORM") {
     if (BLOCKED.test(s.errorText)) return failWithLog("ACCOUNT_BLOCKED", "O PJe informou bloqueio ou excesso de tentativas. O LegalOS parou para não agravar. Aguarde e confira o acesso direto no portal.", false);
@@ -219,13 +237,14 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     if (await submit.count()) await submit.first().click();
     else await page.keyboard.press("Enter");
     await opts.onProgress?.("Código enviado; aguardando validação do portal.");
-    s = await waitFor(page, target, (x) => x.kind !== "OTP" || Boolean(x.errorText), timeout, sleep);
+    // Após o código o SSO redireciona ao portal por páginas intermediárias: espera uma tela reconhecível.
+    s = (await waitFor(page, target, (x) => (x.kind !== "OTP" && x.kind !== "UNKNOWN") || Boolean(x.errorText), timeout, sleep)) ?? (await state(page, target));
     if (!s) return failWithLog("TIMEOUT", "O PJe demorou demais para responder ao código do 2º fator.", true);
     if (s.kind === "OTP") return failWithLog("OTP_REJECTED", "O PJe recusou o código do 2º fator. Confira a chave cadastrada e o relógio do servidor.", false);
     if (s.kind === "CAPTCHA") return failWithLog("NEEDS_PERSON", "O PJe pediu uma verificação de segurança (captcha). O LegalOS não resolve captcha.", false);
   }
 
-  if (s.kind !== "APP") return failWithLog("UNKNOWN_PAGE", "Depois do login o PJe mostrou uma tela inesperada. O robô parou para não errar.", false);
+  if (s.kind !== "APP") return failUnknown("Depois do login o PJe mostrou uma tela inesperada. O robô parou para não errar.");
   await page.waitForLoadState("load", { timeout: 20_000 }).catch(() => undefined);
   const final = await sig();
   await opts.onProgress?.("Login confirmado pelo portal; área autenticada detectada.", "SUCCESS");
