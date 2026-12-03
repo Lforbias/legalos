@@ -17,6 +17,13 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@whiskeysockets/baileys", "pino", "qrcode", "web-push", "playwright-core"],
   poweredByHeader: false,
   reactStrictMode: true,
+  // "Evolution" era o nome provisório da interface nova; o Lobby e os setores agora ficam em /escritorio.
+  async redirects() {
+    return [
+      { source: "/evolution", destination: "/escritorio", permanent: true },
+      { source: "/evolution/:path*", destination: "/escritorio/:path*", permanent: true },
+    ];
+  },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },

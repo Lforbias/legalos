@@ -66,7 +66,7 @@ function Disabled() {
     <div className="mx-auto max-w-3xl space-y-4">
       <PageHeader title="RUTE desativada" description="Os recursos da RUTE estão temporariamente indisponíveis." />
       <Alert tone="info">Assistente, propostas, conexões e atalhos da RUTE estão desativados.</Alert>
-      <Link className="text-sm font-medium text-primary underline" href="/evolution/administracao">Voltar à Administração &amp; Gestão</Link>
+      <Link className="text-sm font-medium text-primary underline" href="/escritorio/administracao">Voltar à Administração &amp; Gestão</Link>
     </div>
   );
 }
