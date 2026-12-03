@@ -6,7 +6,7 @@ import { uuidSchema } from "@/lib/validation/common";
 import { requireTenant } from "@/server/session";
 import { connectPje, deletePortalAccess, setPortalAccessEnabled, testPortalAccess, type PortalAccessSurface } from "@/server/services/portal-access.service";
 
-const touch = (surface: PortalAccessSurface = "legacy") => revalidatePath(surface === "evolution" ? "/evolution/controladoria/fontes/login" : "/integracoes/pje");
+const touch = (surface: PortalAccessSurface = "legacy") => revalidatePath(surface === "evolution" ? "/escritorio/controladoria/fontes/login" : "/integracoes/pje");
 
 export async function connectPjeAction(input: unknown, surface: PortalAccessSurface = "legacy") {
   return runAction(async () => { const { ctx } = await requireTenant(); const res = await connectPje(ctx, input, surface); touch(surface); return { count: res.ids.length }; });

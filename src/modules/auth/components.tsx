@@ -50,7 +50,7 @@ export function LoginForm({ next, inviteToken }: { next?: string; inviteToken?: 
     schema: loginSchema,
     defaultValues: { email: "", password: "", next, inviteToken },
     action: loginAction,
-    onSuccess: (data) => (data?.mfaChallenge ? setChallenge(data.mfaChallenge) : go(data?.redirectTo ?? "/dashboard")),
+    onSuccess: (data) => (data?.mfaChallenge ? setChallenge(data.mfaChallenge) : go(data?.redirectTo ?? "/escritorio")),
   });
   if (challenge) return <MfaStep challenge={challenge} onDone={go} onCancel={() => setChallenge(null)} />;
   return (
@@ -90,7 +90,7 @@ function MfaStep({ challenge, onDone, onCancel }: { challenge: string; onDone: (
         e.preventDefault();
         start(async () => {
           const r = await verifyMfaAction({ challenge, code });
-          if (r.ok) onDone(r.data?.redirectTo ?? "/dashboard");
+          if (r.ok) onDone(r.data?.redirectTo ?? "/escritorio");
           else {
             setError(r.message ?? "Não foi possível verificar o código.");
             setCode("");

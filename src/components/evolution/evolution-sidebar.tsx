@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { Brand } from "@/components/layout/brand";
 
 function deptOfPath(pathname: string): Department | null {
-  if (pathname === "/evolution") return "lobby";
+  if (pathname === "/escritorio") return "lobby";
   if (pathname === "/ajuda" || pathname === "/prototipos") return "administracao";
   return EVOLUTION_NAV.find(({ href }) => pathname === href || pathname.startsWith(`${href}/`))?.department ?? null;
 }
@@ -50,8 +50,8 @@ export function EvolutionSidebar({
     <nav aria-label="Navegação Evolution" className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
       {/* Lobby */}
       <Link
-        href="/evolution"
-        aria-current={pathname === "/evolution" ? "page" : undefined}
+        href="/escritorio"
+        aria-current={pathname === "/escritorio" ? "page" : undefined}
         title={isCollapsed ? "Meu Escritório" : undefined}
         className={cn(
           "group relative flex h-10 items-center gap-3 rounded-lg px-3 text-[13px] transition-colors",
@@ -135,11 +135,11 @@ export function EvolutionSidebar({
             {isOpen && (
               <div className="ml-4 space-y-0.5 border-l border-border pl-2 pt-1">
                 <Link
-                  href={`/evolution/${dept}`}
-                  aria-current={pathname === `/evolution/${dept}` ? "page" : undefined}
+                  href={`/escritorio/${dept}`}
+                  aria-current={pathname === `/escritorio/${dept}` ? "page" : undefined}
                   className={cn(
                     "flex h-9 items-center gap-3 rounded-lg px-3 text-[12px] transition-colors",
-                    pathname === `/evolution/${dept}` ? "bg-surface-2 font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
+                    pathname === `/escritorio/${dept}` ? "bg-surface-2 font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
                   )}
                 >
                   <Icon className="h-[16px] w-[16px] shrink-0 text-muted" aria-hidden />
@@ -183,7 +183,7 @@ export function EvolutionSidebar({
         )}
       >
         <div className={cn("flex h-16 items-center border-b border-border/80 px-4", collapsed ? "justify-center" : "justify-between")}>
-          <Link href="/evolution" aria-label="Meu Escritório">
+          <Link href="/escritorio" aria-label="Meu Escritório">
             <Brand compact={collapsed} />
           </Link>
           {!collapsed && <span className="rounded-md bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">Evolution</span>}

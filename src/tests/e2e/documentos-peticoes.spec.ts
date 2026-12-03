@@ -51,7 +51,7 @@ test("modelos, geração de .docx e versões com peticionamento retirado", async
   const documentUrl = page.url();
   await page.getByRole("button", { name: "Solicitar revisão da versão 1", exact: true }).click();
   await expect(page.getByText("Aguardando conferência por outra pessoa com acesso ao documento.")).toBeVisible();
-  await page.goto("/evolution/juridico");
+  await page.goto("/escritorio/juridico");
   await expect(page.getByRole("region", { name: "Fila de revisão jurídica" }).getByRole("link", { name: new RegExp(`Procuração ${id}`) })).toBeVisible();
   await page.goto(documentUrl);
 

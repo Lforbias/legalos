@@ -19,7 +19,7 @@ import { getPjeTarget } from "@/lib/robots/pje/targets";
 import { requestEprocBatchSync } from "@/server/services/eproc-case-sync.service";
 import { getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 
-const touch = () => revalidatePath("/evolution/juridico/fontes");
+const touch = () => revalidatePath("/escritorio/juridico/fontes");
 
 const connectSchema = z.object({
   adapterKey: z.string().min(1).max(60),

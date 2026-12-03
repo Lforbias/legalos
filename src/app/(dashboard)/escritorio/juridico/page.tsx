@@ -64,7 +64,7 @@ export default async function JuridicoPage({ searchParams }: { searchParams: Pro
         </div>
       </section>}
 
-      {hasTasks && <section className="mt-8" aria-label="Mesa de controle operacional"><h2 className="mb-3 text-base font-semibold">Operação jurídica · tarefas</h2><TasksWorkspace searchParams={searchParams} basePath="/evolution/juridico" embedded /></section>}
+      {hasTasks && <section className="mt-8" aria-label="Mesa de controle operacional"><h2 className="mb-3 text-base font-semibold">Operação jurídica · tarefas</h2><TasksWorkspace searchParams={searchParams} basePath="/escritorio/juridico" embedded /></section>}
 
       {hasCases && <section className="mt-8">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
@@ -121,7 +121,7 @@ export default async function JuridicoPage({ searchParams }: { searchParams: Pro
           </div>
         </Link>}
         {attentionTabs.length > 0 && <Link href="/alertas" className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-4 transition-shadow hover:shadow-md"><Bell className="h-5 w-5 text-muted" aria-hidden /><div><p className="text-sm font-medium group-hover:text-primary">Central de alertas</p><p className="text-[12px] text-muted">Pendências jurídicas e operacionais</p></div></Link>}
-        {hasCases && <Link href="/evolution/juridico/publicacoes" className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-4 transition-shadow hover:shadow-md"><Newspaper className="h-5 w-5 text-muted" aria-hidden /><div><p className="text-sm font-medium group-hover:text-primary">Publicações e movimentações</p><p className="text-[12px] text-muted">DJEN capturado e andamentos DataJud por processo</p></div></Link>}
+        {hasCases && <Link href="/escritorio/juridico/publicacoes" className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-4 transition-shadow hover:shadow-md"><Newspaper className="h-5 w-5 text-muted" aria-hidden /><div><p className="text-sm font-medium group-hover:text-primary">Publicações e movimentações</p><p className="text-[12px] text-muted">DJEN capturado e andamentos DataJud por processo</p></div></Link>}
         {can(ctx, "deadlines:read") && (
           <Link href="/prazos" className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-4 transition-shadow hover:shadow-md">
             <Hourglass className="h-5 w-5 text-muted" aria-hidden />

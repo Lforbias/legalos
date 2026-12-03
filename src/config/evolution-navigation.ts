@@ -62,14 +62,14 @@ export type EvolutionNavItem = {
 
 export const EVOLUTION_NAV: EvolutionNavItem[] = [
   // Minha Mesa
-  { key: "evo-mesa", department: "mesa", label: "Minha Mesa", href: "/evolution/mesa", icon: Monitor },
+  { key: "evo-mesa", department: "mesa", label: "Minha Mesa", href: "/escritorio/mesa", icon: Monitor },
   { key: "evo-mesa-tarefas", department: "mesa", label: "Tarefas", href: "/tarefas", icon: CheckSquare, permission: "tasks:read" },
   { key: "evo-mesa-agenda", department: "mesa", label: "Agenda", href: "/agenda", icon: CalendarClock, permission: "deadlines:read" },
   { key: "evo-mesa-workspace", department: "mesa", label: "Área de Trabalho", href: "/area-de-trabalho", icon: FolderOpen, permission: "clients:read" },
   { key: "evo-mesa-gestao", department: "mesa", label: "Gestão", href: "/gestao", icon: FolderKanban, permission: "tasks:read" },
 
   // Jurídico
-  { key: "evo-juridico", department: "juridico", label: "Jurídico", href: "/evolution/juridico", icon: Scale },
+  { key: "evo-juridico", department: "juridico", label: "Jurídico", href: "/escritorio/juridico", icon: Scale },
   { key: "evo-juridico-processos", department: "juridico", label: "Processos", href: "/processos", icon: FolderOpen, permission: "cases:read" },
   { key: "evo-juridico-prazos", department: "juridico", label: "Prazos", href: "/prazos", icon: Hourglass, permission: "deadlines:read" },
   { key: "evo-juridico-documentos", department: "juridico", label: "Documentos", href: "/documentos", icon: FileText, permission: "documents:read" },
@@ -79,27 +79,27 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   { key: "evo-juridico-alertas", department: "juridico", label: "Central de alertas", href: "/alertas", icon: ShieldCheck },
   { key: "evo-juridico-entrada-legalmail", department: "juridico", label: "Caixa de entrada", href: "/caixa-de-entrada/entrada", icon: Inbox, permission: "cases:read" },
   { key: "evo-juridico-acervo", department: "juridico", label: "Acervo judicial", href: "/caixa-de-entrada/arquivo", icon: Archive, permission: "cases:read" },
-  { key: "evo-juridico-publicacoes", department: "juridico", label: "Central Judicial", href: "/evolution/juridico/publicacoes", icon: Newspaper, permission: "cases:read" },
-  { key: "evo-juridico-fontes", department: "juridico", label: "Fontes e conexões", href: "/evolution/juridico/fontes", icon: Globe, permission: "integrations:manage" },
+  { key: "evo-juridico-publicacoes", department: "juridico", label: "Central Judicial", href: "/escritorio/juridico/publicacoes", icon: Newspaper, permission: "cases:read" },
+  { key: "evo-juridico-fontes", department: "juridico", label: "Fontes e conexões", href: "/escritorio/juridico/fontes", icon: Globe, permission: "integrations:manage" },
 
   // Atendimento
-  { key: "evo-atendimento", department: "atendimento", label: "Atendimento", href: "/evolution/atendimento", icon: HeadphonesIcon },
+  { key: "evo-atendimento", department: "atendimento", label: "Atendimento", href: "/escritorio/atendimento", icon: HeadphonesIcon },
   { key: "evo-atendimento-conversas", department: "atendimento", label: "Conversas", href: "/atendimento", icon: MessageCircle, permission: "whatsapp:read" },
   { key: "evo-atendimento-clientes", department: "atendimento", label: "Clientes", href: "/clientes", icon: Users, permission: "clients:read" },
   { key: "evo-atendimento-copiloto", department: "atendimento", label: "Copiloto", href: "/copiloto", icon: Bot, permission: "ai:use" },
   { key: "evo-atendimento-config", department: "atendimento", label: "Configurar o Chat", href: "/atendimento/configuracoes", icon: Settings2, permission: "whatsapp:manage" },
 
   // Comercial
-  { key: "evo-comercial", department: "comercial", label: "Comercial", href: "/evolution/comercial", icon: TrendingUp },
+  { key: "evo-comercial", department: "comercial", label: "Comercial", href: "/escritorio/comercial", icon: TrendingUp },
   { key: "evo-comercial-crm", department: "comercial", label: "CRM / Leads", href: "/crm", icon: Briefcase, permission: "crm:read" },
   { key: "evo-comercial-portal", department: "comercial", label: "Mensagens do portal", href: "/portal-equipe", icon: Globe, permission: "clients:read" },
 
   // Financeiro
-  { key: "evo-financeiro", department: "financeiro", label: "Financeiro & Contábil", href: "/evolution/financeiro", icon: Wallet },
+  { key: "evo-financeiro", department: "financeiro", label: "Financeiro & Contábil", href: "/escritorio/financeiro", icon: Wallet },
   { key: "evo-financeiro-lancamentos", department: "financeiro", label: "Lançamentos", href: "/financeiro", icon: Wallet, permission: "finance:read" },
 
   // Administração
-  { key: "evo-administracao", department: "administracao", label: "Administração & Gestão", href: "/evolution/administracao", icon: Settings2 },
+  { key: "evo-administracao", department: "administracao", label: "Administração & Gestão", href: "/escritorio/administracao", icon: Settings2 },
   { key: "evo-admin-indicadores", department: "administracao", label: "Indicadores", href: "/indicadores", icon: BarChart3 },
   { key: "evo-admin-equipe", department: "administracao", label: "Equipe", href: "/equipe", icon: UserSquare2, permission: "productivity:read" },
   { key: "evo-admin-integracoes", department: "administracao", label: "Integrações", href: "/integracoes", icon: Plug, permission: "integrations:manage" },

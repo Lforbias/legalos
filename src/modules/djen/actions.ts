@@ -41,7 +41,7 @@ export async function syncDjenAction(id: string): Promise<ActionState<DjenSyncRe
     const { ctx } = await requireTenant();
     const r = await syncDjen(ctx, parse(uuidSchema, id));
     revalidatePath("/integracoes");
-    revalidatePath("/evolution/juridico/publicacoes");
+    revalidatePath("/escritorio/juridico/publicacoes");
     revalidatePath("/processos");
     return r;
   });

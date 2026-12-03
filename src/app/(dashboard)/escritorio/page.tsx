@@ -64,7 +64,7 @@ export default async function EvolutionLobby() {
           <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.035em] sm:text-[34px]">{greetingFor(hour)}{name ? `, ${name}` : ""}</h1>
           <p className="mt-1 text-sm text-muted">{organization.name} · {date}</p>
         </div>
-        <Link href="/evolution/mesa" className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-fg transition hover:bg-primary-hover">
+        <Link href="/escritorio/mesa" className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-fg transition hover:bg-primary-hover">
           Abrir Minha Mesa <ArrowRight className="h-4 w-4" aria-hidden />
         </Link>
       </header>
@@ -91,7 +91,7 @@ export default async function EvolutionLobby() {
             const week = d === "juridico" ? mine?.deadlinesNext7 ?? 0 : 0;
             return (
               <li key={d}>
-                <Link href={`/evolution/${d}`} style={dept(info.color)} className="dept-tile flex h-full flex-col rounded-[18px] border border-border bg-surface p-5" data-testid={`lobby-area-${d}`}>
+                <Link href={`/escritorio/${d}`} style={dept(info.color)} className="dept-tile flex h-full flex-col rounded-[18px] border border-border bg-surface p-5" data-testid={`lobby-area-${d}`}>
                   <span className="flex items-center gap-3">
                     <span className="dept-swatch flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-white" aria-hidden><Icon className="h-[18px] w-[18px]" /></span>
                     <span className="text-[15px] font-semibold">{info.name}</span>

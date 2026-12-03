@@ -59,7 +59,17 @@ export function proxy(request: NextRequest) {
     res.headers.set("Content-Security-Policy", csp);
     return res;
   }
-  // A raiz apresenta o produto para visitantes e usuários autenticados.
+  // A raiz leva quem tem sessão direto ao Lobby; visitantes veem a apresentação do produto.
+  // O cookie só indica sessão: se estiver vencido, o Lobby valida no servidor e manda para o login.
+  if (pathname === "/" && request.cookies.has(SESSION_COOKIE)) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/escritorio";
+    url.search = "";
+    const res = NextResponse.redirect(url);
+    res.headers.set("x-request-id", requestId);
+    res.headers.set("content-security-policy", csp);
+    return res;
+  }
   if (pathname === "/") {
     const url = request.nextUrl.clone();
     url.pathname = "/produto";
