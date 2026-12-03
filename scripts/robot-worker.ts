@@ -1,6 +1,7 @@
 import "./load-env";
 import { chromium, type Browser } from "playwright-core";
 import { pfxForTls } from "../src/lib/security/pfx";
+import { parseProxyUrl } from "../src/lib/robots/proxy";
 import { drainQueue, type RobotDeps } from "../src/server/robots/pje-runner";
 
 /**
@@ -15,8 +16,10 @@ let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stopping = true; });
 
 let browser: Browser | null = null;
+// Proxy brasileiro só para o PJe (CloudFront/AWS WAF recusa datacenters). Validado na partida: erro de formato derruba o worker cedo.
+const pjeProxy = parseProxyUrl(process.env.ROBOT_PJE_PROXY);
 const deps: RobotDeps = {
-  openPage: async (certificate) => {
+  openPage: async (certificate, network) => {
     // Local/beta: ROBOT_HEADLESS=0 mostra a janela; ROBOT_CHROME_CHANNEL=chrome usa o Google Chrome instalado no Mac.
     browser ??= await chromium.launch({
       headless: process.env.ROBOT_HEADLESS !== "0",
@@ -24,12 +27,13 @@ const deps: RobotDeps = {
       args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
     });
     const clientCertificates = certificate ? certificate.origins.map((origin) => ({ origin, pfx: pfxForTls(certificate.pfx, certificate.passphrase), passphrase: certificate.passphrase })) : [];
-    const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates });
+    const proxy = network?.system === "pje" ? pjeProxy : null;
+    const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
     // só o necessário para entrar: sem imagens, fontes ou mídia (menos memória e menos tráfego)
     await context.route("**/*", (route) => (["image", "font", "media"].includes(route.request().resourceType()) ? route.abort() : route.continue()));
     const page = await context.newPage();
     page.setDefaultTimeout(30_000);
-    return { page, close: () => context.close() };
+    return { page, close: () => context.close(), ...(proxy ? { proxyHint: proxy.hostHint } : {}) };
   },
 };
 
@@ -37,7 +41,7 @@ const log = (msg: string, extra: Record<string, unknown> = {}) => console.log(JS
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  log("robot.worker.start", { pollMs: POLL_MS, once });
+  log("robot.worker.start", { pollMs: POLL_MS, once, pjeProxy: Boolean(pjeProxy) });
   while (!stopping) {
     try {
       const n = await drainQueue(deps);

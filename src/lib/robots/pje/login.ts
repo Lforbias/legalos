@@ -150,7 +150,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
         const body = await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120)).catch(() => "");
         const detail = [`HTTP 403`, headers["server"] ? `server=${headers["server"]}` : "", headers["x-amzn-waf-action"] || headers["x-amz-cf-id"] ? "AWS" : "", headers["cf-ray"] ? "Cloudflare" : "", title ? `título "${redactText(title, names).slice(0, 60)}"` : "", body ? `texto "${redactText(body, names)}"` : "página vazia"].filter(Boolean).join(" · ");
         await opts.onProgress?.(`Diagnóstico do bloqueio: ${detail}.`, "WARN");
-        return failWithLog("NETWORK", "O PJe deste tribunal recusou o acesso da rede do LegalOS (HTTP 403). O tribunal pode bloquear acessos de fora do Brasil ou de servidores em nuvem. O diagnóstico acima mostra o tipo de bloqueio.", false, detail.slice(0, 240));
+        return failWithLog("NETWORK", "O PJe deste tribunal recusou o acesso da rede do LegalOS (HTTP 403). O tribunal bloqueia acessos de fora do Brasil e de servidores em nuvem: o robô precisa sair por um proxy brasileiro (ROBOT_PJE_PROXY). O diagnóstico acima mostra o tipo de bloqueio.", false, detail.slice(0, 240));
       }
       await opts.onProgress?.("O desafio do firewall foi resolvido pelo navegador; seguindo para o login.");
     }
