@@ -44,7 +44,7 @@ test("lead do CRM vira caso pré-processual, muda de etapa e vira processo judic
 
   // lista de processos mostra a etapa
   await page.goto("/processos?natureza=CASE");
-  await expect(page.getByText(/Caso \/ pré-processual · Notificação extrajudicial/).first()).toBeVisible();
+  await expect(page.getByText(/Caso \(pré-processual\) · Notificação extrajudicial/).first()).toBeVisible();
 
   // o lead mostra o caso nascido dele
   await page.goto("/crm");

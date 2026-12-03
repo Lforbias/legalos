@@ -9,7 +9,7 @@ const uuidOrEmpty = z.string().refine((v) => v === "" || z.uuid().safeParse(v).s
 
 export const CASE_NATURES = ["CASE", "ADMINISTRATIVE", "JUDICIAL"] as const;
 export const CASE_NATURE_LABEL: Record<(typeof CASE_NATURES)[number], string> = {
-  CASE: "Caso / pré-processual", ADMINISTRATIVE: "Caso administrativo", JUDICIAL: "Processo judicial",
+  CASE: "Caso (pré-processual)", ADMINISTRATIVE: "Caso administrativo", JUDICIAL: "Processo judicial",
 };
 
 /** Etapas do caso pré-processual (antes de existir ação judicial). */
