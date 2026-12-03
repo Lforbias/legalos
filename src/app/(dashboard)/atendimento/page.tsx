@@ -2,7 +2,7 @@ import { listChatResources } from "@/server/services/chat-workbench.service";
 import { viewHref } from "@/lib/whatsapp/workbench";
 import { SERVICE_STATUSES, SERVICE_STATUS_LABEL, type ServiceStatus, isClosedService } from "@/lib/whatsapp/lifecycle";
 import type { Metadata } from "next";
-import { BarChart3, Mail, MoreHorizontal, MessageSquare, Search, Settings2, SlidersHorizontal } from "lucide-react";
+import { BarChart3, Gauge, Mail, MoreHorizontal, MessageSquare, Search, Settings2, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
@@ -155,7 +155,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
             <summary aria-label="Ferramentas do atendimento" className="flex cursor-pointer list-none items-center rounded-lg p-2 text-muted hover:bg-surface-2 [&::-webkit-details-marker]:hidden"><MoreHorizontal className="h-5 w-5" aria-hidden /></summary>
             <nav aria-label="Ferramentas do atendimento" className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-border bg-surface p-1.5 text-sm shadow-xl">
               {writer ? <Link href="/atendimento/operacoes" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><SlidersHorizontal className="h-4 w-4 text-muted" aria-hidden />Operações e copiloto</Link> : null}
-              {manage ? <><Link href="/atendimento/relatorios" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><BarChart3 className="h-4 w-4 text-muted" aria-hidden />Relatórios</Link><Link href="/atendimento/configuracoes" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><Settings2 className="h-4 w-4 text-muted" aria-hidden />Configurações</Link></> : null}
+              {manage ? <><Link href="/atendimento/painel" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><Gauge className="h-4 w-4 text-muted" aria-hidden />Painel de controle</Link><Link href="/atendimento/relatorios" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><BarChart3 className="h-4 w-4 text-muted" aria-hidden />Relatórios</Link><Link href="/atendimento/configuracoes" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><Settings2 className="h-4 w-4 text-muted" aria-hidden />Configurações</Link></> : null}
             </nav>
           </details>
         </div>

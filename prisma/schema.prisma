@@ -271,6 +271,7 @@ model Organization {
   mcpOAuthTokens          McpOAuthToken[]
   aiProposals             AiProposal[]
   aiToolLogs              AiToolLog[]
+  agentRuns               AgentRun[]
   assistantConversations  AssistantConversation[]
   officeInstructions      OfficeInstruction[]
   aiSendLogs              AiSendLog[]
@@ -3824,6 +3825,8 @@ model AiProposal {
   decidedById    String?      @map("decided_by_id") @db.Uuid
   decidedAt      DateTime?    @map("decided_at") @db.Timestamptz(3)
   decisionNote   String?      @map("decision_note")
+  /// Trace do gateway de agentes (AgentRun.id) que originou a proposta, quando houver.
+  traceId        String?      @map("trace_id") @db.Uuid
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   expiresAt      DateTime     @map("expires_at") @db.Timestamptz(3)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -3841,11 +3844,58 @@ model AiToolLog {
   tool           String       @map("tool")
   ok             Boolean      @default(true) @map("ok")
   ms             Int          @default(0) @map("ms")
+  traceId        String?      @map("trace_id") @db.Uuid
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, createdAt])
   @@map("ai_tool_logs")
+}
+
+/// Gateway de agentes (MCP Central): uma cadeia de passos sob o mesmo trace. O id do run É o trace_id.
+model AgentRun {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  channel        String       @map("channel")
+  connection     String?      @map("connection")
+  goal           String?      @map("goal")
+  state          String       @default("OPEN") @map("state")
+  /// Fase 2: plano do orquestrador com o estado de cada etapa (null em traces avulsos da Fase 1).
+  plan           Json?        @map("plan")
+  /// Escopos da conexão que iniciou o run; a retomada após aprovação usa os mesmos.
+  scopes         String[]     @default(["read", "propose"]) @map("scopes")
+  summary        String?      @map("summary")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  steps          AgentStep[]
+
+  @@index([organizationId, userId, createdAt])
+  @@map("agent_runs")
+}
+
+model AgentStep {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  runId          String    @map("run_id") @db.Uuid
+  seq            Int       @map("seq")
+  planStep       String?   @map("plan_step")
+  sector         String    @map("sector")
+  tool           String    @map("tool")
+  policy         String    @map("policy")
+  status         String    @map("status")
+  idempotencyKey String?   @map("idempotency_key")
+  outputIds      Json?     @map("output_ids")
+  proposalId     String?   @map("proposal_id") @db.Uuid
+  errorCode      String?   @map("error_code")
+  ms             Int       @default(0) @map("ms")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  run            AgentRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, seq])
+  @@index([organizationId, createdAt])
+  @@map("agent_steps")
 }
 
 model AssistantConversation {
