@@ -16,7 +16,7 @@ const T0 = Date.UTC(2027, 0, 1, 12, 0, 5); // 5 s depois do início de uma janel
 const browser = await chromium.launch({ args: ["--no-sandbox"] }).catch(() => null);
 afterAll(async () => { await browser?.close(); });
 
-type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean };
+type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; wafChallenge?: boolean };
 const page = (body: string) => `<!doctype html><html><head><title>Entrar</title></head><body>${body}</body></html>`;
 const loginPage = (err = "", certificate = false) => page(`<h1>Acesse sua conta</h1>${err ? `<span id="input-error" class="kc-feedback-text">${err}</span>` : ""}<form id="loginForm" method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=login"><input id="username" name="username" type="text"><input id="password" name="password" type="password"><input id="kc-login" type="submit" value="Entrar"></form>${certificate ? `<a href="${SSO}/certificate">Seu certificado digital</a>` : ""}`);
 const otpPage = (err = "") => page(`<h1>Código de verificação</h1>${err ? `<span class="kc-feedback-text">${err}</span>` : ""}<form method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=otp"><input id="otp" name="otp" type="text"><input id="kc-login" type="submit" value="Entrar"></form>`);
@@ -32,6 +32,7 @@ async function withFixture<T>(sc: Scenario, fn: (page: Page, log: { posts: strin
     const redirect = (to: string) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: `<!doctype html><title>Redirecionando</title><script>location.replace(${JSON.stringify(to)})</script>` });
     const appOrigin = portalTarget.origin;
     if (sc.geoBlock && url.origin === appOrigin) return route.fulfill({ status: 403, contentType: "text/html", body: "" });
+    if (sc.wafChallenge && url.origin === appOrigin && url.pathname === portalTarget.loginPath && !url.searchParams.has("ok")) return route.fulfill({ status: 403, contentType: "text/html", body: `<!doctype html><title>Verificando</title><script>setTimeout(() => location.replace(${JSON.stringify(`${portalTarget.origin}${portalTarget.loginPath}?ok=1`)}), 300)</script>` });
     if (sc.blankAfterLogin && url.origin === appOrigin && url.pathname !== portalTarget.loginPath) return html("<!doctype html><title></title><body></body>");
     if (url.origin === appOrigin && url.pathname === portalTarget.loginPath) {
       if (sc.pdpjHome) return html(page(`<h1>Processo Judicial Eletrônico</h1><button id="btnSsoPdpj" onclick="location.href='${SSO}/auth/realms/pje/protocol/openid-connect/auth?client_id=${portalTarget.clientId}'">Entrar com PDPJ</button>`));
@@ -115,11 +116,21 @@ describe.skipIf(!browser)("robô de login do PJe (réplica do SSO)", () => {
     }, trt2);
   });
 
-  it("bloqueio 403 do portal (fora do Brasil) não vira login: pede a VPN", async () => {
+  it("bloqueio 403 do portal não vira login: espera o desafio e registra o diagnóstico", { timeout: 25_000 }, async () => {
     await withFixture({ password: "segredo", geoBlock: true }, async (p) => {
       const r = await run(p, creds({ certificateAuth: true }));
       expect(r).toMatchObject({ ok: false, code: "NETWORK" });
-      if (!r.ok) expect(r.message).toMatch(/VPN Brasil/);
+      if (!r.ok) {
+        expect(r.message).toMatch(/HTTP 403/);
+        expect(r.detail).toMatch(/página vazia/);
+      }
+    });
+  });
+
+  it("403 com desafio automático do firewall: o navegador resolve e o login segue", { timeout: 25_000 }, async () => {
+    await withFixture({ password: "segredo", wafChallenge: true }, async (p) => {
+      const r = await run(p, creds());
+      expect(r.ok).toBe(true);
     });
   });
 
