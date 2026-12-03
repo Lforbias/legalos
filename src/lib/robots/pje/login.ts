@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 import { totpCode, totpStep, TOTP_PERIOD } from "@/lib/security/totp";
 import { onlyDigits } from "@/lib/validation/br-documents";
-import { pageSerializable, sanitizeSignature, type PageSignature } from "./signature";
+import { pageSerializable, redactText, sanitizeSignature, type PageSignature } from "./signature";
 import { submitCertificateLogin, type PjeOfficeSigner } from "./pjeoffice";
 import { PJE_SSO_ORIGIN, pjeLoginUrl, type PjeTarget } from "./targets";
 
@@ -123,7 +123,21 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   try {
     await opts.onProgress?.(`Abrindo o portal oficial do ${target.key.toUpperCase()}.`);
     const response = await page.goto(pjeLoginUrl(target), { waitUntil: "domcontentloaded", timeout: 45_000 });
-    if (response?.status() === 403) return failWithLog("NETWORK", "O PJe recusou o acesso desta rede (HTTP 403). Fora do Brasil o portal bloqueia: ligue a VPN Brasil e tente de novo.", false, "HTTP 403 na página de login");
+    if (response?.status() === 403) {
+      // Alguns firewalls respondem 403 com um desafio em JavaScript que o navegador resolve e recarrega sozinho.
+      await opts.onProgress?.("O portal respondeu 403 (bloqueio); aguardando alguns segundos caso seja um desafio automático do firewall.", "WARN");
+      const firstUrl = page.url();
+      await page.waitForURL((u) => u.toString() !== firstUrl, { timeout: 15_000 }).catch(() => undefined);
+      if (page.url() === firstUrl) {
+        const headers = response.headers();
+        const title = await page.title().catch(() => "");
+        const body = await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120)).catch(() => "");
+        const detail = [`HTTP 403`, headers["server"] ? `server=${headers["server"]}` : "", headers["x-amzn-waf-action"] || headers["x-amz-cf-id"] ? "AWS" : "", headers["cf-ray"] ? "Cloudflare" : "", title ? `título "${redactText(title, names).slice(0, 60)}"` : "", body ? `texto "${redactText(body, names)}"` : "página vazia"].filter(Boolean).join(" · ");
+        await opts.onProgress?.(`Diagnóstico do bloqueio: ${detail}.`, "WARN");
+        return failWithLog("NETWORK", "O PJe deste tribunal recusou o acesso da rede do LegalOS (HTTP 403). O tribunal pode bloquear acessos de fora do Brasil ou de servidores em nuvem. O diagnóstico acima mostra o tipo de bloqueio.", false, detail.slice(0, 240));
+      }
+      await opts.onProgress?.("O desafio do firewall foi resolvido pelo navegador; seguindo para o login.");
+    }
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
     const net = raw.match(/net::ERR_[A-Z_]+/)?.[0];
