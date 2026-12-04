@@ -72,17 +72,29 @@ export async function recoverStuckJobs(now: Date = new Date()): Promise<number> 
   return Number(requeued) + Number(failed);
 }
 
-/** Reserva o próximo trabalho da fila. Dois workers nunca pegam o mesmo. */
+/**
+ * Reserva o próximo trabalho da fila. Dois workers nunca pegam o mesmo, e um tribunal nunca tem dois trabalhos rodando ao
+ * mesmo tempo (uma "faixa" por tribunal: tribunais diferentes andam em paralelo, o mesmo tribunal vai um por vez, para não
+ * abrir duas sessões do mesmo advogado nem pesar no site do tribunal). A reserva é serializada por trava do banco para que
+ * duas faixas não peguem, no mesmo instante, dois trabalhos do mesmo tribunal.
+ */
 export async function claimNextJob(now: Date = new Date()): Promise<Claimed | null> {
   const loginOnly = !BOX_AVAILABLE && evolutionJudicialLoginEnabled();
   if (!BOX_AVAILABLE && !loginOnly) return null;
   const regionalPjeKeys = PJE_TARGETS.filter(isRegionalPjeTarget).map((target) => target.key);
   const eprocKeys = EPROC_PORTAL_TARGETS.map((target) => target.key);
-  const rows = await db.$queryRaw<Claimed[]>`
-    UPDATE robot_jobs SET status = 'RUNNING', started_at = ${now}, attempts = attempts + 1
-    WHERE id = (SELECT id FROM robot_jobs WHERE status = 'QUEUED' AND run_after <= ${now} AND (${loginOnly} = false OR ((kind IN ('LOGIN_TEST','SYNC_PORTFOLIO') AND summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = 'pje' AND target IN (${Prisma.join(regionalPjeKeys)}))) OR (kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = ${EVOLUTION_EPROC_SYSTEM} AND target IN (${Prisma.join(eprocKeys)}))))) ORDER BY run_after, created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-    RETURNING id`;
-  return rows[0] ?? null;
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('robot-jobs:claim', 0))`;
+    const rows = await tx.$queryRaw<Claimed[]>`
+      UPDATE robot_jobs SET status = 'RUNNING', started_at = ${now}, attempts = attempts + 1
+      WHERE id = (SELECT j.id FROM robot_jobs j JOIN portal_accesses pa ON pa.id = j.access_id
+        WHERE j.status = 'QUEUED' AND j.run_after <= ${now}
+          AND NOT EXISTS (SELECT 1 FROM robot_jobs r JOIN portal_accesses ra ON ra.id = r.access_id WHERE r.status = 'RUNNING' AND ra.system = pa.system AND ra.target = pa.target)
+          AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)}))))
+        ORDER BY j.run_after, j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1)
+      RETURNING id`;
+    return rows[0] ?? null;
+  });
 }
 
 const usedOtpSteps = new Map<string, Set<number>>();
@@ -529,4 +541,41 @@ export async function drainQueue(deps: RobotDeps, maxJobs = 10): Promise<number>
     n++;
   }
   return n;
+}
+
+/**
+ * Várias faixas em paralelo (uma por tribunal, até `concurrency`). Cada faixa pega trabalho até a fila esvaziar; enquanto
+ * outra faixa ainda roda, a faixa parada volta a olhar a fila a cada `pollMs` (assim um trabalho novo de outro tribunal
+ * não espera o longo terminar). Devolve quantos trabalhos rodou.
+ */
+export async function drainQueueParallel(deps: RobotDeps, concurrency: number, opts: { pollMs?: number; shouldStop?: () => boolean } = {}): Promise<number> {
+  if (!BOX_AVAILABLE && !evolutionJudicialLoginEnabled()) return 0;
+  const now = deps.now ?? (() => new Date());
+  await recoverStuckJobs(now());
+  await enqueueDuePjeSyncs(now()).catch((error) => logger.warn("robot.pje_autosync_enqueue_failed", { error: sanitizeError(error) }));
+  const pollMs = opts.pollMs ?? 10_000;
+  let running = 0;
+  let total = 0;
+  const lane = async () => {
+    for (;;) {
+      if (opts.shouldStop?.()) return;
+      const c = await claimNextJob(now());
+      if (c) {
+        running++;
+        try {
+          await runJob(c.id, deps);
+        } catch (error) {
+          logger.warn("robot.job_crashed", { jobId: c.id, error: sanitizeError(error) });
+        } finally {
+          running--;
+          total++;
+        }
+        continue;
+      }
+      if (running === 0) return;
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.floor(concurrency)) }, lane));
+  return total;
 }

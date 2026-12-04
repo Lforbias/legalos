@@ -4,7 +4,7 @@ import { db } from "@/lib/db/client";
 import type { LoginOutcome } from "@/lib/robots/pje/login";
 import { MAX_ATTEMPTS } from "@/lib/robots/pje/outcome";
 import { totpCode, totpStep, generateTotpSecret } from "@/lib/security/totp";
-import { claimNextJob, drainQueue, recoverStuckJobs, runJob, type RobotDeps } from "@/server/robots/pje-runner";
+import { claimNextJob, drainQueue, drainQueueParallel, recoverStuckJobs, runJob, type RobotDeps } from "@/server/robots/pje-runner";
 import { confirmEnrollment, startEnrollment } from "@/server/services/mfa.service";
 import { connectPje, deletePortalAccess, enqueueDueSyncs, listMyPortalAccesses, setPortalAccessEnabled, testPortalAccess } from "@/server/services/portal-access.service";
 import { META, addMember, makeOrgWithOwner } from "./helpers";
@@ -69,6 +69,32 @@ describe("robô dos portais: acessos, fila e resultado", () => {
     await connect(["trf1-1g"]);
     const got = await Promise.all([claimNextJob(), claimNextJob(), claimNextJob()]);
     expect(got.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("tribunais diferentes rodam em paralelo; o mesmo tribunal, um por vez", async () => {
+    await reset();
+    await connect(["trf1-1g", "trf1-2g"]);
+    const [g1, g2] = await db.portalAccess.findMany({ where: { organizationId: a.org.id }, orderBy: { target: "asc" } });
+    await db.robotJob.createMany({ data: [
+      { organizationId: a.org.id, accessId: g1!.id, kind: "LOGIN_TEST" },
+      { organizationId: a.org.id, accessId: g2!.id, kind: "LOGIN_TEST" },
+    ] });
+    const got = (await Promise.all([claimNextJob(), claimNextJob(), claimNextJob(), claimNextJob()])).filter(Boolean);
+    expect(got).toHaveLength(2);
+    const claimed = await db.robotJob.findMany({ where: { id: { in: got.map((c) => c!.id) } }, select: { accessId: true } });
+    expect(new Set(claimed.map((c) => c.accessId))).toEqual(new Set([g1!.id, g2!.id]));
+    expect(await claimNextJob()).toBeNull();
+    await db.robotJob.updateMany({ where: { id: { in: got.map((c) => c!.id) } }, data: { status: "DONE" } });
+    expect(await claimNextJob()).not.toBeNull();
+  });
+
+  it("drainQueueParallel esvazia a fila de vários tribunais", async () => {
+    await reset();
+    await connect(["trf1-1g", "trf1-2g"]);
+    const g2 = await db.portalAccess.findFirstOrThrow({ where: { organizationId: a.org.id, target: "trf1-2g" } });
+    await db.robotJob.create({ data: { organizationId: a.org.id, accessId: g2.id, kind: "LOGIN_TEST" } });
+    expect(await drainQueueParallel(depsFor(ok), 3, { pollMs: 50 })).toBeGreaterThanOrEqual(2);
+    expect(await db.robotJob.count({ where: { organizationId: a.org.id, status: { in: ["QUEUED", "RUNNING"] } } })).toBe(0);
   });
 
   it("login ok: conecta, registra o acesso e testa o outro tribunal na sequência", async () => {

@@ -3,22 +3,25 @@ import { chromium, type Browser } from "playwright-core";
 import { pfxForTls } from "../src/lib/security/pfx";
 import { parseProxyUrl } from "../src/lib/robots/proxy";
 import { browserUserAgent } from "../src/lib/robots/user-agent";
-import { drainQueue, type RobotDeps } from "../src/server/robots/pje-runner";
+import { drainQueueParallel, type RobotDeps } from "../src/server/robots/pje-runner";
 
 /**
- * Worker do robô: fica de pé em um contêiner próprio (com Chromium), olha a fila a cada ROBOT_POLL_MS e roda um trabalho
- * por vez. O navegador só fica aberto enquanto há trabalho (economiza memória no servidor).
+ * Worker do robô: fica de pé em um contêiner próprio (com Chromium) e olha a fila a cada ROBOT_POLL_MS. Roda até
+ * ROBOT_CONCURRENCY trabalhos ao mesmo tempo, no máximo um por tribunal (cada um em contexto isolado, com seus cookies e
+ * certificado). O navegador só fica aberto enquanto há trabalho (economiza memória no servidor).
  *   npx tsx scripts/robot-worker.ts          → loop contínuo
  *   npx tsx scripts/robot-worker.ts --once   → esvazia a fila e sai
  */
 const POLL_MS = Math.max(3_000, Number(process.env.ROBOT_POLL_MS ?? 10_000));
+const CONCURRENCY = Math.min(8, Math.max(1, Number(process.env.ROBOT_CONCURRENCY ?? 3) || 1));
 const once = process.argv.includes("--once");
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stopping = true; });
 
-let browser: Browser | null = null;
+// Promessas (e não o navegador) para que duas faixas pedindo ao mesmo tempo não abram dois Chromium.
+let browser: Promise<Browser> | null = null;
 // Navegador à parte para tribunais com firewall rígido (TRF3/Akamai): headless novo e sem HTTP/2.
-let strictBrowser: Browser | null = null;
+let strictBrowser: Promise<Browser> | null = null;
 const BROWSER_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"];
 // Proxy brasileiro só para o PJe (CloudFront/AWS WAF recusa datacenters). Validado na partida: erro de formato derruba o worker cedo.
 const pjeProxy = parseProxyUrl(process.env.ROBOT_PJE_PROXY);
@@ -29,11 +32,11 @@ const deps: RobotDeps = {
     const channel = process.env.ROBOT_CHROME_CHANNEL;
     let active: Browser;
     if (network?.strictFirewall) {
-      strictBrowser ??= await chromium.launch({ headless, channel: channel || "chromium", args: [...BROWSER_ARGS, "--disable-http2"] });
-      active = strictBrowser;
+      strictBrowser ??= chromium.launch({ headless, channel: channel || "chromium", args: [...BROWSER_ARGS, "--disable-http2"] });
+      active = await strictBrowser;
     } else {
-      browser ??= await chromium.launch({ headless, ...(channel ? { channel } : {}), args: BROWSER_ARGS });
-      active = browser;
+      browser ??= chromium.launch({ headless, ...(channel ? { channel } : {}), args: BROWSER_ARGS });
+      active = await browser;
     }
     const clientCertificates = certificate ? certificate.origins.map((origin) => ({ origin, pfx: pfxForTls(certificate.pfx, certificate.passphrase), passphrase: certificate.passphrase })) : [];
     const proxy = network?.system === "pje" ? pjeProxy : null;
@@ -52,15 +55,15 @@ const log = (msg: string, extra: Record<string, unknown> = {}) => console.log(JS
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  log("robot.worker.start", { pollMs: POLL_MS, once, pjeProxy: Boolean(pjeProxy) });
+  log("robot.worker.start", { pollMs: POLL_MS, concurrency: CONCURRENCY, once, pjeProxy: Boolean(pjeProxy) });
   while (!stopping) {
     try {
-      const n = await drainQueue(deps);
+      const n = await drainQueueParallel(deps, CONCURRENCY, { pollMs: POLL_MS, shouldStop: () => stopping });
       if (n) log("robot.worker.drained", { jobs: n });
     } catch (e) {
       log("robot.worker.error", { error: e instanceof Error ? e.message.slice(0, 200) : "erro" });
     } finally {
-      for (const b of [browser, strictBrowser]) await b?.close().catch(() => undefined);
+      for (const b of [browser, strictBrowser]) await b?.then((x) => x.close()).catch(() => undefined);
       browser = null;
       strictBrowser = null;
     }
