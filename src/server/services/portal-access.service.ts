@@ -1,3 +1,4 @@
+import { isKzTarget } from "@/lib/robots/pje/kz-api";
 import { assertBoxAvailable } from "@/server/box-guard";
 import {
   assertEvolutionJudicialLoginEnabled, evolutionJudicialLoginEnabled,
@@ -243,6 +244,25 @@ export async function syncEprocPortfolio(ctx: TenantContext, id: string) {
   const jobId = await enqueue(ctx.organizationId, access.id, "SYNC_PORTFOLIO", EVOLUTION_EPROC_JOB_ORIGIN);
   await db.portalAccess.update({ where: { id: access.id }, data: { status: "SYNCING", statusMessage: "Importação do acervo na fila.", statusAt: new Date() } });
   await audit({ action: "portal_access.sync_portfolio", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: access.id, metadata: { system: EVOLUTION_EPROC_SYSTEM, target: access.target }, meta: ctx.meta });
+  return { jobId };
+}
+
+/** PJe trabalhista: importa o acervo e sincroniza movimentações e documentos (o robô continua sozinho a retrocarga). */
+export async function syncPjePortfolio(ctx: TenantContext, id: string) {
+  assertPortalSurface("evolution");
+  assertCan(ctx, "integrations:manage");
+  assertCan(ctx, "cases:write");
+  const access = await db.portalAccess.findFirst({
+    where: { id, organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target: { in: PJE_TARGETS.filter(isRegionalPjeTarget).map((t) => t.key) } },
+    select: { id: true, target: true, enabled: true, status: true },
+  });
+  if (!access) throw new NotFoundError("Acesso ao PJe não encontrado.");
+  if (!isKzTarget(access.target)) throw new ConflictError("A importação do acervo ainda não está disponível para este tribunal; por enquanto, só nos TRTs.");
+  if (!access.enabled) throw new ConflictError("Ligue este acesso antes de importar o acervo.");
+  if (access.status !== "CONNECTED") throw new ConflictError("Valide o login do tribunal antes de importar o acervo.");
+  const jobId = await enqueue(ctx.organizationId, access.id, "SYNC_PORTFOLIO", EVOLUTION_PJE_JOB_ORIGIN);
+  await db.portalAccess.update({ where: { id: access.id }, data: { status: "SYNCING", statusMessage: "Importação do acervo na fila.", statusAt: new Date() } });
+  await audit({ action: "portal_access.sync_portfolio", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: access.id, metadata: { system: "pje", target: access.target }, meta: ctx.meta });
   return { jobId };
 }
 

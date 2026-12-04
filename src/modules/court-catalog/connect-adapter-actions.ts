@@ -13,6 +13,7 @@ import {
   setPortalAccessEnabled,
   testPortalAccess,
   syncEprocPortfolio,
+  syncPjePortfolio,
   isRegionalPjeTarget,
 } from "@/server/services/portal-access.service";
 import { getPjeTarget } from "@/lib/robots/pje/targets";
@@ -104,6 +105,16 @@ export async function syncEprocPortfolioAction(id: string) {
     const { ctx } = await requireTenant();
     assertCan(ctx, "integrations:manage");
     const { jobId } = await syncEprocPortfolio(ctx, parse(uuidSchema, id));
+    touch();
+    return { jobId };
+  });
+}
+
+export async function syncPjePortfolioAction(id: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const { jobId } = await syncPjePortfolio(ctx, parse(uuidSchema, id));
     touch();
     return { jobId };
   });

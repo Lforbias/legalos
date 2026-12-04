@@ -8,7 +8,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Plug, CheckCircle2, Clock, AlertTriangle, XCircle, Plus } from "lucide-react";
 import { listAvailableTargetsAction, listConnectionsAction, listPortalCertificatesAction, type AvailableTarget, type ConnectionInfo } from "./connection-actions";
-import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction } from "./connect-adapter-actions";
+import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction, syncPjePortfolioAction } from "./connect-adapter-actions";
 import { ConnectAdapterForm } from "./connect-form";
 import { PortalCertificateUpload } from "./portal-certificate-upload";
 
@@ -125,6 +125,11 @@ function ConnectionRow({ target, conn, pilotEnabled, onUpdate }: { target: Avail
               : "Passo 1: valide o login. O robô entra no eproc com o certificado e o autenticador; quando aparecer “Login validado”, o botão de importar o acervo é liberado."}
         </p>
       )}
+      {pilotEnabled && target.adapterKey === "pje-portal" && /^trt\d{1,2}-[12]g$/.test(target.targetKey ?? "") && conn.status === "CONNECTED" && (
+        <p className="max-w-3xl rounded-md border px-3 py-2 text-xs text-muted" role="status">
+          Importa o acervo e os arquivados do PJe para os processos do LegalOS (vincula pelo número CNJ os que já existem) e traz movimentações, partes, valor da causa e documentos. Depois disso o LegalOS atualiza sozinho. Documentos de intimação em aberto não são abertos, para não registrar ciência.
+        </p>
+      )}
       <div className="flex flex-wrap items-start gap-2">
         <Button size="sm" variant="secondary" disabled={pending} onClick={onUpdate}>Atualizar certificado e autenticador</Button>
         {pilotEnabled && <>
@@ -136,6 +141,11 @@ function ConnectionRow({ target, conn, pilotEnabled, onUpdate }: { target: Avail
           {target.adapterKey === "eproc-portal" && target.targetKey === "tjsp-1g" && conn.status === "CONNECTED" && (
             <Button size="sm" variant="secondary" loading={pending} disabled={pending || working} onClick={() => act(() => syncAllEprocCasesAction(conn.id!))}>
               Sincronizar todos os processos
+            </Button>
+          )}
+          {target.adapterKey === "pje-portal" && /^trt\d{1,2}-[12]g$/.test(target.targetKey ?? "") && conn.status === "CONNECTED" && (
+            <Button size="sm" variant="primary" loading={pending} disabled={pending || working} onClick={() => act(() => syncPjePortfolioAction(conn.id!))}>
+              Importar e sincronizar acervo
             </Button>
           )}
           <Button
