@@ -32,6 +32,8 @@ import { discoverEprocPortfolio, type EprocPortfolioDiscovery } from "@/lib/robo
 import { isValidCnj } from "@/lib/validation/br-documents";
 import { ConflictError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
+import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
+import { isKzTarget } from "@/lib/robots/pje/kz-api";
 
 /**
  * Executor da fila do robô. Pega UM trabalho por vez (FOR UPDATE SKIP LOCKED), abre o navegador, faz o login no portal e
@@ -42,6 +44,8 @@ import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-
  *  - falha de rede/tempo → tenta de novo com espera crescente, no máximo 3 vezes.
  */
 export const STUCK_AFTER_MS = 10 * 60_000;
+/** Intervalo entre execuções enquanto há retrocarga de documentos do PJe. */
+const PJE_BACKFILL_DELAY_MS = 10 * 60_000;
 
 export type RobotPage = { page: Page; close: () => Promise<void>; /** Pista mascarada do proxy de saída usado, quando houver. */ proxyHint?: string };
 /** Rede de saída pedida pelo trabalho: o PJe pode sair por proxy brasileiro; o eproc sai direto. */
@@ -55,6 +59,7 @@ export type RobotDeps = {
   login?: typeof loginPje;
   probe?: typeof probePjePanel;
   discoverPortfolio?: typeof discoverEprocPortfolio;
+  syncPjeAcervo?: typeof syncPjeKzAcervo;
 };
 
 type Claimed = { id: string };
@@ -75,7 +80,7 @@ export async function claimNextJob(now: Date = new Date()): Promise<Claimed | nu
   const eprocKeys = EPROC_PORTAL_TARGETS.map((target) => target.key);
   const rows = await db.$queryRaw<Claimed[]>`
     UPDATE robot_jobs SET status = 'RUNNING', started_at = ${now}, attempts = attempts + 1
-    WHERE id = (SELECT id FROM robot_jobs WHERE status = 'QUEUED' AND run_after <= ${now} AND (${loginOnly} = false OR ((kind = 'LOGIN_TEST' AND summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = 'pje' AND target IN (${Prisma.join(regionalPjeKeys)}))) OR (kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = ${EVOLUTION_EPROC_SYSTEM} AND target IN (${Prisma.join(eprocKeys)}))))) ORDER BY run_after, created_at FOR UPDATE SKIP LOCKED LIMIT 1)
+    WHERE id = (SELECT id FROM robot_jobs WHERE status = 'QUEUED' AND run_after <= ${now} AND (${loginOnly} = false OR ((kind IN ('LOGIN_TEST','SYNC_PORTFOLIO') AND summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = 'pje' AND target IN (${Prisma.join(regionalPjeKeys)}))) OR (kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = ${EVOLUTION_EPROC_SYSTEM} AND target IN (${Prisma.join(eprocKeys)}))))) ORDER BY run_after, created_at FOR UPDATE SKIP LOCKED LIMIT 1)
     RETURNING id`;
   return rows[0] ?? null;
 }
@@ -118,7 +123,8 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   const isEvolutionEproc = origin === EVOLUTION_EPROC_JOB_ORIGIN && job.access.system === EVOLUTION_EPROC_SYSTEM && Boolean(accessEprocTarget);
   const isEvolutionPilot = isEvolutionPje || isEvolutionEproc;
   const allowedEvolutionEprocJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO" || job.kind === "SYNC_CASE";
-  if ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : job.kind !== "LOGIN_TEST")))) {
+  const allowedEvolutionPjeJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO";
+  if ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : !allowedEvolutionPjeJob)))) {
     await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Este trabalho não pertence ao piloto judicial autorizado da Evolution.", finishedAt: now() } });
     return { status: "SKIPPED" };
   }
@@ -198,6 +204,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   let portfolioFailure: string | null = null;
   let caseSync: CaseSyncSummary | null = null;
   let caseSyncFailure: string | null = null;
+  let pjeAcervo: KzAcervoSummary | null = null;
   let rp: RobotPage | null = null;
   try {
     // O certificado do cofre só é apresentado às origens oficiais do próprio fluxo (catálogo fixo; nunca URL informada pelo usuário).
@@ -376,6 +383,22 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       }
       if (reports.length) jobSummary.eprocReportsEnc = encryptSecret(JSON.stringify(reports), key);
     }
+    if (outcome.ok && isEvolutionPje && job.kind === "SYNC_PORTFOLIO" && target) {
+      try {
+        if (!isKzTarget(target.key)) throw new Error(`a importação do acervo ainda não está disponível para ${target.label} (PJe versão 1.x); por enquanto só os TRTs`);
+        const owner = await resolveTenantContext(access.userId, access.organizationId, {});
+        if (!owner) throw new Error("a pessoa dona deste acesso não tem mais acesso ao escritório");
+        pjeAcervo = await (deps.syncPjeAcervo ?? syncPjeKzAcervo)({
+          page: rp.page, target, access, ctx: owner, jobId: job.id, onProgress: recordProgress,
+          heartbeat: async () => { await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now() } }).catch(() => undefined); },
+        });
+        await recordProgress(pjeAcervo.message, "SUCCESS");
+      } catch (error) {
+        portfolioFailure = error instanceof Error ? error.message.replace(/[\r\n]+/g, " ").slice(0, 240) : "Não foi possível concluir a importação do acervo.";
+        logger.warn("robot.pje_acervo_sync_failed", { jobId, error: sanitizeError(error) });
+        await recordProgress(`Importação interrompida: ${portfolioFailure}. O login do tribunal continua validado.`, "ERROR");
+      }
+    }
     if (outcome.ok && job.kind === "SYNC_NOTICES" && target) panel = await (deps.probe ?? probePjePanel)(rp.page, target, names);
   } catch (e) {
     logger.error("robot.job_crashed", { jobId, error: sanitizeError(e) });
@@ -394,6 +417,8 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       ? { accessStatus: "CONNECTED" as const, jobStatus: "FAILED" as const, message: `Login validado; a sincronização do processo falhou: ${caseSyncFailure}` }
       : outcome.ok && caseSync
         ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: caseSync.message }
+        : outcome.ok && pjeAcervo
+          ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: pjeAcervo.message }
         : outcome.ok && portfolio
           ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: `Acervo ${portfolio.complete ? "completo" : "parcial"}: ${portfolio.numbers.length} processo(s) no eproc; ${portfolio.imported} novo(s) criado(s), ${portfolio.alreadyPresent} já cadastrado(s).` }
         : mapOutcome(outcome, job.attempts, portalLabel);
@@ -416,7 +441,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   } catch (e) {
     logger.error("robot.evidence_failed", { jobId, error: sanitizeError(e) });
   }
-  const summary = { ...jobSummary, ...(isEvolutionPilot ? { origin: isEvolutionEproc ? EVOLUTION_EPROC_JOB_ORIGIN : EVOLUTION_PJE_JOB_ORIGIN } : {}), terminalEvents, code: portfolioFailure ? "PORTFOLIO_IMPORT_FAILED" : caseSyncFailure ? "CASE_SYNC_FAILED" : outcome.ok ? "OK" : outcome.code, ...(caseSync ? { caseSync } : {}), ...(portfolioFailure ? { portfolioFailure } : {}), ...(!outcome.ok && outcome.detail ? { detail: outcome.detail } : {}), signature: outcome.signature, ...(panel ? { panel } : {}), ...(eprocPanel ? { eprocPanel } : {}), ...(portfolio ? { portfolio: { pagesRead: portfolio.pagesRead, processCount: portfolio.numbers.length, imported: portfolio.imported, alreadyPresent: portfolio.alreadyPresent, complete: portfolio.complete, message: portfolio.message } } : {}) };
+  const summary = { ...jobSummary, ...(isEvolutionPilot ? { origin: isEvolutionEproc ? EVOLUTION_EPROC_JOB_ORIGIN : EVOLUTION_PJE_JOB_ORIGIN } : {}), terminalEvents, code: portfolioFailure ? "PORTFOLIO_IMPORT_FAILED" : caseSyncFailure ? "CASE_SYNC_FAILED" : outcome.ok ? "OK" : outcome.code, ...(caseSync ? { caseSync } : {}), ...(portfolioFailure ? { portfolioFailure } : {}), ...(!outcome.ok && outcome.detail ? { detail: outcome.detail } : {}), signature: outcome.signature, ...(panel ? { panel } : {}), ...(eprocPanel ? { eprocPanel } : {}), ...(pjeAcervo ? { pjeAcervo } : {}), ...(portfolio ? { portfolio: { pagesRead: portfolio.pagesRead, processCount: portfolio.numbers.length, imported: portfolio.imported, alreadyPresent: portfolio.alreadyPresent, complete: portfolio.complete, message: portfolio.message } } : {}) };
   if (m.retry) {
     await recordProgress(`Tentativa encerrada: ${outcome.ok ? m.message : outcome.message}. O robô tentará novamente depois da espera de segurança.`, "WARN");
     summary.terminalEvents = terminalEvents;
@@ -428,7 +453,9 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     where: { id: access.id },
     data: {
       status: m.accessStatus,
-      statusMessage: (job.kind === "SYNC_PORTFOLIO" && outcome.ok && portfolio
+      statusMessage: (job.kind === "SYNC_PORTFOLIO" && outcome.ok && pjeAcervo
+        ? `Sincronizado em ${now().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}: ${pjeAcervo.total} processo(s); ${pjeAcervo.newEvents} movimentação(ões) e ${pjeAcervo.newDocuments} documento(s) novos.`
+        : job.kind === "SYNC_PORTFOLIO" && outcome.ok && portfolio
         ? `Acervo ${portfolio.complete ? "importado" : "importado parcialmente"}: ${portfolio.imported} novo(s), ${portfolio.alreadyPresent} já cadastrado(s).`
         : job.kind === "SYNC_CASE" && outcome.ok
           ? "Conectado. Última sincronização de processo concluída pelo robô."
@@ -438,6 +465,13 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       ...(m.disable ? { enabled: false } : {}),
     },
   });
+  if (pjeAcervo && (pjeAcervo.casesLeft > 0 || pjeAcervo.pendingDocuments > 0)) {
+    // Retrocarga em andamento: agenda a continuação (uma por vez por acesso).
+    const open = await db.robotJob.findFirst({ where: { accessId: access.id, kind: "SYNC_PORTFOLIO", status: { in: ["QUEUED", "RUNNING"] }, id: { not: job.id } }, select: { id: true } });
+    if (!open) {
+      await db.robotJob.create({ data: { organizationId: access.organizationId, accessId: access.id, kind: "SYNC_PORTFOLIO", runAfter: new Date(now().getTime() + PJE_BACKFILL_DELAY_MS), summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, followUp: true, terminalEvents: [{ at: now().toISOString(), level: "INFO", message: "Continuação automática da sincronização (retrocarga de documentos)." }] } } });
+    }
+  }
   if (outcome.ok && job.kind === "LOGIN_TEST" && !isEvolutionPilot) {
     // mesmo login aceito: testa, uma vez, os outros tribunais cadastrados junto (um de cada vez pela fila)
     const siblings = await db.portalAccess.findMany({ where: { organizationId: access.organizationId, userId: access.userId, system: access.system, enabled: true, status: "PENDING", id: { not: access.id } }, select: { id: true } });
@@ -460,10 +494,33 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   return { status: m.jobStatus };
 }
 
+/** Horas entre sincronizações automáticas do PJe (0 desliga). Só para acessos que já importaram o acervo uma vez. */
+const PJE_SYNC_INTERVAL_MS = Math.max(0, Number(process.env.PJE_SYNC_INTERVAL_HOURS ?? 6)) * 3_600_000;
+let lastAutoCheck = 0;
+
+/** Agenda a sincronização periódica do PJe trabalhista (uma por acesso; nunca duplica trabalho aberto). */
+export async function enqueueDuePjeSyncs(now: Date = new Date()): Promise<number> {
+  if (!PJE_SYNC_INTERVAL_MS || !evolutionJudicialLoginEnabled()) return 0;
+  if (now.getTime() - lastAutoCheck < 60_000) return 0;
+  lastAutoCheck = now.getTime();
+  const kzKeys = PJE_TARGETS.filter((t) => isRegionalPjeTarget(t) && isKzTarget(t.key)).map((t) => t.key);
+  if (!kzKeys.length) return 0;
+  const due = await db.portalAccess.findMany({
+    where: { system: "pje", target: { in: kzKeys }, enabled: true, status: "CONNECTED", lastSyncAt: { not: null, lt: new Date(now.getTime() - PJE_SYNC_INTERVAL_MS) }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    select: { id: true, organizationId: true },
+    take: 50,
+  });
+  for (const a of due) {
+    await db.robotJob.create({ data: { organizationId: a.organizationId, accessId: a.id, kind: "SYNC_PORTFOLIO", summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: "Sincronização automática agendada (movimentações e documentos novos)." }] } } });
+  }
+  return due.length;
+}
+
 /** Processa a fila até esvaziar (ou até `maxJobs`). Devolve quantos trabalhos rodou. */
 export async function drainQueue(deps: RobotDeps, maxJobs = 10): Promise<number> {
   if (!BOX_AVAILABLE && !evolutionJudicialLoginEnabled()) return 0;
   await recoverStuckJobs((deps.now ?? (() => new Date()))());
+  await enqueueDuePjeSyncs((deps.now ?? (() => new Date()))()).catch((error) => logger.warn("robot.pje_autosync_enqueue_failed", { error: sanitizeError(error) }));
   let n = 0;
   while (n < maxJobs) {
     const c = await claimNextJob((deps.now ?? (() => new Date()))());
