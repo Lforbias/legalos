@@ -150,7 +150,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
         const body = await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120)).catch(() => "");
         const detail = [`HTTP 403`, headers["server"] ? `server=${headers["server"]}` : "", headers["x-amzn-waf-action"] || headers["x-amz-cf-id"] ? "AWS" : "", headers["cf-ray"] ? "Cloudflare" : "", title ? `título "${redactText(title, names).slice(0, 60)}"` : "", body ? `texto "${redactText(body, names)}"` : "página vazia"].filter(Boolean).join(" · ");
         await opts.onProgress?.(`Diagnóstico do bloqueio: ${detail}.`, "WARN");
-        return failWithLog("NETWORK", "O PJe deste tribunal recusou o acesso da rede do LegalOS (HTTP 403). O tribunal bloqueia acessos de fora do Brasil e de servidores em nuvem: o robô precisa sair por um proxy brasileiro (ROBOT_PJE_PROXY). O diagnóstico acima mostra o tipo de bloqueio.", false, detail.slice(0, 240));
+        return failWithLog("NETWORK", "O firewall do PJe deste tribunal recusou o acesso do robô (HTTP 403). O diagnóstico acima mostra o tipo de bloqueio; mande o print do terminal ao suporte do LegalOS.", false, detail.slice(0, 240));
       }
       await opts.onProgress?.("O desafio do firewall foi resolvido pelo navegador; seguindo para o login.");
     }
@@ -158,11 +158,11 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     const raw = e instanceof Error ? e.message : String(e);
     const net = raw.match(/net::ERR_[A-Z_]+/)?.[0];
     const detail = net ?? (/timeout/i.test(raw) ? "tempo esgotado (45 s) ao abrir a página de login" : (raw.split("\n")[0] ?? "").slice(0, 160));
-    // Firewalls como Akamai derrubam a conexão (em vez de responder 403) quando o acesso vem de fora do Brasil ou de datacenter.
+    // Firewalls como o Akamai (TRF3) derrubam a conexão em vez de responder 403 quando recusam o acesso.
     const blocked = Boolean(net && /ERR_(HTTP2_PROTOCOL_ERROR|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE|CONNECTION_REFUSED|SSL_PROTOCOL_ERROR)/.test(net));
     await opts.onProgress?.(`Diagnóstico da conexão: ${detail || "sem detalhe"}.`, "WARN");
     if (blocked) {
-      return failWithLog("NETWORK", "O PJe deste tribunal derrubou a conexão do LegalOS antes de mostrar a página. É o comportamento do firewall do tribunal com acessos de fora do Brasil e de servidores em nuvem: o robô precisa sair por um proxy brasileiro (ROBOT_PJE_PROXY).", true, detail);
+      return failWithLog("NETWORK", "O PJe deste tribunal derrubou a conexão do robô antes de mostrar a página. É como o firewall desse tribunal recusa um acesso; o diagnóstico acima mostra o código. Mande o print do terminal ao suporte do LegalOS.", true, detail);
     }
     return failWithLog("NETWORK", "Não foi possível abrir o PJe do tribunal agora. O sistema tentará de novo.", true, detail);
   }

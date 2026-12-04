@@ -2,6 +2,7 @@ import "./load-env";
 import { chromium, type Browser } from "playwright-core";
 import { pfxForTls } from "../src/lib/security/pfx";
 import { parseProxyUrl } from "../src/lib/robots/proxy";
+import { browserUserAgent } from "../src/lib/robots/user-agent";
 import { drainQueue, type RobotDeps } from "../src/server/robots/pje-runner";
 
 /**
@@ -28,7 +29,9 @@ const deps: RobotDeps = {
     });
     const clientCertificates = certificate ? certificate.origins.map((origin) => ({ origin, pfx: pfxForTls(certificate.pfx, certificate.passphrase), passphrase: certificate.passphrase })) : [];
     const proxy = network?.system === "pje" ? pjeProxy : null;
-    const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
+    // PJe: o CloudFront dos tribunais recusa o nome "HeadlessChrome"; o robô se apresenta como o Chrome comum que ele é.
+    const userAgent = network?.system === "pje" ? browserUserAgent(browser.version()) : undefined;
+    const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(userAgent ? { userAgent } : {}), ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
     // só o necessário para entrar: sem imagens, fontes ou mídia (menos memória e menos tráfego)
     await context.route("**/*", (route) => (["image", "font", "media"].includes(route.request().resourceType()) ? route.abort() : route.continue()));
     const page = await context.newPage();
