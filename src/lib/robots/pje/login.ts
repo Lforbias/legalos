@@ -187,7 +187,10 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       await opts.onProgress?.("Assinando o desafio do PJe com o certificado A1 do cofre (no lugar do PJeOffice).");
       const step = await submitCertificateLogin(page, opts.certificateSigner);
       if (!step.ok) {
-        if (step.reason === "NO_CHALLENGE") return failWithLog("UNKNOWN_PAGE", "A tela de login do PJe não trouxe o desafio do certificado. O robô parou para não errar.", false, step.detail);
+        if (step.reason === "NO_CHALLENGE") {
+          await opts.onProgress?.(`Diagnóstico: ${step.detail ?? "sem detalhe"}.`, "WARN");
+          return failUnknown("A tela de login do PJe não trouxe o desafio do certificado. O robô parou para não errar.");
+        }
         if (step.reason === "CALLBACK_REFUSED") return failWithLog("CERTIFICATE_REJECTED", "O PJe recusou a assinatura do certificado digital. Confira se o certificado está válido e cadastrado no PJe.", false, step.detail);
         return failWithLog("NETWORK", "Não foi possível enviar a assinatura do certificado ao PJe agora. O sistema tentará de novo.", true, step.detail);
       }
