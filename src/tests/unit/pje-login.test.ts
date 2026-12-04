@@ -16,7 +16,7 @@ const T0 = Date.UTC(2027, 0, 1, 12, 0, 5); // 5 s depois do início de uma janel
 const browser = await chromium.launch({ args: ["--no-sandbox"] }).catch(() => null);
 afterAll(async () => { await browser?.close(); });
 
-type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; wafChallenge?: boolean };
+type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; wafChallenge?: boolean; dropConnection?: boolean };
 const page = (body: string) => `<!doctype html><html><head><title>Entrar</title></head><body>${body}</body></html>`;
 const loginPage = (err = "", certificate = false) => page(`<h1>Acesse sua conta</h1>${err ? `<span id="input-error" class="kc-feedback-text">${err}</span>` : ""}<form id="loginForm" method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=login"><input id="username" name="username" type="text"><input id="password" name="password" type="password"><input id="kc-login" type="submit" value="Entrar"></form>${certificate ? `<a href="${SSO}/certificate">Seu certificado digital</a>` : ""}`);
 const otpPage = (err = "") => page(`<h1>Código de verificação</h1>${err ? `<span class="kc-feedback-text">${err}</span>` : ""}<form method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=otp"><input id="otp" name="otp" type="text"><input id="kc-login" type="submit" value="Entrar"></form>`);
@@ -31,6 +31,7 @@ async function withFixture<T>(sc: Scenario, fn: (page: Page, log: { posts: strin
     // redirecionamento por página (o Chromium não passa 302 fabricado pela interceptação de novo; assim cada destino também é interceptado)
     const redirect = (to: string) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: `<!doctype html><title>Redirecionando</title><script>location.replace(${JSON.stringify(to)})</script>` });
     const appOrigin = portalTarget.origin;
+    if (sc.dropConnection && url.origin === appOrigin) return route.abort("connectionreset");
     if (sc.geoBlock && url.origin === appOrigin) return route.fulfill({ status: 403, contentType: "text/html", body: "" });
     if (sc.wafChallenge && url.origin === appOrigin && url.pathname === portalTarget.loginPath && !url.searchParams.has("ok")) return route.fulfill({ status: 403, contentType: "text/html", body: `<!doctype html><title>Verificando</title><script>setTimeout(() => location.replace(${JSON.stringify(`${portalTarget.origin}${portalTarget.loginPath}?ok=1`)}), 300)</script>` });
     if (sc.blankAfterLogin && url.origin === appOrigin && url.pathname !== portalTarget.loginPath) return html("<!doctype html><title></title><body></body>");
@@ -114,6 +115,17 @@ describe.skipIf(!browser)("robô de login do PJe (réplica do SSO)", () => {
       expect(r.ok).toBe(true);
       expect(log.posts).toEqual(["otp"]);
     }, trt2);
+  });
+
+  it("conexão derrubada pelo firewall (Akamai) explica o bloqueio e mostra o código de rede", async () => {
+    await withFixture({ password: "segredo", dropConnection: true }, async (p) => {
+      const r = await run(p, creds({ certificateAuth: true }));
+      expect(r).toMatchObject({ ok: false, code: "NETWORK" });
+      if (!r.ok) {
+        expect(r.message).toMatch(/derrubou a conexão/);
+        expect(r.detail).toMatch(/ERR_CONNECTION_RESET/);
+      }
+    });
   });
 
   it("bloqueio 403 do portal não vira login: espera o desafio e registra o diagnóstico", { timeout: 25_000 }, async () => {
