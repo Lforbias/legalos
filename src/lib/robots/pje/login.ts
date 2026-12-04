@@ -4,6 +4,7 @@ import { onlyDigits } from "@/lib/validation/br-documents";
 import { pageSerializable, redactText, sanitizeSignature, type PageSignature } from "./signature";
 import { submitCertificateLogin, type PjeOfficeSigner } from "./pjeoffice";
 import { PJE_SSO_ORIGIN, pjeLoginUrl, type PjeTarget } from "./targets";
+import { chromiumNetError } from "../net-error";
 
 /**
  * Login no PJe pelo SSO do PDPJ (Keycloak): CPF/CNPJ + senha e, quando o portal pede, o código do 2º fator (TOTP).
@@ -156,7 +157,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     }
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
-    const net = raw.match(/net::ERR_[A-Z_]+/)?.[0];
+    const net = chromiumNetError(raw);
     const detail = net ?? (/timeout/i.test(raw) ? "tempo esgotado (45 s) ao abrir a página de login" : (raw.split("\n")[0] ?? "").slice(0, 160));
     // Firewalls como o Akamai (TRF3) derrubam a conexão em vez de responder 403 quando recusam o acesso.
     const blocked = Boolean(net && /ERR_(HTTP2_PROTOCOL_ERROR|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE|CONNECTION_REFUSED|SSL_PROTOCOL_ERROR)/.test(net));

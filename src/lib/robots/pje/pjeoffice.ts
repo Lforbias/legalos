@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import forge from "node-forge";
 import type { Page } from "playwright-core";
 import { PJE_SSO_ORIGIN } from "./targets";
+import { chromiumNetError } from "../net-error";
 
 /**
  * Login por certificado no SSO nacional do PJe (PDPJ) sem o PJeOffice instalado.
@@ -101,7 +102,7 @@ export async function submitCertificateLogin(page: Page, signer: PjeOfficeSigner
     status = res.status();
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
-    return { ok: false, reason: "CALLBACK_FAILED", detail: (raw.match(/net::ERR_[A-Z_]+/)?.[0] ?? raw.split("\n")[0] ?? "").slice(0, 120) };
+    return { ok: false, reason: "CALLBACK_FAILED", detail: (chromiumNetError(raw) ?? raw.split("\n")[0] ?? "").slice(0, 120) };
   }
   if (status < 200 || status >= 300) return { ok: false, reason: status === 401 || status === 403 || status === 400 ? "CALLBACK_REFUSED" : "CALLBACK_FAILED", detail: `HTTP ${status}` };
   const submitted = await page.evaluate((code) => {
