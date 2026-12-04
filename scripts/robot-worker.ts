@@ -17,21 +17,29 @@ let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stopping = true; });
 
 let browser: Browser | null = null;
+// Navegador à parte para tribunais com firewall rígido (TRF3/Akamai): headless novo e sem HTTP/2.
+let strictBrowser: Browser | null = null;
+const BROWSER_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"];
 // Proxy brasileiro só para o PJe (CloudFront/AWS WAF recusa datacenters). Validado na partida: erro de formato derruba o worker cedo.
 const pjeProxy = parseProxyUrl(process.env.ROBOT_PJE_PROXY);
 const deps: RobotDeps = {
   openPage: async (certificate, network) => {
     // Local/beta: ROBOT_HEADLESS=0 mostra a janela; ROBOT_CHROME_CHANNEL=chrome usa o Google Chrome instalado no Mac.
-    browser ??= await chromium.launch({
-      headless: process.env.ROBOT_HEADLESS !== "0",
-      ...(process.env.ROBOT_CHROME_CHANNEL ? { channel: process.env.ROBOT_CHROME_CHANNEL } : {}),
-      args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
-    });
+    const headless = process.env.ROBOT_HEADLESS !== "0";
+    const channel = process.env.ROBOT_CHROME_CHANNEL;
+    let active: Browser;
+    if (network?.strictFirewall) {
+      strictBrowser ??= await chromium.launch({ headless, channel: channel || "chromium", args: [...BROWSER_ARGS, "--disable-http2"] });
+      active = strictBrowser;
+    } else {
+      browser ??= await chromium.launch({ headless, ...(channel ? { channel } : {}), args: BROWSER_ARGS });
+      active = browser;
+    }
     const clientCertificates = certificate ? certificate.origins.map((origin) => ({ origin, pfx: pfxForTls(certificate.pfx, certificate.passphrase), passphrase: certificate.passphrase })) : [];
     const proxy = network?.system === "pje" ? pjeProxy : null;
     // PJe: o CloudFront dos tribunais recusa o nome "HeadlessChrome"; o robô se apresenta como o Chrome comum que ele é.
-    const userAgent = network?.system === "pje" ? browserUserAgent(browser.version()) : undefined;
-    const context = await browser.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(userAgent ? { userAgent } : {}), ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
+    const userAgent = network?.system === "pje" ? browserUserAgent(active.version()) : undefined;
+    const context = await active.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(userAgent ? { userAgent } : {}), ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
     // só o necessário para entrar: sem imagens, fontes ou mídia (menos memória e menos tráfego)
     await context.route("**/*", (route) => (["image", "font", "media"].includes(route.request().resourceType()) ? route.abort() : route.continue()));
     const page = await context.newPage();
@@ -52,10 +60,9 @@ async function main() {
     } catch (e) {
       log("robot.worker.error", { error: e instanceof Error ? e.message.slice(0, 200) : "erro" });
     } finally {
-      if (browser) {
-        await browser.close().catch(() => undefined);
-        browser = null;
-      }
+      for (const b of [browser, strictBrowser]) await b?.close().catch(() => undefined);
+      browser = null;
+      strictBrowser = null;
     }
     if (once) break;
     await sleep(POLL_MS);

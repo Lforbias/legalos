@@ -45,7 +45,7 @@ export const STUCK_AFTER_MS = 10 * 60_000;
 
 export type RobotPage = { page: Page; close: () => Promise<void>; /** Pista mascarada do proxy de saída usado, quando houver. */ proxyHint?: string };
 /** Rede de saída pedida pelo trabalho: o PJe pode sair por proxy brasileiro; o eproc sai direto. */
-export type RobotNetwork = { system: "pje" | "eproc" };
+export type RobotNetwork = { system: "pje" | "eproc"; /** Tribunal com firewall rígido (TRF3): navegador headless novo e sem HTTP/2. */ strictFirewall?: boolean };
 export type PortalClientCertificate = { pfx: Buffer; passphrase: string; origins: string[] };
 export type RobotDeps = {
   /** Abre uma página de navegador limpa (sem cookies) para um trabalho. */
@@ -202,7 +202,8 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   try {
     // O certificado do cofre só é apresentado às origens oficiais do próprio fluxo (catálogo fixo; nunca URL informada pelo usuário).
     const origins = isEvolutionEproc ? eprocAllowedOrigins(accessEprocTarget!) : [target!.origin, PJE_SSO_ORIGIN];
-    rp = await deps.openPage(certMaterial ? { pfx: certMaterial.pfx, passphrase: certMaterial.passphrase, origins } : undefined, { system: isEvolutionEproc ? "eproc" : "pje" });
+    rp = await deps.openPage(certMaterial ? { pfx: certMaterial.pfx, passphrase: certMaterial.passphrase, origins } : undefined, { system: isEvolutionEproc ? "eproc" : "pje", strictFirewall: !isEvolutionEproc && Boolean(target?.strictFirewall) });
+    if (!isEvolutionEproc && target?.strictFirewall) await recordProgress("Este tribunal tem firewall mais rígido: o navegador abre no modo compatível (sem HTTP/2).");
     if (rp.proxyHint) await recordProgress(`Saindo pelo proxy brasileiro configurado (${rp.proxyHint}); o tribunal vê o endereço do proxy, não o do servidor.`);
     await recordProgress(`Navegador isolado pronto; iniciando o fluxo ${portalLabel}.`);
     const steps = usedOtpSteps.get(access.id) ?? new Set<number>();
