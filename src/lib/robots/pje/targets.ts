@@ -3,15 +3,26 @@
  * mas cada tribunal/grau é um "cliente" do SSO. Só entram aqui destinos cujo login real foi conferido
  * (a página de login redireciona para o SSO com o `client_id` indicado). Nunca aceitamos endereço digitado pela pessoa.
  */
-export type PjeTarget = { key: string; label: string; origin: string; loginPath: string; clientId: string };
+export type PjeTarget = {
+  key: string;
+  label: string;
+  origin: string;
+  loginPath: string;
+  clientId: string;
+  /**
+   * Firewall que reconhece a conexão HTTP/2 do Chromium automatizado (Akamai do TRF3): o robô abre esse tribunal com o
+   * headless novo e sem HTTP/2. Diagnóstico no servidor em 04/12/2026: só essa combinação abriu a página (HTTP 200).
+   */
+  strictFirewall?: true;
+};
 
 export const PJE_SSO_ORIGIN = "https://sso.cloud.pje.jus.br";
 
 export const PJE_TARGETS: readonly PjeTarget[] = [
   { key: "trf1-1g", label: "TRF1 · 1º grau (Justiça Federal da 1ª Região)", origin: "https://pje1g.trf1.jus.br", loginPath: "/pje/login.seam", clientId: "pje-trf1-1g" },
   { key: "trf1-2g", label: "TRF1 · 2º grau (Justiça Federal da 1ª Região)", origin: "https://pje2g.trf1.jus.br", loginPath: "/pje/login.seam", clientId: "pje-trf1-2g" },
-  { key: "trf3-1g", label: "TRF3 · 1º grau (Justiça Federal da 3ª Região)", origin: "https://pje1g.trf3.jus.br", loginPath: "/pje/login.seam", clientId: "pje-trf3-1g" },
-  { key: "trf3-2g", label: "TRF3 · 2º grau (Justiça Federal da 3ª Região)", origin: "https://pje2g.trf3.jus.br", loginPath: "/pje/login.seam", clientId: "pje-trf3-2g" },
+  { key: "trf3-1g", label: "TRF3 · 1º grau (Justiça Federal da 3ª Região)", origin: "https://pje1g.trf3.jus.br", loginPath: "/pje/login.seam", clientId: "pje-trf3-1g", strictFirewall: true },
+  { key: "trf3-2g", label: "TRF3 · 2º grau (Justiça Federal da 3ª Região)", origin: "https://pje2g.trf3.jus.br", loginPath: "/pje/login.seam", clientId: "pje-trf3-2g", strictFirewall: true },
   { key: "tjmg-1g", label: "TJMG · 1º grau (PJe legado)", origin: "https://pje.tjmg.jus.br", loginPath: "/pje/login.seam", clientId: "pje-tjmg-1g" },
   { key: "tjes-1g", label: "TJES · 1º grau (Tribunal de Justiça do Espírito Santo)", origin: "https://pje.tjes.jus.br", loginPath: "/pje/login.seam", clientId: "pje-tjes-1g" },
   { key: "trt1-1g", label: "TRT1 · 1º grau", origin: "https://pje.trt1.jus.br", loginPath: "/primeirograu/login.seam", clientId: "pje-trt1-1g" },
