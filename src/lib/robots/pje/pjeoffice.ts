@@ -86,10 +86,12 @@ export type CertificateLoginStep = { ok: true } | { ok: false; reason: "NO_CHALL
  * observa a próxima tela (autenticador, área logada ou de volta ao formulário = certificado recusado).
  */
 export async function submitCertificateLogin(page: Page, signer: PjeOfficeSigner): Promise<CertificateLoginStep> {
-  if (new URL(page.url()).origin !== PJE_SSO_ORIGIN) return { ok: false, reason: "NO_CHALLENGE", detail: "fora do SSO do PJe" };
-  const onclick = await page.locator("a[onclick*='autenticar(']").first().getAttribute("onclick", { timeout: 5_000 }).catch(() => null);
+  const host = new URL(page.url()).host;
+  if (new URL(page.url()).origin !== PJE_SSO_ORIGIN) return { ok: false, reason: "NO_CHALLENGE", detail: `fora do SSO do PJe (${host})` };
+  // Pelo proxy e no modo compatível (TRF3) a tela do SSO pode demorar a montar o botão: espera até 20 s.
+  const onclick = await page.locator("[onclick*='autenticar(']").first().getAttribute("onclick", { timeout: 20_000 }).catch(() => null);
   const challenge = onclick ? parseChallenge(onclick) : null;
-  if (!challenge) return { ok: false, reason: "NO_CHALLENGE" };
+  if (!challenge) return { ok: false, reason: "NO_CHALLENGE", detail: onclick ? `botão de certificado em formato diferente (${host})` : `botão de certificado não apareceu em 20 s (${host})` };
   const token = randomUUID();
   let status = 0;
   try {
