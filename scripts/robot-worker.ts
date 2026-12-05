@@ -1,19 +1,23 @@
 import "./load-env";
 import { chromium, type Browser } from "playwright-core";
 import { pfxForTls } from "../src/lib/security/pfx";
-import { parseProxyUrl } from "../src/lib/robots/proxy";
+import { parseProxyUrl, proxyAppliesTo } from "../src/lib/robots/proxy";
 import { browserUserAgent } from "../src/lib/robots/user-agent";
 import { drainQueueParallel, type RobotDeps } from "../src/server/robots/pje-runner";
 
 /**
  * Worker do robô: fica de pé em um contêiner próprio (com Chromium) e olha a fila a cada ROBOT_POLL_MS. Roda até
- * ROBOT_CONCURRENCY trabalhos ao mesmo tempo, no máximo um por tribunal (cada um em contexto isolado, com seus cookies e
- * certificado). O navegador só fica aberto enquanto há trabalho (economiza memória no servidor).
+ * ROBOT_CONCURRENCY trabalhos de navegador (login, importação) e ROBOT_HTTP_CONCURRENCY checagens leves (só HTTP, sessão
+ * guardada) ao mesmo tempo, cada um em contexto isolado. A fila reveza entre escritórios e respeita um teto por tribunal.
+ * ROBOT_ROLE=browser|http|all (padrão all) permite subir contêineres separados para cada tipo. O navegador só fica
+ * aberto enquanto há trabalho (economiza memória no servidor).
  *   npx tsx scripts/robot-worker.ts          → loop contínuo
  *   npx tsx scripts/robot-worker.ts --once   → esvazia a fila e sai
  */
 const POLL_MS = Math.max(3_000, Number(process.env.ROBOT_POLL_MS ?? 10_000));
 const CONCURRENCY = Math.min(8, Math.max(1, Number(process.env.ROBOT_CONCURRENCY ?? 3) || 1));
+const HTTP_CONCURRENCY = Math.min(40, Math.max(1, Number(process.env.ROBOT_HTTP_CONCURRENCY ?? 10) || 1));
+const ROLE = (["browser", "http"] as const).find((r) => r === process.env.ROBOT_ROLE) ?? "all";
 const once = process.argv.includes("--once");
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stopping = true; });
@@ -39,7 +43,7 @@ const deps: RobotDeps = {
       active = await browser;
     }
     const clientCertificates = certificate ? certificate.origins.map((origin) => ({ origin, pfx: pfxForTls(certificate.pfx, certificate.passphrase), passphrase: certificate.passphrase })) : [];
-    const proxy = network?.system === "pje" ? pjeProxy : null;
+    const proxy = network?.system === "pje" && proxyAppliesTo(network.targetKey) ? pjeProxy : null;
     // PJe: o CloudFront dos tribunais recusa o nome "HeadlessChrome"; o robô se apresenta como o Chrome comum que ele é.
     const userAgent = network?.system === "pje" ? browserUserAgent(active.version()) : undefined;
     const context = await active.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(userAgent ? { userAgent } : {}), ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
@@ -55,10 +59,10 @@ const log = (msg: string, extra: Record<string, unknown> = {}) => console.log(JS
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  log("robot.worker.start", { pollMs: POLL_MS, concurrency: CONCURRENCY, once, pjeProxy: Boolean(pjeProxy) });
+  log("robot.worker.start", { pollMs: POLL_MS, concurrency: CONCURRENCY, httpConcurrency: HTTP_CONCURRENCY, role: ROLE, once, pjeProxy: Boolean(pjeProxy) });
   while (!stopping) {
     try {
-      const n = await drainQueueParallel(deps, CONCURRENCY, { pollMs: POLL_MS, shouldStop: () => stopping });
+      const n = await drainQueueParallel(deps, CONCURRENCY, { pollMs: POLL_MS, shouldStop: () => stopping, httpConcurrency: HTTP_CONCURRENCY, role: ROLE });
       if (n) log("robot.worker.drained", { jobs: n });
     } catch (e) {
       log("robot.worker.error", { error: e instanceof Error ? e.message.slice(0, 200) : "erro" });

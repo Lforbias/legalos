@@ -4405,6 +4405,9 @@ model PortalIdentity {
   authMethod     String   @map("auth_method")
   certificateId  String?  @map("certificate_id") @db.Uuid
   secretEnc      String   @map("secret_enc")
+  /// Cookies cifrados do login nacional (SSO) do PJe, para os outros tribunais não repetirem o autenticador.
+  ssoCookiesEnc  String?   @map("sso_cookies_enc")
+  ssoExpiresAt   DateTime? @map("sso_expires_at") @db.Timestamptz(3)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
