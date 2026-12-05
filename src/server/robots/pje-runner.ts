@@ -6,6 +6,9 @@ import {
   EVOLUTION_PJE_JOB_ORIGIN,
   EVOLUTION_EPROC_JOB_ORIGIN,
   EVOLUTION_EPROC_SYSTEM,
+  EVOLUTION_ESAJ_JOB_ORIGIN,
+  ESAJ_SYSTEM,
+  ESAJ_TARGET_KEY,
 } from "@/lib/evolution-judicial-login";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
@@ -35,6 +38,7 @@ import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-
 import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
 import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
 import { readEprocNotices } from "@/lib/robots/eproc/notices";
+import { runEsajJob } from "@/server/robots/esaj-runner";
 import { inboxEprocNotices } from "@/server/robots/eproc-notices";
 import { dropPjeSession, dropPjeSso, loadPjeSession, loadPjeSso, openPjeHttpSession, savePjeSession, savePjeSso } from "@/server/robots/pje-session";
 
@@ -68,6 +72,8 @@ export type RobotDeps = {
   openPjeHttp?: typeof openPjeHttpSession;
   /** Leitura da lista de citações/intimações do eproc (injetável nos testes). */
   readEprocNotices?: typeof readEprocNotices;
+  /** Só para teste: transporte HTTP do e-SAJ. */
+  esajFetch?: typeof fetch;
 };
 
 type Claimed = { id: string };
@@ -166,7 +172,12 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   const isEvolutionPilot = isEvolutionPje || isEvolutionEproc;
   const allowedEvolutionEprocJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO" || job.kind === "SYNC_CASE";
   const allowedEvolutionPjeJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO" || job.kind === "CHECK_UPDATES";
-  if ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : !allowedEvolutionPjeJob)))) {
+  const isEsaj = job.access.system === ESAJ_SYSTEM && job.access.target === ESAJ_TARGET_KEY && origin === EVOLUTION_ESAJ_JOB_ORIGIN;
+  if (job.access.system === ESAJ_SYSTEM && !isEsaj) {
+    await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Trabalho do e-SAJ fora do fluxo autorizado.", finishedAt: now() } });
+    return { status: "SKIPPED" };
+  }
+  if (!isEsaj && ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : !allowedEvolutionPjeJob))))) {
     await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Este trabalho não pertence ao piloto judicial autorizado da Evolution.", finishedAt: now() } });
     return { status: "SKIPPED" };
   }
@@ -176,6 +187,8 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     jobSummary = { ...jobSummary, ...summary, terminalEvents };
     await db.robotJob.update({ where: { id: job.id }, data: { status, message: message.slice(0, 400), finishedAt: status === "QUEUED" ? null : now(), summary: jobSummary as never } });
   };
+
+  if (isEsaj) return runEsajJob({ job, now, recordProgress, finishJob, ...(deps.esajFetch ? { fetchImpl: deps.esajFetch } : {}) });
 
   if (!access.enabled) {
     await finishJob("FAILED", "Este acesso está desligado.");

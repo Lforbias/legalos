@@ -6,6 +6,11 @@ export const EVOLUTION_PJE_TARGET_KEY = EVOLUTION_TJMG_TARGET_KEY;
 export const EVOLUTION_EPROC_SYSTEM = "eproc-portal";
 export const EVOLUTION_PJE_JOB_ORIGIN = "EVOLUTION_TJMG_PJE_LOGIN";
 export const EVOLUTION_EPROC_JOB_ORIGIN = "EVOLUTION_TJMG_EPROC_LOGIN";
+/** e-SAJ do TJSP: liga com o certificado da credencial única do PJe (login só por HTTP). */
+export const ESAJ_SYSTEM = "esaj";
+export const ESAJ_TARGET_KEY = "tjsp";
+export const ESAJ_TARGET_LABEL = "TJSP — e-SAJ";
+export const EVOLUTION_ESAJ_JOB_ORIGIN = "EVOLUTION_ESAJ_LOGIN";
 
 /**
  * O piloto precisa ser ligado de propósito (EVOLUTION_PJE_LOGIN_ENABLED=1) — o deploy não liga mais sozinho.

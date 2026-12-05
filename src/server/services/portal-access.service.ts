@@ -4,6 +4,10 @@ import {
   assertEvolutionJudicialLoginEnabled, evolutionJudicialLoginEnabled,
   EVOLUTION_EPROC_JOB_ORIGIN,
   EVOLUTION_EPROC_SYSTEM,
+  ESAJ_SYSTEM,
+  ESAJ_TARGET_KEY,
+  ESAJ_TARGET_LABEL,
+  EVOLUTION_ESAJ_JOB_ORIGIN,
   EVOLUTION_PJE_JOB_ORIGIN,
 } from "@/lib/evolution-judicial-login";
 import { z } from "zod";
@@ -214,6 +218,8 @@ export type PjeIdentitySummary = {
   certificateLabel: string | null;
   updatedAt: Date | null;
   tribunals: { total: number; connected: number; working: number; needsAction: number };
+  /** e-SAJ do TJSP ligado com esta credencial (null = ainda não ligado). */
+  esaj: { id: string; enabled: boolean; status: string; statusMessage: string | null } | null;
 };
 
 /** Resumo da credencial PJe do próprio usuário (nunca devolve segredo) e a situação dos tribunais ligados a ela. */
@@ -222,10 +228,11 @@ export async function getMyPjeIdentity(ctx: TenantContext, surface: PortalAccess
   assertPortalPermission(ctx, surface);
   const identity = await db.portalIdentity.findUnique({
     where: { organizationId_userId_family: { organizationId: ctx.organizationId, userId: ctx.userId, family: PJE_FAMILY } },
-    include: { certificate: { select: { label: true } }, accesses: { select: { status: true, enabled: true } } },
+    include: { certificate: { select: { label: true } }, accesses: { select: { id: true, system: true, target: true, status: true, enabled: true, statusMessage: true } } },
   });
   const empty = { total: 0, connected: 0, working: 0, needsAction: 0 };
-  if (!identity) return { exists: false, documentHint: null, hasOtp: false, hasCertificate: false, certificateLabel: null, updatedAt: null, tribunals: empty };
+  if (!identity) return { exists: false, documentHint: null, hasOtp: false, hasCertificate: false, certificateLabel: null, updatedAt: null, tribunals: empty, esaj: null };
+  const esajRow = identity.accesses.find((a) => a.system === ESAJ_SYSTEM && a.target === ESAJ_TARGET_KEY);
   let secret: PortalSecret | null = null;
   try { secret = JSON.parse(openBytes(identity.secretEnc, requireKey()).toString("utf8")) as PortalSecret; } catch { secret = null; }
   const on = identity.accesses.filter((a) => a.enabled);
@@ -242,7 +249,32 @@ export async function getMyPjeIdentity(ctx: TenantContext, surface: PortalAccess
       working: on.filter((a) => ["PENDING", "CONNECTING", "SYNCING"].includes(a.status)).length,
       needsAction: on.filter((a) => ["NEEDS_ACTION", "ERROR"].includes(a.status)).length,
     },
+    esaj: esajRow ? { id: esajRow.id, enabled: esajRow.enabled, status: esajRow.status, statusMessage: esajRow.statusMessage } : null,
   };
+}
+
+/**
+ * Liga (ou testa de novo) o e-SAJ do TJSP com o certificado da credencial única do PJe.
+ * O robô só testa o login por HTTP; não lê intimações nem documentos nesta etapa.
+ */
+export async function enableEsaj(ctx: TenantContext, surface: PortalAccessSurface = "evolution") {
+  assertPortalSurface(surface);
+  assertPortalPermission(ctx, surface);
+  await requireOwnMfa(ctx.userId);
+  const identity = await db.portalIdentity.findUnique({ where: { organizationId_userId_family: { organizationId: ctx.organizationId, userId: ctx.userId, family: PJE_FAMILY } } });
+  if (!identity) throw new ConflictError("Cadastre primeiro a credencial do PJe com certificado; o e-SAJ usa o mesmo certificado.");
+  if (!identity.certificateId || identity.authMethod !== "CERTIFICATE") throw new ConflictError("O e-SAJ entra com certificado digital: cadastre um certificado A1 na credencial do PJe.");
+  await assertCertificateUsable(ctx, identity.certificateId, "portal");
+  const data = { identityId: identity.id, authMethod: identity.authMethod, certificateId: identity.certificateId, secretEnc: identity.secretEnc, enabled: true, status: "CONNECTING", statusMessage: "Na fila para o teste de login no e-SAJ (certificado da credencial do PJe).", statusAt: new Date() };
+  const row = await db.portalAccess.upsert({
+    where: { organizationId_userId_system_target: { organizationId: ctx.organizationId, userId: ctx.userId, system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY } },
+    create: { organizationId: ctx.organizationId, userId: ctx.userId, system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY, label: ESAJ_TARGET_LABEL, ...data },
+    update: data,
+    select: { id: true },
+  });
+  const jobId = await enqueue(ctx.organizationId, row.id, "LOGIN_TEST", EVOLUTION_ESAJ_JOB_ORIGIN);
+  await audit({ action: "portal_access.enable", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: row.id, metadata: { system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY, viaIdentity: true }, meta: ctx.meta });
+  return { id: row.id, jobId };
 }
 
 /** Liga mais um tribunal PJe com a credencial única já cadastrada (sem pedir certificado, senha ou 2º fator de novo). */
