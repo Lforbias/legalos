@@ -1,4 +1,4 @@
-import type { Page } from "playwright-core";
+import type { APIRequestContext, APIResponse, Page } from "playwright-core";
 
 /**
  * Leitura do PJe da Justiça do Trabalho (PJe-JT 2.x, interface "pjekz") pela API interna que as próprias telas usam
@@ -11,7 +11,7 @@ import type { Page } from "playwright-core";
  * contar como ciência da intimação; ele fica pendente até a pessoa tomar ciência pelo próprio PJe.
  */
 
-export const KZ_PAINEL = { ACERVO: 1, ARQUIVADOS: 5 } as const;
+export const KZ_PAINEL = { ACERVO: 1, EXPEDIENTES: 2, ARQUIVADOS: 5 } as const;
 export type KzPainel = (typeof KZ_PAINEL)[keyof typeof KZ_PAINEL];
 
 export type KzPainelRow = {
@@ -24,6 +24,13 @@ export type KzPainelRow = {
   dataAutuacao?: string | null;
   dataArquivamento?: string | null;
   segredoDeJustica?: boolean;
+  /** Só no painel "Meus Expedientes" (intimações): lido da lista, sem abrir o documento (não registra ciência). */
+  idProcessoParteExpediente?: number | null;
+  dataCriacaoExpediente?: string | null;
+  dataPrazoLegalParte?: string | null;
+  dataCienciaParte?: string | null;
+  prazoVencido?: boolean | null;
+  pendenteResposta?: boolean | null;
 };
 
 export type KzProcesso = {
@@ -61,15 +68,34 @@ export class KzApiError extends Error {
 }
 
 const API = "/pje-comum-api/api";
+export const KZ_TOKEN_REFRESH = "/pje-seguranca/api/token/refresh";
 
 /** Cliente de leitura ligado ao contexto autenticado da página (mesmos cookies e proxy do login). */
 export function kzClient(page: Page, origin: string) {
-  const request = page.context().request;
+  return kzClientFor(page.context().request, origin);
+}
+
+/**
+ * Cliente de leitura sobre qualquer contexto HTTP do Playwright: o do navegador logado ou um contexto só de rede
+ * (`request.newContext`, sem Chromium) montado com a sessão guardada. O token de acesso do PJe dura 1 hora: no 401 o
+ * cliente pede um novo em `/pje-seguranca/api/token/refresh` (como a própria tela faz) e repete uma vez.
+ */
+export function kzClientFor(request: APIRequestContext, origin: string) {
   const url = (path: string) => `${origin}${path}`;
+  const send = async (path: string, accept: string, timeout: number): Promise<APIResponse> => {
+    let res = await request.get(url(path), { headers: { Accept: accept }, timeout, maxRedirects: 0 });
+    if (res.status() === 401) {
+      await res.dispose();
+      const refreshed = await request.get(url(KZ_TOKEN_REFRESH), { headers: { Accept: "application/json" }, timeout: 30_000, maxRedirects: 0 }).catch(() => null);
+      await refreshed?.dispose();
+      res = await request.get(url(path), { headers: { Accept: accept }, timeout, maxRedirects: 0 });
+    }
+    return res;
+  };
   return {
     origin,
     async json<T>(path: string): Promise<T> {
-      const res = await request.get(url(path), { headers: { Accept: "application/json" }, timeout: 45_000, maxRedirects: 0 });
+      const res = await send(path, "application/json", 45_000);
       if (res.status() === 401 || res.status() === 403) throw new KzApiError("O PJe encerrou a sessão do robô.", res.status());
       if (!res.ok()) throw new KzApiError(`O PJe respondeu HTTP ${res.status()}.`, res.status());
       const type = res.headers()["content-type"] ?? "";
@@ -78,7 +104,7 @@ export function kzClient(page: Page, origin: string) {
     },
     /** Baixa um binário; recusa sem guardar se passar de `maxBytes`. */
     async binary(path: string, maxBytes: number): Promise<{ ok: true; bytes: Buffer; contentType: string } | { ok: false; reason: "TOO_LARGE" | "HTTP"; detail: string }> {
-      const res = await request.get(url(path), { headers: { Accept: "*/*" }, timeout: 90_000, maxRedirects: 0 });
+      const res = await send(path, "*/*", 90_000);
       if (res.status() === 401 || res.status() === 403) throw new KzApiError("O PJe encerrou a sessão do robô.", res.status());
       if (!res.ok()) return { ok: false, reason: "HTTP", detail: `HTTP ${res.status()}` };
       const declared = Number(res.headers()["content-length"] ?? NaN);
@@ -89,7 +115,7 @@ export function kzClient(page: Page, origin: string) {
     },
   };
 }
-export type KzClient = ReturnType<typeof kzClient>;
+export type KzClient = ReturnType<typeof kzClientFor>;
 
 /** Id do usuário no painel do advogado: a própria tela inicial chama `paineladvogado/{id}/totalizadores`. */
 export async function kzPainelUserId(page: Page, origin: string): Promise<number> {

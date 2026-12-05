@@ -76,7 +76,7 @@ describe("credencial única do PJe (um cadastro, vários tribunais)", () => {
       login: async (_page, _target, credentials) => { usedOtp = credentials.otpSecret ?? null; return { ok: true, signature: SIG } satisfies LoginOutcome; },
       probe: async () => ({ landing: SIG, panel: SIG }),
     };
-    const claimed = await claimNextJob();
+    const claimed = await claimNextJob(new Date(), { organizationId: a.org.id });
     expect(claimed).not.toBeNull();
     const job = await db.robotJob.findUniqueOrThrow({ where: { id: claimed!.id } });
     expect(job.accessId).toBe(trt2.id);

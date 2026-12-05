@@ -19,7 +19,7 @@ import { failureCodeForLogin } from "@/lib/judicial/robot-evidence";
 import { recordEvidence } from "@/server/judicial/evidence.service";
 import { probePjePanel } from "@/lib/robots/pje/panel";
 import { createA1Signer } from "@/lib/robots/pje/pjeoffice";
-import { getPjeTarget, PJE_TARGETS } from "@/lib/robots/pje/targets";
+import { getPjeTarget, PJE_TARGETS, type PjeTarget } from "@/lib/robots/pje/targets";
 import { EPROC_PORTAL_TARGETS, eprocAllowedOrigins, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 import { openBytes, certKey } from "@/lib/security/pfx";
 import { audit } from "@/server/services/audit.service";
@@ -33,7 +33,8 @@ import { isValidCnj } from "@/lib/validation/br-documents";
 import { ConflictError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
 import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
-import { isKzTarget } from "@/lib/robots/pje/kz-api";
+import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
+import { dropPjeSession, loadPjeSession, openPjeHttpSession, savePjeSession } from "@/server/robots/pje-session";
 
 /**
  * Executor da fila do robô. Pega UM trabalho por vez (FOR UPDATE SKIP LOCKED), abre o navegador, faz o login no portal e
@@ -60,6 +61,8 @@ export type RobotDeps = {
   probe?: typeof probePjePanel;
   discoverPortfolio?: typeof discoverEprocPortfolio;
   syncPjeAcervo?: typeof syncPjeKzAcervo;
+  /** Só para teste: troca o contexto HTTP da sessão guardada (checagem sem navegador). */
+  openPjeHttp?: typeof openPjeHttpSession;
 };
 
 type Claimed = { id: string };
@@ -78,7 +81,8 @@ export async function recoverStuckJobs(now: Date = new Date()): Promise<number> 
  * abrir duas sessões do mesmo advogado nem pesar no site do tribunal). A reserva é serializada por trava do banco para que
  * duas faixas não peguem, no mesmo instante, dois trabalhos do mesmo tribunal.
  */
-export async function claimNextJob(now: Date = new Date()): Promise<Claimed | null> {
+export async function claimNextJob(now: Date = new Date(), opts: { organizationId?: string } = {}): Promise<Claimed | null> {
+  const orgId = opts.organizationId ?? null;
   const loginOnly = !BOX_AVAILABLE && evolutionJudicialLoginEnabled();
   if (!BOX_AVAILABLE && !loginOnly) return null;
   const regionalPjeKeys = PJE_TARGETS.filter(isRegionalPjeTarget).map((target) => target.key);
@@ -89,8 +93,9 @@ export async function claimNextJob(now: Date = new Date()): Promise<Claimed | nu
       UPDATE robot_jobs SET status = 'RUNNING', started_at = ${now}, attempts = attempts + 1
       WHERE id = (SELECT j.id FROM robot_jobs j JOIN portal_accesses pa ON pa.id = j.access_id
         WHERE j.status = 'QUEUED' AND j.run_after <= ${now}
+          AND (${orgId}::uuid IS NULL OR j.organization_id = ${orgId}::uuid)
           AND NOT EXISTS (SELECT 1 FROM robot_jobs r JOIN portal_accesses ra ON ra.id = r.access_id WHERE r.status = 'RUNNING' AND ra.system = pa.system AND ra.target = pa.target)
-          AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)}))))
+          AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','CHECK_UPDATES') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)}))))
         ORDER BY j.run_after, j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1)
       RETURNING id`;
     return rows[0] ?? null;
@@ -135,7 +140,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   const isEvolutionEproc = origin === EVOLUTION_EPROC_JOB_ORIGIN && job.access.system === EVOLUTION_EPROC_SYSTEM && Boolean(accessEprocTarget);
   const isEvolutionPilot = isEvolutionPje || isEvolutionEproc;
   const allowedEvolutionEprocJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO" || job.kind === "SYNC_CASE";
-  const allowedEvolutionPjeJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO";
+  const allowedEvolutionPjeJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO" || job.kind === "CHECK_UPDATES";
   if ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : !allowedEvolutionPjeJob)))) {
     await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Este trabalho não pertence ao piloto judicial autorizado da Evolution.", finishedAt: now() } });
     return { status: "SKIPPED" };
@@ -158,6 +163,14 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     await finishJob("FAILED", msg);
     await db.portalAccess.update({ where: { id: access.id }, data: { status: "ERROR", statusMessage: msg, statusAt: now() } });
     return { status: "FAILED" };
+  }
+
+  if (job.kind === "CHECK_UPDATES") {
+    if (!isEvolutionPje || !target || !isKzTarget(target.key)) {
+      await finishJob("FAILED", "A checagem rápida só existe para o PJe dos TRTs.");
+      return { status: "FAILED" };
+    }
+    return runPjeCheck({ job, access, target, deps, now, recordProgress, finishJob });
   }
 
   // Credencial única do advogado (PJe) quando existir; senão a cópia própria do acesso.
@@ -407,6 +420,12 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
           heartbeat: async () => { await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now() } }).catch(() => undefined); },
         });
         await recordProgress(pjeAcervo.message, "SUCCESS");
+        try {
+          await savePjeSession({ accessId: access.id, organizationId: access.organizationId, context: rp.page.context(), target, painelUserId: pjeAcervo.painelUserId, loggedIn: true, now: now() });
+          await recordProgress("Sessão do PJe guardada no cofre: as próximas checagens rodam sem abrir navegador.");
+        } catch (error) {
+          logger.warn("robot.pje_session_save_failed", { jobId, error: sanitizeError(error) });
+        }
       } catch (error) {
         portfolioFailure = error instanceof Error ? error.message.replace(/[\r\n]+/g, " ").slice(0, 240) : "Não foi possível concluir a importação do acervo.";
         logger.warn("robot.pje_acervo_sync_failed", { jobId, error: sanitizeError(error) });
@@ -508,26 +527,92 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   return { status: m.jobStatus };
 }
 
-/** Horas entre sincronizações automáticas do PJe (0 desliga). Só para acessos que já importaram o acervo uma vez. */
-const PJE_SYNC_INTERVAL_MS = Math.max(0, Number(process.env.PJE_SYNC_INTERVAL_HOURS ?? 6)) * 3_600_000;
+/**
+ * Minutos entre checagens automáticas do PJe dos TRTs (0 desliga). Só para acessos que já importaram o acervo uma vez.
+ * Com sessão guardada e válida → CHECK_UPDATES (só HTTP, segundos); sem sessão → SYNC_PORTFOLIO (login com navegador,
+ * que também renova a sessão e passa nos arquivados). `PJE_SYNC_INTERVAL_HOURS` antigo continua aceito.
+ */
+const PJE_CHECK_INTERVAL_MS = process.env.PJE_CHECK_INTERVAL_MIN !== undefined
+  ? Math.max(0, Number(process.env.PJE_CHECK_INTERVAL_MIN) || 0) * 60_000
+  : process.env.PJE_SYNC_INTERVAL_HOURS !== undefined ? Math.max(0, Number(process.env.PJE_SYNC_INTERVAL_HOURS) || 0) * 3_600_000 : 30 * 60_000;
 let lastAutoCheck = 0;
 
-/** Agenda a sincronização periódica do PJe trabalhista (uma por acesso; nunca duplica trabalho aberto). */
-export async function enqueueDuePjeSyncs(now: Date = new Date()): Promise<number> {
-  if (!PJE_SYNC_INTERVAL_MS || !evolutionJudicialLoginEnabled()) return 0;
-  if (now.getTime() - lastAutoCheck < 60_000) return 0;
+/** Agenda as checagens periódicas do PJe trabalhista (uma por acesso; nunca duplica trabalho aberto). */
+export async function enqueueDuePjeSyncs(now: Date = new Date(), opts: { force?: boolean } = {}): Promise<number> {
+  if (!PJE_CHECK_INTERVAL_MS || !evolutionJudicialLoginEnabled()) return 0;
+  if (!opts.force && now.getTime() - lastAutoCheck < 60_000) return 0;
   lastAutoCheck = now.getTime();
   const kzKeys = PJE_TARGETS.filter((t) => isRegionalPjeTarget(t) && isKzTarget(t.key)).map((t) => t.key);
   if (!kzKeys.length) return 0;
   const due = await db.portalAccess.findMany({
-    where: { system: "pje", target: { in: kzKeys }, enabled: true, status: "CONNECTED", lastSyncAt: { not: null, lt: new Date(now.getTime() - PJE_SYNC_INTERVAL_MS) }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
-    select: { id: true, organizationId: true },
-    take: 50,
+    where: { system: "pje", target: { in: kzKeys }, enabled: true, status: "CONNECTED", lastSyncAt: { not: null, lt: new Date(now.getTime() - PJE_CHECK_INTERVAL_MS) }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    select: { id: true, organizationId: true, session: { select: { expiresAt: true, painelUserId: true } } },
+    orderBy: { lastSyncAt: "asc" },
+    take: 500,
   });
   for (const a of due) {
-    await db.robotJob.create({ data: { organizationId: a.organizationId, accessId: a.id, kind: "SYNC_PORTFOLIO", summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: "Sincronização automática agendada (movimentações e documentos novos)." }] } } });
+    const live = Boolean(a.session?.painelUserId && a.session.expiresAt.getTime() - 5 * 60_000 > now.getTime());
+    await db.robotJob.create({ data: {
+      organizationId: a.organizationId, accessId: a.id, kind: live ? "CHECK_UPDATES" : "SYNC_PORTFOLIO",
+      summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: live ? "Checagem automática agendada (sessão guardada, sem navegador)." : "Sincronização automática agendada (novo login: a sessão guardada expirou)." }] },
+    } });
   }
   return due.length;
+}
+
+/**
+ * Checagem leve (sem navegador): monta um contexto HTTP com a sessão guardada, lê o painel, as intimações de "Meus
+ * Expedientes" e a linha do tempo dos processos ativos vencidos. Se o PJe recusar a sessão mesmo depois de renovar o
+ * token, descarta a sessão e agenda um login com navegador na hora.
+ */
+async function runPjeCheck(args: {
+  job: { id: string };
+  access: { id: string; organizationId: string; userId: string; target: string };
+  target: PjeTarget;
+  deps: RobotDeps;
+  now: () => Date;
+  recordProgress: (message: string, level?: "INFO" | "SUCCESS" | "WARN" | "ERROR") => Promise<void>;
+  finishJob: (status: string, message: string, summary?: object) => Promise<void>;
+}): Promise<{ status: string }> {
+  const { job, access, target, deps, now, recordProgress, finishJob } = args;
+  const relogin = async (reason: string) => {
+    await dropPjeSession(access.id);
+    const open = await db.robotJob.findFirst({ where: { accessId: access.id, kind: "SYNC_PORTFOLIO", status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+    if (!open) await db.robotJob.create({ data: { organizationId: access.organizationId, accessId: access.id, kind: "SYNC_PORTFOLIO", summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, relogin: true, terminalEvents: [{ at: now().toISOString(), level: "INFO", message: `Novo login agendado: ${reason}` }] } } });
+    await finishJob("DONE", `${reason} Novo login com navegador agendado.`, { code: "SESSION_EXPIRED" });
+    return { status: "DONE" };
+  };
+  const session = await loadPjeSession(access.id, now());
+  if (!session) return relogin("A sessão guardada do PJe expirou.");
+  const owner = await resolveTenantContext(access.userId, access.organizationId, {});
+  if (!owner) {
+    await finishJob("FAILED", "A pessoa dona deste acesso não tem mais acesso ao escritório.");
+    return { status: "FAILED" };
+  }
+  await recordProgress(`Sessão guardada aberta (válida até ${session.expiresAt.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}); checagem sem navegador.`);
+  const http = await (deps.openPjeHttp ?? openPjeHttpSession)(session);
+  try {
+    const result = await (deps.syncPjeAcervo ?? syncPjeKzAcervo)({
+      http: { client: kzClientFor(http.request, target.origin), painelUserId: session.painelUserId }, mode: "check",
+      target, access, ctx: owner, jobId: job.id, onProgress: recordProgress,
+      heartbeat: async () => { await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now() } }).catch(() => undefined); },
+    });
+    await savePjeSession({ accessId: access.id, organizationId: access.organizationId, context: http.request, target, now: now() }).catch((error) => logger.warn("robot.pje_session_save_failed", { jobId: job.id, error: sanitizeError(error) }));
+    await db.portalAccess.update({ where: { id: access.id }, data: {
+      lastSyncAt: now(), status: "CONNECTED", statusAt: now(),
+      statusMessage: `Checado em ${now().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}: ${result.newEvents} movimentação(ões), ${result.newDocuments} documento(s) e ${result.newNotices} intimação(ões) novas.`,
+    } });
+    await finishJob("DONE", result.message, { pjeAcervo: result, code: "OK" });
+    return { status: "DONE" };
+  } catch (error) {
+    if (error instanceof KzApiError && (error.status === 401 || error.status === 403)) return relogin("O PJe não aceitou mais a sessão guardada.");
+    logger.warn("robot.pje_check_failed", { jobId: job.id, error: sanitizeError(error) });
+    const msg = `Checagem não concluída: ${(error instanceof Error ? error.message : "erro").replace(/[\r\n]+/g, " ").slice(0, 200)}. Nova tentativa na próxima rodada.`;
+    await finishJob("FAILED", msg, { code: "CHECK_FAILED" });
+    return { status: "FAILED" };
+  } finally {
+    await http.close().catch(() => undefined);
+  }
 }
 
 /** Processa a fila até esvaziar (ou até `maxJobs`). Devolve quantos trabalhos rodou. */
