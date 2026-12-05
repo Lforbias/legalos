@@ -1,6 +1,6 @@
 import { request as playwrightRequest, type APIRequestContext, type BrowserContext } from "playwright-core";
 import { db } from "@/lib/db/client";
-import { parseProxyUrl } from "@/lib/robots/proxy";
+import { parseProxyUrl, proxyAppliesTo } from "@/lib/robots/proxy";
 import { browserUserAgent } from "@/lib/robots/user-agent";
 import { PJE_SSO_ORIGIN, type PjeTarget } from "@/lib/robots/pje/targets";
 import { certKey, openBytes, sealBytes } from "@/lib/security/pfx";
@@ -84,8 +84,8 @@ export async function dropPjeSession(accessId: string) {
 }
 
 /** Contexto só de rede (sem Chromium) com a sessão guardada; sai pelo mesmo proxy do login, quando houver. */
-export async function openPjeHttpSession(session: LivePjeSession): Promise<{ request: APIRequestContext; close: () => Promise<void> }> {
-  const proxy = parseProxyUrl(process.env.ROBOT_PJE_PROXY);
+export async function openPjeHttpSession(session: LivePjeSession, targetKey?: string): Promise<{ request: APIRequestContext; close: () => Promise<void> }> {
+  const proxy = proxyAppliesTo(targetKey) ? parseProxyUrl(process.env.ROBOT_PJE_PROXY) : null;
   const request = await playwrightRequest.newContext({
     storageState: { cookies: session.cookies, origins: [] },
     userAgent: browserUserAgent("140.0.0.0"),
@@ -93,4 +93,36 @@ export async function openPjeHttpSession(session: LivePjeSession): Promise<{ req
     ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}),
   });
   return { request, close: () => request.dispose() };
+}
+
+/** Só os cookies do login nacional (sso.cloud.pje.jus.br), que valem para todos os tribunais do PJe. */
+export function pjeSsoCookies(all: StoredCookie[]): StoredCookie[] {
+  const host = hostOf(PJE_SSO_ORIGIN);
+  return all.filter((c) => matches(c.domain, host));
+}
+
+/** Guarda o login nacional na credencial única (depois de um login com navegador que deu certo). */
+export async function savePjeSso(identityId: string, context: BrowserContext | APIRequestContext, now: Date = new Date()) {
+  const state = await context.storageState();
+  const cookies = pjeSsoCookies(state.cookies as StoredCookie[]);
+  if (!cookies.some((c) => c.name.startsWith("KEYCLOAK_"))) return;
+  const session = cookies.find((c) => c.name === "KEYCLOAK_SESSION" && c.expires > 0)?.expires;
+  const expiresAt = new Date(session ? Math.min(session * 1000, now.getTime() + 13 * 3_600_000) : now.getTime() + FALLBACK_TTL_MS);
+  await db.portalIdentity.update({ where: { id: identityId }, data: { ssoCookiesEnc: sealBytes(Buffer.from(JSON.stringify(cookies), "utf8"), requireKey()), ssoExpiresAt: expiresAt } });
+}
+
+/** Login nacional ainda válido, para colocar no navegador antes de entrar em outro tribunal; senão `null`. */
+export async function loadPjeSso(identityId: string, now: Date = new Date()): Promise<StoredCookie[] | null> {
+  const row = await db.portalIdentity.findUnique({ where: { id: identityId }, select: { ssoCookiesEnc: true, ssoExpiresAt: true } });
+  if (!row?.ssoCookiesEnc || !row.ssoExpiresAt || row.ssoExpiresAt.getTime() - EXPIRY_MARGIN_MS <= now.getTime()) return null;
+  try {
+    return JSON.parse(openBytes(row.ssoCookiesEnc, requireKey()).toString("utf8")) as StoredCookie[];
+  } catch {
+    return null;
+  }
+}
+
+/** Esquece o login nacional (ex.: o PJe pediu o autenticador de novo mesmo com ele). */
+export async function dropPjeSso(identityId: string) {
+  await db.portalIdentity.updateMany({ where: { id: identityId }, data: { ssoCookiesEnc: null, ssoExpiresAt: null } });
 }

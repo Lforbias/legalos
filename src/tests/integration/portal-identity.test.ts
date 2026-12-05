@@ -1,5 +1,5 @@
 import type { Page } from "playwright-core";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { openBytes } from "@/lib/security/pfx";
 import { totpCode, totpStep } from "@/lib/security/totp";
@@ -32,6 +32,11 @@ describe("credencial única do PJe (um cadastro, vários tribunais)", () => {
     await confirmEnrollment(a.owner.id, totpCode(otp, totpStep()), META);
     certA = (await uploadCertificate(a.ctx, { file: makeTestPfx({ password: pass, cn: "ADV A:12345678909", serial: "aa0001" }), password: pass, label: "A1 antigo", ownerUserId: a.owner.id }, "portal")).id;
     certB = (await uploadCertificate(a.ctx, { file: makeTestPfx({ password: pass, cn: "ADV A:12345678909", serial: "aa0002" }), password: pass, label: "A1 novo", ownerUserId: a.owner.id }, "portal")).id;
+  });
+
+  // não deixa trabalho na fila para os próximos arquivos de teste (rodam em sequência no mesmo banco)
+  afterAll(async () => {
+    await db.robotJob.deleteMany({ where: { organizationId: a.org.id } });
   });
 
   it("sem credencial, ligar com um clique pede o primeiro cadastro", async () => {

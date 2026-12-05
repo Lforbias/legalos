@@ -52,7 +52,7 @@ services:
     env_file: .env.production
     environment:
       DATABASE_URL: postgresql://legalos:${POSTGRES_PASSWORD}@db:5432/legalos
-    # até ROBOT_CONCURRENCY (padrão 3) tribunais ao mesmo tempo, cada um numa aba isolada do mesmo Chromium
+    # até ROBOT_CONCURRENCY (padrão 3) navegadores, cada um numa aba isolada do mesmo Chromium, e ROBOT_HTTP_CONCURRENCY (padrão 10) checagens leves sem navegador
     mem_limit: 2000m
     shm_size: 512m
     depends_on:

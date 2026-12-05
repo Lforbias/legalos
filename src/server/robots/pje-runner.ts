@@ -34,7 +34,7 @@ import { ConflictError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
 import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
 import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
-import { dropPjeSession, loadPjeSession, openPjeHttpSession, savePjeSession } from "@/server/robots/pje-session";
+import { dropPjeSession, dropPjeSso, loadPjeSession, loadPjeSso, openPjeHttpSession, savePjeSession, savePjeSso } from "@/server/robots/pje-session";
 
 /**
  * Executor da fila do robô. Pega UM trabalho por vez (FOR UPDATE SKIP LOCKED), abre o navegador, faz o login no portal e
@@ -50,7 +50,7 @@ const PJE_BACKFILL_DELAY_MS = 10 * 60_000;
 
 export type RobotPage = { page: Page; close: () => Promise<void>; /** Pista mascarada do proxy de saída usado, quando houver. */ proxyHint?: string };
 /** Rede de saída pedida pelo trabalho: o PJe pode sair por proxy brasileiro; o eproc sai direto. */
-export type RobotNetwork = { system: "pje" | "eproc"; /** Tribunal com firewall rígido (TRF3): navegador headless novo e sem HTTP/2. */ strictFirewall?: boolean };
+export type RobotNetwork = { system: "pje" | "eproc"; /** Chave do tribunal (para decidir se sai pelo proxy). */ targetKey?: string; /** Tribunal com firewall rígido (TRF3): navegador headless novo e sem HTTP/2. */ strictFirewall?: boolean };
 export type PortalClientCertificate = { pfx: Buffer; passphrase: string; origins: string[] };
 export type RobotDeps = {
   /** Abre uma página de navegador limpa (sem cookies) para um trabalho. */
@@ -75,18 +75,33 @@ export async function recoverStuckJobs(now: Date = new Date()): Promise<number> 
   return Number(requeued) + Number(failed);
 }
 
+/** Trabalhos que rodam só com HTTP (sessão guardada), sem Chromium. O resto precisa de navegador. */
+export const HTTP_JOB_KINDS = ["CHECK_UPDATES"] as const;
+/** Classe de trabalho que uma faixa do worker aceita: navegador (pesado), HTTP (leve) ou qualquer um. */
+export type JobClass = "browser" | "http" | "any";
+const envInt = (name: string, fallback: number, min = 1, max = 100) => Math.min(max, Math.max(min, Number(process.env[name] ?? fallback) || fallback));
+/** Teto de trabalhos de navegador ao mesmo tempo no MESMO tribunal (somando todos os escritórios). */
+export const MAX_BROWSER_PER_TRIBUNAL = envInt("ROBOT_MAX_PER_TRIBUNAL", 2);
+/** Teto de checagens HTTP ao mesmo tempo no mesmo tribunal. */
+export const MAX_HTTP_PER_TRIBUNAL = envInt("ROBOT_HTTP_MAX_PER_TRIBUNAL", 6);
+
 /**
- * Reserva o próximo trabalho da fila. Dois workers nunca pegam o mesmo, e um tribunal nunca tem dois trabalhos rodando ao
- * mesmo tempo (uma "faixa" por tribunal: tribunais diferentes andam em paralelo, o mesmo tribunal vai um por vez, para não
- * abrir duas sessões do mesmo advogado nem pesar no site do tribunal). A reserva é serializada por trava do banco para que
- * duas faixas não peguem, no mesmo instante, dois trabalhos do mesmo tribunal.
+ * Reserva o próximo trabalho da fila. Regras (SaaS com muitos escritórios):
+ *  - faixa por acesso (escritório + advogado + tribunal): o mesmo acesso nunca tem dois trabalhos rodando;
+ *  - teto por tribunal somando todos os escritórios (navegador e HTTP contados à parte), para não pesar no site do
+ *    tribunal nem chamar a atenção do firewall;
+ *  - revezamento: entre os trabalhos prontos, vem primeiro o do escritório com MENOS trabalhos rodando agora (quem tem
+ *    fila grande não passa na frente de quem pediu uma coisa só); depois, o mais antigo;
+ *  - `jobClass` separa faixas de navegador e de HTTP (worker com papéis diferentes).
+ * A reserva é serializada por trava do banco: duas faixas nunca furam os tetos ao mesmo tempo.
  */
-export async function claimNextJob(now: Date = new Date(), opts: { organizationId?: string } = {}): Promise<Claimed | null> {
+export async function claimNextJob(now: Date = new Date(), opts: { jobClass?: JobClass; organizationId?: string } = {}): Promise<Claimed | null> {
   const orgId = opts.organizationId ?? null;
   const loginOnly = !BOX_AVAILABLE && evolutionJudicialLoginEnabled();
   if (!BOX_AVAILABLE && !loginOnly) return null;
   const regionalPjeKeys = PJE_TARGETS.filter(isRegionalPjeTarget).map((target) => target.key);
   const eprocKeys = EPROC_PORTAL_TARGETS.map((target) => target.key);
+  const jobClass = opts.jobClass ?? "any";
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('robot-jobs:claim', 0))`;
     const rows = await tx.$queryRaw<Claimed[]>`
@@ -94,9 +109,14 @@ export async function claimNextJob(now: Date = new Date(), opts: { organizationI
       WHERE id = (SELECT j.id FROM robot_jobs j JOIN portal_accesses pa ON pa.id = j.access_id
         WHERE j.status = 'QUEUED' AND j.run_after <= ${now}
           AND (${orgId}::uuid IS NULL OR j.organization_id = ${orgId}::uuid)
-          AND NOT EXISTS (SELECT 1 FROM robot_jobs r JOIN portal_accesses ra ON ra.id = r.access_id WHERE r.status = 'RUNNING' AND ra.system = pa.system AND ra.target = pa.target)
+          AND (${jobClass}::text = 'any' OR (${jobClass}::text = 'http') = (j.kind = 'CHECK_UPDATES'))
+          AND NOT EXISTS (SELECT 1 FROM robot_jobs r WHERE r.status = 'RUNNING' AND r.access_id = j.access_id)
+          AND (SELECT count(*) FROM robot_jobs r JOIN portal_accesses ra ON ra.id = r.access_id
+               WHERE r.status = 'RUNNING' AND ra.system = pa.system AND ra.target = pa.target AND (r.kind = 'CHECK_UPDATES') = (j.kind = 'CHECK_UPDATES'))
+              < CASE WHEN j.kind = 'CHECK_UPDATES' THEN ${MAX_HTTP_PER_TRIBUNAL}::int ELSE ${MAX_BROWSER_PER_TRIBUNAL}::int END
           AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','CHECK_UPDATES') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)}))))
-        ORDER BY j.run_after, j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1)
+        ORDER BY (SELECT count(*) FROM robot_jobs r WHERE r.status = 'RUNNING' AND r.organization_id = j.organization_id), j.run_after, j.created_at
+        FOR UPDATE OF j SKIP LOCKED LIMIT 1)
       RETURNING id`;
     return rows[0] ?? null;
   });
@@ -236,16 +256,37 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   try {
     // O certificado do cofre só é apresentado às origens oficiais do próprio fluxo (catálogo fixo; nunca URL informada pelo usuário).
     const origins = isEvolutionEproc ? eprocAllowedOrigins(accessEprocTarget!) : [target!.origin, PJE_SSO_ORIGIN];
-    rp = await deps.openPage(certMaterial ? { pfx: certMaterial.pfx, passphrase: certMaterial.passphrase, origins } : undefined, { system: isEvolutionEproc ? "eproc" : "pje", strictFirewall: !isEvolutionEproc && Boolean(target?.strictFirewall) });
+    rp = await deps.openPage(certMaterial ? { pfx: certMaterial.pfx, passphrase: certMaterial.passphrase, origins } : undefined, { system: isEvolutionEproc ? "eproc" : "pje", ...(target ? { targetKey: target.key } : {}), strictFirewall: !isEvolutionEproc && Boolean(target?.strictFirewall) });
     if (!isEvolutionEproc && target?.strictFirewall) await recordProgress("Este tribunal tem firewall mais rígido: o navegador abre no modo compatível (sem HTTP/2).");
     if (rp.proxyHint) await recordProgress(`Saindo pelo proxy brasileiro configurado (${rp.proxyHint}); o tribunal vê o endereço do proxy, não o do servidor.`);
     await recordProgress(`Navegador isolado pronto; iniciando o fluxo ${portalLabel}.`);
     const steps = usedOtpSteps.get(access.id) ?? new Set<number>();
     usedOtpSteps.set(access.id, steps);
     const credentials = { document: secret.document, password: secret.password, otpSecret: secret.otpSecret, certificateAuth: isEvolutionPilot };
+    // Login nacional: se a mesma credencial já entrou em outro tribunal há pouco, o navegador leva a sessão do SSO e o PJe
+    // só pede a assinatura do certificado (sem repetir o autenticador). Falhou? Segue o login completo de sempre.
+    const identityId = !isEvolutionEproc && isEvolutionPje ? access.identityId : null;
+    let reusedSso = false;
+    if (identityId) {
+      try {
+        const sso = await loadPjeSso(identityId, now());
+        if (sso?.length) {
+          await rp.page.context().addCookies(sso);
+          reusedSso = true;
+          await recordProgress("Reaproveitando o login nacional do PJe feito em outro tribunal (sem repetir o autenticador).");
+        }
+      } catch (error) {
+        logger.warn("robot.pje_sso_reuse_failed", { jobId: job.id, error: sanitizeError(error) });
+      }
+    }
     outcome = isEvolutionEproc
       ? await loginEprocPortal(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
       : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
+    if (identityId) {
+      const page = rp.page;
+      if (outcome.ok) await Promise.resolve().then(() => savePjeSso(identityId, page.context(), now())).catch((error) => logger.warn("robot.pje_sso_save_failed", { jobId: job.id, error: sanitizeError(error) }));
+      else if (reusedSso) await dropPjeSso(identityId).catch(() => undefined);
+    }
     if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_PORTFOLIO") {
       try {
       const discovery = await (deps.discoverPortfolio ?? discoverEprocPortfolio)(rp.page, accessEprocTarget!, { onProgress: recordProgress });
@@ -550,10 +591,14 @@ export async function enqueueDuePjeSyncs(now: Date = new Date(), opts: { force?:
     orderBy: { lastSyncAt: "asc" },
     take: 500,
   });
+  // Espalha os horários (até PJE_SCHEDULE_JITTER_SEC, padrão 2 min; logins com navegador até 5x isso): 500 escritórios
+  // vencendo no mesmo minuto não viram uma rajada no tribunal.
+  const jitterMs = Math.max(0, Number(process.env.PJE_SCHEDULE_JITTER_SEC ?? (process.env.VITEST ? 0 : 120)) || 0) * 1000;
   for (const a of due) {
     const live = Boolean(a.session?.painelUserId && a.session.expiresAt.getTime() - 5 * 60_000 > now.getTime());
+    const spread = Math.floor(Math.random() * jitterMs * (live ? 1 : 5));
     await db.robotJob.create({ data: {
-      organizationId: a.organizationId, accessId: a.id, kind: live ? "CHECK_UPDATES" : "SYNC_PORTFOLIO",
+      organizationId: a.organizationId, accessId: a.id, kind: live ? "CHECK_UPDATES" : "SYNC_PORTFOLIO", runAfter: new Date(now.getTime() + spread),
       summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: live ? "Checagem automática agendada (sessão guardada, sem navegador)." : "Sincronização automática agendada (novo login: a sessão guardada expirou)." }] },
     } });
   }
@@ -590,7 +635,7 @@ async function runPjeCheck(args: {
     return { status: "FAILED" };
   }
   await recordProgress(`Sessão guardada aberta (válida até ${session.expiresAt.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}); checagem sem navegador.`);
-  const http = await (deps.openPjeHttp ?? openPjeHttpSession)(session);
+  const http = await (deps.openPjeHttp ?? openPjeHttpSession)(session, target.key);
   try {
     const result = await (deps.syncPjeAcervo ?? syncPjeKzAcervo)({
       http: { client: kzClientFor(http.request, target.origin), painelUserId: session.painelUserId }, mode: "check",
@@ -631,11 +676,12 @@ export async function drainQueue(deps: RobotDeps, maxJobs = 10): Promise<number>
 }
 
 /**
- * Várias faixas em paralelo (uma por tribunal, até `concurrency`). Cada faixa pega trabalho até a fila esvaziar; enquanto
- * outra faixa ainda roda, a faixa parada volta a olhar a fila a cada `pollMs` (assim um trabalho novo de outro tribunal
- * não espera o longo terminar). Devolve quantos trabalhos rodou.
+ * Faixas em paralelo. Sem `httpConcurrency`: `concurrency` faixas que pegam qualquer trabalho. Com `httpConcurrency`:
+ * `concurrency` faixas de NAVEGADOR (login, importação) e `httpConcurrency` faixas de HTTP (checagens leves), ao mesmo
+ * tempo — uma checagem de segundos nunca espera atrás de uma importação de minutos. Cada faixa pega trabalho até a fila
+ * esvaziar; enquanto outra ainda roda, a parada volta a olhar a fila a cada `pollMs`. Devolve quantos trabalhos rodou.
  */
-export async function drainQueueParallel(deps: RobotDeps, concurrency: number, opts: { pollMs?: number; shouldStop?: () => boolean } = {}): Promise<number> {
+export async function drainQueueParallel(deps: RobotDeps, concurrency: number, opts: { pollMs?: number; shouldStop?: () => boolean; httpConcurrency?: number; role?: "all" | "browser" | "http" } = {}): Promise<number> {
   if (!BOX_AVAILABLE && !evolutionJudicialLoginEnabled()) return 0;
   const now = deps.now ?? (() => new Date());
   await recoverStuckJobs(now());
@@ -643,10 +689,10 @@ export async function drainQueueParallel(deps: RobotDeps, concurrency: number, o
   const pollMs = opts.pollMs ?? 10_000;
   let running = 0;
   let total = 0;
-  const lane = async () => {
+  const lane = (jobClass: JobClass) => async () => {
     for (;;) {
       if (opts.shouldStop?.()) return;
-      const c = await claimNextJob(now());
+      const c = await claimNextJob(now(), { jobClass });
       if (c) {
         running++;
         try {
@@ -663,6 +709,14 @@ export async function drainQueueParallel(deps: RobotDeps, concurrency: number, o
       await new Promise((r) => setTimeout(r, pollMs));
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.floor(concurrency)) }, lane));
+  const n = (v: number) => Math.max(0, Math.floor(v));
+  const role = opts.role ?? "all";
+  const lanes = opts.httpConcurrency === undefined && role === "all"
+    ? Array.from({ length: Math.max(1, n(concurrency)) }, () => lane("any"))
+    : [
+      ...(role === "http" ? [] : Array.from({ length: Math.max(1, n(concurrency)) }, () => lane("browser"))),
+      ...(role === "browser" ? [] : Array.from({ length: Math.max(1, n(opts.httpConcurrency ?? 4)) }, () => lane("http"))),
+    ];
+  await Promise.all(lanes.map((l) => l()));
   return total;
 }

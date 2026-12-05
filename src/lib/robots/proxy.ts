@@ -28,3 +28,13 @@ export function parseProxyUrl(raw: string | undefined | null): RobotProxy | null
     hostHint,
   };
 }
+
+/**
+ * O proxy vale para este tribunal? Com `ROBOT_PJE_PROXY_TARGETS` (chaves separadas por vírgula, ex.: `trt2-1g,trt15-1g`)
+ * só os tribunais listados saem pelo proxy — o tráfego pago fica só onde o firewall exige. Sem a variável, vale para todos.
+ */
+export function proxyAppliesTo(targetKey: string | undefined | null, raw: string | undefined | null = process.env.ROBOT_PJE_PROXY_TARGETS): boolean {
+  const list = (raw ?? "").split(",").map((k) => k.trim().toLowerCase()).filter(Boolean);
+  if (!list.length) return true;
+  return Boolean(targetKey && list.includes(targetKey.toLowerCase()));
+}
