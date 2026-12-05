@@ -81,7 +81,8 @@ export async function recoverStuckJobs(now: Date = new Date()): Promise<number> 
  * abrir duas sessões do mesmo advogado nem pesar no site do tribunal). A reserva é serializada por trava do banco para que
  * duas faixas não peguem, no mesmo instante, dois trabalhos do mesmo tribunal.
  */
-export async function claimNextJob(now: Date = new Date()): Promise<Claimed | null> {
+export async function claimNextJob(now: Date = new Date(), opts: { organizationId?: string } = {}): Promise<Claimed | null> {
+  const orgId = opts.organizationId ?? null;
   const loginOnly = !BOX_AVAILABLE && evolutionJudicialLoginEnabled();
   if (!BOX_AVAILABLE && !loginOnly) return null;
   const regionalPjeKeys = PJE_TARGETS.filter(isRegionalPjeTarget).map((target) => target.key);
@@ -92,6 +93,7 @@ export async function claimNextJob(now: Date = new Date()): Promise<Claimed | nu
       UPDATE robot_jobs SET status = 'RUNNING', started_at = ${now}, attempts = attempts + 1
       WHERE id = (SELECT j.id FROM robot_jobs j JOIN portal_accesses pa ON pa.id = j.access_id
         WHERE j.status = 'QUEUED' AND j.run_after <= ${now}
+          AND (${orgId}::uuid IS NULL OR j.organization_id = ${orgId}::uuid)
           AND NOT EXISTS (SELECT 1 FROM robot_jobs r JOIN portal_accesses ra ON ra.id = r.access_id WHERE r.status = 'RUNNING' AND ra.system = pa.system AND ra.target = pa.target)
           AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','CHECK_UPDATES') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)}))))
         ORDER BY j.run_after, j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1)

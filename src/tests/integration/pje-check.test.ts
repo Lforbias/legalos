@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "playwright-core";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { KzApiError } from "@/lib/robots/pje/kz-api";
 import { getPjeTarget } from "@/lib/robots/pje/targets";
@@ -36,6 +36,11 @@ describe("checagem leve do PJe (sessão guardada, sem navegador)", () => {
     await confirmEnrollment(a.owner.id, totpCode(e.secret, totpStep()), META);
     const certificateId = (await uploadCertificate(a.ctx, { file: makeTestPfx({ password: "p", cn: "ADV:12345678909", serial: "cc01" }), password: "p", label: "A1", ownerUserId: a.owner.id }, "portal")).id;
     accessId = (await connectPje(a.ctx, { targets: ["trt15-1g"], certificateId, otp: e.secret }, "evolution")).ids[0]!;
+  });
+
+  // não deixa trabalho na fila para os próximos arquivos de teste (rodam em sequência no mesmo banco)
+  afterAll(async () => {
+    await db.robotJob.deleteMany({ where: { organizationId: a.org.id } });
   });
 
   beforeEach(async () => {
@@ -75,7 +80,7 @@ describe("checagem leve do PJe (sessão guardada, sem navegador)", () => {
       openPjeHttp: async () => ({ request: fakeContext([cookie("refresh_token", "pje.trt15.jus.br", hours(11)), cookie("access_token", "pje.trt15.jus.br", hours(1))]), close: async () => undefined }),
       syncPjeAcervo: async (opts) => { mode = opts.mode; painel = opts.http?.painelUserId; return summary(); },
     };
-    const c = (await claimNextJob())!;
+    const c = (await claimNextJob(new Date(), { organizationId: a.org.id }))!;
     expect(await runJob(c.id, deps)).toEqual({ status: "DONE" });
     expect(mode).toBe("check");
     expect(painel).toBe(777);
@@ -93,7 +98,7 @@ describe("checagem leve do PJe (sessão guardada, sem navegador)", () => {
       openPjeHttp: async () => ({ request: fakeContext([]), close: async () => undefined }),
       syncPjeAcervo: async () => { throw new KzApiError("O PJe encerrou a sessão do robô.", 401); },
     };
-    const c = (await claimNextJob())!;
+    const c = (await claimNextJob(new Date(), { organizationId: a.org.id }))!;
     expect(await runJob(c.id, deps)).toEqual({ status: "DONE" });
     expect(await db.portalSession.count({ where: { accessId } })).toBe(0);
     const next = await db.robotJob.findFirstOrThrow({ where: { accessId, status: "QUEUED" } });
@@ -107,7 +112,7 @@ describe("checagem leve do PJe (sessão guardada, sem navegador)", () => {
     await db.portalSession.update({ where: { accessId }, data: { expiresAt: new Date(Date.now() - 60_000) } });
     let opened = false;
     const deps: RobotDeps = { openPage: async () => { throw new Error("x"); }, openPjeHttp: async () => { opened = true; return { request: fakeContext([]), close: async () => undefined }; } };
-    const c = (await claimNextJob())!;
+    const c = (await claimNextJob(new Date(), { organizationId: a.org.id }))!;
     await runJob(c.id, deps);
     expect(opened).toBe(false);
     expect((await db.robotJob.findFirstOrThrow({ where: { accessId, status: "QUEUED" } })).kind).toBe("SYNC_PORTFOLIO");
