@@ -182,8 +182,12 @@ describe("robô dos portais: acessos, fila e resultado", () => {
     expect(await enqueueDueSyncs()).toMatchObject({ enabled: false, queued: 0 });
     process.env.ROBOT_SYNC_ENABLED = "1";
     try {
-      expect(await enqueueDueSyncs()).toMatchObject({ enabled: true, queued: 1 });
-      expect(await enqueueDueSyncs()).toMatchObject({ queued: 0 });
+      // o agendador é global: outros arquivos de teste deixam acessos no banco; confere só este escritório
+      const queuedHere = () => db.robotJob.count({ where: { organizationId: a.org.id, status: "QUEUED" } });
+      expect(await enqueueDueSyncs()).toMatchObject({ enabled: true });
+      expect(await queuedHere()).toBe(1);
+      await enqueueDueSyncs();
+      expect(await queuedHere()).toBe(1);
       const sync = (await claimNextJob(new Date(), { organizationId: a.org.id }))!;
       expect(await runJob(sync.id, depsFor(ok))).toEqual({ status: "DONE" });
       const done = await db.robotJob.findUniqueOrThrow({ where: { id: sync.id } });

@@ -292,20 +292,54 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
   return { found, imported: created, alreadyKnown: known, cancelled, skipped, from, to: today, complete: wholeWindow, coverage, runId: run.id, pages, reportedTotal };
 }
 
-/** Execução automática (chamada pelo agendador externo): sincroniza todos os monitoramentos ligados, cada um com o contexto de quem o criou. */
-export async function runDjenAll(opts: { http?: DjenHttp; pauseMs?: number } = {}) {
+/**
+ * Mesma consulta, uma vez só: escritórios diferentes que monitoram a MESMA OAB pedem as mesmas páginas na mesma janela.
+ * O cache vive só durante um grupo (uma OAB), então a memória fica limitada; respostas que não são 200 não ficam.
+ */
+export function sharedDjenHttp(http: DjenHttp): DjenHttp {
+  const cache = new Map<string, ReturnType<DjenHttp>>();
+  return (url) => {
+    let p = cache.get(url);
+    if (!p) {
+      p = http(url).then((r) => { if (r.status !== 200) cache.delete(url); return r; }, (e) => { cache.delete(url); throw e; });
+      cache.set(url, p);
+    }
+    return p;
+  };
+}
+
+/**
+ * Execução automática: sincroniza os monitoramentos ligados, cada um com o contexto de quem o criou.
+ *  - agrupa por OAB: a mesma OAB em vários escritórios é consultada uma vez (cache por grupo);
+ *  - `concurrency` OABs ao mesmo tempo (padrão DJEN_CONCURRENCY ou 2: o DJEN limita rajadas com 429);
+ *  - `dueBefore`: só quem não foi sincronizado desde então (vários workers não repetem o trabalho; a trava por OAB do
+ *    motor de execuções cobre a corrida).
+ */
+export async function runDjenAll(opts: { http?: DjenHttp; pauseMs?: number; concurrency?: number; dueBefore?: Date } = {}) {
   await recoverInterruptedRuns(); // execuções que pararam de dar sinal de vida não podem travar a fonte
-  const monitors = await db.djenMonitor.findMany({ where: { enabled: true, organization: { deletedAt: null, suspendedAt: null } }, select: { id: true, organizationId: true, createdById: true }, orderBy: { lastSyncAt: { sort: "asc", nulls: "first" } } });
-  const out = { total: monitors.length, ok: 0, failed: 0, busy: 0, partial: 0, imported: 0 };
-  for (const mon of monitors) {
+  const monitors = await db.djenMonitor.findMany({
+    where: { enabled: true, organization: { deletedAt: null, suspendedAt: null }, ...(opts.dueBefore ? { OR: [{ lastSyncAt: null }, { lastSyncAt: { lt: opts.dueBefore } }] } : {}) },
+    select: { id: true, organizationId: true, createdById: true, oabNumber: true, oabUf: true },
+    orderBy: { lastSyncAt: { sort: "asc", nulls: "first" } },
+  });
+  const out = { total: monitors.length, ok: 0, failed: 0, busy: 0, partial: 0, imported: 0, oabs: 0 };
+  const groups = new Map<string, typeof monitors>();
+  for (const m of monitors) {
+    const k = `${m.oabUf}:${m.oabNumber}`;
+    groups.set(k, [...(groups.get(k) ?? []), m]);
+  }
+  out.oabs = groups.size;
+  // transporte real embrulhado no cache continua sendo prova real; transporte injetado (testes) continua simulado
+  const environment: EvidenceEnvironment | undefined = opts.http ? undefined : isLocalOrFakeUrl(djenBase()) ? "SIMULATED" : "PRODUCTION";
+  const runOne = async (mon: (typeof monitors)[number], http: DjenHttp) => {
     try {
       const ctx = await resolveTenantContext(mon.createdById, mon.organizationId, {});
       if (!ctx || (!ctx.permissions.has("cases:write") && !ctx.permissions.has("integrations:manage"))) {
         await db.djenMonitor.update({ where: { id: mon.id }, data: { lastSyncAt: new Date(), lastStatus: "ERROR", lastMessage: "Quem criou este monitoramento não tem mais permissão para consultar publicações." } });
         out.failed++;
-        continue;
+        return;
       }
-      const r = await syncDjen(ctx, mon.id, { ...opts, trigger: "CRON" });
+      const r = await syncDjen(ctx, mon.id, { pauseMs: opts.pauseMs, http, trigger: "CRON", ...(environment ? { evidenceEnvironment: environment } : {}) });
       if (r.complete) out.ok++;
       else out.partial++;
       out.imported += r.imported;
@@ -313,8 +347,14 @@ export async function runDjenAll(opts: { http?: DjenHttp; pauseMs?: number } = {
       if (e instanceof SyncBusyError) out.busy++;
       else out.failed++; // o motivo já ficou gravado no monitoramento
     }
-  }
+  };
+  const queue = [...groups.values()];
+  const lanes = Math.max(1, Math.min(8, opts.concurrency ?? (Number(process.env.DJEN_CONCURRENCY ?? 2) || 2)));
+  await Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, async () => {
+    for (let g = queue.shift(); g; g = queue.shift()) {
+      const http = sharedDjenHttp(opts.http ?? defaultHttp);
+      for (const mon of g) await runOne(mon, http);
+    }
+  }));
   return out;
 }
-
-
