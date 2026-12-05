@@ -32,6 +32,8 @@ export type LoginOptions = {
   certificateSigner?: PjeOfficeSigner;
   /** Quando o portal não abre a tempo, testa a saída (país do proxy e resposta do tribunal) para separar proxy de tribunal. */
   diagnoseNetwork?: boolean;
+  /** Saída lenta (proxy): mais tempo para abrir o portal e para cada etapa; segue assim que a tela responde. */
+  slowNetwork?: boolean;
 };
 
 /** Testes rápidos pela mesma saída do navegador (mesmo proxy). Só mostra país, status HTTP e tempo; nada da pessoa. */
@@ -129,7 +131,9 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   const names = opts.names ?? [];
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
-  const timeout = opts.stepTimeoutMs ?? 40_000;
+  const slow = Boolean(opts.slowNetwork);
+  const timeout = opts.stepTimeoutMs ?? (slow ? 90_000 : 40_000);
+  const openTimeout = slow ? 120_000 : 45_000;
   const sig = async (): Promise<PageSignature | null> => {
     try {
       return sanitizeSignature(await page.evaluate(collectSignature), names);
@@ -165,7 +169,8 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
 
   try {
     await opts.onProgress?.(`Abrindo o portal oficial do ${target.key.toUpperCase()}.`);
-    const response = await page.goto(pjeLoginUrl(target), { waitUntil: "domcontentloaded", timeout: 45_000 });
+    // Pelo proxy, não espera a página inteira: segue quando o portal começa a responder e a tela é identificada abaixo.
+    const response = await page.goto(pjeLoginUrl(target), { waitUntil: slow ? "commit" : "domcontentloaded", timeout: openTimeout });
     if (response?.status() === 403) {
       // Alguns firewalls respondem 403 com um desafio em JavaScript que o navegador resolve e recarrega sozinho.
       await opts.onProgress?.("O portal respondeu 403 (bloqueio); aguardando alguns segundos caso seja um desafio automático do firewall.", "WARN");
@@ -184,7 +189,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
     const net = chromiumNetError(raw);
-    const detail = net ?? (/timeout/i.test(raw) ? "tempo esgotado (45 s) ao abrir a página de login" : (raw.split("\n")[0] ?? "").slice(0, 160));
+    const detail = net ?? (/timeout/i.test(raw) ? `tempo esgotado (${openTimeout / 1000} s) ao abrir a página de login` : (raw.split("\n")[0] ?? "").slice(0, 160));
     // Firewalls como o Akamai (TRF3) derrubam a conexão em vez de responder 403 quando recusam o acesso.
     const blocked = Boolean(net && /ERR_(HTTP2_PROTOCOL_ERROR|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE|CONNECTION_REFUSED|SSL_PROTOCOL_ERROR)/.test(net));
     await opts.onProgress?.(`Diagnóstico da conexão: ${detail || "sem detalhe"}.`, "WARN");
@@ -204,7 +209,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   }
 
   await opts.onProgress?.("Portal respondeu; identificando a etapa de autenticação.");
-  let s = await waitFor(page, target, (x) => x.kind !== "UNKNOWN" || Boolean(x.errorText), 30_000, sleep);
+  let s = await waitFor(page, target, (x) => x.kind !== "UNKNOWN" || Boolean(x.errorText), slow ? 120_000 : 30_000, sleep);
   if (!s) return failWithLog("TIMEOUT", "A tela de login do PJe não carregou a tempo.", true);
   await opts.onProgress?.(`Tela identificada: ${s.kind === "PJE_HOME" ? "entrada do PJe" : s.kind === "LOGIN_FORM" ? "autenticação por certificado ou credenciais" : s.kind === "OTP" ? "código do autenticador" : s.kind === "OTP_SETUP" ? "configuração do autenticador necessária" : s.kind === "CAPTCHA" ? "verificação humana" : s.kind === "APP" ? "área autenticada" : "tela inesperada"}.`);
   if (s.kind === "CAPTCHA") return failWithLog("NEEDS_PERSON", "O PJe pediu uma verificação de segurança (captcha). O LegalOS não resolve captcha: entre uma vez pelo navegador e tente de novo mais tarde.", false);
@@ -241,7 +246,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     if (s.kind === "UNKNOWN") return failUnknown("Depois do certificado o PJe mostrou uma tela que o robô não reconhece. Ele parou para não errar.");
   }
   if (creds.certificateAuth && s.kind === "APP") {
-    await page.waitForLoadState("load", { timeout: 20_000 }).catch(() => undefined);
+    await page.waitForLoadState("load", { timeout: slow ? 45_000 : 20_000 }).catch(() => undefined);
     const final = await sig();
     await opts.onProgress?.("Login confirmado pelo portal; área autenticada detectada.", "SUCCESS");
     return { ok: true, signature: final ?? { host: s.host, path: "", title: "", headings: [], fields: [], buttons: [] } };
@@ -304,7 +309,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   }
 
   if (s.kind !== "APP") return failUnknown("Depois do login o PJe mostrou uma tela inesperada. O robô parou para não errar.");
-  await page.waitForLoadState("load", { timeout: 20_000 }).catch(() => undefined);
+  await page.waitForLoadState("load", { timeout: slow ? 45_000 : 20_000 }).catch(() => undefined);
   const final = await sig();
   await opts.onProgress?.("Login confirmado pelo portal; área autenticada detectada.", "SUCCESS");
   return { ok: true, signature: final ?? { host: s.host, path: "", title: "", headings: [], fields: [], buttons: [] } };

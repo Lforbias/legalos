@@ -301,7 +301,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     }
     outcome = isEvolutionEproc
       ? await (deps.loginEproc ?? loginEprocPortal)(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
-      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(rp.proxyHint ? { diagnoseNetwork: true } : {}), ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
+      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(rp.proxyHint ? { diagnoseNetwork: true, slowNetwork: true } : {}), ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
     // O portal não abriu pelo proxy (antes de qualquer credencial ir ao tribunal): tenta uma vez direto pelo servidor.
     // Alguns TRTs aceitam o servidor e recusam certos IPs de proxy; outros (firewall rígido) só abrem pelo proxy.
     if (!isEvolutionEproc && !outcome.ok && outcome.code === "NETWORK" && outcome.atOpen && rp.proxyHint && !target?.strictFirewall) {
