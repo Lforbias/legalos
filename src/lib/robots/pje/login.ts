@@ -254,6 +254,20 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     if (s.kind === "CAPTCHA") return failWithLog("NEEDS_PERSON", "O PJe pediu uma verificação de segurança (captcha). O LegalOS não resolve captcha.", false);
   }
 
+  // Alguns TRTs (ex.: TRT2) devolvem a página de entrada do PJe depois do SSO, em vez da área logada.
+  // Espera o redirecionamento; se não vier, entra uma vez pela PDPJ — a sessão nacional já está aberta, nada é digitado de novo.
+  if (s.kind === "PJE_HOME") {
+    await opts.onProgress?.("O PJe voltou à página de entrada depois da autenticação; aguardando a área logada.");
+    let next = await waitFor(page, target, (x) => x.kind !== "PJE_HOME" && x.kind !== "UNKNOWN", Math.min(8_000, Math.floor(timeout / 4)), sleep);
+    if (!next) {
+      await opts.onProgress?.("Retomando a entrada pela PDPJ com a sessão nacional já aberta (sem digitar nada de novo).");
+      await page.locator("#btnSsoPdpj").first().click({ timeout: 10_000 }).catch(() => undefined);
+      next = await waitFor(page, target, (x) => (x.kind !== "PJE_HOME" && x.kind !== "UNKNOWN") || Boolean(x.errorText), timeout, sleep);
+    }
+    if (next) s = next;
+    if (s.kind === "LOGIN_FORM" || s.kind === "OTP") return failUnknown("O PJe voltou a pedir a autenticação depois do login. O robô parou para não repetir credenciais.");
+  }
+
   if (s.kind !== "APP") return failUnknown("Depois do login o PJe mostrou uma tela inesperada. O robô parou para não errar.");
   await page.waitForLoadState("load", { timeout: 20_000 }).catch(() => undefined);
   const final = await sig();

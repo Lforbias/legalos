@@ -16,7 +16,7 @@ const T0 = Date.UTC(2027, 0, 1, 12, 0, 5); // 5 s depois do início de uma janel
 const browser = await chromium.launch({ args: ["--no-sandbox"] }).catch(() => null);
 afterAll(async () => { await browser?.close(); });
 
-type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; wafChallenge?: boolean; dropConnection?: boolean };
+type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; homeAfterLogin?: boolean; wafChallenge?: boolean; dropConnection?: boolean };
 const page = (body: string) => `<!doctype html><html><head><title>Entrar</title></head><body>${body}</body></html>`;
 const loginPage = (err = "", certificate = false) => page(`<h1>Acesse sua conta</h1>${err ? `<span id="input-error" class="kc-feedback-text">${err}</span>` : ""}<form id="loginForm" method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=login"><input id="username" name="username" type="text"><input id="password" name="password" type="password"><input id="kc-login" type="submit" value="Entrar"></form>${certificate ? `<a href="${SSO}/certificate">Seu certificado digital</a>` : ""}`);
 const otpPage = (err = "") => page(`<h1>Código de verificação</h1>${err ? `<span class="kc-feedback-text">${err}</span>` : ""}<form method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=otp"><input id="otp" name="otp" type="text"><input id="kc-login" type="submit" value="Entrar"></form>`);
@@ -24,6 +24,7 @@ const otpPage = (err = "") => page(`<h1>Código de verificação</h1>${err ? `<s
 async function withFixture<T>(sc: Scenario, fn: (page: Page, log: { posts: string[] }) => Promise<T>, portalTarget = target): Promise<T> {
   const ctx: BrowserContext = await browser!.newContext();
   const log = { posts: [] as string[] };
+  let ssoAuthed = false;
   await ctx.route("**/*", async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -42,10 +43,15 @@ async function withFixture<T>(sc: Scenario, fn: (page: Page, log: { posts: strin
     if (url.origin === appOrigin) return html(page("<h1>Painel do usuário</h1>"));
     if (url.origin !== SSO) return route.abort();
     if (url.pathname === "/certificate") return sc.otp ? html(otpPage()) : redirect(`${appOrigin}/pje/home.seam`);
+    if (req.method() === "GET" && ssoAuthed && url.pathname.endsWith("/openid-connect/auth")) return redirect(`${appOrigin}/pje/home.seam`);
     if (req.method() === "GET") return html(sc.captcha ? page(`<h1>Verificação</h1><div class="g-recaptcha" data-sitekey="x" style="width:300px;height:80px">captcha</div>`) : loginPage("", Boolean(sc.certificate)));
     const form = new URLSearchParams(req.postData() ?? "");
     log.posts.push(url.searchParams.get("step") ?? "?");
-    if (url.searchParams.get("step") === "otp") return verifyTotp(SECRET, form.get("otp") ?? "", clock.now) !== null ? redirect(`${appOrigin}/pje/home.seam`) : html(otpPage("Código inválido."));
+    if (url.searchParams.get("step") === "otp") {
+      if (verifyTotp(SECRET, form.get("otp") ?? "", clock.now) === null) return html(otpPage("Código inválido."));
+      ssoAuthed = true;
+      return redirect(sc.homeAfterLogin ? `${appOrigin}${portalTarget.loginPath}` : `${appOrigin}/pje/home.seam`);
+    }
     if (sc.block) return html(loginPage("Conta temporariamente bloqueada por excesso de tentativas."));
     if (form.get("password") !== sc.password) return html(loginPage("Usuário ou senha inválidos."));
     return sc.otp ? html(otpPage()) : redirect(`${appOrigin}/pje/home.seam`);
@@ -114,6 +120,19 @@ describe.skipIf(!browser)("robô de login do PJe (réplica do SSO)", () => {
       const r = await run(p, creds({ document: "", password: "", otpSecret: SECRET, certificateAuth: true }), new Set(), trt2);
       expect(r.ok).toBe(true);
       expect(log.posts).toEqual(["otp"]);
+    }, trt2);
+  });
+
+  it("TRT2: depois do código volta à página de entrada; entra pela PDPJ com a sessão já aberta, sem repetir credenciais", async () => {
+    const trt2 = getPjeTarget("trt2-1g")!;
+    await withFixture({ password: "", otp: true, certificate: true, pdpjHome: true, homeAfterLogin: true }, async (p, log) => {
+      const events: string[] = [];
+      clock.now = T0;
+      const r = await loginPje(p, trt2, creds({ document: "", password: "", otpSecret: SECRET, certificateAuth: true }), { names: ["Talita"], usedOtpSteps: new Set(), now: () => clock.now, sleep, stepTimeoutMs: 8_000, onProgress: (m) => { events.push(m); } });
+      expect(r.ok).toBe(true);
+      expect(log.posts).toEqual(["otp"]);
+      expect(events.some((m) => m.includes("voltou à página de entrada"))).toBe(true);
+      expect(events.at(-1)).toContain("Login confirmado pelo portal");
     }, trt2);
   });
 
