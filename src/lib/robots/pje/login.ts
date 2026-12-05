@@ -15,7 +15,7 @@ export type PjeCredentials = { document: string; password: string; otpSecret?: s
 export type LoginFailureCode = "BAD_CREDENTIALS" | "ACCOUNT_BLOCKED" | "OTP_NOT_CONFIGURED" | "OTP_MISSING" | "OTP_REJECTED" | "CERTIFICATE_REQUIRED" | "CERTIFICATE_REJECTED" | "NEEDS_PERSON" | "UNKNOWN_PAGE" | "TIMEOUT" | "NETWORK";
 export type LoginOutcome =
   | { ok: true; signature: PageSignature }
-  | { ok: false; code: LoginFailureCode; message: string; retryable: boolean; signature: PageSignature | null; /** Causa técnica curta (ex.: net::ERR_CONNECTION_RESET), sem dados pessoais. */ detail?: string };
+  | { ok: false; code: LoginFailureCode; message: string; retryable: boolean; signature: PageSignature | null; /** Causa técnica curta (ex.: net::ERR_CONNECTION_RESET), sem dados pessoais. */ detail?: string; /** Falhou ao abrir o portal, antes de qualquer credencial ser enviada. */ atOpen?: boolean };
 export type LoginProgress = (message: string, level?: "INFO" | "SUCCESS" | "WARN" | "ERROR") => void | Promise<void>;
 export type LoginOptions = {
   /** Palavras do nome da pessoa, retiradas das assinaturas de tela. */
@@ -153,6 +153,10 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       return "";
     }
   };
+  const failOpen = async (message: string, retryable: boolean, detail?: string): Promise<LoginOutcome> => {
+    const out = await failWithLog("NETWORK", message, retryable, detail);
+    return out.ok ? out : { ...out, atOpen: true };
+  };
   const failUnknown = async (message: string) => {
     const text = await screenText();
     if (text) await opts.onProgress?.(`Texto da tela: "${text}"`, "WARN");
@@ -173,7 +177,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
         const body = await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120)).catch(() => "");
         const detail = [`HTTP 403`, headers["server"] ? `server=${headers["server"]}` : "", headers["x-amzn-waf-action"] || headers["x-amz-cf-id"] ? "AWS" : "", headers["cf-ray"] ? "Cloudflare" : "", title ? `título "${redactText(title, names).slice(0, 60)}"` : "", body ? `texto "${redactText(body, names)}"` : "página vazia"].filter(Boolean).join(" · ");
         await opts.onProgress?.(`Diagnóstico do bloqueio: ${detail}.`, "WARN");
-        return failWithLog("NETWORK", "O firewall do PJe deste tribunal recusou o acesso do robô (HTTP 403). O diagnóstico acima mostra o tipo de bloqueio; mande o print do terminal ao suporte do LegalOS.", false, detail.slice(0, 240));
+        return failOpen("O firewall do PJe deste tribunal recusou o acesso do robô (HTTP 403). O diagnóstico acima mostra o tipo de bloqueio; mande o print do terminal ao suporte do LegalOS.", false, detail.slice(0, 240));
       }
       await opts.onProgress?.("O desafio do firewall foi resolvido pelo navegador; seguindo para o login.");
     }
@@ -194,9 +198,9 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       await opts.onProgress?.(`Teste da saída: ${where ? `a página parou em ${where} · ` : "a página não chegou a carregar · "}${probe || "sem resultado"}.`, "WARN");
     }
     if (blocked) {
-      return failWithLog("NETWORK", "O PJe deste tribunal derrubou a conexão do robô antes de mostrar a página. É como o firewall desse tribunal recusa um acesso; o diagnóstico acima mostra o código. Mande o print do terminal ao suporte do LegalOS.", true, detail);
+      return failOpen("O PJe deste tribunal derrubou a conexão do robô antes de mostrar a página. É como o firewall desse tribunal recusa um acesso; o diagnóstico acima mostra o código. Mande o print do terminal ao suporte do LegalOS.", true, detail);
     }
-    return failWithLog("NETWORK", "Não foi possível abrir o PJe do tribunal agora. O sistema tentará de novo.", true, detail);
+    return failOpen("Não foi possível abrir o PJe do tribunal agora. O sistema tentará de novo.", true, detail);
   }
 
   await opts.onProgress?.("Portal respondeu; identificando a etapa de autenticação.");

@@ -90,6 +90,35 @@ describe("credencial única do PJe (um cadastro, vários tribunais)", () => {
     expect((await db.portalAccess.findUniqueOrThrow({ where: { id: trt2.id } })).status).toBe("CONNECTED");
   });
 
+  it("proxy recusado ao abrir o portal: tenta uma vez direto pelo servidor, sem repetir nada", async () => {
+    await db.robotJob.updateMany({ where: { organizationId: a.org.id, status: "QUEUED" }, data: { status: "DONE" } });
+    const { id, jobId } = await enablePjeTarget(a.ctx, "trt1-1g");
+    const opened: Array<boolean | undefined> = [];
+    let logins = 0;
+    const deps: RobotDeps = {
+      openPage: async (_cert, network) => {
+        opened.push(network?.direct);
+        return { page: { context: () => ({ addCookies: async () => undefined }) } as unknown as Page, close: async () => undefined, ...(network?.direct ? {} : { proxyHint: "200•••220" }) };
+      },
+      login: async () => {
+        logins++;
+        if (logins === 1) return { ok: false, code: "NETWORK", message: "O firewall recusou (HTTP 403).", retryable: false, signature: null, atOpen: true } satisfies LoginOutcome;
+        return { ok: true, signature: SIG } satisfies LoginOutcome;
+      },
+      probe: async () => ({ landing: SIG, panel: SIG }),
+    };
+    const claimed = await claimNextJob(new Date(), { organizationId: a.org.id });
+    expect(claimed?.id).toBe(jobId);
+    await runJob(claimed!.id, deps);
+    expect(opened).toEqual([undefined, true]);
+    expect(logins).toBe(2);
+    expect((await db.portalAccess.findUniqueOrThrow({ where: { id } })).status).toBe("CONNECTED");
+    const summary = (await db.robotJob.findUniqueOrThrow({ where: { id: jobId } })).summary as { terminalEvents?: { message: string }[] };
+    const lines = (summary.terminalEvents ?? []).map((e) => e.message);
+    expect(lines.some((l) => /direto pelo servidor/.test(l))).toBe(true);
+    await deletePortalAccess(a.ctx, id, "evolution"); // os testes seguintes contam os acessos do escritório
+  });
+
   it("a credencial é de cada advogado: outro membro não vê nem usa", async () => {
     const m = await addMember(a.org.id, "ADMIN", "outro-adv");
     const e = await startEnrollment(m.user.id, m.user.email);
