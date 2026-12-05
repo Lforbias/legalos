@@ -38,3 +38,23 @@ export function proxyAppliesTo(targetKey: string | undefined | null, raw: string
   if (!list.length) return true;
   return Boolean(targetKey && list.includes(targetKey.toLowerCase()));
 }
+
+/** Endereço do SSO nacional do PJe (o mesmo de `PJE_SSO_ORIGIN`). */
+const PJE_SSO_HOST = "sso.cloud.pje.jus.br";
+
+/**
+ * Endereços que NÃO passam pelo proxy (lista no formato `bypass` do Chromium/Playwright).
+ * Padrão: o SSO nacional do PJe vai direto pelo servidor. Ele aceita o servidor e recusa alguns IPs de proxy,
+ * enquanto tribunais como o TRT2 fazem o contrário. Também economiza tráfego pago.
+ * `ROBOT_PJE_PROXY_BYPASS=none` manda tudo pelo proxy; outro valor substitui a lista.
+ */
+export function proxyBypass(raw: string | undefined | null = process.env.ROBOT_PJE_PROXY_BYPASS): string | undefined {
+  const value = raw?.trim();
+  if (!value) return PJE_SSO_HOST;
+  if (value.toLowerCase() === "none") return undefined;
+  return value
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean)
+    .join(",") || undefined;
+}

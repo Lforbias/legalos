@@ -278,7 +278,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     const network: RobotNetwork = { system: isEvolutionEproc ? "eproc" : "pje", ...(target ? { targetKey: target.key } : {}), strictFirewall: !isEvolutionEproc && Boolean(target?.strictFirewall) };
     rp = await deps.openPage(certArg, network);
     if (!isEvolutionEproc && target?.strictFirewall) await recordProgress("Este tribunal tem firewall mais rígido: o navegador abre no modo compatível (sem HTTP/2).");
-    if (rp.proxyHint) await recordProgress(`Saindo pelo proxy brasileiro configurado (${rp.proxyHint}); o tribunal vê o endereço do proxy, não o do servidor.`);
+    if (rp.proxyHint) await recordProgress(`Saindo pelo proxy brasileiro configurado (${rp.proxyHint}) para o tribunal; o login nacional (SSO) vai direto pelo servidor.`);
     await recordProgress(`Navegador isolado pronto; iniciando o fluxo ${portalLabel}.`);
     const steps = usedOtpSteps.get(access.id) ?? new Set<number>();
     usedOtpSteps.set(access.id, steps);
