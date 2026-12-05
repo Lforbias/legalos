@@ -14,7 +14,7 @@ import { countCentralNotices, listPublicDjenNotices, type CentralFilter } from "
 import { requireTenant } from "@/server/session";
 
 type Search = { fonte?: string; ver?: string };
-const sourceLabel = (item: { sourceSystem: string | null; courtCode: string | null }) => item.sourceSystem === "pje" ? `PJe${item.courtCode ? ` · ${item.courtCode}` : ""}` : item.sourceSystem === "djen" ? "DJEN" : item.sourceSystem === "astrea" ? "Astrea" : null;
+const sourceLabel = (item: { sourceSystem: string | null; courtCode: string | null }) => item.sourceSystem === "pje" || item.sourceSystem === "eproc" ? `${item.sourceSystem === "pje" ? "PJe" : "eproc"}${item.courtCode ? ` · ${item.courtCode}` : ""}` : item.sourceSystem === "djen" ? "DJEN" : item.sourceSystem === "astrea" ? "Astrea" : null;
 
 export default async function PublicacoesPage({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
@@ -24,7 +24,7 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
     return <><DepartmentHeader icon={dept.icon} color={dept.color} title="Publicações e movimentações" description="Acompanhe as publicações públicas vinculadas aos processos do escritório." /><EmptyState icon={Newspaper} title="Sem acesso ao Jurídico" description="Seu perfil não tem permissão para acessar os processos e publicações." /></>;
   }
 
-  const filter: CentralFilter = { ...(sp.fonte === "pje" || sp.fonte === "djen" ? { source: sp.fonte } : {}), pendingOnly: sp.ver !== "todas" };
+  const filter: CentralFilter = { ...(sp.fonte === "tribunais" || sp.fonte === "djen" ? { source: sp.fonte } : {}), pendingOnly: sp.ver !== "todas" };
   const [{ total, items }, counts] = await Promise.all([listPublicDjenNotices(ctx, 100, filter), countCentralNotices(ctx)]);
   const tab = (label: string, href: string, active: boolean, count?: number) => (
     <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm ${active ? "border-primary bg-primary/10 font-medium text-primary-text" : "border-border hover:bg-surface-2"}`}>
@@ -39,20 +39,20 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
         icon={Newspaper}
         color={dept.color}
         title="Central Judicial"
-        description="Caixa única: intimações lidas no painel do PJe e publicações do DJEN por OAB, atualizadas automaticamente a cada 30 minutos. Andamentos aparecem na linha do tempo de cada processo."
+        description="Caixa única: intimações lidas nos painéis do PJe e do eproc e publicações do DJEN por OAB, atualizadas automaticamente a cada 30 minutos. Andamentos aparecem na linha do tempo de cada processo."
         actions={can(ctx, "integrations:manage") ? <Link href="/integracoes" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface-2"><Settings2 className="h-4 w-4" aria-hidden />Configurar fontes</Link> : undefined}
       />
       <nav aria-label="Filtros" className="mb-4 flex flex-wrap gap-2">
         {tab("Pendentes", base, !sp.fonte && sp.ver !== "todas", counts.pending)}
-        {tab("Intimações do PJe", `${base}?fonte=pje`, sp.fonte === "pje" && sp.ver !== "todas", counts.pje)}
+        {tab("Intimações dos tribunais", `${base}?fonte=tribunais`, sp.fonte === "tribunais" && sp.ver !== "todas", counts.tribunais)}
         {tab("Publicações do DJEN", `${base}?fonte=djen`, sp.fonte === "djen" && sp.ver !== "todas", counts.djen)}
         {tab("Todas, inclusive tratadas", `${base}?ver=todas`, sp.ver === "todas")}
       </nav>
       <Card>
-        <CardHeader title="Intimações e publicações" description={`${total} ${filter.pendingOnly ? "pendente(s)" : "no total"}${filter.source === "pje" ? " do PJe" : filter.source === "djen" ? " do DJEN" : ""}`} />
+        <CardHeader title="Intimações e publicações" description={`${total} ${filter.pendingOnly ? "pendente(s)" : "no total"}${filter.source === "tribunais" ? " dos tribunais" : filter.source === "djen" ? " do DJEN" : ""}`} />
         <CardBody>
           {items.length === 0 ? (
-            <p className="text-sm text-muted">{filter.pendingOnly ? "Nada pendente por aqui." : "Nada capturado ainda."} Intimações chegam pelo robô do PJe (ligue os tribunais em Fontes) e publicações pelo monitoramento por OAB em Integrações.</p>
+            <p className="text-sm text-muted">{filter.pendingOnly ? "Nada pendente por aqui." : "Nada capturado ainda."} Intimações chegam pelo robô do PJe e do eproc (ligue os tribunais em Fontes) e publicações pelo monitoramento por OAB em Integrações.</p>
           ) : (
             <ul className="divide-y divide-border">
               {items.map((item) => (
@@ -68,7 +68,7 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
                   </div>
                   </div>
                   <details className="rounded-lg border border-border bg-surface-2 px-3 py-2">
-                    <summary className="cursor-pointer text-sm">{item.sourceSystem === "pje" ? "Ver detalhes da intimação" : "Ler publicação"}</summary>
+                    <summary className="cursor-pointer text-sm">{item.sourceSystem === "pje" || item.sourceSystem === "eproc" ? "Ver detalhes da intimação" : "Ler publicação"}</summary>
                     <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{item.content}{item.contentTruncated ? "\n\n[Texto exibido parcialmente]" : ""}</p>
                   </details>
                   {item.case ? <Link className="text-sm font-medium text-primary-text hover:underline" href={`/processos/${item.case.id}?aba=publicacoes`}>Abrir processo: {item.case.title}</Link> : <p className="text-xs text-muted">Ainda sem processo vinculado</p>}

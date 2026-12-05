@@ -31,7 +31,7 @@ describe("Central Judicial: caixa única (PJe + DJEN) e DJEN automático por OAB
     expect(await inboxPjeNotices({ ctx: C.ctx, target: "trt15-1g", courtCode: "TRT15", rows })).toBe(2);
     expect(await inboxPjeNotices({ ctx: C.ctx, target: "trt15-1g", courtCode: "TRT15", rows })).toBe(0);
 
-    const { items } = await listPublicDjenNotices(C.ctx, 100, { source: "pje" });
+    const { items } = await listPublicDjenNotices(C.ctx, 100, { source: "tribunais" });
     expect(items).toHaveLength(2);
     const linked = items.find((i) => i.caseNumber === cnjOf("0001111"))!;
     expect(linked.case?.id).toBe(kase.id);
@@ -40,9 +40,9 @@ describe("Central Judicial: caixa única (PJe + DJEN) e DJEN automático por OAB
     expect(linked.content).toMatch(/não abre o documento/);
     expect(items.find((i) => i.caseNumber === cnjOf("0002222"))!.case).toBeNull();
     expect((await listPublicDjenNotices(C.ctx, 100, { source: "djen" })).items).toHaveLength(0);
-    expect(await countCentralNotices(C.ctx)).toMatchObject({ pending: 2, pje: 2, djen: 0 });
+    expect(await countCentralNotices(C.ctx)).toMatchObject({ pending: 2, tribunais: 2, djen: 0 });
     // outro escritório não vê
-    expect((await listPublicDjenNotices(D.ctx, 100, { source: "pje" })).items).toHaveLength(0);
+    expect((await listPublicDjenNotices(D.ctx, 100, { source: "tribunais" })).items).toHaveLength(0);
   });
 
   it("tratada sai de Pendentes, mas continua em Todas", async () => {

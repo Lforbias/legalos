@@ -34,6 +34,8 @@ import { ConflictError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
 import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
 import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
+import { readEprocNotices } from "@/lib/robots/eproc/notices";
+import { inboxEprocNotices } from "@/server/robots/eproc-notices";
 import { dropPjeSession, dropPjeSso, loadPjeSession, loadPjeSso, openPjeHttpSession, savePjeSession, savePjeSso } from "@/server/robots/pje-session";
 
 /**
@@ -59,10 +61,13 @@ export type RobotDeps = {
   /** Só para teste: troca o login e a leitura do painel por versões de mentira. */
   login?: typeof loginPje;
   probe?: typeof probePjePanel;
+  loginEproc?: typeof loginEprocPortal;
   discoverPortfolio?: typeof discoverEprocPortfolio;
   syncPjeAcervo?: typeof syncPjeKzAcervo;
   /** Só para teste: troca o contexto HTTP da sessão guardada (checagem sem navegador). */
   openPjeHttp?: typeof openPjeHttpSession;
+  /** Leitura da lista de citações/intimações do eproc (injetável nos testes). */
+  readEprocNotices?: typeof readEprocNotices;
 };
 
 type Claimed = { id: string };
@@ -280,7 +285,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       }
     }
     outcome = isEvolutionEproc
-      ? await loginEprocPortal(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
+      ? await (deps.loginEproc ?? loginEprocPortal)(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
       : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
     if (identityId) {
       const page = rp.page;
@@ -365,6 +370,22 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
         await recordProgress(`Importação interrompida: ${portfolioFailure}. O login do tribunal continua validado.`, "ERROR");
       }
     }
+    if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_PORTFOLIO") {
+      // Caixa única: a lista "Citações/Intimações" (só a lista; nenhuma intimação é aberta) vai para a Central Judicial.
+      try {
+        const list = await (deps.readEprocNotices ?? readEprocNotices)(rp.page, accessEprocTarget!);
+        const owner = list?.recognized ? await resolveTenantContext(access.userId, access.organizationId, {}) : null;
+        if (!list) await recordProgress("Lista de citações/intimações não encontrada no painel deste tribunal; nada foi aberto.", "WARN");
+        else if (!list.recognized) await recordProgress("A lista de citações/intimações abriu, mas a tabela não foi reconhecida; nada foi registrado.", "WARN");
+        else if (owner) {
+          const created = await inboxEprocNotices({ ctx: owner, target: access.target, courtCode: accessEprocTarget!.courtCode, rows: list.rows });
+          await recordProgress(`Citações/intimações: ${list.rows.length} na lista${list.truncated ? " (parcial)" : ""}, ${created} nova(s) na Central Judicial. Nenhuma foi aberta.`, "SUCCESS");
+        }
+      } catch (error) {
+        logger.warn("robot.eproc_notices_failed", { jobId, error: sanitizeError(error) });
+        await recordProgress("Não foi possível ler a lista de citações/intimações nesta rodada.", "WARN");
+      }
+    }
     if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_CASE" && savedSummary.batch === true) {
       // "Sincronizar todos": um login, vários processos na mesma sessão. Se a sessão cair, refaz o login uma vez.
       const ids = Array.isArray(savedSummary.caseIds) ? savedSummary.caseIds.filter((id): id is string => typeof id === "string") : [];
@@ -382,7 +403,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
           if (result.status === "failed" && /caixa de pesquisa|login|sess[aã]o/i.test(result.message) && relogins < 2) {
             relogins += 1;
             await recordProgress("A sessão do eproc parece ter expirado; fazendo login de novo com o cofre.", "WARN");
-            const again = await loginEprocPortal(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress });
+            const again = await (deps.loginEproc ?? loginEprocPortal)(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress });
             if (!again.ok) { caseSyncFailure = `Novo login recusado pelo tribunal: ${again.message}`; break; }
             result = await syncEprocCase({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: async () => undefined, maxRounds: 1 });
           }
@@ -578,13 +599,40 @@ const PJE_CHECK_INTERVAL_MS = process.env.PJE_CHECK_INTERVAL_MIN !== undefined
   : process.env.PJE_SYNC_INTERVAL_HOURS !== undefined ? Math.max(0, Number(process.env.PJE_SYNC_INTERVAL_HOURS) || 0) * 3_600_000 : 30 * 60_000;
 let lastAutoCheck = 0;
 
+/** eproc: cada atualização exige login com navegador (sem sessão reaproveitável), então o intervalo é maior. */
+export const EPROC_CHECK_INTERVAL_MS = Math.max(0, Number(process.env.EPROC_CHECK_INTERVAL_MIN ?? 60) || 0) * 60_000;
+
+/**
+ * Atualização automática do eproc: acessos conectados que já importaram o acervo uma vez e não rodam há
+ * EPROC_CHECK_INTERVAL_MIN entram na fila (login → processos novos → lista de citações/intimações para a Central).
+ */
+async function enqueueDueEprocSyncs(now: Date): Promise<number> {
+  if (!EPROC_CHECK_INTERVAL_MS) return 0;
+  const keys = EPROC_PORTAL_TARGETS.map((t) => t.key);
+  const due = await db.portalAccess.findMany({
+    where: { system: EVOLUTION_EPROC_SYSTEM, target: { in: keys }, enabled: true, status: "CONNECTED", lastSyncAt: { not: null, lt: new Date(now.getTime() - EPROC_CHECK_INTERVAL_MS) }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    select: { id: true, organizationId: true },
+    orderBy: { lastSyncAt: "asc" },
+    take: 500,
+  });
+  const jitterMs = Math.max(0, Number(process.env.PJE_SCHEDULE_JITTER_SEC ?? (process.env.VITEST ? 0 : 120)) || 0) * 1000 * 5;
+  for (const a of due) {
+    await db.robotJob.create({ data: {
+      organizationId: a.organizationId, accessId: a.id, kind: "SYNC_PORTFOLIO", runAfter: new Date(now.getTime() + Math.floor(Math.random() * jitterMs)),
+      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: "Atualização automática do eproc agendada (processos novos e citações/intimações)." }] },
+    } });
+  }
+  return due.length;
+}
+
 /** Agenda as checagens periódicas do PJe trabalhista (uma por acesso; nunca duplica trabalho aberto). */
 export async function enqueueDuePjeSyncs(now: Date = new Date(), opts: { force?: boolean } = {}): Promise<number> {
-  if (!PJE_CHECK_INTERVAL_MS || !evolutionJudicialLoginEnabled()) return 0;
+  if (!evolutionJudicialLoginEnabled()) return 0;
   if (!opts.force && now.getTime() - lastAutoCheck < 60_000) return 0;
   lastAutoCheck = now.getTime();
   const kzKeys = PJE_TARGETS.filter((t) => isRegionalPjeTarget(t) && isKzTarget(t.key)).map((t) => t.key);
-  if (!kzKeys.length) return 0;
+  const eproc = await enqueueDueEprocSyncs(now);
+  if (!PJE_CHECK_INTERVAL_MS || !kzKeys.length) return eproc;
   const due = await db.portalAccess.findMany({
     where: { system: "pje", target: { in: kzKeys }, enabled: true, status: "CONNECTED", lastSyncAt: { not: null, lt: new Date(now.getTime() - PJE_CHECK_INTERVAL_MS) }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
     select: { id: true, organizationId: true, session: { select: { expiresAt: true, painelUserId: true } } },
@@ -602,7 +650,7 @@ export async function enqueueDuePjeSyncs(now: Date = new Date(), opts: { force?:
       summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: live ? "Checagem automática agendada (sessão guardada, sem navegador)." : "Sincronização automática agendada (novo login: a sessão guardada expirou)." }] },
     } });
   }
-  return due.length;
+  return due.length + eproc;
 }
 
 /**

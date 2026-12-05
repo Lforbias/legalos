@@ -205,8 +205,8 @@ export type CaptureMeta = {
 export async function createNotice(ctx: TenantContext, raw: NoticeInput, opts: { source?: "IMPORTED"; externalKey?: string; capture?: CaptureMeta; integrationImport?: boolean } = {}) {
   if (opts.integrationImport) {
     if (!(await canImportLegalMail(ctx))) throw new ForbiddenError();
-  } else if ((opts.capture?.originKind === "DJEN_PUBLICATION" && opts.capture.sourceSystem === "djen") || (opts.capture?.originKind === "PRIVATE_COMMUNICATION" && opts.capture.sourceSystem === "pje")) {
-    // Publicação do DJEN e intimação lida pelo robô do PJe vão para a Central Judicial, não para a caixa antiga do BOX;
+  } else if ((opts.capture?.originKind === "DJEN_PUBLICATION" && opts.capture.sourceSystem === "djen") || (opts.capture?.originKind === "PRIVATE_COMMUNICATION" && (opts.capture.sourceSystem === "pje" || opts.capture.sourceSystem === "eproc"))) {
+    // Publicação do DJEN e intimação lida pelo robô (PJe/eproc) vão para a Central Judicial, não para a caixa antiga do BOX;
     // basta permissão para atuar em processos.
     assertCan(ctx, "cases:write");
   } else {
