@@ -125,7 +125,7 @@ export async function claimNextJob(now: Date = new Date(), opts: { jobClass?: Jo
           AND (SELECT count(*) FROM robot_jobs r JOIN portal_accesses ra ON ra.id = r.access_id
                WHERE r.status = 'RUNNING' AND ra.system = pa.system AND ra.target = pa.target AND (r.kind = 'CHECK_UPDATES') = (j.kind = 'CHECK_UPDATES'))
               < CASE WHEN j.kind = 'CHECK_UPDATES' THEN ${MAX_HTTP_PER_TRIBUNAL}::int ELSE ${MAX_BROWSER_PER_TRIBUNAL}::int END
-          AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','CHECK_UPDATES') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)}))))
+          AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','CHECK_UPDATES') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)})) OR (j.kind = 'LOGIN_TEST' AND j.summary ->> 'origin' = ${EVOLUTION_ESAJ_JOB_ORIGIN} AND pa.system = ${ESAJ_SYSTEM} AND pa.target = ${ESAJ_TARGET_KEY})))
         ORDER BY (SELECT count(*) FROM robot_jobs r WHERE r.status = 'RUNNING' AND r.organization_id = j.organization_id), j.run_after, j.created_at
         FOR UPDATE OF j SKIP LOCKED LIMIT 1)
       RETURNING id`;
