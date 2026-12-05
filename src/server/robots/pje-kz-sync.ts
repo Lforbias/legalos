@@ -4,7 +4,8 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError } from "@/lib/permissions/check";
-import { isValidCnj } from "@/lib/validation/br-documents";
+import { formatCnj, isValidCnj } from "@/lib/validation/br-documents";
+import { ingestCommunication } from "@/server/judicial/communication-ingest";
 import {
   KZ_PAINEL,
   KzApiError,
@@ -383,6 +384,47 @@ async function recordNotices(args: { access: { organizationId: string; userId: s
   return res.count;
 }
 
+/** Data do PJe (YYYY-MM-DD) no fuso de São Paulo. */
+const kzYmd = (v?: string | null) => { const d = kzDate(v); return d ? d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }) : null; };
+
+/**
+ * Caixa única: cada intimação de "Meus Expedientes" vira um item da Central Judicial, ao lado das publicações do DJEN
+ * (mesma porta de entrada, idempotente por `pje:<tribunal>:<expediente>`). Entra mesmo sem processo cadastrado — o
+ * vínculo pelo número CNJ é automático quando o processo existe. Nunca abre o documento (não registra ciência).
+ */
+export async function inboxPjeNotices(args: { ctx: TenantContext; target: string; courtCode: string; rows: KzPainelRow[] }): Promise<number> {
+  const fmt = (v?: string | null) => { const d = kzDate(v); return d ? d.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }) : null; };
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+  let created = 0;
+  for (const r of args.rows) {
+    if (!r.idProcessoParteExpediente) continue;
+    const cnj = isValidCnj(r.numeroProcesso) ? formatCnj(r.numeroProcesso) : null;
+    const prazo = fmt(r.dataPrazoLegalParte);
+    const ciencia = fmt(r.dataCienciaParte);
+    const content = [
+      [r.classeJudicial, r.descricaoOrgaoJulgador].filter(Boolean).join(" — ") || null,
+      [r.nomeParteAutora, r.nomeParteRe].filter(Boolean).join(" x ") || null,
+      fmt(r.dataCriacaoExpediente) ? `Expedida em ${fmt(r.dataCriacaoExpediente)}.` : null,
+      ciencia ? `Ciência registrada em ${ciencia}.` : "Ciência ainda não registrada no PJe. O LegalOS não abre o documento para não contar como ciência: abra no PJe quando for atuar.",
+      prazo ? `Prazo até ${prazo}${r.prazoVencido ? " (vencido)" : ""}.` : null,
+      r.pendenteResposta ? "Aguarda resposta." : null,
+    ].filter(Boolean).join("\n");
+    const officialId = `${args.target}:${r.idProcessoParteExpediente}`;
+    try {
+      const out = await ingestCommunication(args.ctx, {
+        origin: "PRIVATE_COMMUNICATION", sourceSystem: "pje", officialId, courtCode: args.courtCode, cnj, kind: "INTIMACAO",
+        title: `Intimação no PJe ${args.courtCode}${cnj ? ` — ${cnj}` : ""}`, content, publishedOn: kzYmd(r.dataCriacaoExpediente),
+        orgao: r.descricaoOrgaoJulgador ?? null, classe: r.classeJudicial ?? null, link: null, cancelled: false,
+        rawHash: createHash("sha256").update(JSON.stringify(r)).digest("hex"),
+      }, { receivedOn: today, header: `Intimação no PJe ${args.courtCode} (painel "Meus Expedientes" do advogado), capturada pelo robô.\n\n` });
+      if (out.outcome === "CREATED") created++;
+    } catch (error) {
+      logger.warn("pje.notice_inbox_failed", { target: args.target, error: sanitizeError(error) });
+    }
+  }
+  return created;
+}
+
 /** Importa o acervo e sincroniza os processos dentro do tempo disponível; a próxima execução continua o restante. */
 export async function syncPjeKzAcervo(opts: {
   /** Navegador logado (importação/login) OU contexto HTTP da sessão guardada (checagem sem navegador). */
@@ -418,8 +460,9 @@ export async function syncPjeKzAcervo(opts: {
   await onProgress(mode === "check" ? `Painel lido: ${acervo.rows.length} no acervo e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".` : `Painel lido: ${acervo.rows.length} no acervo, ${arquivados.rows.length} arquivado(s) e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".`, "SUCCESS");
 
   const { linked, imported, alreadyPresent, discarded } = await importAcervo({ access, courtCode, rows: unique });
-  const newNotices = await recordNotices({ access, courtCode, rows: expedientes.rows });
-  if (newNotices) await onProgress(`${newNotices} intimação(ões) nova(s) registrada(s) nos processos (lidas da lista; nenhum documento aberto).`, "SUCCESS");
+  await recordNotices({ access, courtCode, rows: expedientes.rows });
+  const newNotices = await inboxPjeNotices({ ctx, target: access.target, courtCode, rows: expedientes.rows });
+  if (newNotices) await onProgress(`${newNotices} intimação(ões) nova(s) na Central Judicial (lidas da lista; nenhum documento aberto).`, "SUCCESS");
   await onProgress(`Acervo no LegalOS: ${imported} processo(s) novo(s) criado(s), ${alreadyPresent} já existente(s) vinculado(s)${discarded ? `, ${discarded} com número inválido ignorado(s)` : ""}.`, "SUCCESS");
 
   // Ordem: primeiro os nunca sincronizados, depois os mais antigos; ativos antes dos arquivados.

@@ -10,17 +10,28 @@ import { NOTICE_KIND_LABEL } from "@/modules/inbox/schemas";
 import { PublicNoticeLink } from "@/modules/judicial/public-notice-link";
 import { can } from "@/server/context";
 import { listCases } from "@/server/services/case.service";
-import { listPublicDjenNotices } from "@/server/services/public-judicial.service";
+import { countCentralNotices, listPublicDjenNotices, type CentralFilter } from "@/server/services/public-judicial.service";
 import { requireTenant } from "@/server/session";
 
-export default async function PublicacoesPage() {
+type Search = { fonte?: string; ver?: string };
+const sourceLabel = (item: { sourceSystem: string | null; courtCode: string | null }) => item.sourceSystem === "pje" ? `PJe${item.courtCode ? ` · ${item.courtCode}` : ""}` : item.sourceSystem === "djen" ? "DJEN" : item.sourceSystem === "astrea" ? "Astrea" : null;
+
+export default async function PublicacoesPage({ searchParams }: { searchParams: Promise<Search> }) {
+  const sp = await searchParams;
   const { ctx } = await requireTenant();
   const dept = DEPARTMENTS.juridico;
   if (!can(ctx, "cases:read")) {
     return <><DepartmentHeader icon={dept.icon} color={dept.color} title="Publicações e movimentações" description="Acompanhe as publicações públicas vinculadas aos processos do escritório." /><EmptyState icon={Newspaper} title="Sem acesso ao Jurídico" description="Seu perfil não tem permissão para acessar os processos e publicações." /></>;
   }
 
-  const { total, items } = await listPublicDjenNotices(ctx);
+  const filter: CentralFilter = { ...(sp.fonte === "pje" || sp.fonte === "djen" ? { source: sp.fonte } : {}), pendingOnly: sp.ver !== "todas" };
+  const [{ total, items }, counts] = await Promise.all([listPublicDjenNotices(ctx, 100, filter), countCentralNotices(ctx)]);
+  const tab = (label: string, href: string, active: boolean, count?: number) => (
+    <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm ${active ? "border-primary bg-primary/10 font-medium text-primary-text" : "border-border hover:bg-surface-2"}`}>
+      {label}{count !== undefined ? <span className="text-xs text-muted">{count}</span> : null}
+    </Link>
+  );
+  const base = "/escritorio/juridico/publicacoes";
   const cases = can(ctx, "cases:write") ? await listCases(ctx, { board: true, acervo: "all" }).then((result) => result.items.map((item) => ({ id: item.id, title: item.title, number: item.number }))) : [];
   return (
     <>
@@ -28,14 +39,20 @@ export default async function PublicacoesPage() {
         icon={Newspaper}
         color={dept.color}
         title="Central Judicial"
-        description="Publicações capturadas do DJEN e vinculadas aos processos. Andamentos do DataJud aparecem na linha do tempo de cada processo."
+        description="Caixa única: intimações lidas no painel do PJe e publicações do DJEN por OAB, atualizadas automaticamente a cada 30 minutos. Andamentos aparecem na linha do tempo de cada processo."
         actions={can(ctx, "integrations:manage") ? <Link href="/integracoes" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface-2"><Settings2 className="h-4 w-4" aria-hidden />Configurar fontes</Link> : undefined}
       />
+      <nav aria-label="Filtros" className="mb-4 flex flex-wrap gap-2">
+        {tab("Pendentes", base, !sp.fonte && sp.ver !== "todas", counts.pending)}
+        {tab("Intimações do PJe", `${base}?fonte=pje`, sp.fonte === "pje" && sp.ver !== "todas", counts.pje)}
+        {tab("Publicações do DJEN", `${base}?fonte=djen`, sp.fonte === "djen" && sp.ver !== "todas", counts.djen)}
+        {tab("Todas, inclusive tratadas", `${base}?ver=todas`, sp.ver === "todas")}
+      </nav>
       <Card>
-        <CardHeader title="Publicações do DJEN" description={`${total} publicação(ões) capturada(s) para este escritório`} />
+        <CardHeader title="Intimações e publicações" description={`${total} ${filter.pendingOnly ? "pendente(s)" : "no total"}${filter.source === "pje" ? " do PJe" : filter.source === "djen" ? " do DJEN" : ""}`} />
         <CardBody>
           {items.length === 0 ? (
-            <p className="text-sm text-muted">Nenhuma publicação capturada. Configure um monitoramento por OAB em Integrações para começar.</p>
+            <p className="text-sm text-muted">{filter.pendingOnly ? "Nada pendente por aqui." : "Nada capturado ainda."} Intimações chegam pelo robô do PJe (ligue os tribunais em Fontes) e publicações pelo monitoramento por OAB em Integrações.</p>
           ) : (
             <ul className="divide-y divide-border">
               {items.map((item) => (
@@ -45,10 +62,13 @@ export default async function PublicacoesPage() {
                       <p className="font-medium">{item.title}</p>
                       <p className="mt-1 text-xs text-muted">{[item.court, item.caseNumber ? `Processo ${item.caseNumber}` : null, item.publishedAt ? `Publicada ${formatDate(item.publishedAt, ctx.timezone)}` : null, `Capturada ${formatDateTime(item.receivedAt, ctx.timezone)}`].filter(Boolean).join(" · ")}</p>
                     </div>
-                  <Badge tone={item.status === "PROCESSED" ? "success" : "info"}>{item.status === "PROCESSED" ? "Tratada" : NOTICE_KIND_LABEL[item.kind]}</Badge>
+                  <div className="flex shrink-0 flex-wrap gap-1.5">
+                    {sourceLabel(item) ? <Badge tone="neutral">{sourceLabel(item)}</Badge> : null}
+                    <Badge tone={item.status === "PROCESSED" ? "success" : "info"}>{item.status === "PROCESSED" ? "Tratada" : NOTICE_KIND_LABEL[item.kind]}</Badge>
+                  </div>
                   </div>
                   <details className="rounded-lg border border-border bg-surface-2 px-3 py-2">
-                    <summary className="cursor-pointer text-sm">Ler publicação</summary>
+                    <summary className="cursor-pointer text-sm">{item.sourceSystem === "pje" ? "Ver detalhes da intimação" : "Ler publicação"}</summary>
                     <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{item.content}{item.contentTruncated ? "\n\n[Texto exibido parcialmente]" : ""}</p>
                   </details>
                   {item.case ? <Link className="text-sm font-medium text-primary-text hover:underline" href={`/processos/${item.case.id}?aba=publicacoes`}>Abrir processo: {item.case.title}</Link> : <p className="text-xs text-muted">Ainda sem processo vinculado</p>}

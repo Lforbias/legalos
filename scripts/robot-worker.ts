@@ -4,6 +4,8 @@ import { pfxForTls } from "../src/lib/security/pfx";
 import { parseProxyUrl, proxyAppliesTo } from "../src/lib/robots/proxy";
 import { browserUserAgent } from "../src/lib/robots/user-agent";
 import { drainQueueParallel, type RobotDeps } from "../src/server/robots/pje-runner";
+import { withJobRun } from "../src/server/job-runs";
+import { runDjenAll } from "../src/server/services/djen.service";
 
 /**
  * Worker do robô: fica de pé em um contêiner próprio (com Chromium) e olha a fila a cada ROBOT_POLL_MS. Roda até
@@ -19,6 +21,9 @@ const CONCURRENCY = Math.min(8, Math.max(1, Number(process.env.ROBOT_CONCURRENCY
 const HTTP_CONCURRENCY = Math.min(40, Math.max(1, Number(process.env.ROBOT_HTTP_CONCURRENCY ?? 10) || 1));
 const ROLE = (["browser", "http"] as const).find((r) => r === process.env.ROBOT_ROLE) ?? "all";
 const once = process.argv.includes("--once");
+// Publicações do DJEN por OAB a cada DJEN_SYNC_INTERVAL_MIN (padrão 30; 0 desliga). Roda ao lado da fila do robô, sem
+// navegador; no contêiner só de navegador (ROBOT_ROLE=browser) fica desligado.
+const DJEN_INTERVAL_MS = Math.max(0, Number(process.env.DJEN_SYNC_INTERVAL_MIN ?? 30) || 0) * 60_000;
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stopping = true; });
 
@@ -58,8 +63,23 @@ const deps: RobotDeps = {
 const log = (msg: string, extra: Record<string, unknown> = {}) => console.log(JSON.stringify({ ts: new Date().toISOString(), msg, ...extra }));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Laço do DJEN: a cada minuto pega só as OABs vencidas (vários workers não repetem; a trava por OAB cobre a corrida). */
+async function djenLoop() {
+  if (!DJEN_INTERVAL_MS || ROLE === "browser" || once) return;
+  while (!stopping) {
+    try {
+      const r = await withJobRun("djen", "CRON", () => runDjenAll({ dueBefore: new Date(Date.now() - DJEN_INTERVAL_MS + 60_000) }));
+      if (r.total) log("robot.djen.run", r);
+    } catch (e) {
+      log("robot.djen.error", { error: e instanceof Error ? e.message.slice(0, 200) : "erro" });
+    }
+    await sleep(60_000);
+  }
+}
+
 async function main() {
-  log("robot.worker.start", { pollMs: POLL_MS, concurrency: CONCURRENCY, httpConcurrency: HTTP_CONCURRENCY, role: ROLE, once, pjeProxy: Boolean(pjeProxy) });
+  void djenLoop();
+  log("robot.worker.start", { djenIntervalMin: DJEN_INTERVAL_MS / 60_000, pollMs: POLL_MS, concurrency: CONCURRENCY, httpConcurrency: HTTP_CONCURRENCY, role: ROLE, once, pjeProxy: Boolean(pjeProxy) });
   while (!stopping) {
     try {
       const n = await drainQueueParallel(deps, CONCURRENCY, { pollMs: POLL_MS, shouldStop: () => stopping, httpConcurrency: HTTP_CONCURRENCY, role: ROLE });
