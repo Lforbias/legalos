@@ -6,6 +6,7 @@ import { browserUserAgent } from "../src/lib/robots/user-agent";
 import { drainQueueParallel, type RobotDeps } from "../src/server/robots/pje-runner";
 import { withJobRun } from "../src/server/job-runs";
 import { runDjenAll } from "../src/server/services/djen.service";
+import { runEsajAll } from "../src/server/robots/esaj-sync";
 
 /**
  * Worker do robô: fica de pé em um contêiner próprio (com Chromium) e olha a fila a cada ROBOT_POLL_MS. Roda até
@@ -24,6 +25,8 @@ const once = process.argv.includes("--once");
 // Publicações do DJEN por OAB a cada DJEN_SYNC_INTERVAL_MIN (padrão 30; 0 desliga). Roda ao lado da fila do robô, sem
 // navegador; no contêiner só de navegador (ROBOT_ROLE=browser) fica desligado.
 const DJEN_INTERVAL_MS = Math.max(0, Number(process.env.DJEN_SYNC_INTERVAL_MIN ?? 30) || 0) * 60_000;
+const ESAJ_INTERVAL_MS = Math.max(0, Number(process.env.ESAJ_SYNC_INTERVAL_MIN ?? 360) || 0) * 60_000;
+const ESAJ_PAUSE_MS = Math.max(500, Number(process.env.ESAJ_PAUSE_MS ?? 1500) || 1500);
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stopping = true; });
 
@@ -77,9 +80,26 @@ async function djenLoop() {
   }
 }
 
+/** Laço do e-SAJ (TJSP, consulta pública): a cada 10 min lê os processos vencidos, um por vez e com pausa; para se o tribunal recusar. */
+async function esajLoop() {
+  if (!ESAJ_INTERVAL_MS || ROLE === "browser" || once) return;
+  let backoff = 0;
+  while (!stopping) {
+    try {
+      const r = await withJobRun("esaj", "CRON", () => runEsajAll({ dueBefore: new Date(Date.now() - ESAJ_INTERVAL_MS), pauseMs: ESAJ_PAUSE_MS, deadline: Date.now() + 9 * 60_000 }));
+      if (r.processes) log("robot.esaj.run", r);
+      backoff = r.blocked ? Math.min(backoff ? backoff * 2 : 30, 240) : 0;
+    } catch (e) {
+      log("robot.esaj.error", { error: e instanceof Error ? e.message.slice(0, 200) : "erro" });
+    }
+    await sleep((backoff || 10) * 60_000);
+  }
+}
+
 async function main() {
   void djenLoop();
-  log("robot.worker.start", { djenIntervalMin: DJEN_INTERVAL_MS / 60_000, pollMs: POLL_MS, concurrency: CONCURRENCY, httpConcurrency: HTTP_CONCURRENCY, role: ROLE, once, pjeProxy: Boolean(pjeProxy) });
+  void esajLoop();
+  log("robot.worker.start", { djenIntervalMin: DJEN_INTERVAL_MS / 60_000, esajIntervalMin: ESAJ_INTERVAL_MS / 60_000, pollMs: POLL_MS, concurrency: CONCURRENCY, httpConcurrency: HTTP_CONCURRENCY, role: ROLE, once, pjeProxy: Boolean(pjeProxy) });
   while (!stopping) {
     try {
       const n = await drainQueueParallel(deps, CONCURRENCY, { pollMs: POLL_MS, shouldStop: () => stopping, httpConcurrency: HTTP_CONCURRENCY, role: ROLE });
