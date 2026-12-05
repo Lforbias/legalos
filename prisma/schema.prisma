@@ -149,6 +149,7 @@ model Organization {
   pjeDiscoveries          PjeDiscovery[]
   portalAccesses          PortalAccess[]
   portalIdentities        PortalIdentity[]
+  portalSessions          PortalSession[]
   robotJobs               RobotJob[]
   id                      String                   @id @default(uuid()) @db.Uuid
   name                    String
@@ -4385,6 +4386,7 @@ model PortalAccess {
   user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   certificate  Certificate?    @relation(fields: [certificateId], references: [id], onDelete: SetNull)
   identity     PortalIdentity? @relation(fields: [identityId], references: [id], onDelete: SetNull)
+  session      PortalSession?
   jobs         RobotJob[]
 
   @@unique([organizationId, userId, system, target])
@@ -4413,6 +4415,25 @@ model PortalIdentity {
 
   @@unique([organizationId, userId, family])
   @@map("portal_identities")
+}
+
+/// Sessão do tribunal guardada depois de um login com navegador (cookies cifrados). A checagem periódica usa só HTTP com
+/// ela, sem abrir o Chromium; quando expira (PJe: até ~12 h), o robô faz um novo login. Nunca vai para tela ou API.
+model PortalSession {
+  accessId       String    @id @map("access_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  cookiesEnc     String    @map("cookies_enc")
+  painelUserId   Int?      @map("painel_user_id")
+  loggedInAt     DateTime  @map("logged_in_at") @db.Timestamptz(3)
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
+  lastOkAt       DateTime? @map("last_ok_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  access       PortalAccess @relation(fields: [accessId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("portal_sessions")
 }
 
 /// Fila de trabalhos do robô de tribunais (o worker pega com SKIP LOCKED). `summary` guarda contagens, a "assinatura" da tela

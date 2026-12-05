@@ -45,6 +45,9 @@ import { MAX_DOCUMENT_BYTES, classifyFile } from "@/server/services/document.ser
 
 const DOCS_PER_CASE = Math.max(1, Math.min(100, Number(process.env.PJE_SYNC_DOCS_PER_CASE ?? 25) || 25));
 const DEFAULT_BUDGET_MS = 8 * 60_000;
+/** Checagem leve: processo ativo cuja linha do tempo foi lida há mais que isto entra na rodada (padrão 25 min). */
+const CHECK_TIMELINE_MS = Math.max(5, Number(process.env.PJE_CHECK_TIMELINE_MIN ?? 25) || 25) * 60_000;
+const CHECK_BUDGET_MS = 4 * 60_000;
 
 export type KzProgress = (message: string, level?: "INFO" | "SUCCESS" | "WARN" | "ERROR") => Promise<void>;
 
@@ -62,6 +65,12 @@ export type KzAcervoSummary = {
   newDocuments: number;
   pendingDocuments: number;
   blockedDocuments: number;
+  /** Intimações (painel "Meus Expedientes") lidas da lista e registradas como novas nesta execução. */
+  notices: number;
+  newNotices: number;
+  /** Id do advogado no painel do PJe (guardado com a sessão para a checagem sem navegador). */
+  painelUserId: number;
+  mode: "full" | "check";
   message: string;
 };
 
@@ -339,9 +348,48 @@ async function syncOneCase(args: {
   return { insertedEvents: receipt.insertedEvents, saved, pending, blocked, enriched, events: contract.events.length };
 }
 
+/**
+ * Intimações do painel "Meus Expedientes": lidas da LISTA (sem abrir o documento, então sem registrar ciência) e gravadas
+ * como evento do processo, uma vez por expediente. A data de ciência e o prazo vêm do próprio painel.
+ */
+async function recordNotices(args: { access: { organizationId: string; userId: string; target: string }; courtCode: string; rows: KzPainelRow[] }): Promise<number> {
+  const rows = args.rows.filter((r) => r.idProcessoParteExpediente && isValidCnj(r.numeroProcesso));
+  if (!rows.length) return 0;
+  const byDigits = new Map(rows.map((r) => [digits(r.numeroProcesso), r]));
+  const cases = await db.$queryRaw<{ id: string; digits: string }[]>`
+    SELECT id, regexp_replace(number, '\\D', '', 'g') AS digits FROM cases
+    WHERE organization_id = ${args.access.organizationId}::uuid AND deleted_at IS NULL AND number IS NOT NULL AND regexp_replace(number, '\\D', '', 'g') = ANY(${[...byDigits.keys()]}::text[])`;
+  const fmt = (v?: string | null) => { const d = kzDate(v); return d ? d.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }) : null; };
+  const data = cases.flatMap((c) => {
+    const r = byDigits.get(c.digits);
+    if (!r) return [];
+    const prazo = fmt(r.dataPrazoLegalParte);
+    const ciencia = fmt(r.dataCienciaParte);
+    const description = [
+      `Intimação no PJe ${args.courtCode} (painel "Meus Expedientes").`,
+      fmt(r.dataCriacaoExpediente) ? `Expedida em ${fmt(r.dataCriacaoExpediente)}.` : null,
+      ciencia ? `Ciência registrada em ${ciencia}.` : "Ciência ainda não registrada: o LegalOS não abre o documento para não contar como ciência.",
+      prazo ? `Prazo até ${prazo}${r.prazoVencido ? " (vencido)" : ""}.` : null,
+      r.pendenteResposta ? "Aguarda resposta." : null,
+    ].filter(Boolean).join(" ");
+    return [{
+      organizationId: args.access.organizationId, caseId: c.id, source: "IMPORTED" as const, kind: "COURT_NOTICE",
+      title: `Intimação no PJe ${args.courtCode}`, description, occurredAt: kzDate(r.dataCriacaoExpediente) ?? new Date(),
+      externalKey: `pje-exp:${args.access.target}:${r.idProcessoParteExpediente}`, createdById: args.access.userId,
+    }];
+  });
+  if (!data.length) return 0;
+  const res = await db.caseEvent.createMany({ data, skipDuplicates: true });
+  return res.count;
+}
+
 /** Importa o acervo e sincroniza os processos dentro do tempo disponível; a próxima execução continua o restante. */
 export async function syncPjeKzAcervo(opts: {
-  page: Page;
+  /** Navegador logado (importação/login) OU contexto HTTP da sessão guardada (checagem sem navegador). */
+  page?: Page;
+  http?: { client: KzClient; painelUserId: number };
+  /** "check": só o acervo ativo (sem arquivados), só processos com linha do tempo vencida, orçamento menor. */
+  mode?: "full" | "check";
   target: PjeTarget;
   access: { id: string; organizationId: string; userId: string; target: string };
   ctx: TenantContext;
@@ -351,18 +399,27 @@ export async function syncPjeKzAcervo(opts: {
   budgetMs?: number;
 }): Promise<KzAcervoSummary> {
   const { page, target, access, ctx, jobId, onProgress } = opts;
-  const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
+  const mode = opts.mode ?? "full";
+  const deadline = Date.now() + (opts.budgetMs ?? (mode === "check" ? CHECK_BUDGET_MS : DEFAULT_BUDGET_MS));
   const courtCode = kzCourtCode(target.key);
-  const client = kzClient(page, target.origin);
+  if (!page && !opts.http) throw new Error("Sem navegador nem sessão para ler o PJe.");
+  const client = opts.http?.client ?? kzClient(page!, target.origin);
 
-  await onProgress("Lendo o painel do advogado no PJe (somente leitura).");
-  const userId = await kzPainelUserId(page, target.origin);
-  const [acervo, arquivados] = await Promise.all([kzListPainel(client, userId, KZ_PAINEL.ACERVO), kzListPainel(client, userId, KZ_PAINEL.ARQUIVADOS)]);
+  await onProgress(mode === "check" ? "Checagem rápida pela sessão guardada (sem navegador, somente leitura)." : "Lendo o painel do advogado no PJe (somente leitura).");
+  const userId = opts.http?.painelUserId ?? await kzPainelUserId(page!, target.origin);
+  const empty = { rows: [] as KzPainelRow[], total: 0, complete: true };
+  const [acervo, arquivados, expedientes] = await Promise.all([
+    kzListPainel(client, userId, KZ_PAINEL.ACERVO),
+    mode === "check" ? Promise.resolve(empty) : kzListPainel(client, userId, KZ_PAINEL.ARQUIVADOS),
+    kzListPainel(client, userId, KZ_PAINEL.EXPEDIENTES, 5).catch((error) => { if (error instanceof KzApiError && (error.status === 401 || error.status === 403)) throw error; return empty; }),
+  ]);
   const rows = [...acervo.rows.map((r) => ({ ...r, archived: false })), ...arquivados.rows.map((r) => ({ ...r, archived: true }))];
   const unique = [...new Map(rows.map((r) => [digits(r.numeroProcesso), r])).values()];
-  await onProgress(`Painel lido: ${acervo.rows.length} no acervo e ${arquivados.rows.length} arquivado(s).`, "SUCCESS");
+  await onProgress(mode === "check" ? `Painel lido: ${acervo.rows.length} no acervo e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".` : `Painel lido: ${acervo.rows.length} no acervo, ${arquivados.rows.length} arquivado(s) e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".`, "SUCCESS");
 
   const { linked, imported, alreadyPresent, discarded } = await importAcervo({ access, courtCode, rows: unique });
+  const newNotices = await recordNotices({ access, courtCode, rows: expedientes.rows });
+  if (newNotices) await onProgress(`${newNotices} intimação(ões) nova(s) registrada(s) nos processos (lidas da lista; nenhum documento aberto).`, "SUCCESS");
   await onProgress(`Acervo no LegalOS: ${imported} processo(s) novo(s) criado(s), ${alreadyPresent} já existente(s) vinculado(s)${discarded ? `, ${discarded} com número inválido ignorado(s)` : ""}.`, "SUCCESS");
 
   // Ordem: primeiro os nunca sincronizados, depois os mais antigos; ativos antes dos arquivados.
@@ -371,7 +428,8 @@ export async function syncPjeKzAcervo(opts: {
     const states = await db.$queryRaw<{ case_id: string; updated_at: Date }[]>`SELECT case_id, updated_at FROM eproc_case_sync_states WHERE organization_id = ${access.organizationId}::uuid AND target = ${target.key} AND case_id = ANY(${linked.map((l) => l.caseId)}::uuid[])`;
     for (const s of states) lastSync.set(s.case_id, s.updated_at.getTime());
   }
-  const queue = [...linked].sort((a, b) => Number(a.row.archived) - Number(b.row.archived) || (lastSync.get(a.caseId) ?? 0) - (lastSync.get(b.caseId) ?? 0));
+  const due = mode === "check" ? linked.filter((l) => !l.row.archived && Date.now() - (lastSync.get(l.caseId) ?? 0) >= CHECK_TIMELINE_MS) : linked;
+  const queue = [...due].sort((a, b) => Number(a.row.archived) - Number(b.row.archived) || (lastSync.get(a.caseId) ?? 0) - (lastSync.get(b.caseId) ?? 0));
 
   const totals = { synced: 0, failed: 0, events: 0, docs: 0, pending: 0, blocked: 0 };
   let left = queue.length;
@@ -383,6 +441,7 @@ export async function syncPjeKzAcervo(opts: {
       await onProgress(`${row.numeroProcesso}: ${r.insertedEvents} movimentação(ões) nova(s), ${r.saved} documento(s) salvo(s)${r.pending ? `, ${r.pending} na fila` : ""}${r.blocked ? `, ${r.blocked} de intimação em aberto (não aberto)` : ""}${r.enriched.length ? `; ficha completada (${r.enriched.join(", ")})` : ""}.`, "SUCCESS");
     } catch (error) {
       if (error instanceof KzApiError && (error.status === 401 || error.status === 403)) {
+        if (mode === "check") throw error; // sessão guardada não vale mais: o robô refaz o login com navegador
         await onProgress("O PJe encerrou a sessão no meio da sincronização; o restante continua na próxima execução.", "WARN");
         break;
       }
@@ -394,6 +453,16 @@ export async function syncPjeKzAcervo(opts: {
     await opts.heartbeat?.();
   }
   const casesLeft = left;
+  if (mode === "check") {
+    const msg = `Checagem ${courtCode}/PJe: ${acervo.rows.length} processo(s) ativo(s), ${totals.synced} conferido(s) agora; ${totals.events} movimentação(ões), ${totals.docs} documento(s) e ${newNotices} intimação(ões) novas.`
+      + (imported ? ` ${imported} processo(s) novo(s) no acervo.` : "")
+      + (totals.blocked ? ` ${totals.blocked} documento(s) de intimação em aberto aguardam ciência no PJe.` : "");
+    return {
+      total: unique.length, active: acervo.rows.length, archived: 0, listComplete: acervo.complete, imported, linked: alreadyPresent,
+      casesSynced: totals.synced, casesFailed: totals.failed, casesLeft, newEvents: totals.events, newDocuments: totals.docs,
+      pendingDocuments: totals.pending, blockedDocuments: totals.blocked, notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, message: msg.slice(0, 600),
+    };
+  }
   const message = `Acervo ${courtCode}/PJe: ${unique.length} processo(s) (${acervo.rows.length} ativos, ${arquivados.rows.length} arquivados); ${imported} novo(s), ${alreadyPresent} vinculado(s). `
     + `${totals.synced} sincronizado(s) agora: ${totals.events} movimentação(ões) e ${totals.docs} documento(s) novos.`
     + (casesLeft || totals.pending ? ` Continua automaticamente: ${casesLeft} processo(s) e ${totals.pending} documento(s) na fila.` : " Tudo em dia.")
@@ -401,6 +470,7 @@ export async function syncPjeKzAcervo(opts: {
   return {
     total: unique.length, active: acervo.rows.length, archived: arquivados.rows.length, listComplete: acervo.complete && arquivados.complete,
     imported, linked: alreadyPresent, casesSynced: totals.synced, casesFailed: totals.failed, casesLeft,
-    newEvents: totals.events, newDocuments: totals.docs, pendingDocuments: totals.pending, blockedDocuments: totals.blocked, message: message.slice(0, 600),
+    newEvents: totals.events, newDocuments: totals.docs, pendingDocuments: totals.pending, blockedDocuments: totals.blocked,
+    notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, message: message.slice(0, 600),
   };
 }
