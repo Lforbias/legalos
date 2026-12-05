@@ -1,7 +1,7 @@
 import "./load-env";
 import { chromium, type Browser } from "playwright-core";
 import { pfxForTls } from "../src/lib/security/pfx";
-import { parseProxyUrl, proxyAppliesTo } from "../src/lib/robots/proxy";
+import { parseProxyUrl, proxyAppliesTo, proxyBypass } from "../src/lib/robots/proxy";
 import { browserUserAgent } from "../src/lib/robots/user-agent";
 import { drainQueueParallel, type RobotDeps } from "../src/server/robots/pje-runner";
 import { withJobRun } from "../src/server/job-runs";
@@ -37,6 +37,8 @@ let strictBrowser: Promise<Browser> | null = null;
 const BROWSER_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"];
 // Proxy brasileiro só para o PJe (CloudFront/AWS WAF recusa datacenters). Validado na partida: erro de formato derruba o worker cedo.
 const pjeProxy = parseProxyUrl(process.env.ROBOT_PJE_PROXY);
+// O SSO nacional do PJe vai direto pelo servidor (aceita o servidor e recusa alguns IPs de proxy). Ver proxyBypass.
+const pjeProxyBypass = proxyBypass();
 const deps: RobotDeps = {
   openPage: async (certificate, network) => {
     // Local/beta: ROBOT_HEADLESS=0 mostra a janela; ROBOT_CHROME_CHANNEL=chrome usa o Google Chrome instalado no Mac.
@@ -54,7 +56,7 @@ const deps: RobotDeps = {
     const proxy = network?.system === "pje" && !network.direct && proxyAppliesTo(network.targetKey) ? pjeProxy : null;
     // PJe: o CloudFront dos tribunais recusa o nome "HeadlessChrome"; o robô se apresenta como o Chrome comum que ele é.
     const userAgent = network?.system === "pje" ? browserUserAgent(active.version()) : undefined;
-    const context = await active.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(userAgent ? { userAgent } : {}), ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
+    const context = await active.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(userAgent ? { userAgent } : {}), ...(proxy ? { proxy: { server: proxy.server, ...(pjeProxyBypass ? { bypass: pjeProxyBypass } : {}), ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
     // só o necessário para entrar: sem imagens, fontes ou mídia (menos memória e menos tráfego)
     await context.route("**/*", (route) => (["image", "font", "media"].includes(route.request().resourceType()) ? route.abort() : route.continue()));
     const page = await context.newPage();
