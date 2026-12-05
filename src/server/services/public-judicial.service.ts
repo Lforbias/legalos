@@ -6,19 +6,19 @@ import { audit } from "./audit.service";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 
 /**
- * Caixa única da Central Judicial: publicações do DJEN público, intimações lidas pelo robô no painel do PJe e as
+ * Caixa única da Central Judicial: publicações do DJEN público, intimações lidas pelo robô nos painéis do PJe e do eproc e as
  * trazidas do Astrea na importação (antes ficavam invisíveis porque o importador não marcava a origem).
  */
 const PUBLIC_NOTICE_FILTER: Prisma.CourtNoticeWhereInput = {
   source: "IMPORTED",
-  OR: [{ sourceSystem: "djen", originKind: "DJEN_PUBLICATION" }, { sourceSystem: "pje", originKind: "PRIVATE_COMMUNICATION" }, { sourceSystem: "astrea" }],
+  OR: [{ sourceSystem: "djen", originKind: "DJEN_PUBLICATION" }, { sourceSystem: { in: ["pje", "eproc"] }, originKind: "PRIVATE_COMMUNICATION" }, { sourceSystem: "astrea" }],
 };
 const PUBLIC_DJEN_NOTICE = { AND: [PUBLIC_NOTICE_FILTER] } satisfies Prisma.CourtNoticeWhereInput;
 
 /** Publicações do DJEN, sem abrir permissões nem rotas da antiga caixa do BOX. */
-export type CentralFilter = { source?: "pje" | "djen"; pendingOnly?: boolean };
+export type CentralFilter = { source?: "tribunais" | "djen"; pendingOnly?: boolean };
 const SOURCE_FILTER: Record<NonNullable<CentralFilter["source"]>, Prisma.CourtNoticeWhereInput> = {
-  pje: { sourceSystem: "pje", originKind: "PRIVATE_COMMUNICATION" },
+  tribunais: { sourceSystem: { in: ["pje", "eproc"] }, originKind: "PRIVATE_COMMUNICATION" },
   djen: { sourceSystem: "djen", originKind: "DJEN_PUBLICATION" },
 };
 const PENDING: Prisma.CourtNoticeWhereInput = { status: { notIn: ["PROCESSED", "DISCARDED"] } };
@@ -27,8 +27,8 @@ const PENDING: Prisma.CourtNoticeWhereInput = { status: { notIn: ["PROCESSED", "
 export async function countCentralNotices(ctx: TenantContext) {
   assertCan(ctx, "cases:read");
   const base = (extra: Prisma.CourtNoticeWhereInput): Prisma.CourtNoticeWhereInput => ({ organizationId: ctx.organizationId, deletedAt: null, AND: [PUBLIC_NOTICE_FILTER, extra], OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] });
-  const [pending, pje, djen] = await Promise.all([db.courtNotice.count({ where: base(PENDING) }), db.courtNotice.count({ where: base({ AND: [PENDING, SOURCE_FILTER.pje] }) }), db.courtNotice.count({ where: base({ AND: [PENDING, SOURCE_FILTER.djen] }) })]);
-  return { pending, pje, djen };
+  const [pending, tribunais, djen] = await Promise.all([db.courtNotice.count({ where: base(PENDING) }), db.courtNotice.count({ where: base({ AND: [PENDING, SOURCE_FILTER.tribunais] }) }), db.courtNotice.count({ where: base({ AND: [PENDING, SOURCE_FILTER.djen] }) })]);
+  return { pending, tribunais, djen };
 }
 
 export async function listPublicDjenNotices(ctx: TenantContext, take = 100, filter: CentralFilter = {}) {
