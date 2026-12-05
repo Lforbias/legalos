@@ -16,6 +16,7 @@ import {
   syncPjePortfolio,
   isRegionalPjeTarget,
   enablePjeTarget,
+  enableEsaj,
   getMyPjeIdentity,
 } from "@/server/services/portal-access.service";
 import { getPjeTarget } from "@/lib/robots/pje/targets";
@@ -159,6 +160,17 @@ export async function getPjeIdentityAction() {
     const { ctx } = await requireTenant();
     assertCan(ctx, "integrations:manage");
     return getMyPjeIdentity(ctx, "evolution");
+  });
+}
+
+/** Liga (ou testa de novo) o e-SAJ do TJSP com o certificado da credencial do PJe. */
+export async function enableEsajAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const result = await enableEsaj(ctx, "evolution");
+    touch();
+    return result;
   });
 }
 

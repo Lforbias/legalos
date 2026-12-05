@@ -8,7 +8,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Plug, CheckCircle2, Clock, AlertTriangle, XCircle, Plus, KeyRound } from "lucide-react";
 import { listAvailableTargetsAction, listConnectionsAction, listPortalCertificatesAction, type AvailableTarget, type ConnectionInfo } from "./connection-actions";
-import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction, syncPjePortfolioAction, getPjeIdentityAction, enablePjeTargetAction } from "./connect-adapter-actions";
+import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction, syncPjePortfolioAction, getPjeIdentityAction, enablePjeTargetAction, enableEsajAction } from "./connect-adapter-actions";
 import type { PjeIdentitySummary } from "@/server/services/portal-access.service";
 import { ConnectAdapterForm } from "./connect-form";
 import { PortalCertificateUpload } from "./portal-certificate-upload";
@@ -179,7 +179,33 @@ function ConnectionRow({ target, conn, pilotEnabled, onUpdate }: { target: Avail
   );
 }
 
-function PjeIdentityCard({ identity, onUpdate }: { identity: PjeIdentitySummary; onUpdate: () => void }) {
+const ESAJ_STATUS: Record<string, { label: string; tone: "success" | "info" | "warning" | "neutral" }> = {
+  CONNECTED: { label: "login validado", tone: "success" },
+  CONNECTING: { label: "na fila", tone: "info" },
+  PENDING: { label: "na fila", tone: "info" },
+  NEEDS_ACTION: { label: "com pendência", tone: "warning" },
+  ERROR: { label: "falhou", tone: "warning" },
+};
+
+function EsajRow({ esaj, hasCertificate, onDone }: { esaj: PjeIdentitySummary["esaj"]; hasCertificate: boolean; onDone: () => void }) {
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string>();
+  const st = esaj ? ESAJ_STATUS[esaj.status] ?? { label: esaj.status, tone: "neutral" as const } : null;
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-2 border-t border-border pt-3 text-sm">
+      <div className="space-y-1">
+        <p className="font-medium">TJSP — e-SAJ {st && <Badge tone={st.tone}>{st.label}</Badge>}</p>
+        <p className="text-muted">{esaj?.statusMessage ?? "Entra com o mesmo certificado desta credencial, sem senha e sem código. Nesta etapa o robô só testa o login; não abre intimações."}</p>
+        {error && <p className="text-xs text-danger">{error}</p>}
+      </div>
+      <Button size="sm" variant={esaj ? "secondary" : "primary"} loading={pending} disabled={pending || !hasCertificate} onClick={() => { setError(undefined); start(async () => { const res = await enableEsajAction(); if (!res.ok) setError(res.message); else onDone(); }); }}>
+        {esaj ? "Testar de novo" : "Ligar e-SAJ"}
+      </Button>
+    </div>
+  );
+}
+
+function PjeIdentityCard({ identity, onUpdate, onReload }: { identity: PjeIdentitySummary; onUpdate: () => void; onReload: () => void }) {
   const t = identity.tribunals;
   return (
     <Card>
@@ -199,6 +225,7 @@ function PjeIdentityCard({ identity, onUpdate }: { identity: PjeIdentitySummary;
           {t.needsAction > 0 && <Badge tone="warning">{t.needsAction} com pendência</Badge>}
         </div>
         <Button size="sm" variant="secondary" onClick={onUpdate}>Atualizar certificado e autenticador</Button>
+        <EsajRow esaj={identity.esaj} hasCertificate={identity.hasCertificate} onDone={onReload} />
       </CardBody>
     </Card>
   );
@@ -246,11 +273,11 @@ export function ConnectionPanel() {
   useEffect(() => { reload(); }, []);
 
   useEffect(() => {
-    const busy = connections.some((c) => c.hasConnection && BUSY.has(c.status ?? ""));
+    const busy = connections.some((c) => c.hasConnection && BUSY.has(c.status ?? "")) || BUSY.has(identity?.esaj?.status ?? "");
     if (!busy) return;
     const t = setInterval(() => { reload(); }, 4000);
     return () => clearInterval(t);
-  }, [connections]);
+  }, [connections, identity]);
 
   if (loading) {
     return (
@@ -299,6 +326,7 @@ export function ConnectionPanel() {
       {pilotEnabled && identity?.exists && (
         <PjeIdentityCard
           identity={identity}
+          onReload={reload}
           onUpdate={() => {
             const firstPje = connected.find((t) => t.adapterKey === "pje-portal");
             if (firstPje) setEditingTarget({ adapterKey: firstPje.adapterKey, targetKey: firstPje.targetKey });
