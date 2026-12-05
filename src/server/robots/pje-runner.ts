@@ -56,7 +56,7 @@ const PJE_BACKFILL_DELAY_MS = 10 * 60_000;
 
 export type RobotPage = { page: Page; close: () => Promise<void>; /** Pista mascarada do proxy de saída usado, quando houver. */ proxyHint?: string };
 /** Rede de saída pedida pelo trabalho: o PJe pode sair por proxy brasileiro; o eproc sai direto. */
-export type RobotNetwork = { system: "pje" | "eproc"; /** Chave do tribunal (para decidir se sai pelo proxy). */ targetKey?: string; /** Tribunal com firewall rígido (TRF3): navegador headless novo e sem HTTP/2. */ strictFirewall?: boolean };
+export type RobotNetwork = { system: "pje" | "eproc"; /** Chave do tribunal (para decidir se sai pelo proxy). */ targetKey?: string; /** Tribunal com firewall rígido (TRF3): navegador headless novo e sem HTTP/2. */ strictFirewall?: boolean; /** Sai direto pelo servidor, ignorando o proxy. */ direct?: boolean };
 export type PortalClientCertificate = { pfx: Buffer; passphrase: string; origins: string[] };
 export type RobotDeps = {
   /** Abre uma página de navegador limpa (sem cookies) para um trabalho. */
@@ -274,7 +274,9 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   try {
     // O certificado do cofre só é apresentado às origens oficiais do próprio fluxo (catálogo fixo; nunca URL informada pelo usuário).
     const origins = isEvolutionEproc ? eprocAllowedOrigins(accessEprocTarget!) : [target!.origin, PJE_SSO_ORIGIN];
-    rp = await deps.openPage(certMaterial ? { pfx: certMaterial.pfx, passphrase: certMaterial.passphrase, origins } : undefined, { system: isEvolutionEproc ? "eproc" : "pje", ...(target ? { targetKey: target.key } : {}), strictFirewall: !isEvolutionEproc && Boolean(target?.strictFirewall) });
+    const certArg = certMaterial ? { pfx: certMaterial.pfx, passphrase: certMaterial.passphrase, origins } : undefined;
+    const network: RobotNetwork = { system: isEvolutionEproc ? "eproc" : "pje", ...(target ? { targetKey: target.key } : {}), strictFirewall: !isEvolutionEproc && Boolean(target?.strictFirewall) };
+    rp = await deps.openPage(certArg, network);
     if (!isEvolutionEproc && target?.strictFirewall) await recordProgress("Este tribunal tem firewall mais rígido: o navegador abre no modo compatível (sem HTTP/2).");
     if (rp.proxyHint) await recordProgress(`Saindo pelo proxy brasileiro configurado (${rp.proxyHint}); o tribunal vê o endereço do proxy, não o do servidor.`);
     await recordProgress(`Navegador isolado pronto; iniciando o fluxo ${portalLabel}.`);
@@ -299,7 +301,20 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     }
     outcome = isEvolutionEproc
       ? await (deps.loginEproc ?? loginEprocPortal)(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
-      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
+      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(rp.proxyHint ? { diagnoseNetwork: true } : {}), ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
+    // O portal não abriu pelo proxy (antes de qualquer credencial ir ao tribunal): tenta uma vez direto pelo servidor.
+    // Alguns TRTs aceitam o servidor e recusam certos IPs de proxy; outros (firewall rígido) só abrem pelo proxy.
+    if (!isEvolutionEproc && !outcome.ok && outcome.code === "NETWORK" && outcome.atOpen && rp.proxyHint && !target?.strictFirewall) {
+      await recordProgress("A saída pelo proxy não abriu o portal; tentando uma vez direto pelo servidor (nada foi enviado ao tribunal ainda).", "WARN");
+      await rp.close().catch(() => undefined);
+      rp = await deps.openPage(certArg, { ...network, direct: true });
+      if (reusedSso && identityId) {
+        const sso = await loadPjeSso(identityId, now()).catch(() => null);
+        if (sso?.length) await rp.page.context().addCookies(sso).catch(() => undefined);
+      }
+      await recordProgress("Navegador isolado reaberto, saindo direto pelo servidor (sem proxy).");
+      outcome = await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
+    }
     if (identityId) {
       const page = rp.page;
       if (outcome.ok) await Promise.resolve().then(() => savePjeSso(identityId, page.context(), now())).catch((error) => logger.warn("robot.pje_sso_save_failed", { jobId: job.id, error: sanitizeError(error) }));

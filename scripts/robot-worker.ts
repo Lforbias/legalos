@@ -51,7 +51,7 @@ const deps: RobotDeps = {
       active = await browser;
     }
     const clientCertificates = certificate ? certificate.origins.map((origin) => ({ origin, pfx: pfxForTls(certificate.pfx, certificate.passphrase), passphrase: certificate.passphrase })) : [];
-    const proxy = network?.system === "pje" && proxyAppliesTo(network.targetKey) ? pjeProxy : null;
+    const proxy = network?.system === "pje" && !network.direct && proxyAppliesTo(network.targetKey) ? pjeProxy : null;
     // PJe: o CloudFront dos tribunais recusa o nome "HeadlessChrome"; o robô se apresenta como o Chrome comum que ele é.
     const userAgent = network?.system === "pje" ? browserUserAgent(active.version()) : undefined;
     const context = await active.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(userAgent ? { userAgent } : {}), ...(proxy ? { proxy: { server: proxy.server, ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
