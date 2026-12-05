@@ -24,7 +24,7 @@ import { EPROC_PORTAL_TARGETS, eprocAllowedOrigins, getEprocPortalTarget } from 
 import { openBytes, certKey } from "@/lib/security/pfx";
 import { audit } from "@/server/services/audit.service";
 import { sanitizeError } from "@/server/job-runs";
-import { isRegionalPjeTarget, type PortalSecret } from "@/server/services/portal-access.service";
+import { effectiveCredential, isRegionalPjeTarget, type PortalSecret } from "@/server/services/portal-access.service";
 import { resolveTenantContext } from "@/server/services/tenant.service";
 import { getCertificateMaterial } from "@/server/services/certificate.service";
 import { PJE_SSO_ORIGIN } from "@/lib/robots/pje/targets";
@@ -108,7 +108,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   const now = deps.now ?? (() => new Date());
   const job = await db.robotJob.findUnique({
     where: { id: jobId },
-    include: { access: { include: { user: { select: { id: true, name: true } } } } },
+    include: { access: { include: { user: { select: { id: true, name: true } }, identity: true } } },
   });
   if (!job || job.status !== "RUNNING") return { status: "SKIPPED" };
   const savedSummary = job.summary && typeof job.summary === "object" && !Array.isArray(job.summary) ? job.summary as Record<string, unknown> : {};
@@ -160,9 +160,11 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     return { status: "FAILED" };
   }
 
+  // Credencial única do advogado (PJe) quando existir; senão a cópia própria do acesso.
+  const credential = effectiveCredential(access);
   let secret: PortalSecret;
   try {
-    secret = JSON.parse(openBytes(access.secretEnc, key).toString("utf8")) as PortalSecret;
+    secret = JSON.parse(openBytes(credential.secretEnc, key).toString("utf8")) as PortalSecret;
   } catch {
     const msg = "Não foi possível abrir os dados guardados. Atualize o acesso ao tribunal.";
     await finishJob("FAILED", msg);
@@ -180,7 +182,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
 
   let certMaterial: Awaited<ReturnType<typeof getCertificateMaterial>> | null = null;
   if (isEvolutionPilot) {
-    if (!access.certificateId || access.authMethod !== "CERTIFICATE") {
+    if (!credential.certificateId || credential.authMethod !== "CERTIFICATE") {
       const msg = "Atualize este acesso e selecione um certificado digital.";
       await finishJob("FAILED", msg, { origin, code: "CERTIFICATE_REQUIRED" });
       await db.portalAccess.update({ where: { id: access.id }, data: { status: "NEEDS_ACTION", statusMessage: msg, statusAt: now() } });
@@ -196,7 +198,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       return { status: "FAILED" };
     }
     try {
-      certMaterial = await getCertificateMaterial(tenant, access.certificateId, "portal:login", null, "portal");
+      certMaterial = await getCertificateMaterial(tenant, credential.certificateId, "portal:login", null, "portal");
       await recordProgress("Certificado digital carregado no navegador isolado desta tentativa (o tribunal ainda não o validou); dados privados ocultos.");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Não foi possível usar o certificado digital selecionado.";

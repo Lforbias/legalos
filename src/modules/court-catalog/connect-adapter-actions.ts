@@ -15,6 +15,8 @@ import {
   syncEprocPortfolio,
   syncPjePortfolio,
   isRegionalPjeTarget,
+  enablePjeTarget,
+  getMyPjeIdentity,
 } from "@/server/services/portal-access.service";
 import { getPjeTarget } from "@/lib/robots/pje/targets";
 import { requestEprocBatchSync } from "@/server/services/eproc-case-sync.service";
@@ -148,5 +150,25 @@ export async function deleteConnectionAction(id: string, rawSurface: unknown = "
     await deletePortalAccess(ctx, parse(uuidSchema, id), parse(surfaceSchema, rawSurface));
     touch();
     return undefined;
+  });
+}
+
+/** Credencial única do PJe do próprio usuário (resumo, sem segredo) e situação dos tribunais ligados a ela. */
+export async function getPjeIdentityAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    return getMyPjeIdentity(ctx, "evolution");
+  });
+}
+
+/** Liga mais um tribunal PJe com a credencial única (um clique, sem recadastrar certificado e autenticador). */
+export async function enablePjeTargetAction(targetKey: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const result = await enablePjeTarget(ctx, parse(z.string().min(3).max(40), targetKey), "evolution");
+    touch();
+    return result;
   });
 }

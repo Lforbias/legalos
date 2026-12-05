@@ -6,9 +6,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
-import { Plug, CheckCircle2, Clock, AlertTriangle, XCircle, Plus } from "lucide-react";
+import { Plug, CheckCircle2, Clock, AlertTriangle, XCircle, Plus, KeyRound } from "lucide-react";
 import { listAvailableTargetsAction, listConnectionsAction, listPortalCertificatesAction, type AvailableTarget, type ConnectionInfo } from "./connection-actions";
-import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction, syncPjePortfolioAction } from "./connect-adapter-actions";
+import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction, syncPjePortfolioAction, getPjeIdentityAction, enablePjeTargetAction } from "./connect-adapter-actions";
+import type { PjeIdentitySummary } from "@/server/services/portal-access.service";
 import { ConnectAdapterForm } from "./connect-form";
 import { PortalCertificateUpload } from "./portal-certificate-upload";
 
@@ -169,11 +170,49 @@ function ConnectionRow({ target, conn, pilotEnabled, onUpdate }: { target: Avail
         <ConfirmAction
           label="Remover"
           confirmLabel="Sim, remover"
-          description="Apaga as credenciais guardadas. Você pode cadastrar de novo quando quiser."
+          description={target.adapterKey === "pje-portal" ? "Desliga este tribunal. A credencial do PJe continua valendo para os outros tribunais e só é apagada quando você remover o último." : "Apaga as credenciais guardadas. Você pode cadastrar de novo quando quiser."}
           action={() => deleteConnectionAction(conn.id!, surface)}
           onDone={() => router.refresh()}
         />
       </div>
+    </div>
+  );
+}
+
+function PjeIdentityCard({ identity, onUpdate }: { identity: PjeIdentitySummary; onUpdate: () => void }) {
+  const t = identity.tribunals;
+  return (
+    <Card>
+      <CardHeader title="Credencial do PJe" description="Cadastrada uma vez e usada em todos os tribunais PJe (o PJe tem um login nacional e um autenticador só)." />
+      <CardBody className="space-y-3">
+        <div className="flex items-start gap-3">
+          <KeyRound className="mt-0.5 h-4 w-4 text-muted" />
+          <div className="space-y-1 text-sm">
+            <p>{identity.certificateLabel ? `Certificado: ${identity.certificateLabel}` : identity.hasCertificate ? "Certificado digital cadastrado" : "Sem certificado"}{identity.documentHint ? ` · ${identity.documentHint}` : ""}</p>
+            <p className="text-muted">{identity.hasOtp ? "Autenticador (2º fator) cadastrado" : "Sem autenticador cadastrado"}{identity.updatedAt ? ` · atualizada em ${new Date(identity.updatedAt).toLocaleDateString("pt-BR")}` : ""}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2" role="status">
+          <Badge tone="neutral">{t.total} tribunal(is) ligado(s)</Badge>
+          {t.connected > 0 && <Badge tone="success">{t.connected} validado(s)</Badge>}
+          {t.working > 0 && <Badge tone="info">{t.working} na fila</Badge>}
+          {t.needsAction > 0 && <Badge tone="warning">{t.needsAction} com pendência</Badge>}
+        </div>
+        <Button size="sm" variant="secondary" onClick={onUpdate}>Atualizar certificado e autenticador</Button>
+      </CardBody>
+    </Card>
+  );
+}
+
+function EnableTargetButton({ targetKey, onDone }: { targetKey: string; onDone: () => void }) {
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string>();
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button size="sm" variant="primary" loading={pending} disabled={pending} onClick={() => { setError(undefined); start(async () => { const res = await enablePjeTargetAction(targetKey); if (!res.ok) setError(res.message); else onDone(); }); }}>
+        Ligar
+      </Button>
+      {error && <span className="max-w-xs text-right text-xs text-danger">{error}</span>}
     </div>
   );
 }
@@ -187,10 +226,12 @@ export function ConnectionPanel() {
   const [error, setError] = useState<string>();
   const [showForm, setShowForm] = useState(false);
   const [editingTarget, setEditingTarget] = useState<{ adapterKey: string; targetKey: string }>();
+  const [identity, setIdentity] = useState<PjeIdentitySummary | null>(null);
 
   const reload = () => {
-    Promise.all([listAvailableTargetsAction(), listConnectionsAction(), listPortalCertificatesAction()])
-      .then(([tRes, cRes, certRes]) => {
+    Promise.all([listAvailableTargetsAction(), listConnectionsAction(), listPortalCertificatesAction(), getPjeIdentityAction()])
+      .then(([tRes, cRes, certRes, idRes]) => {
+        setIdentity(idRes.ok && idRes.data ? idRes.data : null);
         if (tRes.ok && tRes.data) {
           setTargets(tRes.data.targets);
           setPilotEnabled(tRes.data.pilotEnabled);
@@ -255,6 +296,16 @@ export function ConnectionPanel() {
           </CardBody>
         </Card>
       )}
+      {pilotEnabled && identity?.exists && (
+        <PjeIdentityCard
+          identity={identity}
+          onUpdate={() => {
+            const firstPje = connected.find((t) => t.adapterKey === "pje-portal");
+            if (firstPje) setEditingTarget({ adapterKey: firstPje.adapterKey, targetKey: firstPje.targetKey });
+            setShowForm(true);
+          }}
+        />
+      )}
       {connected.length > 0 && (
         <Card>
           <CardHeader
@@ -299,7 +350,7 @@ export function ConnectionPanel() {
         <Card>
           <CardHeader
             title="Tribunais disponíveis"
-            description="Acessos dos tribunais listados por certificado digital A1. A chave do autenticador é obrigatória no eproc; no PJe, só se a conta pedir código."
+            description={identity?.exists ? "Os tribunais PJe ligam com um clique usando a sua credencial do PJe. O eproc tem login próprio." : "Acessos dos tribunais listados por certificado digital A1. A chave do autenticador é obrigatória no eproc; no PJe, só se a conta pedir código. Depois do primeiro PJe, os outros ligam com um clique."}
           />
           <CardBody className="space-y-4">
             {!showForm && (
@@ -313,7 +364,9 @@ export function ConnectionPanel() {
                         <p className="text-xs text-muted">{t.courtName} · {t.engineLabel ?? t.adapterLabel}</p>
                       </div>
                     </div>
-                    <span className="text-xs text-muted">{t.authModes.map((m) => m.label).join(", ")}</span>
+                    {identity?.exists && t.adapterKey === "pje-portal"
+                      ? <EnableTargetButton targetKey={t.targetKey} onDone={reload} />
+                      : <span className="text-xs text-muted">{t.authModes.map((m) => m.label).join(", ")}</span>}
                   </div>
                 ))}
               </div>
