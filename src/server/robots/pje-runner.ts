@@ -299,7 +299,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     }
     outcome = isEvolutionEproc
       ? await (deps.loginEproc ?? loginEprocPortal)(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
-      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
+      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(rp.proxyHint ? { diagnoseNetwork: true } : {}), ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
     if (identityId) {
       const page = rp.page;
       if (outcome.ok) await Promise.resolve().then(() => savePjeSso(identityId, page.context(), now())).catch((error) => logger.warn("robot.pje_sso_save_failed", { jobId: job.id, error: sanitizeError(error) }));

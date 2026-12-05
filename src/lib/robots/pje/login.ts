@@ -30,7 +30,29 @@ export type LoginOptions = {
   onProgress?: LoginProgress;
   /** Assinador A1 do cofre: faz o papel do PJeOffice no login por certificado do SSO. */
   certificateSigner?: PjeOfficeSigner;
+  /** Quando o portal não abre a tempo, testa a saída (país do proxy e resposta do tribunal) para separar proxy de tribunal. */
+  diagnoseNetwork?: boolean;
 };
+
+/** Testes rápidos pela mesma saída do navegador (mesmo proxy). Só mostra país, status HTTP e tempo; nada da pessoa. */
+async function networkProbe(page: Page, target: PjeTarget): Promise<string> {
+  const req = page.context().request;
+  const timed = async (url: string, method: "GET" | "HEAD") => {
+    const t0 = Date.now();
+    try {
+      const r = await req.fetch(url, { method, timeout: 15_000, maxRedirects: 0, failOnStatusCode: false });
+      return { status: r.status(), ms: Date.now() - t0, body: method === "GET" ? (await r.text().catch(() => "")).trim().slice(0, 8) : "" };
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e);
+      return { status: 0, ms: Date.now() - t0, body: "", error: /timeout/i.test(raw) ? "sem resposta em 15 s" : (raw.split("\n")[0] ?? "").slice(0, 80) };
+    }
+  };
+  const geo = await timed("https://ipinfo.io/country", "GET");
+  const court = await timed(`${target.origin}/`, "HEAD");
+  const sso = await timed(`${PJE_SSO_ORIGIN}/`, "HEAD");
+  const fmt = (label: string, r: Awaited<ReturnType<typeof timed>>) => `${label}: ${r.status ? `HTTP ${r.status} em ${(r.ms / 1000).toFixed(1)} s` : r.error}`;
+  return [geo.status === 200 && /^[A-Z]{2}$/.test(geo.body) ? `saída pelo país ${geo.body}` : fmt("teste de país", geo), fmt("tribunal", court), fmt("SSO nacional", sso)].join(" · ");
+}
 
 type PageState = { kind: "PJE_HOME" | "LOGIN_FORM" | "OTP" | "OTP_SETUP" | "CAPTCHA" | "APP" | "UNKNOWN"; host: string; errorText: string };
 
@@ -162,6 +184,15 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     // Firewalls como o Akamai (TRF3) derrubam a conexão em vez de responder 403 quando recusam o acesso.
     const blocked = Boolean(net && /ERR_(HTTP2_PROTOCOL_ERROR|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE|CONNECTION_REFUSED|SSL_PROTOCOL_ERROR)/.test(net));
     await opts.onProgress?.(`Diagnóstico da conexão: ${detail || "sem detalhe"}.`, "WARN");
+    if (opts.diagnoseNetwork && !blocked) {
+      let where = "";
+      try {
+        const u = new URL(page.url());
+        if (u.protocol.startsWith("http")) where = `${u.host}${u.pathname}`.slice(0, 80);
+      } catch {}
+      const probe = await networkProbe(page, target).catch(() => "");
+      await opts.onProgress?.(`Teste da saída: ${where ? `a página parou em ${where} · ` : "a página não chegou a carregar · "}${probe || "sem resultado"}.`, "WARN");
+    }
     if (blocked) {
       return failWithLog("NETWORK", "O PJe deste tribunal derrubou a conexão do robô antes de mostrar a página. É como o firewall desse tribunal recusa um acesso; o diagnóstico acima mostra o código. Mande o print do terminal ao suporte do LegalOS.", true, detail);
     }
