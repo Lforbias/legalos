@@ -49,6 +49,8 @@ const DEFAULT_BUDGET_MS = 8 * 60_000;
 /** Checagem leve: processo ativo cuja linha do tempo foi lida há mais que isto entra na rodada (padrão 25 min). */
 const CHECK_TIMELINE_MS = Math.max(5, Number(process.env.PJE_CHECK_TIMELINE_MIN ?? 25) || 25) * 60_000;
 const CHECK_BUDGET_MS = 4 * 60_000;
+/** Pelo proxy lento cada leitura demora muito mais; a rodada só pausa (e agenda a continuação) depois de 40 min. */
+const SLOW_BUDGET_MS = 40 * 60_000;
 
 export type KzProgress = (message: string, level?: "INFO" | "SUCCESS" | "WARN" | "ERROR") => Promise<void>;
 
@@ -439,16 +441,18 @@ export async function syncPjeKzAcervo(opts: {
   onProgress: KzProgress;
   heartbeat?: () => Promise<void>;
   budgetMs?: number;
+  /** Saída pelo proxy (lenta): leituras esperam o quanto for preciso e a rodada ganha mais tempo antes de pausar. */
+  slowNetwork?: boolean;
 }): Promise<KzAcervoSummary> {
   const { page, target, access, ctx, jobId, onProgress } = opts;
   const mode = opts.mode ?? "full";
-  const deadline = Date.now() + (opts.budgetMs ?? (mode === "check" ? CHECK_BUDGET_MS : DEFAULT_BUDGET_MS));
+  const deadline = Date.now() + (opts.budgetMs ?? (opts.slowNetwork ? SLOW_BUDGET_MS : mode === "check" ? CHECK_BUDGET_MS : DEFAULT_BUDGET_MS));
   const courtCode = kzCourtCode(target.key);
   if (!page && !opts.http) throw new Error("Sem navegador nem sessão para ler o PJe.");
-  const client = opts.http?.client ?? kzClient(page!, target.origin);
+  const client = opts.http?.client ?? kzClient(page!, target.origin, { slowNetwork: opts.slowNetwork });
 
   await onProgress(mode === "check" ? "Checagem rápida pela sessão guardada (sem navegador, somente leitura)." : "Lendo o painel do advogado no PJe (somente leitura).");
-  const userId = opts.http?.painelUserId ?? await kzPainelUserId(page!, target.origin);
+  const userId = opts.http?.painelUserId ?? await kzPainelUserId(page!, target.origin, { slowNetwork: opts.slowNetwork });
   const empty = { rows: [] as KzPainelRow[], total: 0, complete: true };
   const [acervo, arquivados, expedientes] = await Promise.all([
     kzListPainel(client, userId, KZ_PAINEL.ACERVO),

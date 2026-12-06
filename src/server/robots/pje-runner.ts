@@ -37,6 +37,7 @@ import { ConflictError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
 import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
 import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
+import { proxyAppliesTo } from "@/lib/robots/proxy";
 import { readEprocNotices } from "@/lib/robots/eproc/notices";
 import { runEsajJob } from "@/server/robots/esaj-runner";
 import { inboxEprocNotices } from "@/server/robots/eproc-notices";
@@ -139,7 +140,24 @@ function nameWords(name: string): string[] {
   return [...new Set(name.split(/\s+/).map((w) => w.trim()).filter((w) => w.length >= 3))];
 }
 
+/** Sinal de vida de 1 em 1 min enquanto o trabalho roda: um login lento pelo proxy pode passar de STUCK_AFTER_MS numa
+ * única espera, e sem isso outra faixa o daria como travado e rodaria o mesmo trabalho de novo. */
+const JOB_HEARTBEAT_MS = 60_000;
+
 export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: string }> {
+  const now = deps.now ?? (() => new Date());
+  const beat = setInterval(() => {
+    db.robotJob.updateMany({ where: { id: jobId, status: "RUNNING" }, data: { startedAt: now() } }).catch(() => undefined);
+  }, JOB_HEARTBEAT_MS);
+  beat.unref?.();
+  try {
+    return await runJobOnce(jobId, deps);
+  } finally {
+    clearInterval(beat);
+  }
+}
+
+async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: string }> {
   if (!BOX_AVAILABLE && !evolutionJudicialLoginEnabled()) return { status: "SKIPPED" };
   const now = deps.now ?? (() => new Date());
   const job = await db.robotJob.findUnique({
@@ -506,7 +524,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
         const owner = await resolveTenantContext(access.userId, access.organizationId, {});
         if (!owner) throw new Error("a pessoa dona deste acesso não tem mais acesso ao escritório");
         pjeAcervo = await (deps.syncPjeAcervo ?? syncPjeKzAcervo)({
-          page: rp.page, target, access, ctx: owner, jobId: job.id, onProgress: recordProgress,
+          page: rp.page, target, access, ctx: owner, jobId: job.id, onProgress: recordProgress, slowNetwork: Boolean(rp.proxyHint),
           heartbeat: async () => { await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now() } }).catch(() => undefined); },
         });
         await recordProgress(pjeAcervo.message, "SUCCESS");
@@ -712,9 +730,10 @@ async function runPjeCheck(args: {
   }
   await recordProgress(`Sessão guardada aberta (válida até ${session.expiresAt.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}); checagem sem navegador.`);
   const http = await (deps.openPjeHttp ?? openPjeHttpSession)(session, target.key);
+  const viaProxy = Boolean(process.env.ROBOT_PJE_PROXY?.trim()) && proxyAppliesTo(target.key);
   try {
     const result = await (deps.syncPjeAcervo ?? syncPjeKzAcervo)({
-      http: { client: kzClientFor(http.request, target.origin), painelUserId: session.painelUserId }, mode: "check",
+      http: { client: kzClientFor(http.request, target.origin, { slowNetwork: viaProxy }), painelUserId: session.painelUserId }, mode: "check", slowNetwork: viaProxy,
       target, access, ctx: owner, jobId: job.id, onProgress: recordProgress,
       heartbeat: async () => { await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now() } }).catch(() => undefined); },
     });

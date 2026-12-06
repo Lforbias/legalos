@@ -1,4 +1,5 @@
 import type { APIRequestContext, APIResponse, Page } from "playwright-core";
+import { slowStepTimeoutMs } from "../proxy";
 
 /**
  * Leitura do PJe da Justiça do Trabalho (PJe-JT 2.x, interface "pjekz") pela API interna que as próprias telas usam
@@ -71,8 +72,11 @@ const API = "/pje-comum-api/api";
 export const KZ_TOKEN_REFRESH = "/pje-seguranca/api/token/refresh";
 
 /** Cliente de leitura ligado ao contexto autenticado da página (mesmos cookies e proxy do login). */
-export function kzClient(page: Page, origin: string) {
-  return kzClientFor(page.context().request, origin);
+/** Saída lenta (proxy): cada leitura espera o quanto for preciso, até o teto de `ROBOT_PJE_SLOW_STEP_MIN`. */
+export type KzNetOptions = { slowNetwork?: boolean };
+
+export function kzClient(page: Page, origin: string, opts: KzNetOptions = {}) {
+  return kzClientFor(page.context().request, origin, opts);
 }
 
 /**
@@ -80,13 +84,14 @@ export function kzClient(page: Page, origin: string) {
  * (`request.newContext`, sem Chromium) montado com a sessão guardada. O token de acesso do PJe dura 1 hora: no 401 o
  * cliente pede um novo em `/pje-seguranca/api/token/refresh` (como a própria tela faz) e repete uma vez.
  */
-export function kzClientFor(request: APIRequestContext, origin: string) {
+export function kzClientFor(request: APIRequestContext, origin: string, opts: KzNetOptions = {}) {
+  const slowMs = opts.slowNetwork ? slowStepTimeoutMs() : 0;
   const url = (path: string) => `${origin}${path}`;
   const send = async (path: string, accept: string, timeout: number): Promise<APIResponse> => {
     let res = await request.get(url(path), { headers: { Accept: accept }, timeout, maxRedirects: 0 });
     if (res.status() === 401) {
       await res.dispose();
-      const refreshed = await request.get(url(KZ_TOKEN_REFRESH), { headers: { Accept: "application/json" }, timeout: 30_000, maxRedirects: 0 }).catch(() => null);
+      const refreshed = await request.get(url(KZ_TOKEN_REFRESH), { headers: { Accept: "application/json" }, timeout: slowMs || 30_000, maxRedirects: 0 }).catch(() => null);
       await refreshed?.dispose();
       res = await request.get(url(path), { headers: { Accept: accept }, timeout, maxRedirects: 0 });
     }
@@ -95,7 +100,7 @@ export function kzClientFor(request: APIRequestContext, origin: string) {
   return {
     origin,
     async json<T>(path: string): Promise<T> {
-      const res = await send(path, "application/json", 45_000);
+      const res = await send(path, "application/json", slowMs || 45_000);
       if (res.status() === 401 || res.status() === 403) throw new KzApiError("O PJe encerrou a sessão do robô.", res.status());
       if (!res.ok()) throw new KzApiError(`O PJe respondeu HTTP ${res.status()}.`, res.status());
       const type = res.headers()["content-type"] ?? "";
@@ -104,7 +109,7 @@ export function kzClientFor(request: APIRequestContext, origin: string) {
     },
     /** Baixa um binário; recusa sem guardar se passar de `maxBytes`. */
     async binary(path: string, maxBytes: number): Promise<{ ok: true; bytes: Buffer; contentType: string } | { ok: false; reason: "TOO_LARGE" | "HTTP"; detail: string }> {
-      const res = await send(path, "*/*", 90_000);
+      const res = await send(path, "*/*", slowMs || 90_000);
       if (res.status() === 401 || res.status() === 403) throw new KzApiError("O PJe encerrou a sessão do robô.", res.status());
       if (!res.ok()) return { ok: false, reason: "HTTP", detail: `HTTP ${res.status()}` };
       const declared = Number(res.headers()["content-length"] ?? NaN);
@@ -118,10 +123,12 @@ export function kzClientFor(request: APIRequestContext, origin: string) {
 export type KzClient = ReturnType<typeof kzClientFor>;
 
 /** Id do usuário no painel do advogado: a própria tela inicial chama `paineladvogado/{id}/totalizadores`. */
-export async function kzPainelUserId(page: Page, origin: string): Promise<number> {
+export async function kzPainelUserId(page: Page, origin: string, opts: KzNetOptions = {}): Promise<number> {
+  const slowMs = opts.slowNetwork ? slowStepTimeoutMs() : 0;
   const re = /\/paineladvogado\/(\d+)\/totalizadores/;
-  const waiting = page.waitForResponse((r) => re.test(r.url()) && r.ok(), { timeout: 45_000 });
-  await page.goto(`${origin}/pjekz/painel/usuario-externo`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  // A tela do painel é pesada (Angular): mesmo direto ela já passou de 45 s no TRT15; pelo proxy espera o que for preciso.
+  const waiting = page.waitForResponse((r) => re.test(r.url()) && r.ok(), { timeout: slowMs || 120_000 });
+  await page.goto(`${origin}/pjekz/painel/usuario-externo`, { waitUntil: slowMs ? "commit" : "domcontentloaded", timeout: slowMs || 90_000 });
   const res = await waiting;
   return Number(re.exec(res.url())![1]);
 }
