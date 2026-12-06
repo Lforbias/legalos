@@ -1,7 +1,8 @@
 import "./load-env";
 import { chromium, type Browser } from "playwright-core";
 import { pfxForTls } from "../src/lib/security/pfx";
-import { parseProxyUrl, proxyAppliesTo, proxyBypass } from "../src/lib/robots/proxy";
+import { parseProxyUrl, proxyAppliesTo, proxyBypass, slowStepTimeoutMs } from "../src/lib/robots/proxy";
+import { isCacheable, serveFromStaticCache } from "../src/lib/robots/static-cache";
 import { browserUserAgent } from "../src/lib/robots/user-agent";
 import { drainQueueParallel, type RobotDeps } from "../src/server/robots/pje-runner";
 import { withJobRun } from "../src/server/job-runs";
@@ -58,9 +59,17 @@ const deps: RobotDeps = {
     const userAgent = network?.system === "pje" ? browserUserAgent(active.version()) : undefined;
     const context = await active.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, clientCertificates, ...(userAgent ? { userAgent } : {}), ...(proxy ? { proxy: { server: proxy.server, ...(pjeProxyBypass ? { bypass: pjeProxyBypass } : {}), ...(proxy.username ? { username: proxy.username } : {}), ...(proxy.password ? { password: proxy.password } : {}) } } : {}) });
     // só o necessário para entrar: sem imagens, fontes ou mídia (menos memória e menos tráfego)
-    await context.route("**/*", (route) => (["image", "font", "media"].includes(route.request().resourceType()) ? route.abort() : route.continue()));
+    await context.route("**/*", (route) => {
+      const req = route.request();
+      if (["image", "font", "media"].includes(req.resourceType())) return route.abort();
+      // Pelo proxy lento, scripts e estilos do tribunal saem da memória do worker depois do primeiro login.
+      if (proxy && isCacheable(req.method(), req.resourceType())) return serveFromStaticCache(route);
+      return route.continue();
+    });
     const page = await context.newPage();
-    page.setDefaultTimeout(30_000);
+    // Pelo proxy (lento) cliques e navegações esperam o quanto for preciso; direto, 30 s bastam.
+    page.setDefaultTimeout(proxy ? slowStepTimeoutMs() : 30_000);
+    if (proxy) page.setDefaultNavigationTimeout(slowStepTimeoutMs());
     return { page, close: () => context.close(), ...(proxy ? { proxyHint: proxy.hostHint } : {}) };
   },
 };

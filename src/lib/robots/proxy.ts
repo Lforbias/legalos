@@ -58,3 +58,13 @@ export function proxyBypass(raw: string | undefined | null = process.env.ROBOT_P
     .filter(Boolean)
     .join(",") || undefined;
 }
+
+/**
+ * Espera máxima de CADA etapa quando o robô sai pelo proxy (saída lenta). O proxy pode levar minutos para entregar
+ * uma página; o robô espera o tempo que for preciso. O teto (padrão 20 min por etapa, `ROBOT_PJE_SLOW_STEP_MIN`)
+ * só existe para o robô não ficar preso para sempre se o tribunal cair no meio.
+ */
+export function slowStepTimeoutMs(raw: string | undefined | null = process.env.ROBOT_PJE_SLOW_STEP_MIN): number {
+  const min = Number(raw ?? 20);
+  return Math.round((Number.isFinite(min) && min > 0 ? Math.min(min, 120) : 20) * 60_000);
+}
