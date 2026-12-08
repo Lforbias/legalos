@@ -1,4 +1,4 @@
-import { safeChatPreview } from "@/lib/whatsapp/safe-preview";
+import { previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
 import { humanReplyLifecycle, setServiceStatus } from "./chat-lifecycle.service";
 import { interactivePayload,interactiveSchema } from "@/lib/whatsapp/interactive";
 import { sendInteractive } from "@/lib/whatsapp/client";
@@ -287,7 +287,7 @@ async function markLastInboundRead(organizationId: string, conversationId: strin
   }
 }
 
-const preview = (body: string | null, type: string) => (body ? safeChatPreview(body)!.replace(/\s+/g, " ").slice(0, 120) : `[${type}]`);
+const preview = (body: string | null, type: string) => (body ? previewLine(safeChatPreview(body)!) : `[${type}]`);
 
 async function touch(conversationId: string, text: string | null, type: string, at: Date) {
   await db.whatsappConversation.update({ where: { id: conversationId }, data: { lastMessageAt: at, lastPreview: preview(text, type) } });

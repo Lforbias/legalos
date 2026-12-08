@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { safeChatPreview } from "@/lib/whatsapp/safe-preview";
+import { previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
 import { chatContactBlocked } from "./chat-contact-control.service";
 import { emitChatEvent } from "./chat-workbench.service";
 import { applyInboundLifecycle, humanReplyLifecycle } from "./chat-lifecycle.service";
@@ -61,18 +61,42 @@ async function storeMedia(organizationId: string, m: IngestMessage) {
   }
 }
 
+/**
+ * Garante a conversa de um contato importado (sem mensagem): criada em Encerradas, com o cliente casado pelo telefone.
+ * Devolve o id e se foi criada agora. Nunca altera uma conversa existente além de preencher o nome vazio.
+ */
+export async function ensureHistoricalConversation(account: Pick<IngestAccount, "id" | "organizationId">, c: { waId: string; contactName: string | null; createdAt: Date | null }): Promise<{ id: string; created: boolean }> {
+  const key = { accountId: account.id, waId: c.waId };
+  const found = await db.whatsappConversation.findUnique({ where: { accountId_waId: key }, select: { id: true, contactName: true } });
+  if (found) {
+    if (!found.contactName && c.contactName) await db.whatsappConversation.update({ where: { id: found.id }, data: { contactName: c.contactName } });
+    return { id: found.id, created: false };
+  }
+  const at = c.createdAt && !Number.isNaN(c.createdAt.getTime()) ? c.createdAt : new Date();
+  const clientId = await matchClient(account.organizationId, c.waId);
+  const r = await db.whatsappConversation.createMany({
+    data: { ...key, organizationId: account.organizationId, clientId, contactName: c.contactName, status: "CLOSED", serviceStatus: "CLOSED", createdAt: at, closedAt: at },
+    skipDuplicates: true,
+  });
+  const conv = await db.whatsappConversation.findUniqueOrThrow({ where: { accountId_waId: key }, select: { id: true } });
+  return { id: conv.id, created: r.count > 0 };
+}
+
+/** Opções da importação de histórico por planilha: autor da equipe, mensagem automática (robô) e anotação interna. */
+export type HistoricalExtra = { authorId?: string | null; automatic?: boolean; note?: boolean };
+
 /** Registra a cópia histórica sem mexer em atendimento, contadores ou automações. */
-export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" | "organizationId">, m: Omit<IngestMessage, "media" | "referral">) {
-  if (Number.isNaN(m.timestamp.getTime())) return;
+export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" | "organizationId">, m: Omit<IngestMessage, "media" | "referral">, extra: HistoricalExtra = {}): Promise<boolean> {
+  if (Number.isNaN(m.timestamp.getTime())) return false;
   const { organizationId } = account;
   const key = { accountId: account.id, waId: m.waId };
   const label = TYPE_LABEL[m.type] ?? "Mensagem";
   const body = m.text ?? (m.type === "text" ? null : `[${label}]`);
-  const preview = (safeChatPreview(body) ?? `[${label}]`).replace(/\s+/g, " ").slice(0, 120);
+  const preview = previewLine(safeChatPreview(body) ?? `[${label}]`);
 
-  await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     const duplicate = await tx.whatsappMessage.findFirst({ where: { waMessageId: m.waMessageId }, select: { id: true } });
-    if (duplicate) return;
+    if (duplicate) return false;
 
     let conversation = await tx.whatsappConversation.findUnique({ where: { accountId_waId: key }, select: { id: true } });
     if (!conversation) {
@@ -87,17 +111,18 @@ export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" 
     const result = await tx.whatsappMessage.createMany({
       data: {
         organizationId, conversationId: conversation.id, waMessageId: m.waMessageId, historical: true,
-        direction: m.fromMe ? "OUT" : "IN", status: m.fromMe ? "SENT" : "RECEIVED",
-        type: m.type, body, createdAt: m.timestamp,
+        direction: extra.note ? "NOTE" : m.fromMe ? "OUT" : "IN", status: extra.note ? "NOTE" : m.fromMe ? "SENT" : "RECEIVED",
+        type: m.type, body, createdAt: m.timestamp, authorId: extra.authorId ?? null, automatic: extra.automatic ?? false,
       },
       skipDuplicates: true,
     });
-    if (result.count) {
+    if (result.count && !extra.note) {
       await tx.whatsappConversation.updateMany({
         where: { id: conversation.id, OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: m.timestamp } }] },
         data: { lastMessageAt: m.timestamp, lastPreview: preview },
       });
     }
+    return result.count > 0;
   });
 }
 
@@ -141,7 +166,7 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
     if (isUniqueViolation(e)) return;
     throw e;
   }
-  const preview = (safeChatPreview(body) ?? `[${label}]`).replace(/\s+/g, " ").slice(0, 120);
+  const preview = previewLine(safeChatPreview(body) ?? `[${label}]`);
   if (m.fromMe) {
     if(conv.lastMessageAt&&m.timestamp<conv.lastMessageAt)return;
     await humanReplyLifecycle(account.organizationId,conv.id);

@@ -31,6 +31,7 @@ import { listCampaigns } from "@/server/services/chat-campaigns.service";
 import { listDialogRuns, listDialogs, listIntents } from "@/server/services/chat-dialogs.service";
 import { listChatStatuses, listChecklists, listLibrary } from "@/server/services/chat-tools.service";
 import { db } from "@/lib/db/client";
+import { HistoryCsvImport } from "@/modules/whatsapp/history-import-ui";
 import { hasModule } from "@/server/services/org-security.service";
 import { AccountActions, AwayForm, ConnectForm, FieldsPanel, LabelsPanel, QrConnect, QrPanel, QueuesPanel, QuickReplies, SyncTemplates } from "@/modules/whatsapp/settings-ui";
 
@@ -63,6 +64,7 @@ export default async function AtendimentoConfigPage() {
         {[
           { id: "chat-conexao", title: "Números e conexão", description: "WhatsApp e credenciais do escritório" },
           ...(account ? [
+            { id: "chat-importacao", title: "Importar conversas", description: "Do ChatGuru ou por planilha CSV" },
             { id: "chat-rotina", title: "Rotina de atendimento", description: "Situações, expediente e satisfação" },
             { id: "chat-equipe", title: "Equipe e distribuição", description: "Filas, responsáveis e tempo de resposta" },
             { id: "chat-automacoes", title: "Automações", description: "Triagem, regras e diálogos" },
@@ -111,6 +113,10 @@ export default async function AtendimentoConfigPage() {
           <Card>
             <CardHeader title="Números do escritório" description="Vários números no mesmo Chat. Cada conversa fica no número que a recebeu." action={<Badge tone="info">{numbers.length} de {MAX_NUMBERS}</Badge>} />
             <CardBody><NumbersPanel numbers={numbers.map((n) => ({ id: n.id, label: n.label, provider: n.provider, isPrimary: n.isPrimary, enabled: n.enabled, phone: n.phone, qrState: n.qrState, conversations: n.conversations }))} max={MAX_NUMBERS} /></CardBody>
+          </Card>
+          <Card id="chat-importacao" className="scroll-mt-5">
+            <CardHeader title="Importar conversas" description="Automática ao ler o QR-Code, ou manual por CSV: relatórios do ChatGuru ou modelo do LegalOS." />
+            <CardBody><HistoryCsvImport numbers={numbers.map((n) => ({ id: n.id, label: n.label, phone: n.phone, provider: n.provider }))} /></CardBody>
           </Card>
           <Card id="chat-rotina" className="scroll-mt-5"><CardHeader title="Situação automática do atendimento" description="Regras por número; status personalizados continuam disponíveis separadamente."/><CardBody className="space-y-3">{numbers.map(n=><LifecycleAccountForm key={n.id} account={n}/>)}</CardBody></Card>
           {switches ? (
