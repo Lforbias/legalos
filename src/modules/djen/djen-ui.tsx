@@ -6,7 +6,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
-import { createMonitorAction, deleteMonitorAction, setMonitorEnabledAction, setMonitorRecipientsAction, syncDjenAction, updateMonitorSettingsAction } from "./actions";
+import { createMonitorAction, deleteMonitorAction, monitorAllClientsAction, setMonitorEnabledAction, setMonitorRecipientsAction, syncDjenAction, updateMonitorSettingsAction } from "./actions";
 import type { MonitorView } from "./view";
 
 export type { MonitorView } from "./view";
@@ -186,6 +186,27 @@ export function MonitorList({ items, recipients, people = [] }: { items: Monitor
 
 type Kind = "OAB" | "NAME" | "DOCUMENT";
 const KIND_LABEL: Record<Kind, string> = { OAB: "OAB", NAME: "Nome", DOCUMENT: "CPF/CNPJ" };
+
+/** "Seu cliente foi processado": vigia no Diário o nome de cada cliente ativo, uma vez por dia. */
+export function MonitorClientsButton() {
+  const router = useRouter();
+  const [pending, start] = React.useTransition();
+  const [msg, setMsg] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
+  return (
+    <div className="space-y-2 rounded-lg border border-primary/30 bg-info-bg p-3" data-testid="monitor-clients">
+      <p className="font-medium">Seu cliente foi processado?</p>
+      <p className="text-xs text-muted">Vigia no Diário o nome de cada cliente ativo (uma vez por dia). Se aparecer um processo que o escritório ainda não acompanha, você recebe o aviso “possível processo novo” e a publicação ganha a etiqueta <em>cliente: processo novo</em> na Central. Confira sempre: pode ser homônimo.</p>
+      <Button size="sm" loading={pending} onClick={() => start(async () => {
+        const r = await monitorAllClientsAction();
+        if (!r.ok) { setMsg({ tone: "error", text: r.message ?? "Não foi possível." }); return; }
+        const d = r.data!;
+        setMsg({ tone: "success", text: `${d.created} cliente(s) passaram a ser monitorados; ${d.already} já estavam.${d.skipped.length ? ` Ficaram de fora ${d.skipped.length}: ${d.skipped.slice(0, 5).map((x) => `${x.name} (${x.reason})`).join("; ")}${d.skipped.length > 5 ? "…" : ""}` : ""}` });
+        router.refresh();
+      })}>Monitorar todos os clientes</Button>
+      {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+    </div>
+  );
+}
 
 export function MonitorForm({ ufs }: { ufs: string[] }) {
   const router = useRouter();

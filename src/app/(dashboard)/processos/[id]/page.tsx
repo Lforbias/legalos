@@ -69,6 +69,8 @@ import { ConsolidatedHistoryPanel } from "@/modules/cases/consolidated-history-p
 import { CaseChatPanel } from "@/modules/whatsapp/case-chat-panel";
 import { TjspEprocSyncButton } from "@/modules/cases/tjsp-eproc-sync-button";
 import { CaseCourtMenu, CourtLinkBadge } from "@/modules/cases/case-court-menu";
+import { CaseCoverageLine } from "@/modules/court-catalog/coverage-panel";
+import { caseCoverage } from "@/server/services/court-linkage.service";
 import { instancesForEvents, INSTANCE_ORDER } from "@/server/services/case-monitoring.service";
 
 export const metadata: Metadata = { title: "Processo" };
@@ -127,6 +129,7 @@ export default async function CaseDetailPage({
     { key: "equipe", label: "Equipe", count: c.members.length },
   ];
   const sp = await searchParams;
+  const watch = c.number && c.courtMonitoring && c.status !== "CLOSED" ? await caseCoverage(ctx, c.id).catch(() => null) : null;
   const tab = tabs.some((t) => t.key === sp.aba) ? (sp.aba as string) : "resumo";
   const tz = organization.timezone;
   const cnj = c.number ? parseCnj(c.number) : null;
@@ -178,6 +181,7 @@ export default async function CaseDetailPage({
             {mni && can(ctx, "documents:write") ? <MniAutosButton caseId={c.id} label={mni.label} /> : null}
             {c.number ? <span className="inline-flex items-center gap-1 text-xs text-muted"><CourtLinkBadge monitoring={c.courtMonitoring} />{c.courtMonitoring ? "Vinculado ao tribunal" : "Desvinculado do tribunal"}</span> : null}
             {canWrite ? <CaseCourtMenu caseId={c.id} monitoring={c.courtMonitoring} closed={c.status === "CLOSED"} canWrite={canWrite} /> : null}
+            {watch ? <div className="basis-full"><CaseCoverageLine data={watch} /></div> : null}
           </div>
         }
       />

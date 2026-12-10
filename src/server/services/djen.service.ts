@@ -270,6 +270,7 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
   const singleCourt = m.courts.length === 1 ? m.courts[0] : undefined;
   let filtered = 0;
   const newIds: string[] = [];
+  const clientHits: string[] = [];
   let { fetched, created, known, cancelled, skipped, pages } = acc;
   let reportedTotal: number | null = null;
   let page = startPage;
@@ -325,6 +326,7 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
           continue;
         }
         newIds.push(out.noticeId);
+        if (m.clientId && !out.duplicateContent) clientHits.push(out.noticeId);
         if (!out.duplicateContent && (m.defaultAssigneeId || m.defaultTeamId)) {
           // distribuir é conveniência: se falhar (ex.: o membro perdeu o acesso), a publicação continua na Entrada
           try {
@@ -352,6 +354,7 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
     throw e;
   }
 
+  if (clientHits.length) await flagClientNewCases(ctx, m, clientHits, run.id);
   if (newIds.length && m.recipientIds.length) {
     const link = newIds.length === 1 ? `/escritorio/juridico/publicacoes/${newIds[0]}` : "/escritorio/juridico/publicacoes";
     await notify(m.recipientIds.map((userId) => ({ organizationId: ctx.organizationId, userId, kind: "djen.new", title: `${newIds.length} publicação(ões) nova(s) — ${m.label}`.slice(0, 200), body: "Capturadas no Diário de Justiça Eletrônico Nacional.", link, dedupeKey: `djen:${run.id}:${userId}` }))).catch(() => 0);
@@ -414,9 +417,9 @@ export async function runDjenAll(opts: { http?: DjenHttp; pauseMs?: number; conc
   await recoverInterruptedRuns(); // execuções que pararam de dar sinal de vida não podem travar a fonte
   const monitors = await db.djenMonitor.findMany({
     where: { enabled: true, organization: { deletedAt: null, suspendedAt: null }, ...(opts.dueBefore ? { OR: [{ lastSyncAt: null }, { lastSyncAt: { lt: opts.dueBefore } }] } : {}) },
-    select: { id: true, organizationId: true, createdById: true, oabNumber: true, oabUf: true, kind: true, searchTerm: true },
+    select: { id: true, organizationId: true, createdById: true, oabNumber: true, oabUf: true, kind: true, searchTerm: true, clientId: true, lastSyncAt: true },
     orderBy: { lastSyncAt: { sort: "asc", nulls: "first" } },
-  });
+  }).then((rows) => rows.filter((r) => !r.clientId || !r.lastSyncAt || Date.now() - r.lastSyncAt.getTime() >= CLIENT_MONITOR_INTERVAL_MS));
   const out = { total: monitors.length, ok: 0, failed: 0, busy: 0, partial: 0, imported: 0, oabs: 0 };
   const groups = new Map<string, typeof monitors>();
   for (const m of monitors) {
@@ -452,4 +455,63 @@ export async function runDjenAll(opts: { http?: DjenHttp; pauseMs?: number; conc
     }
   }));
   return out;
+}
+
+
+/* ───────────── "Seu cliente foi processado" ───────────── */
+
+/** Monitoramentos de cliente rodam 1 vez por dia (são muitos e o Diário é público, não precisa de 30 em 30 min). */
+export const CLIENT_MONITOR_INTERVAL_MS = Math.max(1, Number(process.env.DJEN_CLIENT_INTERVAL_HOURS ?? 20) || 20) * 3600_000;
+const CLIENT_MONITOR_MAX = Math.max(1, Number(process.env.DJEN_CLIENT_MONITOR_MAX ?? 300) || 300);
+const CLIENT_NEW_CASE_TAG = "cliente: processo novo";
+
+/** Cria (uma vez) o monitoramento por nome de cada cliente ativo. Nomes curtos demais ficam de fora para evitar homônimos. */
+export async function monitorAllClients(ctx: TenantContext): Promise<{ created: number; already: number; skipped: { name: string; reason: string }[] }> {
+  assertCanManagePublications(ctx);
+  const [clients, existing] = await Promise.all([
+    db.client.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, status: "ACTIVE" }, select: { id: true, name: true, type: true }, orderBy: { createdAt: "asc" }, take: 2000 }),
+    db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId, kind: "NAME" }, select: { searchTerm: true, clientId: true } }),
+  ]);
+  const terms = new Set(existing.map((e) => (e.searchTerm ?? "").toUpperCase()));
+  const byClient = new Set(existing.map((e) => e.clientId).filter(Boolean));
+  let created = 0;
+  let already = 0;
+  const skipped: { name: string; reason: string }[] = [];
+  const current = await db.djenMonitor.count({ where: { organizationId: ctx.organizationId, clientId: { not: null } } });
+  for (const c of clients) {
+    if (byClient.has(c.id)) { already++; continue; }
+    let term: string;
+    try { term = normalizeSearchTerm("NAME", c.name); } catch { skipped.push({ name: c.name, reason: "nome incompleto (precisa de nome e sobrenome)" }); continue; }
+    if (term.replace(/\s/g, "").length < 8) { skipped.push({ name: c.name, reason: "nome curto demais (muitos homônimos)" }); continue; }
+    if (terms.has(term)) { already++; continue; }
+    if (current + created >= CLIENT_MONITOR_MAX) { skipped.push({ name: c.name, reason: `limite de ${CLIENT_MONITOR_MAX} clientes monitorados` }); continue; }
+    await db.djenMonitor.create({ data: { organizationId: ctx.organizationId, label: `Cliente: ${c.name}`.slice(0, 80), kind: "NAME", searchTerm: term, personType: c.type === "COMPANY" ? "PJ" : "PF", clientId: c.id, recipientIds: [ctx.userId], createdById: ctx.userId } });
+    terms.add(term);
+    created++;
+  }
+  await audit({ action: "djen.monitor_clients", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "djen_monitor", metadata: { created, already, skipped: skipped.length }, meta: ctx.meta });
+  return { created, already, skipped: skipped.slice(0, 50) };
+}
+
+/**
+ * Publicação achada pelo nome de um cliente num processo que o escritório não acompanha: provável processo novo
+ * envolvendo o cliente. Marca a publicação e avisa quem recebe os avisos do monitoramento (ou quem administra).
+ */
+async function flagClientNewCases(ctx: TenantContext, m: { id: string; label: string; clientId: string | null; recipientIds: string[] }, noticeIds: string[], runId: string) {
+  const notices = await db.courtNotice.findMany({ where: { id: { in: noticeIds }, organizationId: ctx.organizationId }, select: { id: true, caseId: true, caseNumber: true, courtCode: true, tags: true } });
+  const known = new Set((await db.case.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, number: { in: notices.map((n) => n.caseNumber).filter((x): x is string => Boolean(x)) } }, select: { number: true } })).map((c) => c.number));
+  const fresh = notices.filter((n) => !n.caseId && !(n.caseNumber && known.has(n.caseNumber)));
+  if (!fresh.length) return;
+  for (const n of fresh) await db.courtNotice.update({ where: { id: n.id }, data: { tags: [...new Set([...n.tags, CLIENT_NEW_CASE_TAG])] } });
+  const client = m.clientId ? await db.client.findFirst({ where: { id: m.clientId, organizationId: ctx.organizationId }, select: { name: true } }) : null;
+  let to = m.recipientIds;
+  if (!to.length) to = (await db.membership.findMany({ where: { organizationId: ctx.organizationId, status: "ACTIVE", OR: [{ role: { permissions: { has: "integrations:manage" } } }, { role: { key: "OWNER" } }] }, select: { userId: true } })).map((x) => x.userId);
+  const numbers = [...new Set(fresh.map((n) => n.caseNumber ?? "sem número"))];
+  await notify(to.map((userId) => ({
+    organizationId: ctx.organizationId, userId, kind: "djen.client_new_case",
+    title: `Possível processo novo envolvendo ${client?.name ?? m.label.replace(/^Cliente: /, "")}`.slice(0, 200),
+    body: `${numbers.slice(0, 3).join(", ")}${numbers.length > 3 ? ` e mais ${numbers.length - 3}` : ""} — o escritório ainda não acompanha. Confira se é o seu cliente (pode ser homônimo).`,
+    link: fresh.length === 1 ? `/escritorio/juridico/publicacoes/${fresh[0]!.id}` : "/escritorio/juridico/publicacoes",
+    dedupeKey: `djen-client-new:${runId}:${userId}`,
+  }))).catch(() => 0);
 }

@@ -50,3 +50,12 @@ export async function addTreatmentAction(noticeId: string, raw: TreatmentInput):
     return undefined;
   });
 }
+
+export async function draftFromNoticeAction(noticeId: string): Promise<ActionState<{ decided: string; todo: string; minuta: string; caseId: string; sources: { decisions: string[]; model: string | null } }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const { draftFromNotice } = await import("@/server/services/notice-draft.service");
+    const r = await draftFromNotice(ctx, parse(uuidSchema, noticeId));
+    return { decided: r.decided, todo: r.todo, minuta: r.minuta, caseId: r.caseId, sources: r.sources };
+  });
+}

@@ -1968,6 +1968,8 @@ model DjenMonitor {
   oabUf             String?   @map("oab_uf")
   /// OAB | NAME (nome de pessoa física ou jurídica) | DOCUMENT (CPF/CNPJ no teor).
   kind              String    @default("OAB")
+  /// Monitoramento criado para um cliente ("seu cliente foi processado").
+  clientId          String?   @map("client_id") @db.Uuid
   searchTerm        String?   @map("search_term")
   personType        String?   @map("person_type")
   /// Contra homônimos: todas precisam aparecer no teor / nenhuma pode aparecer.
