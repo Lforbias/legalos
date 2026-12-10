@@ -179,6 +179,85 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
   };
 }
 
+/* ───────────── Cobertura por processo: o que vigia cada processo e quais estão descobertos ───────────── */
+
+const STALE_NEWS_DAYS = 90;
+const DJEN_HEALTHY_MS = 36 * 3600_000;
+
+export type CoverageSource = { key: "tribunal" | "diario"; label: string; ok: boolean; detail: string };
+export type CaseCoverage = { caseId: string; number: string | null; title: string; court: string | null; covered: boolean; stale: boolean; lastNewsAt: string | null; sources: CoverageSource[]; reason: string | null };
+export type CoverageOverview = { total: number; covered: number; uncovered: CaseCoverage[]; stale: CaseCoverage[]; djenHealthy: boolean; djenMonitors: number };
+
+type CoverageInput = {
+  c: { id: string; number: string | null; title: string; createdAt: Date };
+  lastSync: Date | null; lastNotice: Date | null; lastMovement: Date | null; lastDjen: Date | null;
+  connectedCourts: Set<string>; djen: { healthy: boolean; count: number }; now: Date;
+};
+
+function computeCoverage(i: CoverageInput): CaseCoverage {
+  const court = courtCodeOfCnj(i.c.number);
+  const hasConnector = Boolean(court && CONNECTORS.get(court)?.length);
+  const connected = Boolean(court && i.connectedCourts.has(court));
+  const recentSync = Boolean(i.lastSync && i.now.getTime() - i.lastSync.getTime() <= RECENT_MS);
+  const ago = (d: Date | null) => (d ? `${Math.max(0, Math.round((i.now.getTime() - d.getTime()) / 86_400_000))} dia(s)` : null);
+  const tribunal: CoverageSource = {
+    key: "tribunal", label: "Tribunal (robô)", ok: recentSync,
+    detail: !court ? "Sem número CNJ válido." : !hasConnector ? `Sem robô para ${court}.` : !connected ? `${court} não está ligado em Fontes e conexões.` : !i.lastSync ? "Ligado, mas este processo ainda não foi buscado." : recentSync ? `Atualizado há ${ago(i.lastSync)}.` : `Última busca há ${ago(i.lastSync)}.`,
+  };
+  const diario: CoverageSource = {
+    key: "diario", label: "Diário (DJEN)", ok: i.djen.healthy,
+    detail: !i.djen.count ? "Nenhum monitoramento do DJEN cadastrado." : !i.djen.healthy ? "O monitoramento do DJEN não roda com sucesso há mais de 36 h." : i.lastDjen ? `Monitorando; última publicação deste processo há ${ago(i.lastDjen)}.` : "Monitorando pela OAB/nome; nenhuma publicação deste processo ainda.",
+  };
+  const covered = tribunal.ok || diario.ok;
+  const last = [i.lastNotice, i.lastMovement].filter((d): d is Date => Boolean(d)).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+  const ref = last ?? i.c.createdAt;
+  const stale = covered && i.now.getTime() - ref.getTime() > STALE_NEWS_DAYS * 86_400_000;
+  const reason = !covered
+    ? [tribunal.detail, diario.detail].join(" ")
+    : stale
+      ? `Nenhuma intimação ou movimentação há mais de ${STALE_NEWS_DAYS} dias. Confira se o processo está parado ou se a OAB monitorada é a que atua nele.`
+      : null;
+  return { caseId: i.c.id, number: i.c.number, title: i.c.title, court, covered, stale, lastNewsAt: last?.toISOString() ?? null, sources: [tribunal, diario], reason };
+}
+
+async function coverageInputs(organizationId: string, caseIds: string[] | null, now: Date) {
+  const caseWhere = { organizationId, deletedAt: null, status: { not: "CLOSED" as const }, courtMonitoring: true, number: { not: null }, ...(caseIds ? { id: { in: caseIds } } : {}) };
+  const [cases, syncs, notices, djenNotices, movements, accesses, monitors] = await Promise.all([
+    db.case.findMany({ where: caseWhere, select: { id: true, number: true, title: true, createdAt: true }, take: 5000 }),
+    db.courtSync.groupBy({ by: ["caseId"], where: { organizationId, ...(caseIds ? { caseId: { in: caseIds } } : {}) }, _max: { retrievedAt: true } }),
+    db.courtNotice.groupBy({ by: ["caseId"], where: { organizationId, deletedAt: null, caseId: caseIds ? { in: caseIds } : { not: null } }, _max: { createdAt: true } }),
+    db.courtNotice.groupBy({ by: ["caseId"], where: { organizationId, deletedAt: null, sourceSystem: "djen", caseId: caseIds ? { in: caseIds } : { not: null } }, _max: { createdAt: true } }),
+    db.caseEvent.groupBy({ by: ["caseId"], where: { organizationId, kind: "COURT_MOVEMENT", ...(caseIds ? { caseId: { in: caseIds } } : {}) }, _max: { occurredAt: true } }),
+    db.portalAccess.findMany({ where: { organizationId, enabled: true, status: { in: ["CONNECTED", "SYNCING"] } }, select: { system: true, target: true } }),
+    db.djenMonitor.findMany({ where: { organizationId, enabled: true }, select: { lastSuccessAt: true } }),
+  ]);
+  const m = <T extends { caseId: string | null }>(rows: T[], pick: (r: T) => Date | null | undefined) => new Map(rows.filter((r) => r.caseId).map((r) => [r.caseId!, pick(r) ?? null]));
+  const connectedCourts = new Set(accesses.map((a) => (a.system === "pje" ? a.target.split("-")[0]!.toUpperCase() : EPROC_PORTAL_TARGETS.find((t) => t.key === a.target)?.courtCode ?? a.target.split("-")[0]!.toUpperCase())));
+  const djen = { count: monitors.length, healthy: monitors.some((x) => x.lastSuccessAt && now.getTime() - x.lastSuccessAt.getTime() <= DJEN_HEALTHY_MS) };
+  return { cases, sync: m(syncs, (r) => r._max.retrievedAt), notice: m(notices, (r) => r._max.createdAt), djenN: m(djenNotices, (r) => r._max.createdAt), mov: m(movements, (r) => r._max.occurredAt), connectedCourts, djen };
+}
+
+export async function coverageOverview(ctx: TenantContext, now: Date = new Date()): Promise<CoverageOverview> {
+  assertCan(ctx, "integrations:manage");
+  const d = await coverageInputs(ctx.organizationId, null, now);
+  const all = d.cases.map((c) => computeCoverage({ c, lastSync: d.sync.get(c.id) ?? null, lastNotice: d.notice.get(c.id) ?? null, lastMovement: d.mov.get(c.id) ?? null, lastDjen: d.djenN.get(c.id) ?? null, connectedCourts: d.connectedCourts, djen: d.djen, now }));
+  return {
+    total: all.length,
+    covered: all.filter((x) => x.covered).length,
+    uncovered: all.filter((x) => !x.covered).slice(0, 200),
+    stale: all.filter((x) => x.stale).sort((a, b) => (a.lastNewsAt ?? "").localeCompare(b.lastNewsAt ?? "")).slice(0, 200),
+    djenHealthy: d.djen.healthy,
+    djenMonitors: d.djen.count,
+  };
+}
+
+/** Cobertura de um processo (tela do processo). Só leitura; respeita quem pode ver o processo. */
+export async function caseCoverage(ctx: TenantContext, caseId: string, now: Date = new Date()): Promise<CaseCoverage | null> {
+  assertCan(ctx, "cases:read");
+  const d = await coverageInputs(ctx.organizationId, [caseId], now);
+  const c = d.cases[0];
+  if (!c) return null;
+  return computeCoverage({ c, lastSync: d.sync.get(c.id) ?? null, lastNotice: d.notice.get(c.id) ?? null, lastMovement: d.mov.get(c.id) ?? null, lastDjen: d.djenN.get(c.id) ?? null, connectedCourts: d.connectedCourts, djen: d.djen, now });
 /* ───────────── Ligar de uma vez os PJe onde o escritório tem processos ───────────── */
 
 export type RecommendedPjeTarget = { key: string; label: string; court: string; cases: number };
