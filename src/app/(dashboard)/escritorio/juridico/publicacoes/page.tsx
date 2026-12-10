@@ -1,22 +1,24 @@
 import Link from "next/link";
-import { Newspaper, Settings2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { AlertTriangle, Download, Newspaper, Search, Settings2 } from "lucide-react";
+import { Card, CardBody } from "@/components/ui/card";
+import { Pagination } from "@/components/ui/pagination";
 import { DepartmentHeader } from "@/components/evolution/department-header";
 import { EmptyState } from "@/components/evolution/empty-state";
 import { DEPARTMENTS } from "@/config/evolution-navigation";
-import { formatDate, formatDateTime } from "@/lib/dates/format";
 import { NOTICE_KIND_LABEL } from "@/modules/inbox/schemas";
-import { PublicNoticeLink } from "@/modules/judicial/public-notice-link";
+import { CentralList, PrintButton, type CentralRow } from "@/modules/judicial/central-list";
 import { can } from "@/server/context";
 import { listCases } from "@/server/services/case.service";
-import { countCentralNotices, listPublicDjenNotices, type CentralFilter } from "@/server/services/public-judicial.service";
+import { centralCaptureAlerts, centralFilterOptions, centralScoreboard, listCentral, parseCentralQuery, type CentralItem } from "@/server/services/central-judicial.service";
 import { requireTenant } from "@/server/session";
 
-type Search = { fonte?: string; ver?: string };
-const sourceLabel = (item: { sourceSystem: string | null; courtCode: string | null }) => item.sourceSystem === "pje" || item.sourceSystem === "eproc" ? `${item.sourceSystem === "pje" ? "PJe" : "eproc"}${item.courtCode ? ` · ${item.courtCode}` : ""}` : item.sourceSystem === "djen" ? "DJEN" : item.sourceSystem === "astrea" ? "Astrea" : null;
+const BASE = "/escritorio/juridico/publicacoes";
+const withCourt = (name: string, it: CentralItem) => `${name}${it.courtCode ? ` · ${it.courtCode}` : ""}`;
+const sourceLabel = (it: CentralItem) =>
+  it.sourceSystem === "pje" ? withCourt("PJe", it) : it.sourceSystem === "eproc" ? withCourt("eproc", it) : it.sourceSystem === "djen" ? withCourt("DJEN", it) : it.sourceSystem === "astrea" ? withCourt("Astrea", it) : it.courtCode ?? "—";
+const shortDay = (ymd: string) => ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(`${ymd}T12:00:00Z`).getUTCDay()];
 
-export default async function PublicacoesPage({ searchParams }: { searchParams: Promise<Search> }) {
+export default async function PublicacoesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
   const { ctx } = await requireTenant();
   const dept = DEPARTMENTS.juridico;
@@ -24,60 +26,130 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
     return <><DepartmentHeader icon={dept.icon} color={dept.color} title="Publicações e movimentações" description="Acompanhe as publicações públicas vinculadas aos processos do escritório." /><EmptyState icon={Newspaper} title="Sem acesso ao Jurídico" description="Seu perfil não tem permissão para acessar os processos e publicações." /></>;
   }
 
-  const filter: CentralFilter = { ...(sp.fonte === "tribunais" || sp.fonte === "djen" ? { source: sp.fonte } : {}), pendingOnly: sp.ver !== "todas" };
-  const [{ total, items }, counts] = await Promise.all([listPublicDjenNotices(ctx, 100, filter), countCentralNotices(ctx)]);
-  const tab = (label: string, href: string, active: boolean, count?: number) => (
-    <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm ${active ? "border-primary bg-primary/10 font-medium text-primary-text" : "border-border hover:bg-surface-2"}`}>
-      {label}{count !== undefined ? <span className="text-xs text-muted">{count}</span> : null}
-    </Link>
-  );
-  const base = "/escritorio/juridico/publicacoes";
-  const cases = can(ctx, "cases:write") ? await listCases(ctx, { board: true, acervo: "all" }).then((result) => result.items.map((item) => ({ id: item.id, title: item.title, number: item.number }))) : [];
+  const query = parseCentralQuery(sp);
+  const canWrite = can(ctx, "cases:write");
+  const [list, score, alerts, options, cases] = await Promise.all([
+    listCentral(ctx, query),
+    centralScoreboard(ctx),
+    centralCaptureAlerts(ctx),
+    centralFilterOptions(ctx),
+    canWrite ? listCases(ctx, { board: true, acervo: "all" }).then((r) => r.items.map((i) => ({ id: i.id, title: i.title, number: i.number }))) : Promise.resolve([]),
+  ]);
+  const params: Record<string, string | undefined> = { q: query.q, status: query.status === "pendente" ? undefined : query.status, tipo: query.tipo, vinculada: query.vinculada, tribunal: query.tribunal, responsavel: query.responsavel, de: query.de, ate: query.ate };
+  const href = (over: Record<string, string | undefined>) => {
+    const s = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...params, ...over })) if (v) s.set(k, v);
+    const qs = s.toString();
+    return qs ? `${BASE}?${qs}` : BASE;
+  };
+  const exportHref = (() => { const s = new URLSearchParams(); for (const [k, v] of Object.entries(params)) if (v) s.set(k, v); if (query.status) s.set("status", query.status); return `${BASE}/planilha?${s}`; })();
+  const maxWeek = Math.max(1, ...score.week.map((d) => d.received));
+  const rows: CentralRow[] = list.items.map((it) => ({ ...it, kindLabel: NOTICE_KIND_LABEL[it.kind], sourceLabel: sourceLabel(it) }));
+  const statusTab = (label: string, value: string, count?: number) => {
+    const active = (query.status ?? "pendente") === value;
+    return <Link key={value} href={href({ status: value === "pendente" ? undefined : value, pagina: undefined })} aria-current={active ? "page" : undefined} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm ${active ? "border-primary bg-primary/10 font-medium text-primary-text" : "border-border hover:bg-surface-2"}`}>{label}{count !== undefined ? <span className="text-xs text-muted">{count}</span> : null}</Link>;
+  };
+  const field = "rounded-lg border border-border bg-surface px-3 py-2 text-sm";
+
   return (
     <>
       <DepartmentHeader
         icon={Newspaper}
         color={dept.color}
         title="Central Judicial"
-        description="Caixa única: intimações lidas nos painéis do PJe e do eproc e publicações do DJEN por OAB, atualizadas automaticamente a cada 30 minutos. Andamentos aparecem na linha do tempo de cada processo."
+        description="Publicações dos diários (DJEN por OAB) e intimações lidas nos painéis do PJe e do eproc, num só lugar. A consulta ao DJEN roda sozinha a cada 30 minutos."
         actions={can(ctx, "integrations:manage") ? <Link href="/integracoes" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface-2"><Settings2 className="h-4 w-4" aria-hidden />Configurar fontes</Link> : undefined}
       />
-      <nav aria-label="Filtros" className="mb-4 flex flex-wrap gap-2">
-        {tab("Pendentes", base, !sp.fonte && sp.ver !== "todas", counts.pending)}
-        {tab("Intimações dos tribunais", `${base}?fonte=tribunais`, sp.fonte === "tribunais" && sp.ver !== "todas", counts.tribunais)}
-        {tab("Publicações do DJEN", `${base}?fonte=djen`, sp.fonte === "djen" && sp.ver !== "todas", counts.djen)}
-        {tab("Todas, inclusive tratadas", `${base}?ver=todas`, sp.ver === "todas")}
-      </nav>
-      <Card>
-        <CardHeader title="Intimações e publicações" description={`${total} ${filter.pendingOnly ? "pendente(s)" : "no total"}${filter.source === "tribunais" ? " dos tribunais" : filter.source === "djen" ? " do DJEN" : ""}`} />
-        <CardBody>
-          {items.length === 0 ? (
-            <p className="text-sm text-muted">{filter.pendingOnly ? "Nada pendente por aqui." : "Nada capturado ainda."} Intimações chegam pelo robô do PJe e do eproc (ligue os tribunais em Fontes) e publicações pelo monitoramento por OAB em Integrações.</p>
-          ) : (
-            <ul className="divide-y divide-border">
-              {items.map((item) => (
-                <li key={item.id} className="space-y-2 py-4 first:pt-0 last:pb-0">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-medium">{item.title}</p>
-                      <p className="mt-1 text-xs text-muted">{[item.court, item.caseNumber ? `Processo ${item.caseNumber}` : null, item.publishedAt ? `Publicada ${formatDate(item.publishedAt, ctx.timezone)}` : null, `Capturada ${formatDateTime(item.receivedAt, ctx.timezone)}`].filter(Boolean).join(" · ")}</p>
-                    </div>
-                  <div className="flex shrink-0 flex-wrap gap-1.5">
-                    {sourceLabel(item) ? <Badge tone="neutral">{sourceLabel(item)}</Badge> : null}
-                    <Badge tone={item.status === "PROCESSED" ? "success" : "info"}>{item.status === "PROCESSED" ? "Tratada" : NOTICE_KIND_LABEL[item.kind]}</Badge>
+
+      <section aria-label="Placar do dia" className="mb-4 grid gap-3 md:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.6fr)]">
+        {[
+          { label: "Não tratadas de hoje", value: score.pendingToday, tone: "text-warning" },
+          { label: "Tratadas hoje", value: score.processedToday, tone: "text-success" },
+          { label: "Descartadas hoje", value: score.discardedToday, tone: "text-muted" },
+          { label: "Não tratadas no total", value: score.pendingTotal, tone: "text-fg" },
+        ].map((k) => (
+          <Card key={k.label}><CardBody><p className="text-xs text-muted">{k.label}</p><p className={`mt-1 text-2xl font-semibold tabular-nums ${k.tone}`}>{k.value}</p></CardBody></Card>
+        ))}
+        <Card>
+          <CardBody>
+            <p className="text-xs text-muted">Recebidas nos últimos 7 dias</p>
+            <div className="mt-2 flex h-14 items-end gap-1.5" role="img" aria-label={score.week.map((d) => `${shortDay(d.day)}: ${d.received} recebida(s), ${d.pending} sem tratar`).join("; ")}>
+              {score.week.map((d) => (
+                <div key={d.day} className="flex flex-1 flex-col items-center gap-1" title={`${d.day.slice(8, 10)}/${d.day.slice(5, 7)}: ${d.received} recebida(s), ${d.pending} sem tratar`}>
+                  <div className="flex w-full flex-col justify-end overflow-hidden rounded-sm bg-surface-2" style={{ height: `${Math.max(4, Math.round((d.received / maxWeek) * 40))}px` }}>
+                    <div className="w-full bg-warning/70" style={{ height: d.received ? `${Math.round((d.pending / d.received) * 100)}%` : "0%" }} />
+                    <div className="w-full flex-1 bg-success/60" />
                   </div>
-                  </div>
-                  <details className="rounded-lg border border-border bg-surface-2 px-3 py-2">
-                    <summary className="cursor-pointer text-sm">{item.sourceSystem === "pje" || item.sourceSystem === "eproc" ? "Ver detalhes da intimação" : "Ler publicação"}</summary>
-                    <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{item.content}{item.contentTruncated ? "\n\n[Texto exibido parcialmente]" : ""}</p>
-                  </details>
-                  {item.case ? <Link className="text-sm font-medium text-primary-text hover:underline" href={`/processos/${item.case.id}?aba=publicacoes`}>Abrir processo: {item.case.title}</Link> : <p className="text-xs text-muted">Ainda sem processo vinculado</p>}
-                  {can(ctx, "cases:write") && item.status !== "PROCESSED" && item.status !== "DISCARDED" ? <PublicNoticeLink noticeId={item.id} cases={cases} linkEnabled={!item.case} processEnabled /> : null}
-                </li>
+                  <span className="text-[10px] text-muted">{shortDay(d.day)}</span>
+                </div>
               ))}
-            </ul>
+            </div>
+            <p className="mt-1 text-[10px] text-muted"><span className="text-warning">■</span> sem tratar · <span className="text-success">■</span> tratadas ou descartadas</p>
+          </CardBody>
+        </Card>
+      </section>
+
+      {alerts.length ? (
+        <div role="alert" className="mb-4 rounded-lg border border-warning/40 bg-warning-bg p-3">
+          <p className="flex items-center gap-2 text-sm font-medium text-warning"><AlertTriangle className="h-4 w-4" aria-hidden />Atenção: há falhas na captura. Publicações podem estar faltando.</p>
+          <ul className="mt-2 space-y-1 text-sm">
+            {alerts.map((a) => <li key={a.title}><span className="font-medium">{a.title}.</span> <span className="text-muted">{a.detail}</span></li>)}
+          </ul>
+          <Link href="/escritorio/juridico/fontes" className="mt-2 inline-block text-sm font-medium text-primary-text hover:underline">Ver fontes e conexões</Link>
+        </div>
+      ) : null}
+
+      <nav aria-label="Status" className="mb-3 flex flex-wrap gap-2">
+        {statusTab("Não tratadas", "pendente", score.pendingTotal)}
+        {statusTab("Tratadas", "tratada")}
+        {statusTab("Descartadas", "descartada")}
+        {statusTab("Todas", "todas")}
+      </nav>
+
+      <form method="get" action={BASE} className="mb-4 grid gap-2 rounded-lg border border-border p-3 md:grid-cols-4 print:hidden">
+        {query.status && query.status !== "pendente" ? <input type="hidden" name="status" value={query.status} /> : null}
+        <label className="md:col-span-2"><span className="sr-only">Buscar</span>
+          <span className="relative block"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted" aria-hidden /><input name="q" defaultValue={query.q} placeholder="Buscar por número do processo, cliente, órgão ou texto" className={`${field} w-full pl-9`} /></span>
+        </label>
+        <select name="tipo" defaultValue={query.tipo ?? ""} aria-label="Tipo" className={field}>
+          <option value="">Diários e intimações</option>
+          <option value="diario">Só diários oficiais</option>
+          <option value="intimacao">Só intimações eletrônicas</option>
+        </select>
+        <select name="vinculada" defaultValue={query.vinculada ?? ""} aria-label="Vínculo com processo" className={field}>
+          <option value="">Com e sem processo</option>
+          <option value="sim">Vinculadas a processo</option>
+          <option value="nao">Sem processo vinculado</option>
+        </select>
+        <select name="tribunal" defaultValue={query.tribunal ?? ""} aria-label="Tribunal" className={field}>
+          <option value="">Todos os tribunais</option>
+          {options.tribunais.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+        <select name="responsavel" defaultValue={query.responsavel ?? ""} aria-label="Responsável" className={field}>
+          <option value="">Todos os responsáveis</option>
+          {options.responsaveis.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
+        <label className="flex items-center gap-2 text-sm text-muted">De <input type="date" name="de" defaultValue={query.de} className={`${field} flex-1`} /></label>
+        <label className="flex items-center gap-2 text-sm text-muted">Até <input type="date" name="ate" defaultValue={query.ate} className={`${field} flex-1`} /></label>
+        <div className="flex flex-wrap items-center gap-2 md:col-span-4">
+          <button type="submit" className="inline-flex h-9 items-center rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-fg hover:bg-primary-hover">Filtrar</button>
+          <Link href={query.status && query.status !== "pendente" ? `${BASE}?status=${query.status}` : BASE} className="text-sm text-muted hover:underline">Limpar filtros</Link>
+          <span className="ml-auto flex gap-2">
+            <a href={exportHref} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm hover:bg-surface-2"><Download className="h-4 w-4" aria-hidden />Excel</a>
+            <PrintButton />
+          </span>
+        </div>
+      </form>
+
+      <Card>
+        <CardBody>
+          <p className="mb-3 text-sm text-muted">{list.total} publicação(ões) encontrada(s)</p>
+          {list.items.length === 0 ? (
+            <p className="text-sm text-muted">{query.status === "pendente" ? "Nenhuma publicação sem tratar com esses filtros." : "Nada encontrado com esses filtros."} As publicações chegam pelo monitoramento de OAB no DJEN (Integrações) e as intimações pelo robô dos tribunais (Fontes e conexões).</p>
+          ) : (
+            <CentralList rows={rows} canWrite={canWrite} cases={cases} />
           )}
-          {total > items.length ? <p className="mt-4 text-xs text-muted">Exibindo as {items.length} mais recentes.</p> : null}
+          {list.pages > 1 ? <Pagination basePath={BASE} params={params} page={list.page} pages={list.pages} total={list.total} /> : null}
         </CardBody>
       </Card>
     </>
