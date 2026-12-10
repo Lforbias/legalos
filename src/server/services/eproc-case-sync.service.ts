@@ -111,8 +111,25 @@ export async function getEprocCaseSyncJob(ctx: TenantContext, jobId: string) {
   return out;
 }
 
-/** Casos do escritório que estão no eproc deste tribunal: importados do acervo, marcados como eproc ou já sincronizados. */
-async function eprocCaseIds(organizationId: string, court: string, targetKey: string) {
+/** Padrão LIKE do número CNJ de um tribunal (ex.: TJSP → "_______-__.____.8.26.____"). */
+export function cnjLikeForCourt(court: string): string | null {
+  const uf = /^TJ([A-Z]{2,3})$/.exec(court)?.[1];
+  const ufs = ["AC", "AL", "AP", "AM", "BA", "CE", "DFT", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SE", "SP", "TO"];
+  if (uf) { const i = ufs.indexOf(uf); return i < 0 ? null : `_______-__.____.8.${String(i + 1).padStart(2, "0")}.____`; }
+  const trf = /^TRF(\d)$/.exec(court)?.[1];
+  if (trf) return `_______-__.____.4.0${trf}.____`;
+  const trt = /^TRT(\d{1,2})$/.exec(court)?.[1];
+  if (trt) return `_______-__.____.5.${trt.padStart(2, "0")}.____`;
+  return null;
+}
+
+/**
+ * Casos do escritório a buscar no eproc deste tribunal: importados do acervo, marcados como eproc ou já sincronizados e,
+ * no 1º grau, também todo processo monitorado cujo número CNJ é deste tribunal (ex.: os importados do Astrea).
+ * Os nunca sincronizados vêm primeiro.
+ */
+export async function eprocCaseIds(organizationId: string, court: string, targetKey: string, degree: "1" | "2" = "1") {
+  const like = degree === "1" ? cnjLikeForCourt(court) : null;
   const rows = await db.$queryRaw<{ id: string }[]>`
     SELECT c.id FROM cases c
     WHERE c.organization_id = ${organizationId}::uuid AND c.deleted_at IS NULL AND c.number IS NOT NULL AND c.court_monitoring
@@ -120,6 +137,7 @@ async function eprocCaseIds(organizationId: string, court: string, targetKey: st
         (lower(coalesce(c.court_system, '')) = 'eproc' AND upper(coalesce(c.court, '')) LIKE ${`%${court}%`})
         OR EXISTS (SELECT 1 FROM eproc_case_sync_states s WHERE s.case_id = c.id AND s.organization_id = c.organization_id AND s.target = ${targetKey})
         OR EXISTS (SELECT 1 FROM case_events e WHERE e.case_id = c.id AND e.organization_id = c.organization_id AND e.external_key LIKE ${`eproc-portfolio:${targetKey}:%`})
+        OR (${like}::text IS NOT NULL AND c.number LIKE ${like ?? ""} AND c.status <> 'CLOSED')
       )
     ORDER BY EXISTS (SELECT 1 FROM eproc_case_sync_states s2 WHERE s2.case_id = c.id AND s2.target = ${targetKey}) ASC, c.updated_at DESC
     LIMIT 2000`;
@@ -139,7 +157,7 @@ export async function requestEprocBatchSync(ctx: TenantContext, accessId: string
   if (!["CONNECTED", "SYNCING"].includes(access.status)) throw new ConflictError("Valide o login do tribunal antes de sincronizar os processos.");
   const target = getEprocPortalTarget(access.target);
   if (!target) throw new ConflictError("Destino eproc desconhecido.");
-  const caseIds = await eprocCaseIds(ctx.organizationId, target.courtCode, target.key);
+  const caseIds = await eprocCaseIds(ctx.organizationId, target.courtCode, target.key, target.degree);
   if (!caseIds.length) throw new ConflictError("Nenhum processo deste tribunal no LegalOS. Importe o acervo primeiro.");
   const open = await db.robotJob.findFirst({
     where: { organizationId: ctx.organizationId, accessId: access.id, kind: "SYNC_CASE", status: { in: ["QUEUED", "RUNNING"] }, summary: { path: ["batch"], equals: true } },
