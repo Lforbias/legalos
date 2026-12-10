@@ -54,22 +54,22 @@ describe("Central Judicial: caixa de publicações (placar, filtros, concluir, d
   it("concluir e descartar (em lote) mudam o placar; reabrir volta para não tratadas", async () => {
     const before = await centralScoreboard(A.ctx);
     expect(before.pendingTotal).toBe(3);
-    const ids = (await listCentral(A.ctx, parseCentralQuery({}))).items.map((i) => i.id);
-    expect(await closeCentralNotices(A.ctx, [ids[0]], "tratar")).toBe(1);
-    expect(await closeCentralNotices(A.ctx, [ids[1], ids[2], ids[0]], "descartar", "homônimo")).toBe(2);
+    const [id0, id1, id2] = (await listCentral(A.ctx, parseCentralQuery({}))).items.map((i) => i.id) as [string, string, string];
+    expect(await closeCentralNotices(A.ctx, [id0], "tratar")).toBe(1);
+    expect(await closeCentralNotices(A.ctx, [id1, id2, id0], "descartar", "homônimo")).toBe(2);
     const after = await centralScoreboard(A.ctx);
     expect(after).toMatchObject({ pendingTotal: 0, processedToday: 1, discardedToday: 2 });
     expect(after.week.at(-1)).toMatchObject({ received: 3, pending: 0 });
     const discarded = await listCentral(A.ctx, parseCentralQuery({ status: "descartada" }));
     expect(discarded.items.every((i) => i.discardReason === "homônimo")).toBe(true);
-    await expect(closeCentralNotices(A.ctx, [ids[0]], "tratar")).rejects.toThrow(/já foi encerrada/);
+    await expect(closeCentralNotices(A.ctx, [id0], "tratar")).rejects.toThrow(/já foi encerrada/);
 
-    await reopenCentralNotice(A.ctx, ids[1]);
+    await reopenCentralNotice(A.ctx, id1);
     expect((await centralScoreboard(A.ctx)).pendingTotal).toBe(1);
   });
 
   it("não deixa encerrar publicação de outro escritório", async () => {
-    const other = (await listCentral(B.ctx, parseCentralQuery({}))).items[0];
+    const other = (await listCentral(B.ctx, parseCentralQuery({}))).items[0]!;
     await expect(closeCentralNotices(A.ctx, [other.id], "descartar")).rejects.toThrow(/não encontrada/);
     expect((await db.courtNotice.findUniqueOrThrow({ where: { id: other.id } })).status).toBe("NEW");
   });
