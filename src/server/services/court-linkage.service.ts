@@ -258,6 +258,8 @@ export async function caseCoverage(ctx: TenantContext, caseId: string, now: Date
   const c = d.cases[0];
   if (!c) return null;
   return computeCoverage({ c, lastSync: d.sync.get(c.id) ?? null, lastNotice: d.notice.get(c.id) ?? null, lastMovement: d.mov.get(c.id) ?? null, lastDjen: d.djenN.get(c.id) ?? null, connectedCourts: d.connectedCourts, djen: d.djen, now });
+}
+
 /* ───────────── Ligar de uma vez os PJe onde o escritório tem processos ───────────── */
 
 export type RecommendedPjeTarget = { key: string; label: string; court: string; cases: number };
