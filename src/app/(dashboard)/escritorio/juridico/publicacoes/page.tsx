@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { clockWatch } from "@/server/services/notice-clock.service";
+import { ClockStrip } from "@/modules/judicial/notice-clock-ui";
 import { AlertTriangle, Download, Newspaper, Search, Settings2 } from "lucide-react";
 import { Card, CardBody } from "@/components/ui/card";
 import { Pagination } from "@/components/ui/pagination";
@@ -28,10 +30,11 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
 
   const query = parseCentralQuery(sp);
   const canWrite = can(ctx, "cases:write");
-  const [list, score, alerts, options, cases] = await Promise.all([
+  const [list, score, alerts, watch, options, cases] = await Promise.all([
     listCentral(ctx, query),
     centralScoreboard(ctx),
     centralCaptureAlerts(ctx),
+    clockWatch(ctx),
     centralFilterOptions(ctx),
     canWrite ? listCases(ctx, { board: true, acervo: "all" }).then((r) => r.items.map((i) => ({ id: i.id, title: i.title, number: i.number }))) : Promise.resolve([]),
   ]);
@@ -88,6 +91,8 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
           </CardBody>
         </Card>
       </section>
+
+      <ClockStrip data={watch} />
 
       {alerts.length ? (
         <div role="alert" className="mb-4 rounded-lg border border-warning/40 bg-warning-bg p-3">
