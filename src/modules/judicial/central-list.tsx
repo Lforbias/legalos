@@ -135,6 +135,7 @@ export function CentralList({ rows, canWrite, cases }: { rows: CentralRow[]; can
                         <span className="text-xs">{r.tipo === "intimacao" ? "Intimação" : "Diário"}</span>
                       </span>
                       <p className="mt-1 text-xs text-muted">{r.kindLabel}</p>
+                      <Link href={`/escritorio/juridico/publicacoes/${r.id}`} className="mt-1 inline-block text-xs font-medium text-primary-text hover:underline">Abrir e tratar</Link>
                     </td>
                     <td className="px-3 pt-3">
                       <p className="font-medium">{r.caseNumber ?? r.case?.number ?? "Sem número"}</p>

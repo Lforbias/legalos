@@ -260,3 +260,107 @@ export async function exportCentralRows(ctx: TenantContext, query: CentralQuery)
   }
   return { headers, rows };
 }
+
+/* ───────────── Tela da publicação (Fase 3): leitura, tratamentos e o processo ao lado ───────────── */
+
+async function centralNoticeOrThrow(ctx: TenantContext, id: string) {
+  const base = baseWhere(ctx);
+  const n = await db.courtNotice.findFirst({
+    where: { ...base, id },
+    select: {
+      id: true, title: true, content: true, kind: true, status: true, court: true, courtCode: true, caseNumber: true, publishedAt: true, receivedAt: true, capturedAt: true,
+      sourceSystem: true, professionalId: true, discardReason: true, processedAt: true, processedById: true, firstViewedAt: true, caseId: true,
+    },
+  });
+  if (!n) throw new NotFoundError("Publicação não encontrada.");
+  return n;
+}
+
+/** Tudo que a tela da publicação mostra. Marca a primeira leitura no LegalOS (não é ciência no tribunal). */
+export async function getCentralNotice(ctx: TenantContext, id: string) {
+  assertCan(ctx, "cases:read");
+  const n = await centralNoticeOrThrow(ctx, id);
+  if (!n.firstViewedAt) await db.courtNotice.updateMany({ where: { id, organizationId: ctx.organizationId, firstViewedAt: null }, data: { firstViewedAt: new Date(), firstViewedById: ctx.userId } });
+  const prof = n.professionalId ? await db.professionalIdentity.findFirst({ where: { id: n.professionalId, organizationId: ctx.organizationId }, select: { name: true, oabNumber: true, oabUf: true } }) : null;
+  const [deadlines, tasks, events, notes] = await Promise.all([
+    db.deadline.findMany({ where: { organizationId: ctx.organizationId, sourceNoticeId: id }, orderBy: { dueDate: "asc" }, select: { id: true, title: true, dueDate: true, status: true } }),
+    db.task.findMany({ where: { organizationId: ctx.organizationId, sourceNoticeId: id, deletedAt: null }, orderBy: { createdAt: "asc" }, select: { id: true, title: true, dueDate: true, status: true } }),
+    db.agendaEvent.findMany({ where: { organizationId: ctx.organizationId, sourceNoticeId: id, deletedAt: null }, orderBy: { startsAt: "asc" }, select: { id: true, title: true, kind: true, startsAt: true, allDay: true } }),
+    db.noticeNote.findMany({ where: { organizationId: ctx.organizationId, noticeId: id }, orderBy: { createdAt: "asc" }, select: { id: true, body: true, createdAt: true, authorId: true } }),
+  ]);
+  const userIds = [...new Set([...notes.map((x) => x.authorId), n.processedById].filter((v): v is string => Boolean(v)))];
+  const users = userIds.length ? await db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
+  const userName = new Map(users.map((u) => [u.id, u.name ?? "—"]));
+  const available = ymdOf(n.publishedAt);
+  return {
+    id: n.id, title: n.title, content: n.content, kind: n.kind, status: n.status, court: n.court, courtCode: n.courtCode, caseNumber: n.caseNumber, sourceSystem: n.sourceSystem, discardReason: n.discardReason,
+    tipo: n.sourceSystem === "pje" || n.sourceSystem === "eproc" ? ("intimacao" as const) : ("diario" as const),
+    divulgadoEm: available,
+    publicadoEm: n.sourceSystem === "djen" && available ? djenPublicationDate(available) : null,
+    capturadoEm: n.capturedAt ?? n.receivedAt,
+    encerradaEm: n.processedAt,
+    encerradaPor: n.processedById ? userName.get(n.processedById) ?? null : null,
+    pesquisado: prof,
+    caseId: n.caseId,
+    treatments: {
+      deadlines: deadlines.map((d) => ({ ...d, dueDate: ymdOf(d.dueDate)! })),
+      tasks: tasks.map((t) => ({ ...t, dueDate: ymdOf(t.dueDate) })),
+      events: events.map((e) => ({ ...e, startsAt: e.startsAt.toISOString() })),
+      notes: notes.map((x) => ({ id: x.id, body: x.body, createdAt: x.createdAt.toISOString(), author: userName.get(x.authorId) ?? "—" })),
+    },
+  };
+}
+export type CentralNoticeView = Awaited<ReturnType<typeof getCentralNotice>>;
+
+/** Card do processo ao lado da publicação: o que está pendente e o que aconteceu por último. */
+export async function centralCaseCard(ctx: TenantContext, caseId: string) {
+  assertCan(ctx, "cases:read");
+  const c = await db.case.findFirst({
+    where: { id: caseId, organizationId: ctx.organizationId, deletedAt: null, ...caseVisibility(ctx) },
+    select: { id: true, title: true, number: true, court: true, courtUnit: true, area: true, status: true,
+      members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { name: true } } } },
+      parties: { select: { name: true, role: true, clientId: true }, take: 6 } },
+  });
+  if (!c) return null;
+  const now = new Date();
+  const [deadlines, tasks, events, history] = await Promise.all([
+    db.deadline.findMany({ where: { organizationId: ctx.organizationId, caseId, status: { in: ["DRAFT", "VALIDATED"] } }, orderBy: { dueDate: "asc" }, take: 5, select: { id: true, title: true, dueDate: true, status: true } }),
+    db.task.findMany({ where: { organizationId: ctx.organizationId, caseId, deletedAt: null, status: { in: ["TODO", "IN_PROGRESS", "WAITING"] } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }], take: 5, select: { id: true, title: true, dueDate: true } }),
+    db.agendaEvent.findMany({ where: { organizationId: ctx.organizationId, caseId, deletedAt: null, startsAt: { gte: now } }, orderBy: { startsAt: "asc" }, take: 5, select: { id: true, title: true, kind: true, startsAt: true, allDay: true } }),
+    db.caseEvent.findMany({ where: { organizationId: ctx.organizationId, caseId }, orderBy: { occurredAt: "desc" }, take: 6, select: { id: true, title: true, source: true, occurredAt: true } }),
+  ]);
+  return {
+    id: c.id, title: c.title, number: c.number, court: [c.court, c.courtUnit].filter(Boolean).join(" · ") || null, area: c.area, status: c.status,
+    responsible: c.members.map((m) => m.user.name).filter(Boolean).join(", ") || null,
+    client: c.parties.find((p) => p.clientId)?.name ?? null,
+    parties: c.parties.map((p) => ({ name: p.name, role: p.role })),
+    deadlines: deadlines.map((d) => ({ ...d, dueDate: ymdOf(d.dueDate)! })),
+    tasks: tasks.map((t) => ({ ...t, dueDate: ymdOf(t.dueDate) })),
+    events: events.map((e) => ({ ...e, startsAt: e.startsAt.toISOString() })),
+    history: history.map((h) => ({ ...h, occurredAt: h.occurredAt.toISOString() })),
+  };
+}
+
+/** Prende o item criado à publicação de origem (prazo, tarefa ou compromisso). */
+export async function linkTreatmentToNotice(ctx: TenantContext, noticeId: string, kind: "deadline" | "task" | "event", itemId: string) {
+  await centralNoticeOrThrow(ctx, noticeId);
+  const where = { id: itemId, organizationId: ctx.organizationId };
+  const data = { sourceNoticeId: noticeId };
+  const r = kind === "deadline" ? await db.deadline.updateMany({ where, data }) : kind === "task" ? await db.task.updateMany({ where, data }) : await db.agendaEvent.updateMany({ where, data });
+  if (r.count !== 1) throw new NotFoundError("Item não encontrado.");
+  await audit({ action: "central.notice.treatment", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "court_notice", resourceId: noticeId, metadata: { kind, itemId }, meta: ctx.meta });
+}
+
+/** Garante que a publicação existe e é visível; devolve o processo vinculado (se houver). */
+export async function centralNoticeCase(ctx: TenantContext, noticeId: string) {
+  return (await centralNoticeOrThrow(ctx, noticeId)).caseId;
+}
+
+/** Comentário interno na publicação (não vai para o processo nem para o tribunal). */
+export async function addCentralNoticeNote(ctx: TenantContext, noticeId: string, body: string) {
+  assertCan(ctx, "cases:write");
+  const text = body.trim();
+  if (text.length < 2 || text.length > 4000) throw new ValidationError("Escreva o comentário (2 a 4.000 caracteres).", { body: ["Comentário inválido."] });
+  await centralNoticeOrThrow(ctx, noticeId);
+  await db.noticeNote.create({ data: { organizationId: ctx.organizationId, noticeId, authorId: ctx.userId, body: text } });
+}
