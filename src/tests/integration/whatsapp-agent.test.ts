@@ -92,12 +92,16 @@ describe("assistente do LegalOS no WhatsApp (IA e WhatsApp simulados)", () => {
   it("cada mensagem é respondida uma vez só", async () => {
     __setToolChatForTests({ name: "test", model: "test", async run() { return { text: "uma vez", inputTokens: 1, outputTokens: 1, model: "test", toolCalls: 0 }; } });
     const m = inbound("teste");
+    const before = sent.length; // a fila já começa a responder durante a entrada
     await routeToAgent({ id: "00000000-0000-4000-8000-000000000001", organizationId: A.org.id }, m);
     await routeToAgent({ id: "00000000-0000-4000-8000-000000000001", organizationId: A.org.id }, m);
     const row = await db.whatsappAgentMessage.findUniqueOrThrow({ where: { waMessageId: m.waMessageId } });
-    const before = sent.length;
     await Promise.all([processAgentMessage(row.id), processAgentMessage(row.id)]);
-    await new Promise((r) => setTimeout(r, 300));
+    for (let i = 0; i < 200; i++) {
+      if ((await db.whatsappAgentMessage.findUniqueOrThrow({ where: { id: row.id }, select: { status: true } })).status === "DONE") break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
     expect(sent.slice(before).filter((s) => s.body === "uma vez")).toHaveLength(1);
+    expect(await db.whatsappAgentMessage.count({ where: { waMessageId: m.waMessageId } })).toBe(1);
   });
 });
