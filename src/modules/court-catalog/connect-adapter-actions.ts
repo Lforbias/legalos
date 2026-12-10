@@ -184,3 +184,34 @@ export async function enablePjeTargetAction(targetKey: string) {
     return result;
   });
 }
+
+/** Tribunais PJe onde o escritório tem processos e que ainda não estão ligados com a credencial única. */
+export async function recommendedPjeTargetsAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const { recommendedPjeTargets } = await import("@/server/services/court-linkage.service");
+    return recommendedPjeTargets(ctx);
+  });
+}
+
+/** Liga de uma vez todos os PJe recomendados (cada um entra na fila do teste de login). */
+export async function enableRecommendedPjeAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const { recommendedPjeTargets } = await import("@/server/services/court-linkage.service");
+    const list = await recommendedPjeTargets(ctx);
+    const results: { key: string; ok: boolean; message?: string }[] = [];
+    for (const t of list) {
+      try {
+        await enablePjeTarget(ctx, t.key, "evolution");
+        results.push({ key: t.key, ok: true });
+      } catch (e) {
+        results.push({ key: t.key, ok: false, message: e instanceof Error ? e.message : "Falhou." });
+      }
+    }
+    touch();
+    return { enabled: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok) };
+  });
+}
