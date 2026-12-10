@@ -5,6 +5,7 @@ import { ACTION_TOOLS } from "./rute-action-tools";
 import { DOMAIN_TOOLS } from "./rute-domain-tools";
 import { EXPANDED_TOOLS } from "./rute-expanded-tools";
 import { AUTOS_TOOLS, documentIndex } from "./rute-autos-tools";
+import { FULL_TOOLS } from "./rute-full-tools";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
 import { maskSensitive } from "@/lib/ai/mask";
@@ -70,9 +71,10 @@ const TOOLS: ToolDef[] = [
   ...EXPANDED_TOOLS,
   ...DOMAIN_TOOLS,
   ...AUTOS_TOOLS,
+  ...FULL_TOOLS,
   {
     name: "capacidades", title: "Capacidades disponíveis", scope: "read", permission: "ai:use",
-    description: "Descobre as ferramentas disponíveis para esta pessoa e conexão, permissões e argumentos. Use para explicar o que pode consultar e fazer. Comandos propor_* exigem confirmação; comandos do tipo execute gravam diretamente quando autorizados.",
+    description: "Descobre as ferramentas disponíveis para esta pessoa e conexão, permissões e argumentos. Use para explicar o que pode consultar e fazer. Áreas cobertas: clientes e contatos, processos e autos, intimações (relógio, dossiê, sugestão de prazo), prazos, tarefas, agenda, Kanban, documentos e modelos, financeiro (lançamentos, caixa, saldos, inadimplência), honorários (contratos, cobranças, faturas, previsão), CRM, cálculos, relatórios, jurimetria, horas, Chat/WhatsApp e e-mail. Filtre por q (ex.: prazo, fatura). Comandos propor_* exigem confirmação; comandos do tipo execute gravam diretamente quando autorizados.",
     input: { type: "object", properties: { name: S("Nome exato da ferramenta para obter contrato completo, tipos e campos obrigatórios"), q: S("Filtrar nome ou título"), page: {type: "integer", minimum: 1}, limit: {type: "integer", minimum: 1, maximum: 50} } }, schema: z.object({ name: z.string().max(100).optional(), q: z.string().max(100).optional(), page: z.number().int().min(1).max(1000).default(1), limit: z.number().int().min(1).max(50).default(30) }),
     run: async (ctx, args, origin) => {
       if (args.name) {

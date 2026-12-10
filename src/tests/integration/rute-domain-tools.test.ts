@@ -17,18 +17,18 @@ describe("Expansão do catálogo compartilhado", () => {
   });
   it("descobre todas as funções sem truncamento e filtra por nome e permissão", async () => {
     const names = new Set<string>();
-    for (let page = 1; page <= 4; page++) {
+    for (let page = 1; page <= 6; page++) {
       const r = await callTool(a.ctx, scopes, origin, "capacidades", {page, limit: 30});
       expect(r.ok).toBe(true); expect(r.truncated).toBe(false);
       const data = r.data as {ferramentas: {nome: string}[]};
       data.ferramentas.forEach(t => names.add(t.nome));
     }
-    expect(names.size).toBe(92);
+    expect(names.size).toBe(141);
     expect(toolCatalog(a.ctx, scopes)).toHaveLength(names.size);
     const limited = {...a.ctx, isOwner: false, permissions: new Set(["ai:use"] as const)};
     expect((await callTool(limited, scopes, origin, "listar_contas_financeiras", {})).status).toBe(403);
     const found = await callTool(a.ctx, scopes, origin, "capacidades", {q: "custo"});
-    expect(found.data).toMatchObject({total: 2});
+    expect(found.data).toMatchObject({total: 3});
   });
   it("rejeita filtros inexistentes em vez de executar uma consulta mais ampla", async () => {
     const r = await callTool(a.ctx, scopes, origin, "listar_atividades", { cliente: "Ana" });
