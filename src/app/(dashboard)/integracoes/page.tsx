@@ -49,7 +49,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         <Card>
           <CardHeader title="DJEN — monitoramento de publicações" description="Monitore por OAB, por nome (pessoa física ou jurídica) ou por CPF/CNPJ." action={monitors.some((m) => m.enabled) ? <Badge tone="success">Monitoramento ativo</Badge> : <Badge tone="warning">Sem monitoramento ativo</Badge>} />
           <CardBody className="space-y-4 text-sm">
-            <p>Monitore pela OAB do advogado, pelo nome de uma parte ou pelo CPF/CNPJ. O sistema consulta o Diário de Justiça Eletrônico Nacional (fonte pública, sem senha nem certificado) pelo agendador do servidor; “Verificar agora” busca na hora. As publicações aparecem na Central Judicial e na ficha do processo correspondente. Em “Configurar”: tribunais, filtros contra homônimos, quem recebe aviso e descarte de duplicadas.</p>
+            <p>Monitore pela OAB do advogado, pelo nome de uma parte ou pelo CPF/CNPJ. O sistema consulta o Diário de Justiça Eletrônico Nacional (fonte pública, sem senha nem certificado) quando você usa “Verificar agora”. As publicações aparecem na Central Judicial e na ficha do processo correspondente. Em “Configurar”: tribunais, filtros contra homônimos, quem recebe aviso e descarte de duplicadas.</p>
             <MonitorList items={monitors.map(monitorView)} people={people.map((u) => ({ id: u.id, name: u.name }))} />
             <MonitorForm ufs={UFS} />
           </CardBody>
@@ -136,7 +136,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         <Card>
           <CardHeader title="DJEN — monitoramento de publicações" action={monitors.some((m) => m.enabled) ? <Badge tone="success">Ativo</Badge> : <Badge tone="warning">Desligado</Badge>} />
           <CardBody className="space-y-4 text-sm">
-            <p>Consulta a base pública do Diário de Justiça Eletrônico Nacional pela OAB do advogado, pelo nome de uma parte (pessoa física ou jurídica) ou pelo CPF/CNPJ, e mostra as publicações na Central Judicial, sem repetir. Não precisa de certificado nem de senha. A verificação automática depende do agendador do servidor (CRON_SECRET; veja docs/deploy-vps.md); “Verificar agora” busca na hora. Em “Configurar” você define os tribunais, filtros contra homônimos, quem recebe aviso e o descarte de duplicadas. Se o serviço público estiver indisponível, a tela informa a falha em vez de apresentar uma captura vazia como sucesso.</p>
+            <p>Consulta a base pública do Diário de Justiça Eletrônico Nacional pela OAB do advogado, pelo nome de uma parte (pessoa física ou jurídica) ou pelo CPF/CNPJ, e mostra as publicações na Central Judicial, sem repetir. Não precisa de certificado nem de senha. Nesta versão a verificação é feita com “Verificar agora” (a verificação automática está desligada). Em “Configurar” você define os tribunais, filtros contra homônimos, quem recebe aviso e o descarte de duplicadas. Se o serviço público estiver indisponível, a tela informa a falha em vez de apresentar uma captura vazia como sucesso.</p>
             <MonitorList items={monitors.map(monitorView)} people={people.map((u) => ({ id: u.id, name: u.name }))} recipients={BOX_AVAILABLE ? { members: rcvMembers.map((u) => ({ id: u.id, name: u.name })), teams: rcvTeams.map((t) => ({ id: t.id, name: t.name })) } : undefined} />
             <MonitorForm ufs={UFS} />
           </CardBody>
