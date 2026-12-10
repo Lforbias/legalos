@@ -2660,6 +2660,9 @@ model PushPreference {
   dailyDigest    Boolean  @default(true) @map("daily_digest")
   /// Também por e-mail (intimações novas e alertas de tribunal).
   emailAlerts    Boolean  @default(true) @map("email_alerts")
+  /// Celular para receber as publicações no WhatsApp e tratar respondendo OK.
+  whatsappPhone   String?  @map("whatsapp_phone")
+  whatsappNotices Boolean  @default(false) @map("whatsapp_notices")
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -5043,4 +5046,32 @@ model ClientUpdate {
   @@unique([caseEventId, clientId], map: "client_updates_event_client_key")
   @@index([organizationId, status], map: "client_updates_org_status_idx")
   @@map("client_updates")
+}
+
+/// Publicação enviada ao advogado pelo WhatsApp com a sugestão de prazo; a resposta OK cria o prazo.
+model NoticeWhatsappAsk {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  noticeId       String    @map("notice_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  waId           String    @map("wa_id")
+  code           String
+  title          String
+  kind           String?
+  startDate      DateTime? @map("start_date") @db.Date
+  days           Int?
+  countType      String?   @map("count_type")
+  dueDate        DateTime? @map("due_date") @db.Date
+  status         String    @default("SENT")
+  error          String?
+  waMessageId    String?   @map("wa_message_id")
+  replyMessageIds String[] @default([]) @map("reply_message_ids")
+  deadlineId     String?   @map("deadline_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  answeredAt     DateTime? @map("answered_at") @db.Timestamptz(3)
+
+  @@unique([noticeId, userId], map: "notice_whatsapp_asks_notice_user_key")
+  @@index([organizationId, status, createdAt], map: "notice_whatsapp_asks_org_status_idx")
+  @@index([waMessageId], map: "notice_whatsapp_asks_wa_message_idx")
+  @@map("notice_whatsapp_asks")
 }

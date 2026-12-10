@@ -28,7 +28,7 @@ const localHour = (tz: string, now: Date) => Number(new Intl.DateTimeFormat("en-
 type Prefs = { noticeAlerts: boolean; dailyDigest: boolean; emailAlerts: boolean };
 const DEFAULT_PREFS: Prefs = { noticeAlerts: true, dailyDigest: true, emailAlerts: true };
 
-export type JudicialAlertsResult = { orgs: number; noticeAlerts: number; movementAlerts: number; adminAlerts: number; digests: number; emails: number; pushes: number; mailDriver: boolean };
+export type JudicialAlertsResult = { orgs: number; whatsapp: number; noticeAlerts: number; movementAlerts: number; adminAlerts: number; digests: number; emails: number; pushes: number; mailDriver: boolean };
 
 async function prefsFor(organizationId: string, userIds: string[]): Promise<Map<string, Prefs>> {
   if (!userIds.length) return new Map();
@@ -82,6 +82,23 @@ async function responsiblesOf(organizationId: string, caseIds: string[]) {
     map.set(c.id, list);
   }
   return map;
+}
+
+/** Publicação nova → WhatsApp de quem ligou a opção (7h–21h; idempotente por publicação e pessoa). */
+async function whatsappAsks(org: { id: string; timezone: string }, now: Date, out: JudicialAlertsResult) {
+  const h = localHour(org.timezone, now);
+  if (h < 7 || h >= 21) return;
+  const wanted = await db.pushPreference.findMany({ where: { organizationId: org.id, whatsappNotices: true, whatsappPhone: { not: null } }, select: { userId: true } });
+  if (!wanted.length) return;
+  const notices = await db.courtNotice.findMany({
+    where: { organizationId: org.id, deletedAt: null, caseId: { not: null }, createdAt: { gte: new Date(now.getTime() - 14 * 3600_000) }, status: { in: ["NEW", "DISTRIBUTED"] }, duplicateOfId: null },
+    select: { id: true, caseId: true }, take: 200,
+  });
+  if (!notices.length) return;
+  const resp = await responsiblesOf(org.id, [...new Set(notices.map((n) => n.caseId!))]);
+  const ok = new Set(wanted.map((w) => w.userId));
+  const { sendNoticeAsk } = await import("./notice-whatsapp.service");
+  for (const n of notices) for (const r of resp.get(n.caseId!) ?? []) if (ok.has(r.userId) && (await sendNoticeAsk(org.id, n.id, r.userId, now)) === "SENT") out.whatsapp++;
 }
 
 async function noticeAndMovementAlerts(org: { id: string; timezone: string }, now: Date, out: JudicialAlertsResult) {
@@ -226,11 +243,11 @@ async function digests(org: { id: string; timezone: string }, now: Date, out: Ju
 
 export async function runJudicialAlerts(now: Date = new Date()): Promise<JudicialAlertsResult> {
   const { getMailer } = await import("@/lib/mail/mailer");
-  const out: JudicialAlertsResult = { orgs: 0, noticeAlerts: 0, movementAlerts: 0, adminAlerts: 0, digests: 0, emails: 0, pushes: 0, mailDriver: getMailer().delivers };
+  const out: JudicialAlertsResult = { orgs: 0, whatsapp: 0, noticeAlerts: 0, movementAlerts: 0, adminAlerts: 0, digests: 0, emails: 0, pushes: 0, mailDriver: getMailer().delivers };
   const orgs = await db.organization.findMany({ where: { deletedAt: null, suspendedAt: null }, select: { id: true, timezone: true } });
   for (const org of orgs) {
     out.orgs++;
-    for (const step of [noticeAndMovementAlerts, adminAlerts, digests]) {
+    for (const step of [noticeAndMovementAlerts, whatsappAsks, adminAlerts, digests]) {
       try {
         await step(org, now, out);
       } catch (e) {
