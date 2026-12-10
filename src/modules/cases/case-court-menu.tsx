@@ -32,7 +32,7 @@ export function CaseCourtMenu({ caseId, monitoring, closed, canWrite }: { caseId
   const item = "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-surface-2";
   return (
     <div ref={ref} className="relative">
-      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><MoreHorizontal className="h-4 w-4" aria-hidden />Ações</Button>
+      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><MoreHorizontal className="h-4 w-4" aria-hidden />Gerenciar</Button>
       {open ? (
         <div role="menu" className="absolute right-0 z-20 mt-1 w-72 rounded-lg border border-border bg-surface p-1 shadow-lg">
           <Link role="menuitem" className={item} href={`/processos/${caseId}?aba=andamentos#nova-anotacao`} onClick={() => setOpen(false)}><NotebookPen className="h-4 w-4" aria-hidden />Adicionar histórico manual</Link>

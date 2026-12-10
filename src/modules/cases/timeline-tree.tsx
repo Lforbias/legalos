@@ -57,7 +57,7 @@ function documentKey(eventId: string, document: TimelineDocument, index: number)
 
 export function TimelineTree({ events, timezone, instanceOrder, caseId, canWrite = false, clientTargets = [] }: { events: TimelineTreeEvent[]; timezone: string; instanceOrder?: string[]; caseId?: string; canWrite?: boolean; clientTargets?: SendTarget[] }) {
   const groups = instanceOrder
-    ? [...instanceOrder, ...new Set(events.map((e) => e.instance ?? "Tribunal"))].filter((v, i, a) => a.indexOf(v) === i).map((label) => ({ label, events: events.filter((e) => (e.instance ?? "Tribunal") === label) })).filter((g) => g.events.length)
+    ? [...instanceOrder, ...new Set(events.map((e) => e.instance ?? "Instância não informada"))].filter((v, i, a) => a.indexOf(v) === i).map((label) => ({ label, events: events.filter((e) => (e.instance ?? "Instância não informada") === label) })).filter((g) => g.events.length)
     : [{ label: "", events }];
   const [closedGroups, setClosedGroups] = React.useState<Set<string>>(new Set());
   const sendable = clientTargets.filter((t) => !t.blockedReason);

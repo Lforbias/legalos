@@ -653,7 +653,7 @@ async function Timeline({ caseId, ctx, tz, source, canWrite, orgName }: { caseId
           </div>
           <TimelineTree
             timezone={tz}
-            events={events.map((event) => ({ ...event, occurredAt: event.occurredAt.toISOString(), instance: instances.get(event.id) ?? "Tribunal" }))}
+            events={events.map((event) => ({ ...event, occurredAt: event.occurredAt.toISOString(), instance: instances.get(event.id) ?? "Instância não informada" }))}
             instanceOrder={[...INSTANCE_ORDER]}
             caseId={caseId}
             canWrite={canWrite}
