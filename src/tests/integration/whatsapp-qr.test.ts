@@ -197,6 +197,7 @@ describe("atendimento por WhatsApp — conexão por QR-Code (driver FALSO)", () 
     // A troca de chave é global: tira sobras de outros arquivos de teste, cifradas com outras chaves.
     await db.courtConnection.deleteMany();
     await db.certificate.deleteMany();
+    await db.feeItauPixConfig.deleteMany();
     const newK = Buffer.alloc(32, 8);
     const rep = await rotateKeys(db, { cert: { old: key, next: newK } }, { apply: true });
     expect(rep.cert?.whatsapp).toBeGreaterThanOrEqual(1);

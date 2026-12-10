@@ -266,6 +266,9 @@ model Organization {
   portalMessages          PortalMessage[]
   feeAsaasConfig          FeeAsaasConfig?
   feeCharges              FeeCharge[]
+  feeItauPixConfig        FeeItauPixConfig?
+  feePixCharges           FeePixCharge[]
+  feePixReceipts          FeePixReceipt[]
   feeContracts            FeeContract[]
   noticeTriages           NoticeTriage[]
   serviceSessions         ServiceSession[]
@@ -1669,6 +1672,7 @@ model FinanceEntry {
   payments         FinancePayment[]
   statementMatches BankStatementLine[] @relation("StatementMatchedEntry")
   invoice          FeeInvoice?         @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  pixCharges       FeePixCharge[]
 
   @@index([organizationId, dueDate])
   @@map("finance_entries")
@@ -3678,6 +3682,83 @@ model FeeCharge {
   @@index([organizationId, entryId])
   @@index([organizationId, status])
   @@map("fee_charges")
+}
+
+/// Pix Itaú: credenciais da API Pix do Itaú DO ESCRITÓRIO (tudo cifrado com a chave do cofre). Nasce desligada.
+model FeeItauPixConfig {
+  id                  String    @id @default(uuid()) @db.Uuid
+  organizationId      String    @unique @map("organization_id") @db.Uuid
+  clientIdEnc         String    @map("client_id_enc")
+  clientSecretEnc     String    @map("client_secret_enc")
+  certEnc             String?   @map("cert_enc")
+  keyEnc              String?   @map("key_enc")
+  certSubject         String?   @map("cert_subject")
+  certNotAfter        DateTime? @map("cert_not_after") @db.Timestamptz(3)
+  pixKey              String    @map("pix_key")
+  sandbox             Boolean   @default(true)
+  enabled             Boolean   @default(false)
+  accountId           String?   @map("account_id") @db.Uuid
+  tokenUrl            String?   @map("token_url")
+  apiUrl              String?   @map("api_url")
+  webhookToken        String    @map("webhook_token")
+  webhookRegisteredAt DateTime? @map("webhook_registered_at") @db.Timestamptz(3)
+  webhookLastAt       DateTime? @map("webhook_last_at") @db.Timestamptz(3)
+  updatedById         String?   @map("updated_by_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("fee_itau_pix_configs")
+}
+
+/// Pix Itaú: cobrança (cob imediata ou cobv com vencimento) de um honorário a receber. Baixa pelo webhook ou pela conferência.
+model FeePixCharge {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  entryId        String    @map("entry_id") @db.Uuid
+  clientId       String    @map("client_id") @db.Uuid
+  txid           String    @unique
+  kind           String
+  value          Decimal   @db.Decimal(14, 2)
+  dueDate        DateTime? @map("due_date") @db.Date
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(3)
+  status         String    @default("PENDING")
+  pixCopiaECola  String    @map("pix_copia_e_cola")
+  location       String?
+  paidValue      Decimal?  @map("paid_value") @db.Decimal(14, 2)
+  paidAt         DateTime? @map("paid_at") @db.Timestamptz(3)
+  lastCheckedAt  DateTime? @map("last_checked_at") @db.Timestamptz(3)
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  entry        FinanceEntry    @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  receipts     FeePixReceipt[]
+
+  @@index([organizationId, entryId], map: "fee_pix_charges_org_entry_idx")
+  @@index([organizationId, status], map: "fee_pix_charges_org_status_idx")
+  @@map("fee_pix_charges")
+}
+
+/// Pix Itaú: cada Pix recebido (endToEndId) — índice único garante uma baixa só.
+model FeePixReceipt {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  chargeId       String   @map("charge_id") @db.Uuid
+  e2eId          String   @unique @map("e2e_id")
+  value          Decimal  @db.Decimal(14, 2)
+  paidAt         DateTime @map("paid_at") @db.Timestamptz(3)
+  paymentId      String?  @map("payment_id") @db.Uuid
+  source         String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  charge       FeePixCharge @relation(fields: [chargeId], references: [id], onDelete: Cascade)
+
+  @@index([chargeId], map: "fee_pix_receipts_charge_idx")
+  @@map("fee_pix_receipts")
 }
 
 /// 5.0-F3: contrato de êxito (honorário só quando o processo render) — o que deve entrar quando terminar.
