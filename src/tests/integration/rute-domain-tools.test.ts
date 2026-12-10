@@ -28,7 +28,7 @@ describe("Expansão do catálogo compartilhado", () => {
     const limited = {...a.ctx, isOwner: false, permissions: new Set(["ai:use"] as const)};
     expect((await callTool(limited, scopes, origin, "listar_contas_financeiras", {})).status).toBe(403);
     const found = await callTool(a.ctx, scopes, origin, "capacidades", {q: "custo"});
-    expect(found.data).toMatchObject({total: 2});
+    expect(found.data).toMatchObject({total: 3});
   });
   it("rejeita filtros inexistentes em vez de executar uma consulta mais ampla", async () => {
     const r = await callTool(a.ctx, scopes, origin, "listar_atividades", { cliente: "Ana" });
