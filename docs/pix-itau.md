@@ -23,7 +23,7 @@ chama o webhook do LegalOS. O sistema confirma o Pix na API do Itaú e dá a bai
 1. Acesso à **API Pix Recebimentos** pelo Portal do Desenvolvedor Itaú, com `client_id` e `client_secret`. Comece pelo sandbox, se o Itaú liberar.
 2. O **certificado de produção** (`.crt`) e a **chave privada** (`.key`) em PEM, sem senha, emitidos pelo Itaú para essa credencial.
 3. A **chave Pix** da conta PJ que recebe (CNPJ, e-mail, celular ou aleatória).
-4. Os **endereços** de token e de API que o portal mostra. O padrão está na tela. O Itaú já trocou `secure.api.itau` por `secure.gateway.api.itau`, então, se o portal indicar outro endereço, use o campo "Avançado".
+4. Os **endereços** de token e de API. Os de produção (`https://sts.itau.com.br/api/oauth/token` e `https://secure.api.itau/pix_recebimentos/v2`) foram confirmados pela collection Postman do escritório. O token do sandbox é `https://sts.rdhi.com.br/api/oauth/token`, mas a URL da API do sandbox ainda não foi confirmada. O padrão está na tela. O Itaú já trocou `secure.api.itau` por `secure.gateway.api.itau`, então, se o portal indicar outro endereço, use o campo "Avançado".
 5. Para a camada 2 (mTLS no webhook): a **cadeia de certificados (CA)** que o Itaú usa ao chamar webhooks.
 
 Tudo é cadastrado pela tela **Financeiro → Cobrança → Pix Itaú**, nunca por chat ou e-mail. Depois de salvar:
