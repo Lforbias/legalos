@@ -326,7 +326,7 @@ export async function centralCaseCard(ctx: TenantContext, caseId: string) {
   const c = await db.case.findFirst({
     where: { id: caseId, organizationId: ctx.organizationId, deletedAt: null, ...caseVisibility(ctx) },
     select: { id: true, title: true, number: true, court: true, courtUnit: true, area: true, status: true,
-      members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { name: true } } } },
+      members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } } },
       parties: { select: { name: true, role: true, clientId: true }, take: 6 } },
   });
   if (!c) return null;
@@ -340,6 +340,7 @@ export async function centralCaseCard(ctx: TenantContext, caseId: string) {
   return {
     id: c.id, title: c.title, number: c.number, court: [c.court, c.courtUnit].filter(Boolean).join(" · ") || null, area: c.area, status: c.status,
     responsible: c.members.map((m) => m.user.name).filter(Boolean).join(", ") || null,
+    responsibleId: c.members[0]?.user.id ?? null,
     client: c.parties.find((p) => p.clientId)?.name ?? null,
     parties: c.parties.map((p) => ({ name: p.name, role: p.role })),
     deadlines: deadlines.map((d) => ({ ...d, dueDate: ymdOf(d.dueDate)! })),
