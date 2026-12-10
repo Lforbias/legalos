@@ -31,6 +31,8 @@ export type LoginOptions = {
   onProgress?: LoginProgress;
   /** Assinador A1 do cofre: faz o papel do PJeOffice no login por certificado do SSO. */
   certificateSigner?: PjeOfficeSigner;
+  /** Uso interno: já refez a entrada uma vez porque o PJe pediu a autenticação de novo depois do login. */
+  reauthenticated?: boolean;
   /** Quando o portal não abre a tempo, testa a saída (país do proxy e resposta do tribunal) para separar proxy de tribunal. */
   diagnoseNetwork?: boolean;
   /** Saída lenta (proxy): mais tempo para abrir o portal e para cada etapa; segue assim que a tela responde. */
@@ -130,6 +132,7 @@ async function waitFor(page: Page, target: PjeTarget, until: (s: PageState) => b
 
 export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredentials, opts: LoginOptions = {}): Promise<LoginOutcome> {
   const names = opts.names ?? [];
+  const usedOtp = opts.usedOtpSteps ?? new Set<number>();
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
   const slow = Boolean(opts.slowNetwork);
@@ -185,7 +188,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
         const body = await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120)).catch(() => "");
         const detail = [`HTTP 403`, headers["server"] ? `server=${headers["server"]}` : "", headers["x-amzn-waf-action"] || headers["x-amz-cf-id"] ? "AWS" : "", headers["cf-ray"] ? "Cloudflare" : "", title ? `título "${redactText(title, names).slice(0, 60)}"` : "", body ? `texto "${redactText(body, names)}"` : "página vazia"].filter(Boolean).join(" · ");
         await opts.onProgress?.(`Diagnóstico do bloqueio: ${detail}.`, "WARN");
-        return failOpen("O firewall do PJe deste tribunal recusou o acesso do robô (HTTP 403). O diagnóstico acima mostra o tipo de bloqueio; mande o print do terminal ao suporte do LegalOS.", false, detail.slice(0, 240));
+        return failOpen("O firewall do PJe deste tribunal recusou o acesso do robô (HTTP 403), em geral pelo endereço do servidor. O suporte do LegalOS pode fazer este tribunal sair pelo proxy brasileiro.", false, detail.slice(0, 240));
       }
       await opts.onProgress?.("O desafio do firewall foi resolvido pelo navegador; seguindo para o login.");
     }
@@ -206,7 +209,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       await opts.onProgress?.(`Teste da saída: ${where ? `a página parou em ${where} · ` : "a página não chegou a carregar · "}${probe || "sem resultado"}.`, "WARN");
     }
     if (blocked) {
-      return failOpen("O PJe deste tribunal derrubou a conexão do robô antes de mostrar a página. É como o firewall desse tribunal recusa um acesso; o diagnóstico acima mostra o código. Mande o print do terminal ao suporte do LegalOS.", true, detail);
+      return failOpen("O PJe deste tribunal derrubou a conexão do robô antes de mostrar a página: é como o firewall desse tribunal recusa um acesso. O suporte do LegalOS pode fazer este tribunal sair pelo proxy brasileiro.", true, detail);
     }
     return failOpen("Não foi possível abrir o PJe do tribunal agora. O sistema tentará de novo.", true, detail);
   }
@@ -276,7 +279,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   if (s.kind === "OTP") {
     if (!creds.otpSecret) return failWithLog("OTP_MISSING", "O PJe pediu o código do 2º fator, mas a chave dele não está cadastrada.", false);
     await opts.onProgress?.("PJe solicitou o autenticador; gerando o código temporário. O código não aparece no terminal.");
-    const used = opts.usedOtpSteps ?? new Set<number>();
+    const used = usedOtp;
     let step = totpStep(now());
     const msLeft = (step + 1) * TOTP_PERIOD * 1000 - now();
     if (msLeft < 6_000 || used.has(step)) {
@@ -308,7 +311,15 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       next = await waitFor(page, target, (x) => (x.kind !== "PJE_HOME" && x.kind !== "UNKNOWN") || Boolean(x.errorText), timeout, sleep);
     }
     if (next) s = next;
-    if (s.kind === "LOGIN_FORM" || s.kind === "OTP") return failUnknown("O PJe voltou a pedir a autenticação depois do login. O robô parou para não repetir credenciais.");
+    if (s.kind === "LOGIN_FORM" || s.kind === "OTP") {
+      // Alguns graus (ex.: TRT3 2º grau) não aproveitam a sessão nacional e pedem a entrada de novo. Com certificado não há
+      // senha para repetir: refaz a entrada UMA vez, assinando de novo e com um código novo do autenticador (nunca o mesmo).
+      if (creds.certificateAuth && !opts.reauthenticated) {
+        await opts.onProgress?.("O PJe pediu a autenticação de novo depois do login; refazendo a entrada uma vez com o certificado e um código novo (sem senha).", "WARN");
+        return loginPje(page, target, creds, { ...opts, usedOtpSteps: usedOtp, reauthenticated: true });
+      }
+      return failUnknown("O PJe pediu a autenticação de novo depois do login, mesmo após uma nova entrada. O robô parou para não repetir credenciais; tente de novo mais tarde.");
+    }
   }
 
   if (s.kind !== "APP") return failUnknown("Depois do login o PJe mostrou uma tela inesperada. O robô parou para não errar.");

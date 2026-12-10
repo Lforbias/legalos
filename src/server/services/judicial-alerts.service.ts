@@ -1,4 +1,5 @@
 import { db } from "@/lib/db/client";
+import { plainRobotMessage } from "./central-judicial.service";
 import { logger } from "@/lib/logging/logger";
 import { dateToYmd, diffDays, formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { renderMail } from "@/lib/mail/layout";
@@ -152,7 +153,7 @@ async function adminAlerts(org: { id: string; timezone: string }, now: Date, out
   const today = todayYmd(org.timezone, now);
   const items: { key: string; title: string; body: string }[] = [];
   if (stalled) items.push({ key: `robot-stalled:${org.id}:${today}`, title: "Robô dos tribunais parado", body: `Há trabalho na fila desde ${formatYmd(dateToYmd(stalled.runAfter))} sem começar. Nenhum tribunal está sendo atualizado até o serviço do robô voltar.` });
-  for (const a of accesses) items.push({ key: `access-problem:${a.id}:${a.statusAt?.toISOString() ?? a.status}`, title: `Tribunal com problema: ${a.label}`, body: a.statusMessage?.slice(0, 300) ?? "O login no tribunal precisa de atenção." });
+  for (const a of accesses) items.push({ key: `access-problem:${a.id}:${a.statusAt?.toISOString() ?? a.status}`, title: `Tribunal com problema: ${a.label}`, body: plainRobotMessage(a.statusMessage) || "O login no tribunal precisa de atenção." });
   for (const it of items) {
     for (const a of admins) {
       const created = await notify({ organizationId: org.id, userId: a.userId, kind: "judicial.capture_problem", title: it.title, body: it.body, link: "/escritorio/juridico/fontes", dedupeKey: `${it.key}:${a.userId}` });
@@ -195,7 +196,7 @@ export async function digestFor(organizationId: string, userId: string, tz: stri
   if (problems && (problems.stalled || problems.accesses.length)) {
     lines.push("Captura dos tribunais com problema:");
     if (problems.stalled) lines.push("• O robô dos tribunais está parado (trabalho na fila sem começar).");
-    for (const a of problems.accesses) lines.push(`• ${a.label}: ${(a.statusMessage ?? "precisa de atenção").slice(0, 160)}`);
+    for (const a of problems.accesses) lines.push(`• ${a.label}: ${(plainRobotMessage(a.statusMessage) || "precisa de atenção").slice(0, 160)}`);
   }
   return { lines, counts: { notices: newNotices, deadlines: deadlines.length, tasks } };
 }

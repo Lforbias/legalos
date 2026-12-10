@@ -16,7 +16,7 @@ const T0 = Date.UTC(2027, 0, 1, 12, 0, 5); // 5 s depois do início de uma janel
 const browser = await chromium.launch({ args: ["--no-sandbox"] }).catch(() => null);
 afterAll(async () => { await browser?.close(); });
 
-type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; homeAfterLogin?: boolean; wafChallenge?: boolean; dropConnection?: boolean };
+type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; homeAfterLogin?: boolean; wafChallenge?: boolean; dropConnection?: boolean; reauthOnce?: boolean; reauthAlways?: boolean };
 const page = (body: string) => `<!doctype html><html><head><title>Entrar</title></head><body>${body}</body></html>`;
 const loginPage = (err = "", certificate = false) => page(`<h1>Acesse sua conta</h1>${err ? `<span id="input-error" class="kc-feedback-text">${err}</span>` : ""}<form id="loginForm" method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=login"><input id="username" name="username" type="text"><input id="password" name="password" type="password"><input id="kc-login" type="submit" value="Entrar"></form>${certificate ? `<a href="${SSO}/certificate">Seu certificado digital</a>` : ""}`);
 const otpPage = (err = "") => page(`<h1>Código de verificação</h1>${err ? `<span class="kc-feedback-text">${err}</span>` : ""}<form method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=otp"><input id="otp" name="otp" type="text"><input id="kc-login" type="submit" value="Entrar"></form>`);
@@ -25,6 +25,7 @@ async function withFixture<T>(sc: Scenario, fn: (page: Page, log: { posts: strin
   const ctx: BrowserContext = await browser!.newContext();
   const log = { posts: [] as string[] };
   let ssoAuthed = false;
+  let otpOk = 0;
   await ctx.route("**/*", async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -49,7 +50,8 @@ async function withFixture<T>(sc: Scenario, fn: (page: Page, log: { posts: strin
     log.posts.push(url.searchParams.get("step") ?? "?");
     if (url.searchParams.get("step") === "otp") {
       if (verifyTotp(SECRET, form.get("otp") ?? "", clock.now) === null) return html(otpPage("Código inválido."));
-      ssoAuthed = true;
+      otpOk += 1;
+      ssoAuthed = !(sc.reauthAlways || (sc.reauthOnce && otpOk === 1));
       return redirect(sc.homeAfterLogin ? `${appOrigin}${portalTarget.loginPath}` : `${appOrigin}/pje/home.seam`);
     }
     if (sc.block) return html(loginPage("Conta temporariamente bloqueada por excesso de tentativas."));
@@ -134,6 +136,31 @@ describe.skipIf(!browser)("robô de login do PJe (réplica do SSO)", () => {
       expect(events.some((m) => m.includes("voltou à página de entrada"))).toBe(true);
       expect(events.at(-1)).toContain("Login confirmado pelo portal");
     }, trt2);
+  });
+
+  it("TRT3 2º grau: o PJe pede a entrada de novo; refaz UMA vez com certificado e um código novo", { timeout: 30_000 }, async () => {
+    const trt = getPjeTarget("trt2-1g")!;
+    await withFixture({ password: "", otp: true, certificate: true, pdpjHome: true, homeAfterLogin: true, reauthOnce: true }, async (p, log) => {
+      const events: string[] = [];
+      const steps = new Set<number>();
+      clock.now = T0;
+      const r = await loginPje(p, trt, creds({ document: "", password: "", otpSecret: SECRET, certificateAuth: true }), { names: ["Talita"], usedOtpSteps: steps, now: () => clock.now, sleep, stepTimeoutMs: 8_000, onProgress: (m) => { events.push(m); } });
+      expect(r.ok).toBe(true);
+      expect(log.posts).toEqual(["otp", "otp"]);
+      expect(steps.size).toBe(2);
+      expect(events.some((m) => m.includes("refazendo a entrada uma vez"))).toBe(true);
+    }, trt);
+  });
+
+  it("se o PJe pedir a entrada de novo mesmo depois de refazer, para (não fica repetindo)", { timeout: 30_000 }, async () => {
+    const trt = getPjeTarget("trt2-1g")!;
+    await withFixture({ password: "", otp: true, certificate: true, pdpjHome: true, homeAfterLogin: true, reauthAlways: true }, async (p, log) => {
+      clock.now = T0;
+      const r = await loginPje(p, trt, creds({ document: "", password: "", otpSecret: SECRET, certificateAuth: true }), { names: ["Talita"], usedOtpSteps: new Set(), now: () => clock.now, sleep, stepTimeoutMs: 8_000 });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.message).toMatch(/mesmo após uma nova entrada/);
+      expect(log.posts).toEqual(["otp", "otp"]);
+    }, trt);
   });
 
   it("conexão derrubada pelo firewall (Akamai) explica o bloqueio e mostra o código de rede", async () => {

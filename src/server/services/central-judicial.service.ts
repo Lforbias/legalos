@@ -179,21 +179,31 @@ export async function centralScoreboard(ctx: TenantContext, now = new Date()) {
   return { today, pendingToday, processedToday, discardedToday, pendingTotal, week };
 }
 
+/** Tira do texto do robô as instruções de terminal (quem lê o aviso não vê o terminal) e limita o tamanho. */
+export function plainRobotMessage(message: string | null | undefined): string {
+  return (message ?? "")
+    .split(/(?<=\.)\s+/)
+    .filter((f) => !/diagn[oó]stico acima|print do terminal|terminal ao suporte/i.test(f))
+    .join(" ")
+    .trim()
+    .slice(0, 220);
+}
+
 /** Problemas de captura que a equipe precisa ver (no lugar de uma caixa vazia que parece "tudo em dia"). */
 export async function centralCaptureAlerts(ctx: TenantContext, now = new Date()) {
   assertCan(ctx, "cases:read");
-  const alerts: { title: string; detail: string }[] = [];
+  const alerts: { title: string; detail: string; kind: "djen" | "robot" }[] = [];
   const monitors = await db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId }, select: { label: true, oabNumber: true, oabUf: true, enabled: true, lastStatus: true, lastMessage: true, lastSuccessAt: true } });
-  if (!monitors.some((m) => m.enabled)) alerts.push({ title: "Nenhuma OAB monitorada no DJEN", detail: "Sem OAB ativa, as publicações do Diário não chegam. Cadastre em Integrações → DJEN." });
+  if (!monitors.some((m) => m.enabled)) alerts.push({ kind: "djen", title: "Nenhuma OAB monitorada no DJEN", detail: "Sem OAB ativa, as publicações do Diário não chegam. Cadastre em Integrações → DJEN." });
   const STALE_MS = 6 * 3_600_000;
   for (const m of monitors.filter((x) => x.enabled)) {
     const who = `${m.label} (OAB ${m.oabUf} ${m.oabNumber})`;
-    if (m.lastStatus === "ERROR") alerts.push({ title: `${who} não está sendo monitorada`, detail: m.lastMessage?.slice(0, 200) || "A última consulta ao DJEN falhou." });
-    else if (!m.lastSuccessAt || now.getTime() - m.lastSuccessAt.getTime() > STALE_MS) alerts.push({ title: `${who} sem consulta recente ao DJEN`, detail: m.lastSuccessAt ? `Última consulta bem-sucedida há ${Math.round((now.getTime() - m.lastSuccessAt.getTime()) / 3_600_000)} h.` : "Ainda não houve consulta bem-sucedida." });
+    if (m.lastStatus === "ERROR") alerts.push({ kind: "djen", title: `${who} não está sendo monitorada`, detail: m.lastMessage?.slice(0, 200) || "A última consulta ao DJEN falhou." });
+    else if (!m.lastSuccessAt || now.getTime() - m.lastSuccessAt.getTime() > STALE_MS) alerts.push({ kind: "djen", title: `${who} sem consulta recente ao DJEN`, detail: m.lastSuccessAt ? `Última consulta bem-sucedida há ${Math.round((now.getTime() - m.lastSuccessAt.getTime()) / 3_600_000)} h.` : "Ainda não houve consulta bem-sucedida." });
   }
   const accesses = await db.portalAccess.findMany({ where: { organizationId: ctx.organizationId, enabled: true, status: { notIn: ["CONNECTED", "CONNECTING", "PENDING", "QUEUED"] } }, select: { label: true, statusMessage: true } });
-  for (const a of accesses.slice(0, 5)) alerts.push({ title: `${a.label}: o robô não está capturando`, detail: a.statusMessage?.slice(0, 200) || "Verifique em Fontes e conexões." });
-  if (accesses.length > 5) alerts.push({ title: `Mais ${accesses.length - 5} tribunal(is) com problema de captura`, detail: "Veja todos em Fontes e conexões." });
+  for (const a of accesses.slice(0, 5)) alerts.push({ kind: "robot", title: `${a.label}: andamentos e expedientes não estão chegando`, detail: plainRobotMessage(a.statusMessage) || "Verifique em Fontes e conexões." });
+  if (accesses.length > 5) alerts.push({ kind: "robot", title: `Mais ${accesses.length - 5} tribunal(is) com problema de captura`, detail: "Veja todos em Fontes e conexões." });
   return alerts;
 }
 
