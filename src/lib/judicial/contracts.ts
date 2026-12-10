@@ -172,4 +172,6 @@ export type NormalizedCommunication = {
   cancelled: boolean;
   /** Hash do conteúdo bruto recebido (prova de integridade da captura; não contém o texto). */
   rawHash: string;
+  /** Código oficial da comunicação na fonte (no DJEN, o `hash` que gera a certidão de publicação). */
+  officialHash?: string | null;
 };

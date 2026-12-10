@@ -1,7 +1,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarClock, ClipboardList, FileText, History, Scale } from "lucide-react";
+import { ArrowLeft, CalendarClock, ClipboardList, FileText, History, Scale, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/dates/format";
@@ -63,7 +63,10 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
           <p className="mt-1 text-sm text-muted">{[n.courtCode, n.court && n.court !== n.courtCode ? n.court : null, n.caseNumber ? `Processo ${n.caseNumber}` : null].filter(Boolean).join(" · ")}</p>
           {!open ? <p className="mt-1 text-xs text-muted">{n.status === "DISCARDED" ? "Descartada" : "Concluída"}{n.encerradaPor ? ` por ${n.encerradaPor}` : ""}{n.encerradaEm ? ` em ${formatDateTime(n.encerradaEm, ctx.timezone)}` : ""}{n.discardReason ? ` — ${n.discardReason}` : ""}</p> : null}
         </div>
-        {canWrite ? <NoticeStatusActions noticeId={n.id} open={open} /> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/escritorio/juridico/publicacoes/${n.id}/dossie`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm hover:bg-surface-2"><ShieldCheck className="h-4 w-4" aria-hidden />Dossiê de diligência</Link>
+          {canWrite ? <NoticeStatusActions noticeId={n.id} open={open} /> : null}
+        </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">

@@ -310,7 +310,7 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
           filtered++;
           continue;
         }
-        const out = await ingestCommunication(ctx, c, { receivedOn: today, header: djenHeader(c, who), professionalId, syncRunId: run.id, capturedAt: now, evidence: { page, windowFrom: from, windowTo: today, monitorId: m.id } });
+        const out = await ingestCommunication(ctx, c, { receivedOn: today, header: djenHeader(c, who), professionalId, syncRunId: run.id, capturedAt: now, evidence: { page, windowFrom: from, windowTo: today, monitorId: m.id, djenHash: c.officialHash ?? null, link: c.link } });
         if (out.outcome === "KNOWN") {
           known++;
           continue;
