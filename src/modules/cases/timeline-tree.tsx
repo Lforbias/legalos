@@ -5,6 +5,7 @@ import { AlertCircle, ChevronDown, ChevronRight, Download, FileText } from "luci
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/dates/format";
 import { formatBytes } from "@/lib/format/phone";
+import { explainMovement } from "@/lib/judicial/movement-explain";
 import { EVENT_KIND_LABEL } from "@/modules/cases/schemas";
 import { SendToClient, type SendTarget } from "@/modules/whatsapp/send-to-client";
 import { EventTags } from "./event-tags";
@@ -99,6 +100,7 @@ export function TimelineTree({ events, timezone, instanceOrder, caseId, canWrite
                 <ol className="relative space-y-2 border-l border-border pl-5">
                   {group.events.map((event) => {
                     const isExpanded = expanded.has(event.id);
+                    const explained = event.source === "IMPORTED" ? explainMovement(event.title, event.description) : null;
                     return (
                       <li key={event.id} className="relative">
                         <span className="absolute -left-[27px] top-2 flex h-4 w-4 items-center justify-center rounded-full border border-border bg-surface">
@@ -111,12 +113,18 @@ export function TimelineTree({ events, timezone, instanceOrder, caseId, canWrite
                               <Badge tone={event.source === "IMPORTED" ? "info" : event.source === "INTERNAL" ? "accent" : "neutral"}>{sourceText[event.source]}</Badge>
                               {event.kind !== "NOTE" ? <span className="text-xs text-muted">{EVENT_KIND_LABEL[event.kind] ?? event.kind}</span> : null}
                             </div>
+                            {explained ? (
+                              <div className={`mt-2 rounded-md border px-2.5 py-1.5 text-sm ${explained.level === "acao" ? "border-warning/40 bg-warning-bg" : "border-border bg-surface-2"}`} data-testid="movement-explained">
+                                <span className="font-medium">Em português:</span> {explained.plain}
+                                {explained.next ? <span className="block text-xs text-muted"><span className="font-medium text-fg">Próximo passo:</span> {explained.next}</span> : null}
+                              </div>
+                            ) : null}
                             {event.description ? <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{event.description}</p> : null}
                             <p className="mt-2 text-xs text-muted">{formatDateTime(new Date(event.occurredAt), timezone)}{event.authorName ? ` · ${event.authorName}` : ""}</p>
                             {caseId && (canWrite || (event.tags?.length ?? 0) > 0) ? <EventTags caseId={caseId} eventId={event.id} tags={event.tags ?? []} canWrite={canWrite} /> : null}
                             {event.source === "IMPORTED" && sendable.length ? (
                               <div className="mt-2 flex flex-wrap gap-2">
-                                {sendable.map((t) => <SendToClient key={t.clientId} compact source="case" caseId={caseId} target={{ ...t, suggested: `Olá, ${t.name.split(" ")[0]}! Houve uma movimentação no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${event.title}. Qualquer dúvida, estamos à disposição.` }} />)}
+                                {sendable.map((t) => <SendToClient key={t.clientId} compact source="case" caseId={caseId} target={{ ...t, suggested: explained ? `Olá, ${t.name.split(" ")[0]}! Novidade no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${explained.client}. Qualquer dúvida, estamos à disposição.` : `Olá, ${t.name.split(" ")[0]}! Houve uma movimentação no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${event.title}. Qualquer dúvida, estamos à disposição.` }} />)}
                               </div>
                             ) : null}
                             {event.documents.length > 0 ? (
