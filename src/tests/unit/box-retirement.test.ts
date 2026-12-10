@@ -18,11 +18,10 @@ describe("remoção do módulo judicial", () => {
     for (const path of ["/box", "/box/conexoes", "/caixa-de-entrada/id", "/peticoes/nova", "/certificados", "/integracoes/pje", "/configuracoes/credenciais", "/processos/id/autos", "/downloads/legalos-pje.zip"]) {
       expect(proxy(new NextRequest(`https://example.test${path}`, { method: "POST" })).status).toBe(404);
     }
-    for (const path of ["/api/v1/pje/discoveries", "/api/v1/notices", "/api/certificates", "/api/box/events", "/api/webhooks/legalmail", "/api/cron/djen", "/api/cron/mni", "/api/cron/robots", "/api/cron/petition-queue"]) {
+    for (const path of ["/api/v1/pje/discoveries", "/api/v1/notices", "/api/certificates", "/api/box/events", "/api/webhooks/legalmail", "/api/cron/mni", "/api/cron/robots", "/api/cron/petition-queue"]) {
       expect(proxy(new NextRequest(`https://example.test${path}`, { method: "POST" })).status).toBe(410);
     }
     expect(isBoxPath("/box-v3/entrada")).toBe(true);
-    expect(isBoxPath("/api/cron/djen")).toBe(true);
   });
   it("mantém caminhos compartilhados e permissões de Func, Chat, API e documentos", () => {
     for (const path of ["/dashboard", "/atendimento", "/integracoes", "/api/v1/tools", "/api/ready", "/documentos", "/processos/id"]) expect(isBoxPath(path)).toBe(false);
@@ -37,8 +36,8 @@ describe("remoção do módulo judicial", () => {
     // MNI (sessão autenticada em tribunal), fila de peticionamento e fila de autos continuam presos à retirada do Box.
     for (const run of [() => runMniAll(), () => runDueSchedules(), () => runAutosQueue(), () => enqueueDueSyncs()]) await expect(run()).rejects.toThrow("foi removido");
   });
-  it("bloqueia a rota antiga de captura do DJEN", () => {
-    expect(isBoxPath("/api/cron/djen")).toBe(true);
+  it("mantém a captura pública do DJEN agendável (não depende do Box)", () => {
+    expect(isBoxPath("/api/cron/djen")).toBe(false);
   });
   it("retira atalhos, apresentação comercial e agendamentos do Box", () => {
     expect(SETTINGS_ITEMS.some(item => isBoxPath(item.href))).toBe(false);
@@ -48,7 +47,8 @@ describe("remoção do módulo judicial", () => {
     expect(INTEGRATIONS.some(i => i.name === "DataJud (CNJ)")).toBe(true);
     expect(INTEGRATIONS.some(i => i.name === "PJe / MNI")).toBe(false);
     const cron = fs.readFileSync("scripts/server/install-cron.sh", "utf8");
-    for (const job of ["djen", "mni", "robots", "petition-queue", "autos-queue", "monitoring"]) expect(cron).not.toContain(`cron-call.sh ${job}`);
+    for (const job of ["mni", "robots", "petition-queue", "autos-queue", "monitoring"]) expect(cron).not.toContain(`cron-call.sh ${job}`);
+    expect(cron).toContain("cron-call.sh djen"); // fonte pública, não é Box
     expect(cron).toContain("cron-call.sh chat-sla"); expect(cron).toContain("backup-docker.sh");
   });
 });

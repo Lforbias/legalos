@@ -197,7 +197,7 @@ export function MonitorForm({ ufs }: { ufs: string[] }) {
   return (
     <div className="space-y-3">
       {error ? <Alert tone="error">{error}</Alert> : null}
-      {ok ? <Alert tone="success">Monitoramento cadastrado. Use “Verificar agora” para buscar os últimos 7 dias.</Alert> : null}
+      {ok ? <Alert tone="success">Monitoramento cadastrado. Use “Verificar agora” para buscar os últimos 7 dias; depois a verificação é automática.</Alert> : null}
       <div role="radiogroup" aria-label="Monitorar por" className="flex flex-wrap gap-2">
         {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
           <Button key={k} role="radio" aria-checked={kind === k} variant={kind === k ? "primary" : "secondary"} onClick={() => { setKind(k); setError(null); }}>

@@ -2,6 +2,7 @@
 # Instala os agendamentos do LegalOS em /etc/cron.d/legalos (como root). Pode rodar de novo sem problema.
 #   a cada minuto  → entrega de webhooks
 #   a cada 5 min   → fila de e-mails e SLA de resposta do Chat
+#   a cada 30 min  → publicações do DJEN (fonte pública, não é Box)
 #   Box retirado: sem captura judicial, peticionamento, autos ou robôs
 #   03:00 (diário) → backup criptografado
 #   domingo 04:00  → verificação (restauração de teste) do último backup
@@ -22,6 +23,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 */5 * * * *  root $S/cron-call.sh chat-sla
 * * * * *  root $S/cron-call.sh chat-extras
 */15 * * * * root $S/cron-call.sh push-due
+*/30 * * * * root $S/cron-call.sh djen
 0 3 * * *    root $S/backup-docker.sh >> /var/log/legalos-backup.log 2>&1
 0 4 * * 0    root $S/verify-backup-docker.sh >> /var/log/legalos-backup.log 2>&1
 CRON
