@@ -5012,3 +5012,21 @@ model PilotTermAcceptance {
   @@index([organizationId])
   @@map("pilot_term_acceptances")
 }
+
+/// Cliente informado: mensagem sugerida ao cliente por movimentação relevante; só sai depois que uma pessoa aprova.
+model ClientUpdate {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  caseId         String    @map("case_id") @db.Uuid
+  caseEventId    String    @map("case_event_id") @db.Uuid
+  clientId       String    @map("client_id") @db.Uuid
+  text           String
+  status         String    @default("PENDING")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  handledAt      DateTime? @map("handled_at") @db.Timestamptz(3)
+  handledById    String?   @map("handled_by_id") @db.Uuid
+
+  @@unique([caseEventId, clientId], map: "client_updates_event_client_key")
+  @@index([organizationId, status], map: "client_updates_org_status_idx")
+  @@map("client_updates")
+}
