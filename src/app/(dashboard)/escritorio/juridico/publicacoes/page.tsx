@@ -91,7 +91,8 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
 
       {alerts.length ? (
         <div role="alert" className="mb-4 rounded-lg border border-warning/40 bg-warning-bg p-3">
-          <p className="flex items-center gap-2 text-sm font-medium text-warning"><AlertTriangle className="h-4 w-4" aria-hidden />Atenção: há falhas na captura. Publicações podem estar faltando.</p>
+          <p className="flex items-center gap-2 text-sm font-medium text-warning"><AlertTriangle className="h-4 w-4" aria-hidden />{alerts.some((a) => a.kind === "djen") ? "Atenção: o Diário (DJEN) não está sendo consultado. Publicações podem estar faltando." : "Atenção: o robô não está capturando em alguns tribunais."}</p>
+          {alerts.some((a) => a.kind === "djen") ? null : <p className="mt-1 text-xs text-muted">As publicações do Diário (DJEN) continuam chegando normalmente. O que falta nestes tribunais são os andamentos e os expedientes que o robô traz do PJe.</p>}
           <ul className="mt-2 space-y-1 text-sm">
             {alerts.map((a) => <li key={a.title}><span className="font-medium">{a.title}.</span> <span className="text-muted">{a.detail}</span></li>)}
           </ul>
