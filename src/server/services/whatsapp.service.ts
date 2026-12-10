@@ -498,12 +498,17 @@ export async function searchClientsForLink(ctx: TenantContext, q: string) {
   return db.client.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, OR: [{ name: { contains: term, mode: "insensitive" } }, { document: { contains: term.replace(/\D/g, "") || "\u0000" } }] }, orderBy: { name: "asc" }, take: 8, select: { id: true, name: true } });
 }
 
-/** Inicia uma conversa para falar com um cliente que ainda não escreveu: só é possível por modelo aprovado. */
+/** Inicia uma conversa para falar com um cliente que ainda não escreveu (na API oficial, fora da janela de 24 h, só por modelo aprovado). */
 export async function startConversation(ctx: TenantContext, input: { phone: string; clientId?: string | null; accountId?: string | null }) {
   assertCan(ctx, "whatsapp:write");
   const waId = normalizeWaId(input.phone);
   if (!waId) throw new ValidationError("Telefone inválido.", { phone: ["Informe DDD e número (ex.: 71 99999-8888)."] });
-  const { account } = await loadAuth(ctx.organizationId, input.accountId ?? undefined);
+  // só precisa saber qual número do escritório usar: vale para a API oficial e para o QR-Code (o envio escolhe o meio)
+  const account = input.accountId
+    ? await db.whatsappAccount.findFirst({ where: { id: input.accountId, organizationId: ctx.organizationId }, select: { id: true, enabled: true } })
+    : await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true }, select: { id: true, enabled: true } });
+  if (!account) throw new ConflictError("O WhatsApp ainda não foi conectado neste escritório.");
+  if (!account.enabled) throw new ConflictError("O WhatsApp está desligado neste escritório.");
   let clientId: string | null = null;
   if (input.clientId) {
     const cl = await db.client.findFirst({ where: { id: input.clientId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, name: true } });
