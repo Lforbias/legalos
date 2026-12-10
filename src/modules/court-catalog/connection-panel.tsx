@@ -8,7 +8,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Plug, CheckCircle2, Clock, AlertTriangle, XCircle, Plus, KeyRound } from "lucide-react";
 import { listAvailableTargetsAction, listConnectionsAction, listPortalCertificatesAction, type AvailableTarget, type ConnectionInfo } from "./connection-actions";
-import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction, syncPjePortfolioAction, getPjeIdentityAction, enablePjeTargetAction, enableEsajAction } from "./connect-adapter-actions";
+import { testConnectionAction, toggleConnectionAction, deleteConnectionAction, syncEprocPortfolioAction, syncAllEprocCasesAction, syncPjePortfolioAction, getPjeIdentityAction, enablePjeTargetAction, enableEsajAction, recommendedPjeTargetsAction, enableRecommendedPjeAction } from "./connect-adapter-actions";
 import type { PjeIdentitySummary } from "@/server/services/portal-access.service";
 import { ConnectAdapterForm } from "./connect-form";
 import { PortalCertificateUpload } from "./portal-certificate-upload";
@@ -205,6 +205,33 @@ function EsajRow({ esaj, hasCertificate, onDone }: { esaj: PjeIdentitySummary["e
   );
 }
 
+function RecommendedPje({ onDone }: { onDone: () => void }) {
+  const [items, setItems] = useState<{ key: string; label: string; court: string; cases: number }[] | null>(null);
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<{ tone: "success" | "error"; text: string }>();
+  useEffect(() => { recommendedPjeTargetsAction().then((r) => setItems(r.ok && r.data ? r.data : [])); }, []);
+  if (!items?.length) return null;
+  const courts = [...new Set(items.map((i) => i.court))];
+  return (
+    <div className="space-y-2 rounded-md border border-primary/30 bg-info-bg p-3 text-sm" data-testid="pje-recommended">
+      <p className="font-medium">Tribunais PJe onde o escritório tem processos e que ainda não estão ligados</p>
+      <ul className="text-xs text-muted">
+        {courts.map((c) => { const its = items.filter((i) => i.court === c); return <li key={c}>{c}: {its[0]!.cases} processo(s) — {its.map((i) => i.label.replace(/^\S+ · /, "")).join(" e ")}</li>; })}
+      </ul>
+      <Button size="sm" loading={pending} onClick={() => start(async () => {
+        const r = await enableRecommendedPjeAction();
+        if (!r.ok) { setMsg({ tone: "error", text: r.message ?? "Não foi possível ligar." }); return; }
+        const f = r.data?.failed ?? [];
+        setMsg({ tone: f.length ? "error" : "success", text: `${r.data?.enabled ?? 0} acesso(s) ligado(s) e na fila do teste de login.${f.length ? ` Não ligou: ${f.map((x) => `${x.key} (${x.message})`).join("; ")}` : ""}` });
+        setItems([]);
+        onDone();
+      })}>Ligar todos ({items.length})</Button>
+      <p className="text-xs text-muted">Usa a credencial única acima; cada tribunal faz um teste de login antes de buscar processos.</p>
+      {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+    </div>
+  );
+}
+
 function PjeIdentityCard({ identity, onUpdate, onReload }: { identity: PjeIdentitySummary; onUpdate: () => void; onReload: () => void }) {
   const t = identity.tribunals;
   return (
@@ -224,6 +251,7 @@ function PjeIdentityCard({ identity, onUpdate, onReload }: { identity: PjeIdenti
           {t.working > 0 && <Badge tone="info">{t.working} na fila</Badge>}
           {t.needsAction > 0 && <Badge tone="warning">{t.needsAction} com pendência</Badge>}
         </div>
+        <RecommendedPje onDone={onReload} />
         <Button size="sm" variant="secondary" onClick={onUpdate}>Atualizar certificado e autenticador</Button>
         <EsajRow esaj={identity.esaj} hasCertificate={identity.hasCertificate} onDone={onReload} />
       </CardBody>
