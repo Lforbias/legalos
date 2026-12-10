@@ -35,6 +35,7 @@ import { discoverEprocPortfolio, type EprocPortfolioDiscovery } from "@/lib/robo
 import { isValidCnj } from "@/lib/validation/br-documents";
 import { ConflictError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
+import { eprocCaseIds } from "@/server/services/eproc-case-sync.service";
 import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
 import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
 import { proxyAppliesTo } from "@/lib/robots/proxy";
@@ -439,6 +440,8 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
       const requestedBy = typeof savedSummary.requestedBy === "string" ? savedSummary.requestedBy : access.userId;
       const requester = (await resolveTenantContext(requestedBy, access.organizationId, {})) ?? (await resolveTenantContext(access.userId, access.organizationId, {}));
       const totals = { total: ids.length, done: done.size, complete: 0, partial: 0, failed: 0, events: 0, documents: 0 };
+      // resultado por processo: o painel de vinculação mostra o motivo de cada falha
+      const batchResults: Record<string, { ok: boolean; message: string; at: string }> = savedSummary.batchResults && typeof savedSummary.batchResults === "object" && !Array.isArray(savedSummary.batchResults) ? { ...(savedSummary.batchResults as Record<string, { ok: boolean; message: string; at: string }>) } : {};
       let relogins = 0;
       if (!requester) caseSyncFailure = "A pessoa que pediu a sincronização não tem mais acesso a este escritório.";
       for (const caseId of ids) {
@@ -455,15 +458,17 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
           }
         } catch (error) {
           logger.warn("robot.eproc_batch_case_failed", { jobId, error: sanitizeError(error) });
+          batchResults[caseId] = { ok: false, message: (error instanceof Error ? error.message : "falhou").replace(/[\r\n]+/g, " ").slice(0, 240), at: now().toISOString() };
           result = null;
         }
+        if (result) batchResults[caseId] = { ok: result.status !== "failed", message: result.message.slice(0, 240), at: now().toISOString() };
         done.add(caseId);
         totals.done = done.size;
         if (!result || result.status === "failed") totals.failed += 1;
         else { totals[result.status] += 1; totals.events += result.insertedEvents; totals.documents += result.transferredDocuments; }
         await recordProgress(`[${totals.done}/${totals.total}] ${result?.processNumber ?? caseId}: ${result ? result.message : "falhou"}`, !result || result.status === "failed" ? "WARN" : "SUCCESS");
         // Ponto de retomada + "batimento" (evita que o trabalho seja tratado como travado durante lotes longos).
-        jobSummary = { ...jobSummary, batchDone: [...done], batchTotals: totals };
+        jobSummary = { ...jobSummary, batchDone: [...done], batchTotals: totals, batchResults };
         await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now(), message: `Sincronizando: ${totals.done}/${totals.total} processo(s).`, summary: { ...jobSummary, terminalEvents } as never } }).catch(() => undefined);
       }
       caseSync = {
@@ -668,7 +673,41 @@ async function enqueueDueEprocSyncs(now: Date): Promise<number> {
       summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: "Atualização automática do eproc agendada (processos novos e citações/intimações)." }] },
     } });
   }
-  return due.length;
+  return due.length + (await enqueueDueEprocCaseBatches(now));
+}
+
+/** Intervalo da busca automática dos processos de cada tribunal eproc ligado (padrão: 1 vez por dia). */
+export const EPROC_CASE_SYNC_INTERVAL_MS = Math.max(0, Number(process.env.EPROC_CASE_SYNC_INTERVAL_HOURS ?? 24) || 0) * 3600_000;
+const EPROC_AUTO_BATCH_MAX = Math.max(1, Number(process.env.EPROC_AUTO_BATCH_MAX ?? 150) || 150);
+
+/**
+ * Vinculação automática: sem ninguém clicar em "Sincronizar todos", cada acesso eproc conectado busca seus processos
+ * (os nunca buscados primeiro) num lote com um único login, uma vez por intervalo.
+ */
+async function enqueueDueEprocCaseBatches(now: Date): Promise<number> {
+  if (!EPROC_CASE_SYNC_INTERVAL_MS) return 0;
+  const keys = EPROC_PORTAL_TARGETS.map((t) => t.key);
+  const accesses = await db.portalAccess.findMany({
+    where: { system: EVOLUTION_EPROC_SYSTEM, target: { in: keys }, enabled: true, status: "CONNECTED", organization: { deletedAt: null, suspendedAt: null }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    select: { id: true, organizationId: true, userId: true, target: true },
+    take: 200,
+  });
+  let created = 0;
+  for (const a of accesses) {
+    const last = await db.robotJob.findFirst({ where: { accessId: a.id, kind: "SYNC_CASE", summary: { path: ["batch"], equals: true } }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+    if (last && last.createdAt.getTime() > now.getTime() - EPROC_CASE_SYNC_INTERVAL_MS) continue;
+    const target = EPROC_PORTAL_TARGETS.find((t) => t.key === a.target);
+    if (!target) continue;
+    const caseIds = (await eprocCaseIds(a.organizationId, target.courtCode, target.key, target.degree)).slice(0, EPROC_AUTO_BATCH_MAX);
+    if (!caseIds.length) continue;
+    await db.robotJob.create({ data: {
+      organizationId: a.organizationId, accessId: a.id, kind: "SYNC_CASE",
+      message: `Na fila: busca automática de ${caseIds.length} processo(s) com um único login.`,
+      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, batch: true, scheduled: true, caseIds, requestedBy: a.userId, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: `Busca automática agendada: ${caseIds.length} processo(s) (os nunca buscados primeiro).` }] },
+    } });
+    created++;
+  }
+  return created;
 }
 
 /** Agenda as checagens periódicas do PJe trabalhista (uma por acesso; nunca duplica trabalho aberto). */
