@@ -44,7 +44,7 @@ export async function lastCourtMovements(ctx: TenantContext, caseIds: string[]):
   return new Map(rows.flatMap((r) => (r._max.occurredAt ? [[r.caseId, r._max.occurredAt] as const] : [])));
 }
 
-export const INSTANCE_ORDER = ["2ª instância", "1ª instância", "Tribunais superiores", "Tribunal", "Registros do escritório"] as const;
+export const INSTANCE_ORDER = ["2ª instância", "1ª instância", "Tribunais superiores", "Instância não informada", "Registros do escritório"] as const;
 export type InstanceLabel = (typeof INSTANCE_ORDER)[number];
 const SUPERIOR = /^(STJ|STF|TST|TSE|STM)$/i;
 
@@ -80,7 +80,7 @@ export async function instancesForEvents(ctx: TenantContext, caseId: string, eve
       const set = degreesBySource.get(source);
       if (set && set.size === 1) { out.set(e.id, [...set][0]!); continue; }
     }
-    out.set(e.id, "Tribunal");
+    out.set(e.id, "Instância não informada");
   }
   return out;
 }
