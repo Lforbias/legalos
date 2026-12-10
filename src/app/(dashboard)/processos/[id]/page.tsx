@@ -70,6 +70,7 @@ import { CaseChatPanel } from "@/modules/whatsapp/case-chat-panel";
 import { TjspEprocSyncButton } from "@/modules/cases/tjsp-eproc-sync-button";
 import { CaseCourtMenu, CourtLinkBadge } from "@/modules/cases/case-court-menu";
 import { CaseCoverageLine } from "@/modules/court-catalog/coverage-panel";
+import { JurimetryCard } from "@/modules/jurimetry/jurimetry-card";
 import { caseCoverage } from "@/server/services/court-linkage.service";
 import { instancesForEvents, INSTANCE_ORDER } from "@/server/services/case-monitoring.service";
 
@@ -257,6 +258,7 @@ export default async function CaseDetailPage({
                 </CardBody>
               </Card>
             ) : null}
+            {c.number ? <JurimetryCard caseId={c.id} unit={c.courtUnit} defaultTheme={(c.subject ?? "").split(/[;,\n]/)[0]!.trim().slice(0, 60)} /> : null}
             <Card>
               <CardHeader title="Responsável" />
               <CardBody className="text-sm">{responsible ? responsible.user.name : <span className="text-muted">Não definido</span>}</CardBody>

@@ -5015,6 +5015,18 @@ model PilotTermAcceptance {
   @@map("pilot_term_acceptances")
 }
 
+/// Jurimetria do juízo (pesquisa no DJEN) guardada por alguns dias.
+model JurimetryCache {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  key            String
+  result         Json
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([organizationId, key], map: "jurimetry_cache_org_key")
+  @@map("jurimetry_cache")
+}
+
 /// Cliente informado: mensagem sugerida ao cliente por movimentação relevante; só sai depois que uma pessoa aprova.
 model ClientUpdate {
   id             String    @id @default(uuid()) @db.Uuid
