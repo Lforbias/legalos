@@ -22,6 +22,7 @@ export function normalizeDjenItem(it: DjenItem): NormalizedCommunication {
     link: it.link,
     cancelled: it.cancelada,
     rawHash: it.rawHash,
+    officialHash: it.hash,
   };
 }
 
