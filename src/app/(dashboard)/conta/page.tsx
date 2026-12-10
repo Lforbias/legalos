@@ -6,6 +6,8 @@ import { PasswordForm, ProfileForm, SessionsList } from "@/modules/account/accou
 import { PushCard } from "@/modules/push/push-card";
 import { WhatsappNoticeCard } from "@/modules/notice-whatsapp/whatsapp-notice-card";
 import { getWhatsappNoticePrefs } from "@/server/services/notice-whatsapp.service";
+import { WhatsappAgentCard } from "@/modules/notice-whatsapp/whatsapp-agent-card";
+import { getWhatsappAgentView } from "@/server/services/whatsapp-agent.service";
 import { MfaCard } from "@/modules/account/mfa-card";
 import { listSessions } from "@/server/services/auth.service";
 import { mfaStatus } from "@/server/services/mfa.service";
@@ -17,7 +19,7 @@ export const metadata: Metadata = { title: "Minha conta" };
 
 export default async function AccountPage() {
   const { session, organization, ctx } = await requireTenant();
-  const [sessions, mfa, push, waNotice] = await Promise.all([listSessions(session.user.id), mfaStatus(session.user.id), getPushView(ctx), getWhatsappNoticePrefs(ctx)]);
+  const [sessions, mfa, push, waNotice, waAgent] = await Promise.all([listSessions(session.user.id), mfaStatus(session.user.id), getPushView(ctx), getWhatsappNoticePrefs(ctx), getWhatsappAgentView(ctx)]);
   const locale = session.user.locale === "en-US" ? "en-US" : "pt-BR";
   return (
     <div className="mx-auto max-w-4xl">
@@ -62,6 +64,10 @@ export default async function AccountPage() {
             <CardBody><WhatsappNoticeCard initial={waNotice} /></CardBody>
           </Card>
         ) : null}
+        <Card className="lg:col-span-2">
+          <CardHeader title="Assistente no WhatsApp" description="Consulte e peça qualquer coisa do LegalOS pelo celular." />
+          <CardBody><WhatsappAgentCard view={waAgent} /></CardBody>
+        </Card>
         <Card className="lg:col-span-2">
           <CardHeader title="Sessões ativas" description="Encerre sessões em dispositivos que você não reconhece." />
           <CardBody>

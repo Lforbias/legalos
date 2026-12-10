@@ -143,6 +143,7 @@ export async function handleNoticeReply(organizationId: string, accountId: strin
       return null;
     }
   };
+  if (!target && code) return false; // código que não é de publicação (pode ser do assistente)
   if (!target) {
     await reply(code ? `Não achei a publicação ${code} pendente. Confira o código na mensagem.` : `Você tem ${pending.length} publicações esperando resposta. Responda OK ou NÃO seguido do código (ex.: OK ${pending[0]!.code}).`);
     return true;

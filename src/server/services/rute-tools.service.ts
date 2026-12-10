@@ -32,7 +32,7 @@ import { loadEvidence } from "@/server/judicial/evidence.service";
  */
 
 export type ToolScope = "read" | "propose" | "execute";
-export type Origin = { via: "MCP" | "ASSISTANT" | "API"; connection: string | null; provider: string; allowedScopes?: ReadonlySet<ToolScope>; /** AgentRun.id quando a chamada vem do gateway de agentes. */ traceId?: string };
+export type Origin = { via: "MCP" | "ASSISTANT" | "API" | "WHATSAPP"; connection: string | null; provider: string; allowedScopes?: ReadonlySet<ToolScope>; /** AgentRun.id quando a chamada vem do gateway de agentes. */ traceId?: string };
 type Subject = { clientId?: string; caseId?: string };
 type Json = Record<string, unknown>;
 
@@ -493,7 +493,7 @@ export async function callTool(ctx: TenantContext, scopes: ReadonlySet<ToolScope
   let code: string | undefined;
   let subject: Subject = {};
   try {
-    await assertRuteOn(ctx.organizationId, origin.via === "ASSISTANT" ? "assistant" : "mcp");
+    await assertRuteOn(ctx.organizationId, origin.via === "ASSISTANT" ? "assistant" : origin.via === "WHATSAPP" ? "whatsapp" : "mcp");
     assertCan(ctx, "ai:use");
     if (!def || (!BOX_AVAILABLE && isBoxTool(name))) throw new NotFoundError(`Ferramenta indisponível: ${name}.`);
     if (!scopes.has(def.scope)) throw new ForbiddenError("Esta conexão não tem permissão para essa ferramenta.");

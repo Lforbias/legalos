@@ -53,7 +53,7 @@ export const PROPOSAL_SCHEMAS = {
 export const TTL_DAYS = 14;
 const MAX_PENDING = 30;
 
-export type ProposalOrigin = { via: "MCP" | "ASSISTANT" | "API"; connection?: string | null; traceId?: string | null };
+export type ProposalOrigin = { via: "MCP" | "ASSISTANT" | "API" | "WHATSAPP"; connection?: string | null; traceId?: string | null };
 
 function parsePayload(kind: ProposalKind, raw: unknown): Record<string, unknown> {
   const r = PROPOSAL_SCHEMAS[kind].safeParse(raw);

@@ -14,8 +14,8 @@ export const DEFAULT_MODELS: Record<ProviderKey, string> = { ANTHROPIC: "claude-
 
 export const RUTE_ENABLED = process.env.LEGALOS_RUTE_ENABLED === "1";
 export const MCP_ENABLED = RUTE_ENABLED || process.env.LEGALOS_MCP_ENABLED === "1";
-export type RuteFeature = "mcp" | "proposals" | "assistant";
-const COL = { mcp: "mcpEnabled", proposals: "proposalsEnabled", assistant: "assistantEnabled" } as const;
+export type RuteFeature = "mcp" | "proposals" | "assistant" | "whatsapp";
+const COL = { mcp: "mcpEnabled", proposals: "proposalsEnabled", assistant: "assistantEnabled", whatsapp: "whatsappAgentEnabled" } as const;
 
 const key = () => {
   const k = mfaKey();
@@ -34,6 +34,7 @@ export async function getRuteSettings(ctx: TenantContext) {
     mcpEnabled: r?.mcpEnabled ?? false,
     proposalsEnabled: r?.proposalsEnabled ?? false,
     assistantEnabled: r?.assistantEnabled ?? false,
+    whatsappAgentEnabled: r?.whatsappAgentEnabled ?? false,
     provider: (r?.provider ?? "ANTHROPIC") as ProviderKey,
     model: r?.model ?? null,
     hasOfficeKey: !!r?.apiKeyEnc,
@@ -51,7 +52,7 @@ export async function assertRuteOn(orgId: string, feature: RuteFeature, opts: { 
   const r = await row(orgId);
   if (r?.emergencyStop && !opts.allowDuringStop) throw new ConflictError("A RUTE está em parada de emergência neste escritório. Quem administra as integrações precisa liberar.");
   if (!r || !r[COL[feature]]) {
-    const what = { mcp: "A conexão de IAs externas (MCP)", proposals: "As propostas da IA", assistant: "O assistente embutido" }[feature];
+    const what = { mcp: "A conexão de IAs externas (MCP)", proposals: "As propostas da IA", assistant: "O assistente embutido", whatsapp: "O assistente no WhatsApp" }[feature];
     throw new ConflictError(`${what} está desligada neste escritório. Quem administra as integrações pode liberar em ${feature === "mcp" ? "Integrações → MCP" : "RUTE → Situação"}.`);
   }
   return r;
