@@ -56,7 +56,9 @@ const TABS = [
 type TabKey = (typeof TABS)[number]["key"];
 
 /** Tratamentos da publicação: cada um vira o item de verdade (prazo, agenda, tarefa, histórico) ligado ao processo. */
-export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultTitle }: { noticeId: string; hasCase: boolean; startDate: string | null; members: Member[]; defaultTitle: string }) {
+export type DeadlineSuggestion = { days: number | null; countType: "BUSINESS" | "CALENDAR" | null; kind: string; actLabel: string | null; basis: string | null; requirement: string; fromText: boolean };
+
+export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultTitle, suggestion, court, responsibleId }: { noticeId: string; hasCase: boolean; startDate: string | null; members: Member[]; defaultTitle: string; suggestion?: DeadlineSuggestion | null; court?: string | null; responsibleId?: string | null }) {
   const [tab, setTab] = React.useState<TabKey>(hasCase ? "prazo" : "tarefa");
   const { run, pending, error, done } = useRun();
   const formRef = React.useRef<HTMLFormElement>(null);
@@ -64,15 +66,15 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
   const blocked = current.needsCase && !hasCase;
 
   // prazo: cálculo auxiliar a partir da publicação
-  const [days, setDays] = React.useState("");
-  const [countType, setCountType] = React.useState<"BUSINESS" | "CALENDAR">("BUSINESS");
+  const [days, setDays] = React.useState(suggestion?.days ? String(suggestion.days) : "");
+  const [countType, setCountType] = React.useState<"BUSINESS" | "CALENDAR">(suggestion?.countType ?? "BUSINESS");
   const [start, setStart] = React.useState(startDate ?? "");
   const [dueOverride, setDue] = React.useState<string | null>(null);
   const calc = React.useMemo(() => {
     const n = Number(days);
     if (!start || !Number.isInteger(n) || n < 1 || n > 3650) return null;
-    try { return calculateDeadline({ startDate: start, days: n, countType }); } catch { return null; }
-  }, [days, countType, start]);
+    try { return calculateDeadline({ startDate: start, days: n, countType, forensic: true, court: court ?? null }); } catch { return null; }
+  }, [days, countType, start, court]);
   const due = dueOverride ?? calc?.dueDate ?? "";
   const calcNote = calc?.note ?? "";
 
@@ -91,7 +93,7 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
 
   const memberSelect = (name: string, label: string) => (
     <Field label={label} htmlFor={`t-${name}`}>
-      <Select id={`t-${name}`} name={name} defaultValue="">
+      <Select id={`t-${name}`} name={name} defaultValue={responsibleId && members.some((m) => m.id === responsibleId) ? responsibleId : ""}>
         <option value="">Ninguém em especial</option>
         {members.map((m) => <option key={m.id} value={m.id}>{m.name ?? "Sem nome"}</option>)}
       </Select>
@@ -111,17 +113,31 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
         <form ref={formRef} key={tab} onSubmit={submit} className="grid gap-3 md:grid-cols-2">
           {tab === "prazo" ? (
             <>
-              <Field label="Título" htmlFor="t-title"><Input id="t-title" name="title" required minLength={3} defaultValue={`Manifestação — ${defaultTitle}`.slice(0, 200)} /></Field>
-              <Field label="Tipo de prazo" htmlFor="t-kind"><Select id="t-kind" name="kind" defaultValue="Manifestação">{DEADLINE_KINDS.map((k) => <option key={k}>{k}</option>)}</Select></Field>
+              {suggestion ? (
+                <div className="rounded-lg border border-primary/30 bg-info-bg p-3 text-sm md:col-span-2">
+                  <p className="font-medium">Sugestão automática: {suggestion.requirement}</p>
+                  {suggestion.days ? (
+                    <p className="mt-1 text-xs text-muted">{suggestion.actLabel ?? "Prazo"}: {suggestion.days} {suggestion.countType === "CALENDAR" ? "dias corridos" : "dias úteis"}{suggestion.fromText ? " (número de dias escrito na publicação)" : suggestion.basis ? ` (${suggestion.basis})` : ""}. Já preenchido abaixo; confira e ajuste se precisar.</p>
+                  ) : <p className="mt-1 text-xs text-muted">A publicação não diz o número de dias: preencha abaixo.</p>}
+                </div>
+              ) : null}
+              <Field label="Título" htmlFor="t-title"><Input id="t-title" name="title" required minLength={3} defaultValue={`${suggestion?.actLabel ?? "Manifestação"} — ${defaultTitle}`.slice(0, 200)} /></Field>
+              <Field label="Tipo de prazo" htmlFor="t-kind"><Select id="t-kind" name="kind" defaultValue={suggestion?.kind ?? "Manifestação"}>{DEADLINE_KINDS.map((k) => <option key={k}>{k}</option>)}</Select></Field>
               <Field label="Início da contagem" htmlFor="t-start" hint="Data da publicação; o dia do início não conta."><Input id="t-start" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Dias" htmlFor="t-days"><Input id="t-days" inputMode="numeric" value={days} onChange={(e) => { setDays(e.target.value.replace(/\D/g, "")); setDue(null); }} placeholder="Ex.: 15" /></Field>
                 <Field label="Contagem" htmlFor="t-count"><Select id="t-count" value={countType} onChange={(e) => setCountType(e.target.value as "BUSINESS")}><option value="BUSINESS">Dias úteis</option><option value="CALENDAR">Dias corridos</option></Select></Field>
               </div>
-              <Field label="Data fatal" htmlFor="t-due" hint={days ? "Calculada só com fins de semana e feriados nacionais: confira os feriados do tribunal." : undefined}><Input id="t-due" type="date" required value={due} onChange={(e) => setDue(e.target.value)} /></Field>
+              <Field label="Data fatal" htmlFor="t-due" hint={days ? "Considera fins de semana, feriados nacionais e forenses conhecidos e o recesso; confira feriados municipais e portarias do tribunal." : undefined}><Input id="t-due" type="date" required value={due} onChange={(e) => setDue(e.target.value)} /></Field>
               <Field label="Prazo interno (opcional)" htmlFor="t-internal"><Input id="t-internal" type="date" name="internalDueDate" /></Field>
               {memberSelect("responsibleId", "Responsável")}
               <Field label="Observações" htmlFor="t-notes"><Textarea id="t-notes" name="notes" rows={2} /></Field>
+              {calc ? (
+                <details className="rounded-lg border border-border p-2 text-xs md:col-span-2" open>
+                  <summary className="cursor-pointer font-medium">Como a data foi calculada</summary>
+                  <p className="mt-1 whitespace-pre-line text-muted">{calc.note}</p>
+                </details>
+              ) : null}
               <p className="text-xs text-muted md:col-span-2">O prazo entra como rascunho e precisa ser validado por uma pessoa em Prazos.</p>
             </>
           ) : null}

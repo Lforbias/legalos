@@ -23,6 +23,9 @@ export const prefsSchema = z.object({
   tasks: z.boolean(),
   announcements: z.boolean().default(true),
   leadDays: z.number().int().min(0, "Escolha de 0 a 3 dias.").max(3, "Escolha de 0 a 3 dias."),
+  noticeAlerts: z.boolean().default(true),
+  dailyDigest: z.boolean().default(true),
+  emailAlerts: z.boolean().default(true),
 });
 export type PrefsInput = z.infer<typeof prefsSchema>;
 

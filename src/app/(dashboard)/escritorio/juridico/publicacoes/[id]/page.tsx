@@ -8,6 +8,7 @@ import { formatDateTime } from "@/lib/dates/format";
 import { NotFoundError } from "@/lib/permissions/check";
 import { NOTICE_KIND_LABEL } from "@/modules/inbox/schemas";
 import { NoticeStatusActions, TreatmentPanel } from "@/modules/judicial/central-notice-view";
+import { deadlineSuggestion } from "@/lib/notices/triage-rules";
 import { PublicNoticeLink } from "@/modules/judicial/public-notice-link";
 import { can } from "@/server/context";
 import { listCases } from "@/server/services/case.service";
@@ -44,6 +45,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
   const parts = highlight(n.content, terms);
   const origem = n.sourceSystem === "pje" ? "Painel do PJe" : n.sourceSystem === "eproc" ? "Painel do eproc" : n.sourceSystem === "djen" ? "DJEN" : n.sourceSystem === "astrea" ? "Importada do Astrea" : "—";
   const t = n.treatments;
+  const suggestion = open ? deadlineSuggestion(`${n.title}\n${n.content}`, { court: [n.courtCode, n.court].filter(Boolean).join(" ") }) : null;
   const treatmentCount = t.deadlines.length + t.tasks.length + t.events.length + t.notes.length;
 
   return (
@@ -93,7 +95,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
                   {t.notes.map((c) => <li key={c.id} className="px-3 py-2"><p className="text-xs text-muted">{c.author} · {formatDateTime(new Date(c.createdAt), ctx.timezone)}</p><p className="whitespace-pre-wrap">{c.body}</p></li>)}
                 </ul>
               ) : null}
-              {canWrite ? <TreatmentPanel noticeId={n.id} hasCase={Boolean(n.caseId)} startDate={n.publicadoEm ?? n.divulgadoEm} members={members} defaultTitle={card?.client ?? card?.title ?? n.caseNumber ?? n.title} /> : null}
+              {canWrite ? <TreatmentPanel noticeId={n.id} hasCase={Boolean(n.caseId)} startDate={n.publicadoEm ?? n.divulgadoEm} members={members} defaultTitle={card?.client ?? card?.title ?? n.caseNumber ?? n.title} suggestion={suggestion} court={n.courtCode} responsibleId={card?.responsibleId ?? null} /> : null}
             </CardBody>
           </Card>
         </div>
