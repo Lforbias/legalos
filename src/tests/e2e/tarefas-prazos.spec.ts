@@ -52,7 +52,7 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
 
   // ---- prazo: cálculo auxiliar, rascunho e validação humana ----
   await page.goto(`${caseUrl}`);
-  await page.getByRole("navigation", { name: "Seções" }).getByRole("link", { name: "Prazos" }).click();
+  await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Atividades", exact: true }).click();
   await page.getByRole("link", { name: "Novo prazo" }).click();
   await page.getByLabel("Título").fill(`Contestação ${id}`);
   await page.getByLabel("Ciência / publicação").fill("2030-05-06");
