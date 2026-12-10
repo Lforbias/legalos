@@ -2663,6 +2663,8 @@ model PushPreference {
   /// Celular para receber as publicações no WhatsApp e tratar respondendo OK.
   whatsappPhone   String?  @map("whatsapp_phone")
   whatsappNotices Boolean  @default(false) @map("whatsapp_notices")
+  /// Conversar com o assistente do LegalOS pelo WhatsApp (mesmo celular).
+  whatsappAgent   Boolean  @default(false) @map("whatsapp_agent")
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -3781,6 +3783,7 @@ model RuteSettings {
   mcpEnabled        Boolean      @default(false) @map("mcp_enabled")
   proposalsEnabled  Boolean      @default(false) @map("proposals_enabled")
   assistantEnabled  Boolean      @default(false) @map("assistant_enabled")
+  whatsappAgentEnabled Boolean @default(false) @map("whatsapp_agent_enabled")
   provider          String       @default("ANTHROPIC") @map("provider")
   model             String?      @map("model")
   apiKeyEnc         String?      @map("api_key_enc")
@@ -3939,6 +3942,8 @@ model AssistantConversation {
   title          String             @map("title")
   caseId         String?            @map("case_id") @db.Uuid
   clientId       String?            @map("client_id") @db.Uuid
+  /// "whatsapp" para a conversa do assistente pelo celular; null nas conversas do sistema.
+  channel        String?            @map("channel")
   createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -5074,4 +5079,43 @@ model NoticeWhatsappAsk {
   @@index([organizationId, status, createdAt], map: "notice_whatsapp_asks_org_status_idx")
   @@index([waMessageId], map: "notice_whatsapp_asks_wa_message_idx")
   @@map("notice_whatsapp_asks")
+}
+
+/// Mensagem do advogado para o assistente pelo WhatsApp (fila: responde fora do webhook).
+model WhatsappAgentMessage {
+  id              String    @id @default(uuid()) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  accountId       String    @map("account_id") @db.Uuid
+  waId            String    @map("wa_id")
+  waMessageId     String    @unique(map: "whatsapp_agent_messages_wa_message_key") @map("wa_message_id")
+  kind            String    @default("text")
+  text            String?
+  mediaKey        String?   @map("media_key")
+  mediaMime       String?   @map("media_mime")
+  status          String    @default("PENDING")
+  error           String?
+  replyMessageIds String[]  @default([]) @map("reply_message_ids")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  processedAt     DateTime? @map("processed_at") @db.Timestamptz(3)
+
+  @@index([status, createdAt], map: "whatsapp_agent_messages_status_idx")
+  @@index([organizationId, userId, createdAt], map: "whatsapp_agent_messages_user_idx")
+  @@index([replyMessageIds], map: "whatsapp_agent_messages_replies_idx", type: Gin)
+  @@map("whatsapp_agent_messages")
+}
+
+/// Proposta do assistente aguardando "SIM <código>" no WhatsApp.
+model WhatsappAgentConfirm {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  proposalId     String    @unique @map("proposal_id") @db.Uuid
+  code           String
+  status         String    @default("PENDING")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(3)
+
+  @@index([organizationId, userId, status, createdAt], map: "whatsapp_agent_confirms_user_idx")
+  @@map("whatsapp_agent_confirms")
 }
