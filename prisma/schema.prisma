@@ -646,6 +646,8 @@ model Case {
   agendaEvents              AgendaEvent[]
   petitions                 PetitionFiling[]
   sharedWithPortal          Boolean                    @default(false) @map("shared_with_portal")
+  /// Vinculado ao tribunal: os robôs buscam andamentos deste processo. Desligado, só as intimações continuam chegando.
+  courtMonitoring           Boolean                    @default(true) @map("court_monitoring")
   datajudSyncedAt           DateTime?                  @map("datajud_synced_at") @db.Timestamptz(3)
   datajudClass              String?                    @map("datajud_class")
   datajudCourtUnit          String?                    @map("datajud_court_unit")
@@ -720,6 +722,7 @@ model CaseEvent {
   occurredAt     DateTime    @default(now()) @map("occurred_at") @db.Timestamptz(3)
   externalKey    String?     @map("external_key")
   createdById    String?     @map("created_by_id") @db.Uuid
+  tags           String[]    @default([])
   createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
 
   case      Case                @relation(fields: [caseId], references: [id], onDelete: Cascade)

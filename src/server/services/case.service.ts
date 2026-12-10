@@ -117,7 +117,7 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
       skip: f.board ? 0 : (page - 1) * PAGE_SIZE,
       take,
       select: {
-        id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, preStage: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true,
+        id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, preStage: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true, courtMonitoring: true,
         parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
         members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
       },

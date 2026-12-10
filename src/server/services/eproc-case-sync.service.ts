@@ -115,7 +115,7 @@ export async function getEprocCaseSyncJob(ctx: TenantContext, jobId: string) {
 async function eprocCaseIds(organizationId: string, court: string, targetKey: string) {
   const rows = await db.$queryRaw<{ id: string }[]>`
     SELECT c.id FROM cases c
-    WHERE c.organization_id = ${organizationId}::uuid AND c.deleted_at IS NULL AND c.number IS NOT NULL
+    WHERE c.organization_id = ${organizationId}::uuid AND c.deleted_at IS NULL AND c.number IS NOT NULL AND c.court_monitoring
       AND (
         (lower(coalesce(c.court_system, '')) = 'eproc' AND upper(coalesce(c.court, '')) LIKE ${`%${court}%`})
         OR EXISTS (SELECT 1 FROM eproc_case_sync_states s WHERE s.case_id = c.id AND s.organization_id = c.organization_id AND s.target = ${targetKey})
