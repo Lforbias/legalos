@@ -5,12 +5,13 @@ import https from "node:https";
  * Cliente da API Pix do Itaú (Recebimentos Pix v2, padrão Bacen): OAuth2 client_credentials + mTLS com o certificado
  * emitido pelo Itaú para o escritório. Só fala com o Itaú; não toca no banco.
  *
- * Endereços: o Itaú já mudou domínios (secure.api.itau → secure.gateway.api.itau). Os padrões abaixo podem ser
+ * Produção (token e API) confirmada pela collection Postman do escritório. Endereços: o Itaú já mudou domínios (secure.api.itau → secure.gateway.api.itau). Os padrões abaixo podem ser
  * trocados por escritório na tela (campo "Avançado"), conforme o que o Portal do Desenvolvedor Itaú mostrar.
  */
 export const ITAU_URLS = {
   prod: { token: "https://sts.itau.com.br/api/oauth/token", api: "https://secure.api.itau/pix_recebimentos/v2" },
-  sandbox: { token: "https://devportal.itau.com.br/api/jwt", api: "https://devportal.itau.com.br/sandboxapi/pix_recebimentos_ext_v2/v2" },
+  // token do sandbox conforme a collection Postman do escritório; a URL da API do sandbox ainda não foi confirmada
+  sandbox: { token: "https://sts.rdhi.com.br/api/oauth/token", api: "https://devportal.itau.com.br/sandboxapi/pix_recebimentos_ext_v2/v2" },
 } as const;
 
 export type ItauPixConfig = {
