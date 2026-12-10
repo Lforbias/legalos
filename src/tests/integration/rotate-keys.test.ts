@@ -26,6 +26,7 @@ describe("troca de chaves de cifra (rotate-keys)", () => {
     await db.clientCredential.deleteMany({});
     await db.courtCredential.deleteMany({});
     await db.whatsappAccount.deleteMany({});
+    await db.feeItauPixConfig.deleteMany({});
     A = await makeOrgWithOwner("rot");
     await db.organization.update({ where: { id: A.org.id }, data: { datajudApiKeyEnc: encryptSecret("DATAJUD-FICTICIO", oldMfa) } });
     await db.userMfa.create({ data: { userId: A.owner.id, secretEnc: encryptSecret("SEGREDO2FA", oldMfa), enabledAt: new Date() } as never });
@@ -33,6 +34,7 @@ describe("troca de chaves de cifra (rotate-keys)", () => {
     certId = (await db.certificate.create({ data: { organizationId: A.org.id, ownerUserId: A.owner.id, label: "c", subjectCn: "x", serialNumber: "1", fingerprintSha256: `fp-rot-${A.org.id}`, notBefore: new Date(Date.now() - 1000), notAfter: new Date(Date.now() + 86_400_000), pfxEnc: sealBytes(Buffer.from("PFX-BYTES"), oldCert), passEnc: sealBytes(Buffer.from("senha"), oldCert) } })).id;
     const cl = await db.client.create({ data: { organizationId: A.org.id, type: "PERSON", name: "Cliente cofre" } });
     vaultId = (await db.clientCredential.create({ data: { organizationId: A.org.id, clientId: cl.id, system: "Meu INSS", label: "v", secretEnc: sealBytes(Buffer.from('{"login":"1","password":"cofre-cliente","notes":""}'), oldCert) } })).id;
+    await db.feeItauPixConfig.create({ data: { organizationId: A.org.id, clientIdEnc: encryptSecret("cid-pix", oldCert), clientSecretEnc: encryptSecret("segredo-pix", oldCert), certEnc: encryptSecret("CRT", oldCert), keyEnc: null, pixKey: "12345678000199", webhookToken: "t" } });
     connId = (await db.courtConnection.create({ data: { organizationId: A.org.id, label: "c", jtr: "5.05", endpointUrl: "https://x.test", authMode: "PASSWORD", secretEnc: sealBytes(Buffer.from('{"document":"1","password":"p"}'), oldCert) } })).id;
   });
 
@@ -69,5 +71,10 @@ describe("troca de chaves de cifra (rotate-keys)", () => {
     expect(openBytes(v.secretEnc, newCert).toString()).toContain("cofre-cliente");
     expect(() => openBytes(v.secretEnc, oldCert)).toThrow();
     expect(r.cert!.clientCredentials).toBeGreaterThanOrEqual(1);
+    const pix = await db.feeItauPixConfig.findUniqueOrThrow({ where: { organizationId: A.org.id } });
+    expect(decryptSecret(pix.clientSecretEnc, newCert)).toBe("segredo-pix");
+    expect(decryptSecret(pix.certEnc!, newCert)).toBe("CRT");
+    expect(pix.keyEnc).toBeNull();
+    expect(r.cert!.pixItau).toBe(1);
   });
 });
