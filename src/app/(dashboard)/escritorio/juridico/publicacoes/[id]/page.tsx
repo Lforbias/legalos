@@ -40,7 +40,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
     canWrite && !n.caseId ? listCases(ctx, { board: true, acervo: "all" }).then((r) => r.items.map((i) => ({ id: i.id, title: i.title, number: i.number }))) : Promise.resolve([]),
   ]);
   const st = STATUS[n.status] ?? { label: n.status, tone: "neutral" as const };
-  const terms = n.pesquisado ? [n.pesquisado.name, n.pesquisado.oabNumber, `${n.pesquisado.oabNumber}/${n.pesquisado.oabUf}`] : [];
+  const terms = n.pesquisado ? [n.pesquisado.name, ...(n.pesquisado.oabNumber ? [n.pesquisado.oabNumber, `${n.pesquisado.oabNumber}/${n.pesquisado.oabUf}`] : [])] : [];
   const parts = highlight(n.content, terms);
   const origem = n.sourceSystem === "pje" ? "Painel do PJe" : n.sourceSystem === "eproc" ? "Painel do eproc" : n.sourceSystem === "djen" ? "DJEN" : n.sourceSystem === "astrea" ? "Importada do Astrea" : "—";
   const t = n.treatments;
@@ -69,13 +69,13 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
                 <div><dt className="text-xs text-muted">Publicado em</dt><dd>{br(n.publicadoEm)}</dd></div>
                 <div><dt className="text-xs text-muted">Capturado em</dt><dd>{formatDateTime(n.capturadoEm, ctx.timezone)}</dd></div>
                 <div><dt className="text-xs text-muted">Origem</dt><dd>{origem}</dd></div>
-                {n.pesquisado ? <div className="sm:col-span-4"><dt className="text-xs text-muted">Nome pesquisado</dt><dd>{n.pesquisado.name} · OAB {n.pesquisado.oabUf} {n.pesquisado.oabNumber}</dd></div> : null}
+                {n.pesquisado ? <div className="sm:col-span-4"><dt className="text-xs text-muted">Nome pesquisado</dt><dd>{n.pesquisado.name}{n.pesquisado.oabNumber ? ` · OAB ${n.pesquisado.oabUf} ${n.pesquisado.oabNumber}` : ""}</dd></div> : null}
               </dl>
             </CardBody>
           </Card>
 
           <Card>
-            <CardHeader title="Texto da publicação" description={n.pesquisado ? "O nome e a OAB pesquisados aparecem destacados." : undefined} />
+            <CardHeader title="Texto da publicação" description={n.pesquisado ? "O que foi pesquisado aparece destacado." : undefined} />
             <CardBody>
               <p className="whitespace-pre-wrap text-sm leading-relaxed">{parts.map((p, i) => (p.mark ? <mark key={i} className="rounded bg-warning-bg px-0.5 text-fg">{p.text}</mark> : <React.Fragment key={i}>{p.text}</React.Fragment>))}</p>
               {n.tipo === "intimacao" ? <p className="mt-3 text-xs text-muted">O LegalOS não abre o expediente no tribunal: a ciência oficial continua com você.</p> : null}

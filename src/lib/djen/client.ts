@@ -121,12 +121,17 @@ export function parseDjenItem(raw: unknown): DjenItem | null {
   };
 }
 
-export type DjenQuery = { numeroOab: string; ufOab: string; inicio: string; fim: string; siglaTribunal?: string };
+/** Por OAB (numeroOab + ufOab) ou por frase exata no teor (`texto`: nome, CPF/CNPJ). Nunca os dois vazios. */
+export type DjenQuery = { numeroOab?: string; ufOab?: string; texto?: string; inicio: string; fim: string; siglaTribunal?: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function urlFor(q: DjenQuery, page: number, pageSize: number): string {
-  const params = new URLSearchParams({ numeroOab: q.numeroOab, ufOab: q.ufOab, dataDisponibilizacaoInicio: q.inicio, dataDisponibilizacaoFim: q.fim, pagina: String(page), itensPorPagina: String(pageSize) });
+  // parâmetro desconhecido é ignorado em silêncio pelo DJEN (devolveria o dia inteiro): só OAB ou `texto`, nunca vazio
+  const byOab = Boolean(q.numeroOab && q.ufOab);
+  const texto = q.texto?.trim();
+  if (!byOab && !texto) throw new DjenError("Consulta ao DJEN sem OAB nem texto.", "INTERNAL");
+  const params = new URLSearchParams({ ...(byOab ? { numeroOab: q.numeroOab!, ufOab: q.ufOab! } : { texto: texto! }), dataDisponibilizacaoInicio: q.inicio, dataDisponibilizacaoFim: q.fim, pagina: String(page), itensPorPagina: String(pageSize) });
   if (q.siglaTribunal) params.set("siglaTribunal", q.siglaTribunal);
   return `${djenBase()}/comunicacao?${params.toString()}`;
 }

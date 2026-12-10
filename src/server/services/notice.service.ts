@@ -202,7 +202,7 @@ export type CaptureMeta = {
   evidence?: Record<string, unknown>;
 };
 
-export async function createNotice(ctx: TenantContext, raw: NoticeInput, opts: { source?: "IMPORTED"; externalKey?: string; capture?: CaptureMeta; integrationImport?: boolean } = {}) {
+export async function createNotice(ctx: TenantContext, raw: NoticeInput, opts: { source?: "IMPORTED"; externalKey?: string; capture?: CaptureMeta; integrationImport?: boolean; dedupeText?: string } = {}) {
   if (opts.integrationImport) {
     if (!(await canImportLegalMail(ctx))) throw new ForbiddenError();
   } else if ((opts.capture?.originKind === "DJEN_PUBLICATION" && opts.capture.sourceSystem === "djen") || (opts.capture?.originKind === "PRIVATE_COMMUNICATION" && (opts.capture.sourceSystem === "pje" || opts.capture.sourceSystem === "eproc"))) {
@@ -231,7 +231,8 @@ export async function createNotice(ctx: TenantContext, raw: NoticeInput, opts: {
   }
   const cap = opts.capture;
   const originKind: OriginKind = cap ? cap.originKind : opts.source === "IMPORTED" ? "IMPORT" : "MANUAL";
-  const hash = contentHash(data.content);
+  // captura automática acrescenta um cabeçalho com o nº da fonte: a duplicidade compara só o texto vindo do diário
+  const hash = contentHash(opts.dedupeText ?? data.content);
   const dup = await db.courtNotice.findFirst({
     where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, contentHash: hash }, visibility(ctx)] },
     orderBy: { createdAt: "asc" },

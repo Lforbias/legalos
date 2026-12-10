@@ -8,6 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { MonitorForm, MonitorList } from "@/modules/djen/djen-ui";
+import { monitorView } from "@/modules/djen/view";
 import { listMonitors } from "@/server/services/djen.service";
 import { listActiveMembers } from "@/server/services/members";
 import { listTeams } from "@/server/services/inbox-flow.service";
@@ -41,15 +42,15 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   if (!canManageIntegrations && !canManagePublications) return <AccessDenied />;
   const sp = await searchParams;
   if (!canManageIntegrations) {
-    const [monitors, datajud] = await Promise.all([listMonitors(ctx), datajudStatus(ctx)]);
+    const [monitors, datajud, people] = await Promise.all([listMonitors(ctx), datajudStatus(ctx), listActiveMembers(ctx)]);
     return (
       <div className="mx-auto max-w-3xl space-y-4">
         <PageHeader title="Integrações" description="Configure as fontes públicas usadas nos processos do escritório." />
         <Card>
-          <CardHeader title="DJEN — publicações por OAB" description="Cadastre a OAB do advogado para consultar publicações públicas." action={monitors.some((m) => m.enabled) ? <Badge tone="success">Monitoramento ativo</Badge> : <Badge tone="warning">Sem monitoramento ativo</Badge>} />
+          <CardHeader title="DJEN — monitoramento de publicações" description="Monitore por OAB, por nome (pessoa física ou jurídica) ou por CPF/CNPJ." action={monitors.some((m) => m.enabled) ? <Badge tone="success">Monitoramento ativo</Badge> : <Badge tone="warning">Sem monitoramento ativo</Badge>} />
           <CardBody className="space-y-4 text-sm">
-            <p>Informe o nome do advogado, o número da OAB e a seccional. O sistema consulta publicações públicas do Diário de Justiça Eletrônico Nacional; não precisa de senha nem certificado. Depois do cadastro, use “Verificar agora”. As publicações aparecem na Central Judicial e na ficha do processo correspondente.</p>
-            <MonitorList items={monitors.map((m) => ({ id: m.id, label: m.label, oabNumber: m.oabNumber, oabUf: m.oabUf, enabled: m.enabled, lastSyncAt: m.lastSyncAt ? m.lastSyncAt.toISOString() : null, lastStatus: m.lastStatus, lastMessage: m.lastMessage, defaultAssigneeId: m.defaultAssigneeId, defaultTeamId: m.defaultTeamId }))} />
+            <p>Monitore pela OAB do advogado, pelo nome de uma parte ou pelo CPF/CNPJ. O sistema consulta o Diário de Justiça Eletrônico Nacional (fonte pública, sem senha nem certificado) pelo agendador do servidor; “Verificar agora” busca na hora. As publicações aparecem na Central Judicial e na ficha do processo correspondente. Em “Configurar”: tribunais, filtros contra homônimos, quem recebe aviso e descarte de duplicadas.</p>
+            <MonitorList items={monitors.map(monitorView)} people={people.map((u) => ({ id: u.id, name: u.name }))} />
             <MonitorForm ufs={UFS} />
           </CardBody>
         </Card>
@@ -68,6 +69,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   // As opções de distribuição pertencem à Entrada, cujas permissões são bloqueadas com o Box;
   // não chame listTeams (que exige inbox:read) nem carregue destinatários nessa situação.
   const [rcvMembers, rcvTeams] = BOX_AVAILABLE ? await Promise.all([listActiveMembers(ctx), listTeams(ctx)]) : [[], []];
+  const people = BOX_AVAILABLE ? rcvMembers : await listActiveMembers(ctx);
   const tribunals = listTribunals();
   const names = new Map(tribunals.map((t) => [t.jtr, t.label]));
   const vault = vaultAvailable();
@@ -132,10 +134,10 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title="DJEN — publicações por OAB" action={monitors.some((m) => m.enabled) ? <Badge tone="success">Ativo</Badge> : <Badge tone="warning">Desligado</Badge>} />
+          <CardHeader title="DJEN — monitoramento de publicações" action={monitors.some((m) => m.enabled) ? <Badge tone="success">Ativo</Badge> : <Badge tone="warning">Desligado</Badge>} />
           <CardBody className="space-y-4 text-sm">
-            <p>Consulta a base pública do Diário de Justiça Eletrônico Nacional pela OAB do advogado e mostra as publicações na Central Judicial, sem repetir. Não precisa de certificado nem de senha. Nesta versão a verificação é manual: use “Verificar agora” (a verificação automática volta numa próxima versão). Se o serviço público estiver indisponível, a tela informa a falha em vez de apresentar uma captura vazia como sucesso.</p>
-            <MonitorList items={monitors.map((m) => ({ id: m.id, label: m.label, oabNumber: m.oabNumber, oabUf: m.oabUf, enabled: m.enabled, lastSyncAt: m.lastSyncAt ? m.lastSyncAt.toISOString() : null, lastStatus: m.lastStatus, lastMessage: m.lastMessage, defaultAssigneeId: m.defaultAssigneeId, defaultTeamId: m.defaultTeamId }))} recipients={BOX_AVAILABLE ? { members: rcvMembers.map((u) => ({ id: u.id, name: u.name })), teams: rcvTeams.map((t) => ({ id: t.id, name: t.name })) } : undefined} />
+            <p>Consulta a base pública do Diário de Justiça Eletrônico Nacional pela OAB do advogado, pelo nome de uma parte (pessoa física ou jurídica) ou pelo CPF/CNPJ, e mostra as publicações na Central Judicial, sem repetir. Não precisa de certificado nem de senha. A verificação automática depende do agendador do servidor (CRON_SECRET; veja docs/deploy-vps.md); “Verificar agora” busca na hora. Em “Configurar” você define os tribunais, filtros contra homônimos, quem recebe aviso e o descarte de duplicadas. Se o serviço público estiver indisponível, a tela informa a falha em vez de apresentar uma captura vazia como sucesso.</p>
+            <MonitorList items={monitors.map(monitorView)} people={people.map((u) => ({ id: u.id, name: u.name }))} recipients={BOX_AVAILABLE ? { members: rcvMembers.map((u) => ({ id: u.id, name: u.name })), teams: rcvTeams.map((t) => ({ id: t.id, name: t.name })) } : undefined} />
             <MonitorForm ufs={UFS} />
           </CardBody>
         </Card>

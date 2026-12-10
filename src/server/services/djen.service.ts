@@ -7,13 +7,15 @@ import type { EvidenceEnvironment, OperationFailure } from "@/lib/judicial/contr
 import { coverageLevelOf, isLocalOrFakeUrl, type CoverageLevel } from "@/lib/judicial/evidence";
 import { UFS } from "@/lib/mni/tribunals";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
-import { onlyDigits } from "@/lib/validation/br-documents";
+import { formatCnpj, formatCpf, isValidCnpj, isValidCpf, onlyDigits } from "@/lib/validation/br-documents";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { assertMfaEnabled } from "./mfa.service";
 import { isUniqueViolation } from "./db-errors";
 import { assignNoticeToTeam } from "./inbox-flow.service";
 import { assignNotice } from "./notice.service";
+import { notify } from "./notification.service";
+import { closeCentralNotices } from "./central-judicial.service";
 import { resolveTenantContext } from "./tenant.service";
 import { ingestCommunication } from "@/server/judicial/communication-ingest";
 import { recordEvidence } from "@/server/judicial/evidence.service";
@@ -33,7 +35,8 @@ import { finishRun, heartbeat, recoverInterruptedRuns, startRun, type RunTrigger
  * laço com checkpoint — refatorar para uma única chamada de `runCapability` encobriria esse detalhamento
  * sem necessidade; o ponto de centralização real é `recordEvidence`, usado por ambos.
  */
-export type MonitorRow = { id: string; label: string; oabNumber: string; oabUf: string; enabled: boolean; lastSyncAt: Date | null; lastStatus: string | null; lastMessage: string | null; defaultAssigneeId: string | null; defaultTeamId: string | null; professionalId: string | null; lastSuccessAt: Date | null; lastCaptureAt: Date | null; firstVerifiedAt: Date | null };
+export type MonitorKind = "OAB" | "NAME" | "DOCUMENT";
+export type MonitorRow = { id: string; label: string; oabNumber: string | null; oabUf: string | null; kind: string; searchTerm: string | null; personType: string | null; requireTerms: string[]; excludeTerms: string[]; courts: string[]; recipientIds: string[]; autoDiscardDuplicates: boolean; enabled: boolean; lastSyncAt: Date | null; lastStatus: string | null; lastMessage: string | null; defaultAssigneeId: string | null; defaultTeamId: string | null; professionalId: string | null; lastSuccessAt: Date | null; lastCaptureAt: Date | null; firstVerifiedAt: Date | null };
 
 /** Já existe uma sincronização desta fonte em andamento (trava). Não é falha da fonte: não altera o estado do monitoramento. */
 export class SyncBusyError extends ConflictError {
@@ -61,13 +64,45 @@ function assertCanManagePublications(ctx: TenantContext) {
 
 export async function listMonitors(ctx: TenantContext): Promise<MonitorRow[]> {
   assertCanManagePublications(ctx);
-  return db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId }, orderBy: { createdAt: "asc" }, select: { id: true, label: true, oabNumber: true, oabUf: true, enabled: true, lastSyncAt: true, lastStatus: true, lastMessage: true, defaultAssigneeId: true, defaultTeamId: true, professionalId: true, lastSuccessAt: true, lastCaptureAt: true, firstVerifiedAt: true } });
+  return db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId }, orderBy: { createdAt: "asc" }, select: { id: true, label: true, oabNumber: true, oabUf: true, kind: true, searchTerm: true, personType: true, requireTerms: true, excludeTerms: true, courts: true, recipientIds: true, autoDiscardDuplicates: true, enabled: true, lastSyncAt: true, lastStatus: true, lastMessage: true, defaultAssigneeId: true, defaultTeamId: true, professionalId: true, lastSuccessAt: true, lastCaptureAt: true, firstVerifiedAt: true } });
 }
 
-export async function createMonitor(ctx: TenantContext, input: { label: string; oabNumber: string; oabUf: string }) {
+export type CreateMonitorInput =
+  | { kind?: "OAB"; label: string; oabNumber: string; oabUf: string }
+  | { kind: "NAME"; label: string; term: string; personType: "PF" | "PJ" }
+  | { kind: "DOCUMENT"; label: string; term: string };
+
+/** Termo de busca por texto: nome (3+ letras, sem curingas) ou CPF/CNPJ válido, no formato em que aparece no teor. */
+export function normalizeSearchTerm(kind: "NAME" | "DOCUMENT", raw: string): string {
+  if (kind === "DOCUMENT") {
+    const d = onlyDigits(raw);
+    if (d.length === 11 && isValidCpf(d)) return formatCpf(d);
+    if (d.length === 14 && isValidCnpj(d)) return formatCnpj(d);
+    throw new ValidationError("Informe um CPF ou CNPJ válido.", { term: ["CPF ou CNPJ inválido."] });
+  }
+  const t = raw.replace(/\s+/g, " ").trim();
+  if (t.length < 5 || t.length > 120 || t.split(" ").length < 2) throw new ValidationError("Informe o nome completo (nome e sobrenome, como aparece nas publicações).", { term: ["Nome completo, com sobrenome."] });
+  return t.toUpperCase();
+}
+
+export async function createMonitor(ctx: TenantContext, input: CreateMonitorInput) {
   assertCanManagePublications(ctx);
   const label = input.label.trim();
   if (label.length < 2 || label.length > 80) throw new ValidationError("Dê um nome ao monitoramento (2 a 80 caracteres).", { label: ["Nome inválido."] });
+  if (input.kind === "NAME" || input.kind === "DOCUMENT") {
+    const searchTerm = normalizeSearchTerm(input.kind, input.term);
+    const personType = input.kind === "NAME" ? (input.personType === "PJ" ? "PJ" : "PF") : onlyDigits(searchTerm).length === 14 ? "PJ" : "PF";
+    const dup = await db.djenMonitor.findFirst({ where: { organizationId: ctx.organizationId, kind: input.kind, searchTerm: { equals: searchTerm, mode: "insensitive" } }, select: { id: true } });
+    if (dup) throw new ValidationError("Esse nome/documento já está sendo monitorado.", { term: ["Já monitorado."] });
+    try {
+      const m = await db.djenMonitor.create({ data: { organizationId: ctx.organizationId, label, kind: input.kind, searchTerm, personType, createdById: ctx.userId }, select: { id: true } });
+      await audit({ action: "djen.monitor_create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "djen_monitor", resourceId: m.id, metadata: { kind: input.kind, personType }, meta: ctx.meta });
+      return m;
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ValidationError("Esse nome/documento já está sendo monitorado.", { term: ["Já monitorado."] });
+      throw e;
+    }
+  }
   const oabNumber = onlyDigits(input.oabNumber).replace(/^0+/, "");
   if (!/^[0-9]{1,7}$/.test(oabNumber)) throw new ValidationError("Informe o número da OAB (somente dígitos, até 7).", { oabNumber: ["Número inválido."] });
   const oabUf = input.oabUf.trim().toUpperCase();
@@ -81,6 +116,40 @@ export async function createMonitor(ctx: TenantContext, input: { label: string; 
     if (isUniqueViolation(e)) throw new ValidationError("Essa OAB já está sendo monitorada.", { oabNumber: ["Essa OAB já está sendo monitorada."] });
     throw e;
   }
+}
+
+const cleanTerms = (list: string[]) => {
+  const out: string[] = [];
+  for (const raw of list) {
+    const t = raw.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (t.length >= 2 && !out.some((x) => fold(x) === fold(t))) out.push(t);
+  }
+  return out.slice(0, 10);
+};
+
+/** Sem acento e em minúsculas: a comparação com o teor não depende de grafia. */
+export const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
+
+/** Filtro contra homônimos: todas as palavras exigidas aparecem no teor e nenhuma das excluídas. */
+export function passesTermFilter(text: string, require: string[], exclude: string[]): boolean {
+  const t = fold(text);
+  return require.every((w) => t.includes(fold(w))) && !exclude.some((w) => t.includes(fold(w)));
+}
+
+export type MonitorSettings = { requireTerms: string[]; excludeTerms: string[]; courts: string[]; recipientIds: string[]; autoDiscardDuplicates: boolean };
+
+/** Configuração do monitoramento: filtros contra homônimos, abrangência (tribunais), quem recebe e duplicadas. */
+export async function updateMonitorSettings(ctx: TenantContext, id: string, input: MonitorSettings) {
+  assertCanManagePublications(ctx);
+  const m = await db.djenMonitor.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { id: true } });
+  if (!m) throw new NotFoundError("Monitoramento não encontrado.");
+  const courts = [...new Set(input.courts.map((c) => c.trim().toUpperCase()))].filter((c) => /^[A-Z0-9]{2,8}$/.test(c)).slice(0, 40);
+  const wanted = [...new Set(input.recipientIds)].slice(0, 30);
+  const members = wanted.length ? await db.membership.findMany({ where: { organizationId: ctx.organizationId, status: "ACTIVE", userId: { in: wanted } }, select: { userId: true } }) : [];
+  if (members.length !== wanted.length) throw new ValidationError("Algum destinatário não é membro ativo do escritório.", { recipientIds: ["Destinatário inválido."] });
+  const data = { requireTerms: cleanTerms(input.requireTerms), excludeTerms: cleanTerms(input.excludeTerms), courts, recipientIds: wanted, autoDiscardDuplicates: Boolean(input.autoDiscardDuplicates) };
+  await db.djenMonitor.update({ where: { id }, data });
+  await audit({ action: "djen.monitor_settings", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "djen_monitor", resourceId: id, metadata: { courts: courts.length, require: data.requireTerms.length, exclude: data.excludeTerms.length, recipients: wanted.length, autoDiscardDuplicates: data.autoDiscardDuplicates }, meta: ctx.meta });
 }
 
 /** Define quem recebe as publicações novas deste monitoramento: um membro, uma equipe, ou ninguém (vão para a Entrada). */
@@ -131,6 +200,8 @@ export type DjenSyncResult = {
   runId: string;
   pages: number;
   reportedTotal: number | null;
+  /** Fora da abrangência ou barradas pelo filtro de homônimos. */
+  filtered: number;
 };
 
 const MAX_PAGES_PER_RUN = 40;
@@ -185,14 +256,20 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
   const run = started.run;
 
   // identidade profissional: monitoramentos antigos podem não ter (a migração cobre os existentes; isto cobre qualquer exceção)
+  const byText = m.kind !== "OAB";
   let professionalId = m.professionalId;
-  if (!professionalId) {
+  if (!professionalId && !byText && m.oabNumber && m.oabUf) {
     professionalId = (await ensureProfessional(ctx.organizationId, { name: m.label, oabNumber: m.oabNumber, oabUf: m.oabUf }, m.createdById)).id;
     await db.djenMonitor.update({ where: { id: m.id }, data: { professionalId } });
   }
 
   const adapter = createDjenAdapter(opts.http ?? defaultHttp, { pauseMs: opts.pauseMs });
-  const oab = `${m.oabUf} ${m.oabNumber}`;
+  const who = byText ? `${m.kind === "DOCUMENT" ? "do documento" : "do nome"} ${m.searchTerm}` : `da OAB ${m.oabUf} ${m.oabNumber}`;
+  // abrangência: um tribunal só vai como filtro da própria consulta; vários são filtrados aqui (a paginação continua uma só)
+  const courtSet = new Set(m.courts);
+  const singleCourt = m.courts.length === 1 ? m.courts[0] : undefined;
+  let filtered = 0;
+  const newIds: string[] = [];
   let { fetched, created, known, cancelled, skipped, pages } = acc;
   let reportedTotal: number | null = null;
   let page = startPage;
@@ -213,7 +290,7 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
 
   try {
     for (; page < startPage + MAX_PAGES_PER_RUN; page++) {
-      const r = await adapter.listNotices!({ oabNumber: m.oabNumber, oabUf: m.oabUf, from, to: today, page, pageSize: DJEN_PAGE_SIZE });
+      const r = await adapter.listNotices!({ oabNumber: m.oabNumber ?? "", oabUf: m.oabUf ?? "", ...(byText ? { text: m.searchTerm ?? "" } : {}), ...(singleCourt ? { courtCode: singleCourt } : {}), from, to: today, page, pageSize: DJEN_PAGE_SIZE });
       if (!r.ok) return await failRun(r);
       if (!firstPageOk && page === startPage) {
         firstPageOk = true;
@@ -228,12 +305,26 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
           cancelled++;
           continue;
         }
-        const out = await ingestCommunication(ctx, c, { receivedOn: today, header: djenHeader(c, oab), professionalId, syncRunId: run.id, capturedAt: now, evidence: { page, windowFrom: from, windowTo: today } });
+        if ((courtSet.size > 1 && !(c.courtCode && courtSet.has(c.courtCode.toUpperCase()))) || !passesTermFilter(c.content, m.requireTerms, m.excludeTerms)) {
+          filtered++;
+          continue;
+        }
+        const out = await ingestCommunication(ctx, c, { receivedOn: today, header: djenHeader(c, who), professionalId, syncRunId: run.id, capturedAt: now, evidence: { page, windowFrom: from, windowTo: today, monitorId: m.id } });
         if (out.outcome === "KNOWN") {
           known++;
           continue;
         }
         created++;
+        await db.courtNotice.updateMany({ where: { id: out.noticeId, organizationId: ctx.organizationId }, data: { monitorId: m.id } });
+        if (out.duplicateContent && m.autoDiscardDuplicates) {
+          try {
+            await closeCentralNotices(ctx, [out.noticeId], "descartar", "Publicação duplicada (descarte automático do monitoramento).");
+          } catch {
+            /* fica pendente para revisão */
+          }
+          continue;
+        }
+        newIds.push(out.noticeId);
         if (!out.duplicateContent && (m.defaultAssigneeId || m.defaultTeamId)) {
           // distribuir é conveniência: se falhar (ex.: o membro perdeu o acesso), a publicação continua na Entrada
           try {
@@ -261,6 +352,10 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
     throw e;
   }
 
+  if (newIds.length && m.recipientIds.length) {
+    const link = newIds.length === 1 ? `/escritorio/juridico/publicacoes/${newIds[0]}` : "/escritorio/juridico/publicacoes";
+    await notify(m.recipientIds.map((userId) => ({ organizationId: ctx.organizationId, userId, kind: "djen.new", title: `${newIds.length} publicação(ões) nova(s) — ${m.label}`.slice(0, 200), body: "Capturadas no Diário de Justiça Eletrônico Nacional.", link, dedupeKey: `djen:${run.id}:${userId}` }))).catch(() => 0);
+  }
   // a fonte informou um total maior do que o recebido → leitura incompleta, mesmo que as páginas tenham acabado
   const shortfall = complete && reportedTotal !== null && fetched < reportedTotal;
   const wholeWindow = complete && !shortfall;
@@ -269,7 +364,7 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
   const coverage = coverageLevelOf({ reachable: true, queryCompleted: wholeWindow, partial, itemsEverCaptured: everCaptured });
   const found = fetched - skipped;
   const why = !complete ? "A janela tem resultados demais para uma execução; a próxima continua de onde parou." : shortfall ? `O DJEN informou ${reportedTotal} publicação(ões) e entregou ${fetched}; a janela será relida.` : "";
-  const message = partial ? why : `${found} publicação(ões) de ${from} a ${today}; ${created} nova(s).`;
+  const message = partial ? why : `${found} publicação(ões) de ${from} a ${today}; ${created} nova(s)${filtered ? `; ${filtered} fora dos filtros` : ""}.`;
   const checkpoint = partial ? { from, to: today, nextPage: complete ? 1 : page, fetched: complete ? 0 : fetched, created: complete ? 0 : created, known: complete ? 0 : known, cancelled: complete ? 0 : cancelled, skipped: complete ? 0 : skipped, pages: complete ? 0 : pages } : null;
 
   await finishRun(run.id, partial ? "PARTIAL" : "SUCCEEDED", { counters: { pages, fetched, reportedTotal, created, duplicates: known, skipped }, coverage, errorCode: partial ? (shortfall ? "COUNT_MISMATCH" : "WINDOW_TOO_LARGE") : null, errorMessage: partial ? why : null, cursor: (checkpoint ?? null) as never }, now);
@@ -289,7 +384,7 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
     },
   });
   await audit({ action: "djen.sync", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "djen_monitor", resourceId: m.id, metadata: { found, imported: created, from, to: today, complete: wholeWindow, runId: run.id }, meta: ctx.meta });
-  return { found, imported: created, alreadyKnown: known, cancelled, skipped, from, to: today, complete: wholeWindow, coverage, runId: run.id, pages, reportedTotal };
+  return { found, imported: created, alreadyKnown: known, cancelled, skipped, from, to: today, complete: wholeWindow, coverage, runId: run.id, pages, reportedTotal, filtered };
 }
 
 /**
@@ -319,13 +414,13 @@ export async function runDjenAll(opts: { http?: DjenHttp; pauseMs?: number; conc
   await recoverInterruptedRuns(); // execuções que pararam de dar sinal de vida não podem travar a fonte
   const monitors = await db.djenMonitor.findMany({
     where: { enabled: true, organization: { deletedAt: null, suspendedAt: null }, ...(opts.dueBefore ? { OR: [{ lastSyncAt: null }, { lastSyncAt: { lt: opts.dueBefore } }] } : {}) },
-    select: { id: true, organizationId: true, createdById: true, oabNumber: true, oabUf: true },
+    select: { id: true, organizationId: true, createdById: true, oabNumber: true, oabUf: true, kind: true, searchTerm: true },
     orderBy: { lastSyncAt: { sort: "asc", nulls: "first" } },
   });
   const out = { total: monitors.length, ok: 0, failed: 0, busy: 0, partial: 0, imported: 0, oabs: 0 };
   const groups = new Map<string, typeof monitors>();
   for (const m of monitors) {
-    const k = `${m.oabUf}:${m.oabNumber}`;
+    const k = m.kind === "OAB" ? `${m.oabUf}:${m.oabNumber}` : `${m.kind}:${(m.searchTerm ?? "").toUpperCase()}`;
     groups.set(k, [...(groups.get(k) ?? []), m]);
   }
   out.oabs = groups.size;

@@ -1198,6 +1198,8 @@ model CourtNotice {
   officialAckAt    DateTime? @map("official_ack_at") @db.Timestamptz(3)
   officialAckState String?   @map("official_ack_state")
   caseMatchState   String?   @map("case_match_state")
+  /// Monitoramento (DJEN) que trouxe a publicação.
+  monitorId        String?   @map("monitor_id") @db.Uuid
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   case         Case?        @relation(fields: [caseId], references: [id], onDelete: Restrict)
@@ -1962,8 +1964,19 @@ model DjenMonitor {
   id                String    @id @default(uuid()) @db.Uuid
   organizationId    String    @map("organization_id") @db.Uuid
   label             String
-  oabNumber         String    @map("oab_number")
-  oabUf             String    @map("oab_uf")
+  oabNumber         String?   @map("oab_number")
+  oabUf             String?   @map("oab_uf")
+  /// OAB | NAME (nome de pessoa física ou jurídica) | DOCUMENT (CPF/CNPJ no teor).
+  kind              String    @default("OAB")
+  searchTerm        String?   @map("search_term")
+  personType        String?   @map("person_type")
+  /// Contra homônimos: todas precisam aparecer no teor / nenhuma pode aparecer.
+  requireTerms      String[]  @default([]) @map("require_terms")
+  excludeTerms      String[]  @default([]) @map("exclude_terms")
+  /// Abrangência: siglas de tribunal (vazio = todos).
+  courts            String[]  @default([])
+  recipientIds      String[]  @default([]) @map("recipient_ids") @db.Uuid
+  autoDiscardDuplicates Boolean @default(false) @map("auto_discard_duplicates")
   enabled           Boolean   @default(true)
   lastSyncAt        DateTime? @map("last_sync_at") @db.Timestamptz(3)
   lastWindowEnd     DateTime? @map("last_window_end") @db.Date

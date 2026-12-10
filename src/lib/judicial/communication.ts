@@ -56,6 +56,8 @@ export function decideCaseMatch(cnj: string | null, candidates: readonly CaseCan
 }
 
 /** Texto de cabeçalho que deixa claro, dentro da própria comunicação, o que ela é e o que NÃO foi feito. */
-export function djenHeader(n: Pick<NormalizedCommunication, "officialId" | "courtCode" | "orgao" | "classe">, oab: string): string {
-  return `Publicação no DJEN nº ${n.officialId}${n.courtCode ? ` — ${n.courtCode}` : ""}${n.orgao ? ` — ${n.orgao}` : ""}${n.classe ? ` (classe ${n.classe})` : ""}.\nCapturada pelo monitoramento da OAB ${oab}. Prazos criados a partir desta publicação continuam como rascunho até validação humana.\n\n`;
+/** `who`: "da OAB BA 12345", "do nome FULANO DE TAL" ou "do documento 000.000.000-00" (formato antigo: só "BA 12345"). */
+export function djenHeader(n: Pick<NormalizedCommunication, "officialId" | "courtCode" | "orgao" | "classe">, who: string): string {
+  const src = /^(da|do) /.test(who) ? who : `da OAB ${who}`;
+  return `Publicação no DJEN nº ${n.officialId}${n.courtCode ? ` — ${n.courtCode}` : ""}${n.orgao ? ` — ${n.orgao}` : ""}${n.classe ? ` (classe ${n.classe})` : ""}.\nCapturada pelo monitoramento ${src}. Prazos criados a partir desta publicação continuam como rascunho até validação humana.\n\n`;
 }
