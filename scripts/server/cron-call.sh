@@ -12,6 +12,7 @@ hdr="$(mktemp)"; trap 'rm -f "$hdr"' EXIT
 printf 'Authorization: Bearer %s\n' "$secret" > "$hdr"
 request_timeout=120
 [ "$job" = "autos-queue" ] && request_timeout=240
+[ "$job" = "djen" ] && request_timeout=290
 code="$(curl -sS -o /tmp/legalos-cron-$job.out -w '%{http_code}' --max-time "$request_timeout" -X POST -H @"$hdr" "${url%/}/api/cron/$job" 2>&1)" || code="curl-falhou"
 if [ "$code" != "200" ]; then
   log "cron $job FALHOU (http=$code): $(head -c 200 /tmp/legalos-cron-$job.out 2>/dev/null)" >> /var/log/legalos-cron.log

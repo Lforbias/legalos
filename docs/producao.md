@@ -40,8 +40,8 @@ Coloque um proxy HTTPS (Caddy/Nginx/Traefik) na frente da porta 3000. **Não exp
 
 ## Agendadores
 Defina `CRON_SECRET` (mín. 24 caracteres; o deploy recusa publicar sem ele) e instale as rotinas com `scripts/server/install-cron.sh`.
-As rotas `/api/cron/djen` e `/api/cron/mni` estão **desligadas** desde a retirada do módulo judicial (respondem 410) — não agende.
-No MVP, a consulta ao DJEN é feita pelo botão "Verificar agora" em Integrações.
+A rota `/api/cron/mni` está **desligada** desde a retirada do módulo judicial (responde 410) — não agende.
+`/api/cron/djen` (fonte pública, não depende do Box) roda a cada 30 minutos pelo `scripts/server/install-cron.sh`; "Verificar agora" em Integrações continua disponível.
 
 ## Agendador dos webhooks
 Mesmo `CRON_SECRET`. Webhooks: `POST /api/cron/webhooks`, **a cada minuto** (é ele que entrega e repete os avisos):
