@@ -47,7 +47,8 @@ export function createDjenAdapter(http: DjenHttp = defaultHttp, opts: { pauseMs?
     },
     async listNotices(q: NoticeQuery) {
       try {
-        const p = await fetchDjenPage({ numeroOab: q.oabNumber, ufOab: q.oabUf, inicio: q.from, fim: q.to, ...(q.courtCode ? { siglaTribunal: q.courtCode } : {}) }, q.page, http, { pauseMs: opts.pauseMs, pageSize: q.pageSize });
+        const who = q.text ? { texto: q.text } : { numeroOab: q.oabNumber, ufOab: q.oabUf };
+        const p = await fetchDjenPage({ ...who, inicio: q.from, fim: q.to, ...(q.courtCode ? { siglaTribunal: q.courtCode } : {}) }, q.page, http, { pauseMs: opts.pauseMs, pageSize: q.pageSize });
         return { ok: true, items: p.items.map(normalizeDjenItem), unparsed: p.skipped, rawCount: p.rawCount, reportedTotal: p.reportedTotal, hasMore: p.hasMore };
       } catch (e) {
         return fail(e);

@@ -114,7 +114,7 @@ export async function listCentral(ctx: TenantContext, query: CentralQuery) {
       take: CENTRAL_PAGE_SIZE,
       select: {
         id: true, title: true, content: true, kind: true, status: true, court: true, courtCode: true, caseNumber: true,
-        publishedAt: true, receivedAt: true, sourceSystem: true, professionalId: true, discardReason: true, officialAckState: true,
+        publishedAt: true, receivedAt: true, sourceSystem: true, professionalId: true, monitorId: true, discardReason: true, officialAckState: true,
         case: { select: { id: true, title: true, number: true, members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } } }, parties: { where: { clientId: { not: null } }, select: { name: true }, take: 1 } } },
       },
     }),
@@ -122,6 +122,10 @@ export async function listCentral(ctx: TenantContext, query: CentralQuery) {
   const profIds = [...new Set(rows.map((r) => r.professionalId).filter((v): v is string => Boolean(v)))];
   const profs = profIds.length ? await db.professionalIdentity.findMany({ where: { id: { in: profIds }, organizationId: ctx.organizationId }, select: { id: true, name: true } }) : [];
   const profName = new Map(profs.map((p) => [p.id, p.name]));
+  // buscas por nome/CPF não têm identidade profissional: o "nome pesquisado" é o termo do monitoramento
+  const monIds = [...new Set(rows.filter((r) => !r.professionalId && r.monitorId).map((r) => r.monitorId!))];
+  const mons = monIds.length ? await db.djenMonitor.findMany({ where: { id: { in: monIds }, organizationId: ctx.organizationId }, select: { id: true, searchTerm: true, label: true } }) : [];
+  const monTerm = new Map(mons.map((m) => [m.id, m.searchTerm ?? m.label]));
   const items = rows.map((r) => {
     const available = ymdOf(r.publishedAt);
     return {
@@ -139,7 +143,7 @@ export async function listCentral(ctx: TenantContext, query: CentralQuery) {
       divulgadoEm: available,
       publicadoEm: r.sourceSystem === "djen" && available ? djenPublicationDate(available) : null,
       capturadoEm: ymdOf(r.receivedAt),
-      nomePesquisado: r.professionalId ? profName.get(r.professionalId) ?? null : null,
+      nomePesquisado: r.professionalId ? profName.get(r.professionalId) ?? null : r.monitorId ? monTerm.get(r.monitorId) ?? null : null,
       excerpt: r.content.replace(/\s+/g, " ").trim().slice(0, 400),
       content: r.content.slice(0, 20_000),
       case: r.case ? { id: r.case.id, title: r.case.title, number: r.case.number, responsible: r.case.members.map((m) => m.user.name).filter(Boolean).join(", ") || null, client: r.case.parties[0]?.name ?? null } : null,
@@ -269,7 +273,7 @@ async function centralNoticeOrThrow(ctx: TenantContext, id: string) {
     where: { ...base, id },
     select: {
       id: true, title: true, content: true, kind: true, status: true, court: true, courtCode: true, caseNumber: true, publishedAt: true, receivedAt: true, capturedAt: true,
-      sourceSystem: true, professionalId: true, discardReason: true, processedAt: true, processedById: true, firstViewedAt: true, caseId: true,
+      sourceSystem: true, professionalId: true, monitorId: true, discardReason: true, processedAt: true, processedById: true, firstViewedAt: true, caseId: true,
     },
   });
   if (!n) throw new NotFoundError("Publicação não encontrada.");
@@ -281,7 +285,11 @@ export async function getCentralNotice(ctx: TenantContext, id: string) {
   assertCan(ctx, "cases:read");
   const n = await centralNoticeOrThrow(ctx, id);
   if (!n.firstViewedAt) await db.courtNotice.updateMany({ where: { id, organizationId: ctx.organizationId, firstViewedAt: null }, data: { firstViewedAt: new Date(), firstViewedById: ctx.userId } });
-  const prof = n.professionalId ? await db.professionalIdentity.findFirst({ where: { id: n.professionalId, organizationId: ctx.organizationId }, select: { name: true, oabNumber: true, oabUf: true } }) : null;
+  const prof: { name: string; oabNumber: string | null; oabUf: string | null } | null = n.professionalId
+    ? await db.professionalIdentity.findFirst({ where: { id: n.professionalId, organizationId: ctx.organizationId }, select: { name: true, oabNumber: true, oabUf: true } })
+    : n.monitorId
+      ? await db.djenMonitor.findFirst({ where: { id: n.monitorId, organizationId: ctx.organizationId }, select: { searchTerm: true, label: true } }).then((m) => (m ? { name: m.searchTerm ?? m.label, oabNumber: null, oabUf: null } : null))
+      : null;
   const [deadlines, tasks, events, notes] = await Promise.all([
     db.deadline.findMany({ where: { organizationId: ctx.organizationId, sourceNoticeId: id }, orderBy: { dueDate: "asc" }, select: { id: true, title: true, dueDate: true, status: true } }),
     db.task.findMany({ where: { organizationId: ctx.organizationId, sourceNoticeId: id, deletedAt: null }, orderBy: { createdAt: "asc" }, select: { id: true, title: true, dueDate: true, status: true } }),

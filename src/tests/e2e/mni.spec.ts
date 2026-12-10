@@ -32,12 +32,12 @@ test("Integrações permite cadastro público do DJEN e mantém a rota antiga de
   await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
 
   await page.goto("/integracoes");
-  await expect(page.getByText(/DJEN.*publicações por OAB/i)).toBeVisible();
+  await expect(page.getByText(/DJEN.*monitoramento de publicações/i)).toBeVisible();
   await page.getByLabel("Nome (quem é o advogado)").fill("Advogada de teste");
   await page.getByLabel("Número da OAB").fill("9876543");
   await page.getByLabel("Seccional (UF)").selectOption("BA");
-  await page.getByRole("button", { name: /Monitorar esta OAB/i }).click();
-  await expect(page.getByText(/OAB cadastrada/i)).toBeVisible();
+  await page.getByRole("button", { name: "Monitorar", exact: true }).click();
+  await expect(page.getByText(/Monitoramento cadastrado/i)).toBeVisible();
   await expect(page.getByText("Advogada de teste")).toBeVisible();
   await expectRetiredApi(page.request, "/api/cron/djen", "POST");
 });
