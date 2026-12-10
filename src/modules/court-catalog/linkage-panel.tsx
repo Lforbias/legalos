@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/dates/format";
 import type { LinkageOverview, LinkTone } from "@/server/services/court-linkage.service";
 
@@ -10,35 +9,24 @@ const STATUS: Record<string, string> = { CONNECTED: "login validado", CONNECTING
 const JOB: Record<string, string> = { LOGIN_TEST: "teste de login", SYNC_PORTFOLIO: "leitura do acervo", SYNC_CASE: "sincronização de processo", CHECK_UPDATES: "checagem de novidades", SYNC_NOTICES: "leitura de intimações" };
 const JOB_STATUS: Record<string, string> = { QUEUED: "na fila", RUNNING: "rodando", DONE: "concluído", FAILED: "falhou", WAITING_PERSON: "esperando uma pessoa", CANCELLED: "cancelado" };
 
-function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
-  return (
-    <div className="rounded-lg border border-border px-3 py-2">
-      <div className={`text-xl font-semibold ${tone ?? ""}`}>{value}</div>
-      <div className="text-xs text-muted">{label}</div>
-    </div>
-  );
-}
+const ORDER: Record<LinkTone, number> = { error: 0, warning: 1, ok: 2, neutral: 3 };
 
 export function LinkagePanel({ data, timezone }: { data: LinkageOverview; timezone: string }) {
   const t = data.totals;
+  const courts = [...data.courts].sort((a, b) => ORDER[a.diagnosis.tone] - ORDER[b.diagnosis.tone] || b.cases - a.cases);
   return (
-    <Card className="mb-6">
-      <CardHeader title="Situação da vinculação com os tribunais" description="Para cada tribunal onde o escritório tem processos: se existe robô, se o acesso está ligado, o que aconteceu na última rodada e quais processos ainda não foram buscados." />
-      <CardBody className="space-y-4 text-sm">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-          <Stat label="Processos ativos" value={t.cases} />
-          <Stat label="Com número CNJ" value={t.withCnj} />
-          <Stat label="Em tribunal com robô" value={t.covered} />
-          <Stat label="Sincronizados" value={t.synced} tone="text-success" />
-          <Stat label="Falharam" value={t.failed} tone={t.failed ? "text-danger" : ""} />
-          <Stat label="Nunca buscados" value={t.never} tone={t.never ? "text-warning" : ""} />
-          <Stat label="Só pelo Diário (sem robô)" value={t.withoutConnector} />
-        </div>
-        {data.workerStalled ? <Alert tone="error">Há trabalho do robô parado na fila há mais de 15 minutos. O serviço do robô no servidor pode estar parado: nenhum tribunal será atualizado até ele voltar.</Alert> : null}
-        {!data.courts.length ? <p className="text-muted">Nenhum processo com número CNJ e nenhum tribunal ligado.</p> : null}
+    <div className="space-y-4 text-sm" data-testid="linkage-panel">
+      <p className="text-xs text-muted">
+        {t.cases} processo(s) ativo(s), {t.covered} em tribunal com robô: <span className="text-success">{t.synced} sincronizado(s)</span>
+        {t.failed ? <>, <span className="text-danger">{t.failed} com falha</span></> : null}
+        {t.never ? <>, <span className="text-warning">{t.never} nunca buscado(s)</span></> : null}
+        {t.withoutConnector ? `; ${t.withoutConnector} só pelo Diário (tribunal sem robô)` : ""}. Clique num tribunal para ver o motivo e os processos.
+      </p>
+      {data.workerStalled ? <Alert tone="error">Há trabalho do robô parado na fila há mais de 15 minutos. O serviço do robô no servidor pode estar parado: nenhum tribunal será atualizado até ele voltar.</Alert> : null}
+      {!courts.length ? <p className="text-muted">Nenhum processo com número CNJ e nenhum tribunal ligado.</p> : null}
         <div className="divide-y divide-border rounded-lg border border-border">
-          {data.courts.map((c) => (
-            <details key={c.court} className="group" open={c.diagnosis.tone === "error"}>
+          {courts.map((c) => (
+            <details key={c.court} id={c.court} className="group scroll-mt-24" open={c.diagnosis.tone === "error"}>
               <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 hover:bg-surface-2">
                 <span className="w-20 font-semibold">{c.court}</span>
                 <Badge tone={TONE[c.diagnosis.tone]}>{c.diagnosis.title}</Badge>
@@ -89,7 +77,6 @@ export function LinkagePanel({ data, timezone }: { data: LinkageOverview; timezo
             </details>
           ))}
         </div>
-      </CardBody>
-    </Card>
+    </div>
   );
 }
