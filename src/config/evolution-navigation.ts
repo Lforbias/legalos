@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  MessageCircleHeart,
   Scale,
   ShieldCheck,
   HeadphonesIcon,
@@ -81,6 +82,7 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   { key: "evo-juridico-acervo", department: "juridico", label: "Acervo judicial", href: "/caixa-de-entrada/arquivo", icon: Archive, permission: "cases:read" },
   { key: "evo-juridico-publicacoes", department: "juridico", label: "Central Judicial", href: "/escritorio/juridico/publicacoes", icon: Newspaper, permission: "cases:read" },
   { key: "evo-juridico-fontes", department: "juridico", label: "Fontes e conexões", href: "/escritorio/juridico/fontes", icon: Globe, permission: "integrations:manage" },
+  { key: "evo-juridico-clientes-informados", department: "juridico", label: "Clientes informados", href: "/escritorio/juridico/clientes-informados", icon: MessageCircleHeart, permission: "cases:read" },
 
   // Atendimento
   { key: "evo-atendimento", department: "atendimento", label: "Atendimento", href: "/escritorio/atendimento", icon: HeadphonesIcon },

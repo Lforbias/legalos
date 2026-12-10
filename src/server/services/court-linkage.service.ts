@@ -259,3 +259,23 @@ export async function caseCoverage(ctx: TenantContext, caseId: string, now: Date
   if (!c) return null;
   return computeCoverage({ c, lastSync: d.sync.get(c.id) ?? null, lastNotice: d.notice.get(c.id) ?? null, lastMovement: d.mov.get(c.id) ?? null, lastDjen: d.djenN.get(c.id) ?? null, connectedCourts: d.connectedCourts, djen: d.djen, now });
 }
+
+/* ───────────── Ligar de uma vez os PJe onde o escritório tem processos ───────────── */
+
+export type RecommendedPjeTarget = { key: string; label: string; court: string; cases: number };
+
+/** Tribunais PJe (do recorte regional) onde o escritório tem processos monitorados e esta pessoa ainda não ligou o acesso. */
+export async function recommendedPjeTargets(ctx: TenantContext): Promise<RecommendedPjeTarget[]> {
+  assertCan(ctx, "integrations:manage");
+  const { isRegionalPjeTarget } = await import("./portal-access.service");
+  const [cases, mine] = await Promise.all([
+    db.case.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, status: { not: "CLOSED" }, courtMonitoring: true, number: { not: null } }, select: { number: true }, take: 5000 }),
+    db.portalAccess.findMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje" }, select: { target: true } }),
+  ]);
+  const count = new Map<string, number>();
+  for (const c of cases) { const k = courtCodeOfCnj(c.number); if (k) count.set(k, (count.get(k) ?? 0) + 1); }
+  const have = new Set(mine.map((m) => m.target));
+  return PJE_TARGETS.filter((t) => isRegionalPjeTarget(t) && !have.has(t.key) && count.has(t.key.split("-")[0]!.toUpperCase()))
+    .map((t) => ({ key: t.key, label: t.label, court: t.key.split("-")[0]!.toUpperCase(), cases: count.get(t.key.split("-")[0]!.toUpperCase()) ?? 0 }))
+    .sort((a, b) => b.cases - a.cases || a.key.localeCompare(b.key));
+}

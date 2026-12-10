@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
-import { MonitorForm, MonitorList } from "@/modules/djen/djen-ui";
+import { MonitorClientsButton, MonitorForm, MonitorList } from "@/modules/djen/djen-ui";
 import { monitorView } from "@/modules/djen/view";
 import { listMonitors } from "@/server/services/djen.service";
 import { listActiveMembers } from "@/server/services/members";
@@ -51,6 +51,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           <CardBody className="space-y-4 text-sm">
             <p>Monitore pela OAB do advogado, pelo nome de uma parte ou pelo CPF/CNPJ. O sistema consulta o Diário de Justiça Eletrônico Nacional (fonte pública, sem senha nem certificado) automaticamente a cada 30 minutos; “Verificar agora” busca na hora. As publicações aparecem na Central Judicial e na ficha do processo correspondente. Em “Configurar”: tribunais, filtros contra homônimos, quem recebe aviso e descarte de duplicadas.</p>
             <MonitorList items={monitors.map(monitorView)} people={people.map((u) => ({ id: u.id, name: u.name }))} />
+            <MonitorClientsButton />
             <MonitorForm ufs={UFS} />
           </CardBody>
         </Card>
@@ -138,6 +139,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           <CardBody className="space-y-4 text-sm">
             <p>Consulta a base pública do Diário de Justiça Eletrônico Nacional pela OAB do advogado, pelo nome de uma parte (pessoa física ou jurídica) ou pelo CPF/CNPJ, e mostra as publicações na Central Judicial, sem repetir. Não precisa de certificado nem de senha. A verificação é automática, a cada 30 minutos; “Verificar agora” busca na hora. Em “Configurar” você define os tribunais, filtros contra homônimos, quem recebe aviso e o descarte de duplicadas. Se o serviço público estiver indisponível, a tela informa a falha em vez de apresentar uma captura vazia como sucesso.</p>
             <MonitorList items={monitors.map(monitorView)} people={people.map((u) => ({ id: u.id, name: u.name }))} recipients={BOX_AVAILABLE ? { members: rcvMembers.map((u) => ({ id: u.id, name: u.name })), teams: rcvTeams.map((t) => ({ id: t.id, name: t.name })) } : undefined} />
+            <MonitorClientsButton />
             <MonitorForm ufs={UFS} />
           </CardBody>
         </Card>

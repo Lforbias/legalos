@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
-import { createMonitor, deleteMonitor, setMonitorEnabled, setMonitorRecipients, syncDjen, updateMonitorSettings, type DjenSyncResult } from "@/server/services/djen.service";
+import { createMonitor, deleteMonitor, monitorAllClients, setMonitorEnabled, setMonitorRecipients, syncDjen, updateMonitorSettings, type DjenSyncResult } from "@/server/services/djen.service";
 import { requireTenant } from "@/server/session";
 
 const label = z.string().trim().min(2, "Dê um nome.").max(80);
@@ -77,5 +77,14 @@ export async function setMonitorRecipientsAction(id: string, target: string): Pr
     await setMonitorRecipients(ctx, parse(uuidSchema, id), { userId: uid, teamId: tid });
     revalidatePath("/integracoes");
     return undefined;
+  });
+}
+
+export async function monitorAllClientsAction(): Promise<ActionState<{ created: number; already: number; skipped: { name: string; reason: string }[] }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await monitorAllClients(ctx);
+    revalidatePath("/integracoes");
+    return r;
   });
 }
