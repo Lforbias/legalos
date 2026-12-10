@@ -9,6 +9,9 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { NOTICE_KIND_LABEL } from "@/modules/inbox/schemas";
 import { NoticeStatusActions, TreatmentPanel } from "@/modules/judicial/central-notice-view";
 import { deadlineSuggestion } from "@/lib/notices/triage-rules";
+import { NoticeDraftPanel } from "@/modules/judicial/notice-draft-panel";
+import { suggestAvailability } from "@/server/services/notice-desk.service";
+import { savedNoticeDraft } from "@/server/services/notice-draft.service";
 import { PublicNoticeLink } from "@/modules/judicial/public-notice-link";
 import { can } from "@/server/context";
 import { listCases } from "@/server/services/case.service";
@@ -44,6 +47,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
   const terms = n.pesquisado ? [n.pesquisado.name, ...(n.pesquisado.oabNumber ? [n.pesquisado.oabNumber, `${n.pesquisado.oabNumber}/${n.pesquisado.oabUf}`] : [])] : [];
   const parts = highlight(n.content, terms);
   const origem = n.sourceSystem === "pje" ? "Painel do PJe" : n.sourceSystem === "eproc" ? "Painel do eproc" : n.sourceSystem === "djen" ? "DJEN" : n.sourceSystem === "astrea" ? "Importada do Astrea" : "—";
+  const [ai, aiDraft] = canWrite && open ? await Promise.all([suggestAvailability(ctx), savedNoticeDraft(ctx, n.id)]) : [{ available: false, reason: null }, null];
   const t = n.treatments;
   const suggestion = open ? deadlineSuggestion(`${n.title}\n${n.content}`, { court: [n.courtCode, n.court].filter(Boolean).join(" ") }) : null;
   const treatmentCount = t.deadlines.length + t.tasks.length + t.events.length + t.notes.length;
@@ -83,6 +87,13 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
               {n.tipo === "intimacao" ? <p className="mt-3 text-xs text-muted">O LegalOS não abre o expediente no tribunal: a ciência oficial continua com você.</p> : null}
             </CardBody>
           </Card>
+
+          {canWrite && open ? (
+            <Card>
+              <CardHeader title="Minuta com IA" description="A IA lê a publicação, a decisão inteira nos autos, o histórico do processo e o modelo do escritório para a peça; devolve o que foi decidido, o que fazer e a minuta. Rascunho: revise antes de usar." />
+              <CardBody><NoticeDraftPanel noticeId={n.id} caseId={n.caseId} initial={aiDraft} available={ai.available} reason={ai.reason} /></CardBody>
+            </Card>
+          ) : null}
 
           <Card>
             <CardHeader title="Tratamentos" description={treatmentCount ? `${treatmentCount} registrado(s) a partir desta publicação` : "Crie a partir daqui o prazo, a audiência, a tarefa ou o registro no histórico do processo."} />
