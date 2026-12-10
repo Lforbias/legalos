@@ -4,13 +4,14 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
-import { createWebhook, deleteWebhook, retryDelivery, setWebhookEnabled, testWebhook, WEBHOOK_EVENT_LIST } from "@/server/services/webhook.service";
+import { isValidSubscription } from "@/lib/webhooks/events";
+import { createWebhook, deleteWebhook, retryDelivery, setWebhookEnabled, testWebhook } from "@/server/services/webhook.service";
 import { requireTenant } from "@/server/session";
 
 const schema = z.object({
   name: z.string().trim().min(3, "Dê um nome de ao menos 3 caracteres.").max(80),
   url: z.string().trim().min(8, "Informe o endereço (https://...).").max(500),
-  events: z.array(z.enum(WEBHOOK_EVENT_LIST as [string, ...string[]])).min(1, "Escolha ao menos um evento."),
+  events: z.array(z.string().trim().max(80).refine(isValidSubscription, "Evento inválido.")).min(1, "Escolha ao menos um evento.").max(200),
 });
 
 /** Devolve o segredo de assinatura UMA única vez. */

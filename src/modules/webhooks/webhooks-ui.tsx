@@ -6,6 +6,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
+import { WILDCARD_ALL, type WebhookCatalogGroup } from "@/lib/webhooks/events";
 import { createWebhookAction, deleteWebhookAction, retryDeliveryAction, setWebhookEnabledAction, testWebhookAction } from "./actions";
 
 export type WebhookView = { id: string; name: string; url: string; events: string[]; enabled: boolean; disabledReason: string | null; lastSuccessAt: string | null };
@@ -119,7 +120,7 @@ export function WebhookList({ items, deliveries, eventLabels }: { items: Webhook
   );
 }
 
-export function WebhookForm({ events }: { events: { key: string; label: string }[] }) {
+export function WebhookForm({ groups }: { groups: WebhookCatalogGroup[] }) {
   const router = useRouter();
   const [name, setName] = React.useState("");
   const [url, setUrl] = React.useState("");
@@ -127,7 +128,11 @@ export function WebhookForm({ events }: { events: { key: string; label: string }
   const [error, setError] = React.useState<string | null>(null);
   const [secret, setSecret] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
+  const all = picked.includes(WILDCARD_ALL);
   const toggle = (k: string) => setPicked((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+  // Marcar o grupo assina o curinga (inclui eventos futuros da área) e dispensa os itens individuais.
+  const toggleGroup = (g: WebhookCatalogGroup) =>
+    setPicked((p) => (p.includes(g.wildcard) ? p.filter((x) => x !== g.wildcard) : [...p.filter((x) => !g.events.some((e) => e.type === x)), g.wildcard]));
   return (
     <div className="space-y-3">
       {secret ? (
@@ -143,14 +148,39 @@ export function WebhookForm({ events }: { events: { key: string; label: string }
       <Field label="Endereço que receberá os avisos (https://…)" htmlFor="wh-url">
         <Input id="wh-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://exemplo.com.br/legalos" />
       </Field>
-      <fieldset className="space-y-1">
+      <fieldset className="space-y-2">
         <legend className="text-sm font-medium">Eventos</legend>
-        {events.map((ev) => (
-          <label key={ev.key} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={picked.includes(ev.key)} onChange={() => toggle(ev.key)} />
-            {ev.label}
-          </label>
-        ))}
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input type="checkbox" data-testid="webhook-all-events" checked={all} onChange={() => setPicked(all ? [] : [WILDCARD_ALL])} />
+          Todos os eventos (inclui os que forem criados no futuro)
+        </label>
+        {all ? null : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {groups.map((g) => {
+              const whole = picked.includes(g.wildcard);
+              return (
+                <details key={g.key} className="rounded-md border border-slate-200 p-2" open={g.events.some((e) => picked.includes(e.type))}>
+                  <summary className="cursor-pointer text-sm">
+                    <label className="inline-flex items-center gap-2 font-medium" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" checked={whole} onChange={() => toggleGroup(g)} />
+                      {g.label}
+                    </label>
+                    <span className="ml-1 text-xs text-muted">({g.events.length})</span>
+                  </summary>
+                  <div className="mt-1 space-y-1 pl-5">
+                    {g.events.map((ev) => (
+                      <label key={ev.type} className="flex items-center gap-2 text-xs" title={ev.type}>
+                        <input type="checkbox" disabled={whole} checked={whole || picked.includes(ev.type)} onChange={() => toggle(ev.type)} />
+                        {ev.label}
+                      </label>
+                    ))}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        )}
+        <p className="text-xs text-muted">Cada evento chega como JSON assinado (cabeçalho x-legalos-signature). Veja o catálogo completo com exemplos em GET /api/v1/webhooks/events.</p>
       </fieldset>
       <Button
         loading={pending}

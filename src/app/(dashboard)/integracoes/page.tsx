@@ -20,6 +20,7 @@ import { listConnections } from "@/server/services/mni.service";
 import { DatajudKeyForm, DatajudToggle } from "@/modules/organizations/datajud-toggle";
 import { ApiKeyForm, ApiKeyList } from "@/modules/api-keys/api-keys-ui";
 import { API_SCOPES, listApiKeys } from "@/server/services/apikey.service";
+import { subscriptionLabel, webhookCatalog, WILDCARD_ALL } from "@/lib/webhooks/events";
 import { WebhookForm, WebhookList } from "@/modules/webhooks/webhooks-ui";
 import { listWebhooks, recentDeliveries, webhooksAvailable, WEBHOOK_EVENTS } from "@/server/services/webhook.service";
 import { db } from "@/lib/db/client";
@@ -87,8 +88,8 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const scopeOptions = Object.entries(API_SCOPES).filter(([key, v]) => key !== "legalmail:ingest" && (BOX_AVAILABLE || (!key.startsWith("pje:") && !isBoxPermission(v.permission)))).map(([key, v]) => ({ key, label: v.label, allowed: can(ctx, v.permission) }));
   const [hooks, deliveries] = await Promise.all([listWebhooks(ctx), recentDeliveries(ctx)]);
   const tjspEprocRuntime = await getTjspEprocRuntimeStatus(ctx);
-  const eventLabels: Record<string, string> = { ...WEBHOOK_EVENTS, ping: "Teste" };
-  const eventOptions = Object.entries(WEBHOOK_EVENTS).filter(([key]) => BOX_AVAILABLE || !isBoxEvent(key)).map(([key, label]) => ({ key, label }));
+  const eventGroups = webhookCatalog((t) => BOX_AVAILABLE || !isBoxEvent(t));
+  const eventLabels: Record<string, string> = { ...WEBHOOK_EVENTS, ping: "Teste", [WILDCARD_ALL]: subscriptionLabel(WILDCARD_ALL), ...Object.fromEntries(eventGroups.map((g) => [g.wildcard, subscriptionLabel(g.wildcard)])) };
   const active = s.keyConfigured && s.orgEnabled;
   return (
     <div className="mx-auto max-w-3xl">
@@ -185,7 +186,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             <p>O LegalOS envia um aviso (POST em JSON, assinado) ao endereço que você cadastrar sempre que algo acontece: processo ou prazo cadastrado. O aviso traz só identificadores; o sistema receptor busca os detalhes pela API usando uma chave. Entregas que falham são repetidas (1 min, 5 min, 30 min, 2 h e 6 h) e dá para reenviar manualmente. A entrega depende de um agendador chamando o sistema a cada minuto (CRON_SECRET; veja docs/api.md). Assinatura, formato e verificação estão em docs/api.md.</p>
             {!webhooksAvailable() ? <Alert tone="warning">Falta a chave de cifra do sistema (MFA_ENCRYPTION_KEY): webhooks ficam indisponíveis.</Alert> : null}
             <WebhookList items={hooks.map((h) => ({ id: h.id, name: h.name, url: h.url, events: h.events, enabled: h.enabled, disabledReason: h.disabledReason, lastSuccessAt: h.lastSuccessAt ? h.lastSuccessAt.toISOString() : null }))} deliveries={deliveries.map((d) => ({ id: d.id, endpoint: d.endpoint.name, eventType: d.eventType, status: d.status as "PENDING" | "SUCCEEDED" | "FAILED", attempts: d.attempts, lastStatusCode: d.lastStatusCode, lastError: d.lastError, createdAt: d.createdAt.toISOString() }))} eventLabels={eventLabels} />
-            {webhooksAvailable() ? <WebhookForm events={eventOptions} /> : null}
+            {webhooksAvailable() ? <WebhookForm groups={eventGroups} /> : null}
           </CardBody>
         </Card>
       </div>
