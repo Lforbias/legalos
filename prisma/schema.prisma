@@ -2652,6 +2652,12 @@ model PushPreference {
   announcements  Boolean  @default(true)
   /// Avisar quando faltarem até N dias (0 = só no dia).
   leadDays       Int      @default(1) @map("lead_days")
+  /// Aviso de intimação/publicação e movimentação nova nos processos em que é responsável.
+  noticeAlerts   Boolean  @default(true) @map("notice_alerts")
+  /// Resumo diário às 8h por e-mail.
+  dailyDigest    Boolean  @default(true) @map("daily_digest")
+  /// Também por e-mail (intimações novas e alertas de tribunal).
+  emailAlerts    Boolean  @default(true) @map("email_alerts")
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
