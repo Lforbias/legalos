@@ -40,7 +40,7 @@ async function listDueCases(dueBefore: Date, limit: number): Promise<DueCase[]> 
     FROM cases c
     LEFT JOIN eproc_case_sync_states s ON s.organization_id = c.organization_id AND s.case_id = c.id AND s.target = ${ESAJ_TARGET}
     JOIN organizations o ON o.id = c.organization_id AND o.deleted_at IS NULL AND o.suspended_at IS NULL
-    WHERE c.deleted_at IS NULL AND c.status = 'ACTIVE' AND c.number IS NOT NULL
+    WHERE c.deleted_at IS NULL AND c.status = 'ACTIVE' AND c.number IS NOT NULL AND c.court_monitoring
       AND regexp_replace(c.number, '\\D', '', 'g') ~ '^[0-9]{13}826[0-9]{4}$'
       AND coalesce(lower(c.court_system), '') NOT IN ('pje', 'eproc')
       AND (s.state->>'lastSyncAt' IS NULL OR (s.state->>'lastSyncAt')::timestamptz < ${dueBefore})

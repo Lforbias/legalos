@@ -54,7 +54,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2"><Badge tone={st.tone}>{st.label}</Badge><Badge tone="neutral">{NOTICE_KIND_LABEL[n.kind]}</Badge><Badge tone="info">{n.tipo === "intimacao" ? "Intimação eletrônica" : "Diário oficial"}</Badge></div>
           <h1 className="mt-2 text-xl font-semibold">{n.title}</h1>
-          <p className="mt-1 text-sm text-muted">{[n.courtCode, n.court, n.caseNumber ? `Processo ${n.caseNumber}` : null].filter(Boolean).join(" · ")}</p>
+          <p className="mt-1 text-sm text-muted">{[n.courtCode, n.court && n.court !== n.courtCode ? n.court : null, n.caseNumber ? `Processo ${n.caseNumber}` : null].filter(Boolean).join(" · ")}</p>
           {!open ? <p className="mt-1 text-xs text-muted">{n.status === "DISCARDED" ? "Descartada" : "Concluída"}{n.encerradaPor ? ` por ${n.encerradaPor}` : ""}{n.encerradaEm ? ` em ${formatDateTime(n.encerradaEm, ctx.timezone)}` : ""}{n.discardReason ? ` — ${n.discardReason}` : ""}</p> : null}
         </div>
         {canWrite ? <NoticeStatusActions noticeId={n.id} open={open} /> : null}

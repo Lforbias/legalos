@@ -200,8 +200,8 @@ async function importAcervo(args: { access: { id: string; organizationId: string
   let alreadyPresent = 0;
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-processes:${access.organizationId}`}, 0))`;
-    const existing = wanted.length ? await tx.$queryRaw<{ id: string; digits: string; court: string | null; court_system: string | null }[]>`
-      SELECT id, regexp_replace(number, '\\D', '', 'g') AS digits, court, court_system FROM cases
+    const existing = wanted.length ? await tx.$queryRaw<{ id: string; digits: string; court: string | null; court_system: string | null; court_monitoring: boolean }[]>`
+      SELECT id, regexp_replace(number, '\\D', '', 'g') AS digits, court, court_system, court_monitoring FROM cases
       WHERE organization_id = ${access.organizationId}::uuid AND deleted_at IS NULL AND number IS NOT NULL
         AND regexp_replace(number, '\\D', '', 'g') = ANY(${wanted}::text[])` : [];
     const seen = new Set<string>();
@@ -216,7 +216,7 @@ async function importAcervo(args: { access: { id: string; organizationId: string
         description: "O processo já existia no LegalOS e foi vinculado ao acervo do PJe pelo número CNJ. Só campos vazios da ficha são completados com os dados do tribunal.",
         externalKey: `pje-portfolio:${access.target}:${kz.numeroProcesso}`, createdById: access.userId,
       }], skipDuplicates: true });
-      linked.push({ caseId: row.id, row: kz });
+      if (row.court_monitoring) linked.push({ caseId: row.id, row: kz }); // desvinculado do tribunal: não busca andamentos
     }
     alreadyPresent = seen.size;
     const fresh = [...byDigits.entries()].filter(([d]) => !seen.has(d)).map(([, r]) => r);
