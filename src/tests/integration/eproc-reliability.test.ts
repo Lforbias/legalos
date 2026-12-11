@@ -51,6 +51,8 @@ describe("eproc TJSP: robô não para por tropeço do tribunal nem por reinício
 
   afterAll(async () => {
     await db.robotJob.deleteMany({ where: { organizationId: a.org.id } });
+    // o agendador é global: um acesso ligado e com processos daqui criaria trabalhos nos testes de outros arquivos
+    await db.portalAccess.update({ where: { id: accessId }, data: { enabled: false } });
   });
 
   it("regra pura: só repete se o acesso entrou há pouco; 15, 30, 60, 120 min e depois para", () => {
