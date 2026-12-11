@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -141,5 +142,22 @@ export function PixItauCard({ entryId, rows, enabled, canWrite }: { entryId: str
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Atalho de um clique: gera o Pix (cob) e abre o lançamento já com o QR Code e o Copia e Cola. Se já houver Pix em aberto, só abre. */
+export function QuickPixButton({ entryId, openPix }: { entryId: string; openPix: boolean }) {
+  const router = useRouter();
+  const { run, pending, error } = useRun();
+  const go = () => router.push(`/financeiro/lancamentos/${entryId}#pix-itau`);
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      {openPix ? (
+        <Button size="sm" variant="secondary" onClick={go}>Ver Pix</Button>
+      ) : (
+        <Button size="sm" loading={pending} onClick={() => run(() => createPixChargeAction(entryId, "COB"), undefined, go)}>Cobrar no Pix</Button>
+      )}
+      {error ? <span role="alert" className="max-w-xs text-right text-xs text-danger">{error}</span> : null}
+    </span>
   );
 }

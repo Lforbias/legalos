@@ -9,7 +9,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions
 import * as itau from "@/lib/pix/itau";
 import { certKey } from "@/lib/security/pfx";
 import { decryptSecret, encryptSecret } from "@/lib/security/totp";
-import { assertCan, type TenantContext } from "@/server/context";
+import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { appUrl } from "./auth.service";
 import { notify } from "./notification.service";
@@ -488,4 +488,22 @@ export async function reconcileItauPix(opts: { organizationId?: string; olderTha
     }
   }
   return report;
+}
+
+// ---------------- atalho "Cobrar no Pix" (lista de lançamentos e processo) ----------------
+/**
+ * Para cada lançamento, diz se dá para cobrar no Pix Itaú com um clique (`can`) e se já há Pix em aberto (`openPix`).
+ * Devolve mapa vazio quando o Pix Itaú está desligado ou a pessoa não pode lançar no financeiro.
+ */
+export async function pixQuickChargeInfo(ctx: TenantContext, entries: { id: string; kind: string; status: string; clientId: string | null }[]): Promise<Record<string, { can: boolean; openPix: boolean }>> {
+  if (!entries.length || !can(ctx, "finance:write") || !(await isItauPixEnabled(ctx.organizationId))) return {};
+  const ids = entries.map((e) => e.id);
+  const open = await db.feePixCharge.findMany({ where: { organizationId: ctx.organizationId, entryId: { in: ids }, status: "PENDING" }, select: { entryId: true } });
+  const withOpen = new Set(open.map((o) => o.entryId));
+  const out: Record<string, { can: boolean; openPix: boolean }> = {};
+  for (const e of entries) {
+    const eligible = e.kind === "RECEIVABLE" && (e.status === "OPEN" || e.status === "PARTIAL") && !!e.clientId;
+    if (eligible) out[e.id] = { can: true, openPix: withOpen.has(e.id) };
+  }
+  return out;
 }
