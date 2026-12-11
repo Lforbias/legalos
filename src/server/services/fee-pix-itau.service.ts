@@ -162,23 +162,42 @@ export async function saveItauPixConfig(ctx: TenantContext, input: ItauPixConfig
 }
 
 /** Testa token + uma consulta autenticada (webhook da chave). Não cria nada no Itaú. */
+const sameUrl = (a: string | undefined, b: string) => !!a && a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+
 export async function testItauPix(ctx: TenantContext) {
   assertCan(ctx, "finance:manage");
   const { row, cfg } = await loadConfig(ctx.organizationId, { requireEnabled: false });
   await call(() => itau.getToken(cfg, { fresh: true }));
   const hook = await call(() => itau.getWebhook(cfg, row.pixKey));
-  const expected = pixWebhookUrl(ctx.organizationId, row.webhookToken);
-  return { ok: true as const, webhookRegistered: !!hook?.webhookUrl && hook.webhookUrl.replace(/\/+$/, "") === expected };
+  const registered = sameUrl(hook?.webhookUrl, pixWebhookUrl(ctx.organizationId, row.webhookToken));
+  // mantém a tela em dia com o que o Itaú diz (ex.: registro que terminou depois de um timeout)
+  if (registered !== !!row.webhookRegisteredAt) await db.feeItauPixConfig.update({ where: { organizationId: ctx.organizationId }, data: { webhookRegisteredAt: registered ? (row.webhookRegisteredAt ?? new Date()) : null } });
+  return { ok: true as const, webhookRegistered: registered };
 }
+
+/** O Itaú responde 504 ("Endpoint request timed out") quando não consegue validar o endereço a tempo — em geral porque testa o webhook com mTLS. */
+const WEBHOOK_TIMEOUT_MSG = "O Itaú não conseguiu validar o endereço do webhook a tempo. Ao registrar, o Itaú chama o endereço usando mTLS (certificado de cliente) e o servidor precisa pedir esse certificado. Configure o subdomínio do webhook com mTLS (docs/pix-itau.md) e registre de novo. Enquanto isso, a conferência a cada 15 minutos continua dando a baixa dos Pix pagos.";
 
 export async function registerItauPixWebhook(ctx: TenantContext) {
   assertCan(ctx, "finance:manage");
   const { row, cfg } = await loadConfig(ctx.organizationId, { requireEnabled: false });
   const url = pixWebhookUrl(ctx.organizationId, row.webhookToken);
   if (!url.startsWith("https://")) throw new ConflictError("O webhook precisa de um endereço público em https (APP_URL ou PIX_WEBHOOK_BASE_URL).");
-  await call(() => itau.putWebhook(cfg, row.pixKey, url));
+  try {
+    await itau.putWebhook(cfg, row.pixKey, url);
+  } catch (e) {
+    if (!(e instanceof itau.ItauPixError)) throw e;
+    const slow = e.status === 0 || e.status === 408 || e.status === 502 || e.status === 503 || e.status === 504 || /timed out|timeout|demorou/i.test(e.message);
+    if (!slow) throw new ConflictError(e.message);
+    // o registro pode ter terminado do lado do Itaú depois do timeout: confere antes de dar erro
+    const hook = await itau.getWebhook(cfg, row.pixKey).catch(() => null);
+    if (!sameUrl(hook?.webhookUrl, url)) {
+      logger.warn("pix_itau.webhook_register_timeout", { orgId: ctx.organizationId, status: e.status });
+      throw new ConflictError(WEBHOOK_TIMEOUT_MSG);
+    }
+  }
   await db.feeItauPixConfig.update({ where: { organizationId: ctx.organizationId }, data: { webhookRegisteredAt: new Date(), updatedById: ctx.userId } });
-  await audit({ action: "finance.pix_itau_webhook_register", organizationId: ctx.organizationId, userId: ctx.userId, metadata: { pixKey: row.pixKey }, meta: ctx.meta });
+  await audit({ action: "finance.pix_itau_webhook_register", organizationId: ctx.organizationId, userId: ctx.userId, metadata: { pixKey: row.pixKey, url }, meta: ctx.meta });
 }
 
 export async function setItauPixEnabled(ctx: TenantContext, on: boolean) {
