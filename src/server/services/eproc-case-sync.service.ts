@@ -139,9 +139,36 @@ export async function eprocCaseIds(organizationId: string, court: string, target
         OR EXISTS (SELECT 1 FROM case_events e WHERE e.case_id = c.id AND e.organization_id = c.organization_id AND e.external_key LIKE ${`eproc-portfolio:${targetKey}:%`})
         OR (${like}::text IS NOT NULL AND c.number LIKE ${like ?? ""} AND c.status <> 'CLOSED')
       )
-    ORDER BY EXISTS (SELECT 1 FROM eproc_case_sync_states s2 WHERE s2.case_id = c.id AND s2.target = ${targetKey}) ASC, c.updated_at DESC
+    ORDER BY
+      -- 1º os que com certeza estão neste eproc (acervo do advogado ou já sincronizados). Os demais (ex.: monitorados só
+      -- pelo número do TJSP, muitos ainda no e-SAJ) vêm depois e não podem ocupar o lote antes deles.
+      (EXISTS (SELECT 1 FROM case_events e2 WHERE e2.case_id = c.id AND e2.organization_id = c.organization_id AND e2.external_key LIKE ${`eproc-portfolio:${targetKey}:%`})
+        OR EXISTS (SELECT 1 FROM eproc_case_sync_states s3 WHERE s3.case_id = c.id AND s3.organization_id = c.organization_id AND s3.target = ${targetKey})) DESC,
+      -- dentro de cada grupo: nunca sincronizados primeiro, depois os sincronizados há mais tempo
+      (SELECT max(s2.updated_at) FROM eproc_case_sync_states s2 WHERE s2.case_id = c.id AND s2.organization_id = c.organization_id AND s2.target = ${targetKey}) ASC NULLS FIRST,
+      c.updated_at DESC
     LIMIT 2000`;
   return rows.map((r) => r.id).filter((id) => id);
+}
+
+/**
+ * Processos que falharam no último lote deste acesso em que apareceram (ex.: ainda no e-SAJ, fora deste eproc).
+ * O agendador os manda para o fim da fila, para não gastarem o lote seguinte antes dos que respondem.
+ */
+export async function recentEprocMisses(accessId: string, since: Date): Promise<Set<string>> {
+  const jobs = await db.robotJob.findMany({
+    where: { accessId, kind: "SYNC_CASE", createdAt: { gte: since }, summary: { path: ["batch"], equals: true } },
+    select: { summary: true },
+    orderBy: { createdAt: "asc" },
+    take: 60,
+  });
+  const latest = new Map<string, boolean>();
+  for (const j of jobs) {
+    const results = (j.summary as { batchResults?: Record<string, { ok?: boolean } | null> } | null)?.batchResults;
+    if (!results || typeof results !== "object" || Array.isArray(results)) continue;
+    for (const [caseId, r] of Object.entries(results)) latest.set(caseId, Boolean(r?.ok));
+  }
+  return new Set([...latest].filter(([, ok]) => !ok).map(([id]) => id));
 }
 
 /** "Sincronizar todos": UM login e todos os processos eproc do escritório na mesma sessão (1 rodada de anexos por processo). */

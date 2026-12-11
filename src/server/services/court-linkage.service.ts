@@ -60,7 +60,7 @@ const STALL_MS = 15 * 60_000;
 export function explainRobotMessage(message: string | null | undefined): string {
   const m = (message ?? "").trim();
   if (!m) return "Sem detalhe registrado.";
-  if (/aguardar o resultado do processo|waitForFunction|Timeout \d+ms/i.test(m)) return "O processo não apareceu no tribunal em 2 minutos. Provavelmente não está neste sistema (ex.: ainda no e-SAJ ou físico) ou o número está diferente.";
+  if (/aguardar o resultado do processo|waitForFunction|Timeout \d+ms/i.test(m)) return "O processo não apareceu no tribunal no tempo de espera. Provavelmente não está neste sistema (ex.: ainda no e-SAJ ou físico) ou o número está diferente.";
   if (/n[aã]o (foi )?encontrad|nenhum processo|inexistente/i.test(m)) return "O tribunal informou que o processo não foi encontrado neste sistema.";
   if (/sigilo|segredo de justi/i.test(m)) return "Processo sigiloso: o tribunal não mostra para esta credencial.";
   if (/login|autentica|credencial|senha|certificado|2fa|dois fatores|c[oó]digo/i.test(m) && /recus|inv[aá]lid|falh|expir|negad/i.test(m)) return "O tribunal recusou o login (certificado, senha ou autenticador). Atualize a credencial e valide de novo.";
