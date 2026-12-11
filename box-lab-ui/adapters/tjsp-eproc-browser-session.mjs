@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
 const maxDocumentBytes = Number(process.env.BOX_LAB_MAX_DOCUMENT_BYTES ?? 100 * 1024 * 1024);
-const processLookupTimeoutMs = 120_000;
+// Um processo que está no eproc abre em segundos; 60 s ainda cobre o tribunal lento sem prender o lote por um que não está.
+const processLookupTimeoutMs = Math.max(15_000, Number(process.env.EPROC_LOOKUP_TIMEOUT_MS ?? 60_000) || 60_000);
 const sessionOpenTimeoutMs = 30_000;
 const documentRequestTimeoutMs = 10_000;
 const documentCaptureTimeoutMs = 15_000;

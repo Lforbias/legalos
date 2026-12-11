@@ -41,6 +41,7 @@ const pjeProxy = parseProxyUrl(process.env.ROBOT_PJE_PROXY);
 // O SSO nacional do PJe vai direto pelo servidor (aceita o servidor e recusa alguns IPs de proxy). Ver proxyBypass.
 const pjeProxyBypass = proxyBypass();
 const deps: RobotDeps = {
+  shouldStop: () => stopping,
   openPage: async (certificate, network) => {
     // Local/beta: ROBOT_HEADLESS=0 mostra a janela; ROBOT_CHROME_CHANNEL=chrome usa o Google Chrome instalado no Mac.
     const headless = process.env.ROBOT_HEADLESS !== "0";

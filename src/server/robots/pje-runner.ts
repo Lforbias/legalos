@@ -17,7 +17,7 @@ import { loginEprocPortal } from "@/lib/robots/eproc/login";
 import { observeEprocPanel, type EprocPanelObservation } from "@/lib/robots/eproc/panel";
 import { getTjmgReportLink, readTjmgReport, TJMG_REPORT_LABELS } from "@/lib/robots/eproc/report";
 import { encryptSecret } from "@/lib/security/totp";
-import { MAX_ATTEMPTS, backoffMs, mapOutcome } from "@/lib/robots/pje/outcome";
+import { MAX_ATTEMPTS, backoffMs, eprocCertificateRetry, mapOutcome, type Mapped } from "@/lib/robots/pje/outcome";
 import { failureCodeForLogin } from "@/lib/judicial/robot-evidence";
 import { recordEvidence } from "@/server/judicial/evidence.service";
 import { probePjePanel } from "@/lib/robots/pje/panel";
@@ -35,7 +35,7 @@ import { discoverEprocPortfolio, type EprocPortfolioDiscovery } from "@/lib/robo
 import { isValidCnj } from "@/lib/validation/br-documents";
 import { ConflictError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
-import { eprocCaseIds } from "@/server/services/eproc-case-sync.service";
+import { eprocCaseIds, recentEprocMisses } from "@/server/services/eproc-case-sync.service";
 import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
 import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
 import { proxyAppliesTo } from "@/lib/robots/proxy";
@@ -76,7 +76,12 @@ export type RobotDeps = {
   readEprocNotices?: typeof readEprocNotices;
   /** Só para teste: transporte HTTP do e-SAJ. */
   esajFetch?: typeof fetch;
+  /** O worker está desligando (deploy): lotes longos param entre um processo e outro e voltam para a fila. */
+  shouldStop?: () => boolean;
 };
+
+/** Erro do Playwright quando o navegador/página foi fechado por fora (worker reiniciando), não pelo tribunal. */
+const BROWSER_CLOSED = /Target page, context or browser has been closed|Browser has been closed|browser has disconnected/i;
 
 type Claimed = { id: string };
 
@@ -288,6 +293,8 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
   let portfolioFailure: string | null = null;
   let caseSync: CaseSyncSummary | null = null;
   let caseSyncFailure: string | null = null;
+  let batchInterrupted = false;
+  const shouldStop = deps.shouldStop ?? (() => false);
   let pjeAcervo: KzAcervoSummary | null = null;
   let rp: RobotPage | null = null;
   try {
@@ -446,9 +453,13 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
       if (!requester) caseSyncFailure = "A pessoa que pediu a sincronização não tem mais acesso a este escritório.";
       for (const caseId of ids) {
         if (!requester || done.has(caseId)) continue;
+        if (shouldStop()) { batchInterrupted = true; break; }
         let result: CaseSyncSummary | null = null;
         try {
           result = await syncEprocCase({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: async () => undefined, maxRounds: 1 });
+          // Navegador fechado no meio (ex.: o worker reiniciou num deploy): o processo não é culpa dele. Para aqui e o
+          // lote volta para a fila, retomando deste processo.
+          if (result.status === "failed" && BROWSER_CLOSED.test(result.message)) { batchInterrupted = true; break; }
           if (result.status === "failed" && /caixa de pesquisa|login|sess[aã]o/i.test(result.message) && relogins < 2) {
             relogins += 1;
             await recordProgress("A sessão do eproc parece ter expirado; fazendo login de novo com o cofre.", "WARN");
@@ -457,6 +468,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
             result = await syncEprocCase({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: async () => undefined, maxRounds: 1 });
           }
         } catch (error) {
+          if (BROWSER_CLOSED.test(error instanceof Error ? error.message : String(error))) { batchInterrupted = true; break; }
           logger.warn("robot.eproc_batch_case_failed", { jobId, error: sanitizeError(error) });
           batchResults[caseId] = { ok: false, message: (error instanceof Error ? error.message : "falhou").replace(/[\r\n]+/g, " ").slice(0, 240), at: now().toISOString() };
           result = null;
@@ -475,7 +487,9 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
         caseId: "", processNumber: null, status: totals.failed === 0 && totals.partial === 0 ? "complete" : "partial",
         events: totals.events, insertedEvents: totals.events, documents: totals.documents, transferredDocuments: totals.documents,
         failedDocuments: 0, pendingDocuments: 0, courtSyncId: null,
-        message: `Lote concluído: ${totals.done}/${totals.total} processo(s) — ${totals.complete} completo(s), ${totals.partial} parcial(is), ${totals.failed} com falha; ${totals.events} evento(s) novo(s) e ${totals.documents} documento(s) salvos. Rode de novo para continuar a retrocarga de anexos.`,
+        message: batchInterrupted
+          ? `Lote pausado em ${totals.done}/${totals.total} processo(s) porque o robô reiniciou; ele volta para a fila e continua deste ponto.`
+          : `Lote concluído: ${totals.done}/${totals.total} processo(s) — ${totals.complete} completo(s), ${totals.partial} parcial(is), ${totals.failed} com falha; ${totals.events} evento(s) novo(s) e ${totals.documents} documento(s) salvos. Rode de novo para continuar a retrocarga de anexos.`,
       };
     } else if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_CASE") {
       try {
@@ -557,7 +571,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
     secret.otpSecret = null;
   }
 
-  const m = portfolioFailure
+  let m: Mapped = portfolioFailure
     ? { accessStatus: "CONNECTED" as const, jobStatus: "FAILED" as const, message: `Login validado; a importação do acervo falhou: ${portfolioFailure}` }
     : caseSyncFailure
       ? { accessStatus: "CONNECTED" as const, jobStatus: "FAILED" as const, message: `Login validado; a sincronização do processo falhou: ${caseSyncFailure}` }
@@ -568,6 +582,15 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
         : outcome.ok && portfolio
           ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: `Acervo ${portfolio.complete ? "completo" : "parcial"}: ${portfolio.numbers.length} processo(s) no eproc; ${portfolio.imported} novo(s) criado(s), ${portfolio.alreadyPresent} já cadastrado(s).` }
         : mapOutcome(outcome, job.attempts, portalLabel);
+  if (isEvolutionEproc && !outcome.ok && outcome.code === "CERTIFICATE_REJECTED") {
+    const certRetry = eprocCertificateRetry({ attempts: job.attempts, lastLoginAt: access.lastLoginAt, now: now() });
+    const lastOk = access.lastLoginAt?.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
+    if (certRetry) {
+      m = { accessStatus: "CONNECTED", jobStatus: "QUEUED", retry: true, retryInMs: certRetry.retryInMs, message: `O ${accessEprocTarget!.courtCode} recusou o certificado nesta tentativa, mas o mesmo certificado entrou em ${lastOk}. Costuma ser instabilidade do tribunal; nova tentativa automática em ${Math.round(certRetry.retryInMs / 60_000)} min.` };
+    } else if (lastOk && job.attempts > 1) {
+      m = { ...m, message: `${outcome.message} O robô tentou ${job.attempts} vezes nas últimas horas (último login com sucesso: ${lastOk}). Use "Testar de novo" depois de conferir.` };
+    }
+  }
   await recordProgress(outcome.ok ? "Resultado: acesso confirmado pelo tribunal." : `Resultado: ${outcome.message}`, outcome.ok ? "SUCCESS" : "ERROR");
   // Evidência real do acesso (login): é isto — e não o cadastro do acesso — que sustenta o estado "conectado" na Central de Conexões.
   try {
@@ -588,10 +611,15 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
     logger.error("robot.evidence_failed", { jobId, error: sanitizeError(e) });
   }
   const summary = { ...jobSummary, ...(isEvolutionPilot ? { origin: isEvolutionEproc ? EVOLUTION_EPROC_JOB_ORIGIN : EVOLUTION_PJE_JOB_ORIGIN } : {}), terminalEvents, code: portfolioFailure ? "PORTFOLIO_IMPORT_FAILED" : caseSyncFailure ? "CASE_SYNC_FAILED" : outcome.ok ? "OK" : outcome.code, ...(caseSync ? { caseSync } : {}), ...(portfolioFailure ? { portfolioFailure } : {}), ...(!outcome.ok && outcome.detail ? { detail: outcome.detail } : {}), signature: outcome.signature, ...(panel ? { panel } : {}), ...(eprocPanel ? { eprocPanel } : {}), ...(pjeAcervo ? { pjeAcervo } : {}), ...(portfolio ? { portfolio: { pagesRead: portfolio.pagesRead, processCount: portfolio.numbers.length, imported: portfolio.imported, alreadyPresent: portfolio.alreadyPresent, complete: portfolio.complete, message: portfolio.message } } : {}) };
-  if (m.retry) {
+  if (batchInterrupted) {
+    // Interrupção do próprio LegalOS (deploy/reinício), não do tribunal: não conta como tentativa e retoma do ponto salvo.
+    await recordProgress("Lote pausado porque o robô reiniciou; ele volta para a fila e continua do processo em que parou.", "WARN");
+    summary.terminalEvents = terminalEvents;
+    await db.robotJob.update({ where: { id: job.id }, data: { status: "QUEUED", attempts: { decrement: 1 }, runAfter: new Date(now().getTime() + 2 * 60_000), message: (caseSync?.message ?? "Lote pausado; continua em instantes.").slice(0, 400), summary: summary as never } });
+  } else if (m.retry) {
     await recordProgress(`Tentativa encerrada: ${outcome.ok ? m.message : outcome.message}. O robô tentará novamente depois da espera de segurança.`, "WARN");
     summary.terminalEvents = terminalEvents;
-    await db.robotJob.update({ where: { id: job.id }, data: { status: "QUEUED", runAfter: new Date(now().getTime() + backoffMs(job.attempts)), message: m.message.slice(0, 400), summary: summary as never } });
+    await db.robotJob.update({ where: { id: job.id }, data: { status: "QUEUED", runAfter: new Date(now().getTime() + (m.retryInMs ?? backoffMs(job.attempts))), message: m.message.slice(0, 400), summary: summary as never } });
   } else {
     await finishJob(m.jobStatus, m.message, summary);
   }
@@ -637,7 +665,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
     metadata: { system: access.system, target: access.target, kind: job.kind, code: outcome.ok ? "OK" : outcome.code },
     result: outcome.ok ? "SUCCESS" : "FAILURE",
   });
-  return { status: m.jobStatus };
+  return { status: batchInterrupted ? "QUEUED" : m.jobStatus };
 }
 
 /**
@@ -698,12 +726,15 @@ async function enqueueDueEprocCaseBatches(now: Date): Promise<number> {
     if (last && last.createdAt.getTime() > now.getTime() - EPROC_CASE_SYNC_INTERVAL_MS) continue;
     const target = EPROC_PORTAL_TARGETS.find((t) => t.key === a.target);
     if (!target) continue;
-    const caseIds = (await eprocCaseIds(a.organizationId, target.courtCode, target.key, target.degree)).slice(0, EPROC_AUTO_BATCH_MAX);
+    const all = await eprocCaseIds(a.organizationId, target.courtCode, target.key, target.degree);
+    // Quem falhou no último lote (ex.: processo ainda no e-SAJ) vai para o fim: o lote começa pelos que respondem no eproc.
+    const misses = await recentEprocMisses(a.id, new Date(now.getTime() - 7 * 86_400_000));
+    const caseIds = [...all.filter((id) => !misses.has(id)), ...all.filter((id) => misses.has(id))].slice(0, EPROC_AUTO_BATCH_MAX);
     if (!caseIds.length) continue;
     await db.robotJob.create({ data: {
       organizationId: a.organizationId, accessId: a.id, kind: "SYNC_CASE",
       message: `Na fila: busca automática de ${caseIds.length} processo(s) com um único login.`,
-      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, batch: true, scheduled: true, caseIds, requestedBy: a.userId, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: `Busca automática agendada: ${caseIds.length} processo(s) (os nunca buscados primeiro).` }] },
+      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, batch: true, scheduled: true, caseIds, requestedBy: a.userId, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: `Busca automática agendada: ${caseIds.length} processo(s) (primeiro os do acervo do eproc).` }] },
     } });
     created++;
   }
