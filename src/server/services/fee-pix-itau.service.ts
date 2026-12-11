@@ -187,12 +187,13 @@ export async function registerItauPixWebhook(ctx: TenantContext) {
     await itau.putWebhook(cfg, row.pixKey, url);
   } catch (e) {
     if (!(e instanceof itau.ItauPixError)) throw e;
-    const slow = e.status === 0 || e.status === 408 || e.status === 502 || e.status === 503 || e.status === 504 || /timed out|timeout|demorou/i.test(e.message);
-    if (!slow) throw new ConflictError(e.message);
+    // 503 rápido (sem o Itaú chamar o servidor) não é timeout de validação: mostra o que o Itaú disse
+    const slow = e.status === 0 || e.status === 408 || e.status === 504 || /timed out|timeout|demorou/i.test(e.message);
+    logger.warn("pix_itau.webhook_register_failed", { orgId: ctx.organizationId, status: e.status, itau: e.message.slice(0, 300) });
+    if (!slow) throw new ConflictError(`${e.message} (código ${e.status} do Itaú)`);
     // o registro pode ter terminado do lado do Itaú depois do timeout: confere antes de dar erro
     const hook = await itau.getWebhook(cfg, row.pixKey).catch(() => null);
     if (!sameUrl(hook?.webhookUrl, url)) {
-      logger.warn("pix_itau.webhook_register_timeout", { orgId: ctx.organizationId, status: e.status });
       throw new ConflictError(WEBHOOK_TIMEOUT_MSG);
     }
   }

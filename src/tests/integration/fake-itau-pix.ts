@@ -40,7 +40,7 @@ export function startFakeItauPix() {
   const webhooks = new Map<string, string>();
   const requests: FakeReq[] = [];
   const creds = { clientId: "client-id-teste-0001", clientSecret: "client-secret-teste-0001" };
-  const state = { down: false, tokenCount: 0, omitCopiaECola: false, webhookPut: "ok" as "ok" | "timeout" | "timeout-but-saved" };
+  const state = { down: false, tokenCount: 0, omitCopiaECola: false, webhookPut: "ok" as "ok" | "timeout" | "timeout-but-saved" | "unavailable" };
   let n = 0;
 
   const srv = https.createServer({ key: server.key, cert: server.cert, ca: [ca.cert], requestCert: true, rejectUnauthorized: true }, (req, res) => {
@@ -96,6 +96,7 @@ export function startFakeItauPix() {
         const chave = decodeURIComponent(m[1]!);
         if (req.method === "PUT") {
           // o gateway do Itaú responde assim quando a validação do endereço passa de ~29 s
+          if (state.webhookPut === "unavailable") return send(503, { title: "Service Unavailable", detail: "Serviço indisponível" });
           if (state.webhookPut !== "ok") {
             if (state.webhookPut === "timeout-but-saved") webhooks.set(chave, String((body as { webhookUrl?: string })?.webhookUrl));
             return send(504, { message: "Endpoint request timed out" });

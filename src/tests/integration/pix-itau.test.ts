@@ -73,7 +73,7 @@ describe("Pix Itaú — cobrança de honorários e baixa automática (Itaú simu
     expect(await testItauPix(fin.ctx)).toEqual({ ok: true, webhookRegistered: false });
     const tokenReq = fake.requests.find((r) => r.path === "/token")!;
     expect(tokenReq.clientCn).toContain("ESCRITORIO TESTE");
-    expect(fake.requests.at(-1)!.apikey).toBe(fake.creds.clientId);
+    expect(fake.requests.at(-1)!.apikey).toBeUndefined(); // GET /webhook vai sem x-itau-apikey, como na collection
 
     // troca para um certificado autoassinado: o handshake mTLS falha
     await saveItauPixConfig(fin.ctx, { ...base(), clientId: undefined, clientSecret: undefined, certPem: fake.stranger.cert, keyPem: fake.stranger.key });
@@ -89,6 +89,8 @@ describe("Pix Itaú — cobrança de honorários e baixa automática (Itaú simu
   });
 
   it("registro do webhook com timeout do Itaú: explica o mTLS; se o Itaú salvou mesmo assim, considera registrado", async () => {
+    fake.state.webhookPut = "unavailable";
+    await expect(registerItauPixWebhook(fin.ctx)).rejects.toThrow(/Serviço indisponível \(código 503 do Itaú\)/);
     fake.state.webhookPut = "timeout";
     await expect(registerItauPixWebhook(fin.ctx)).rejects.toThrow(/mTLS/);
     expect((await db.feeItauPixConfig.findUniqueOrThrow({ where: { organizationId: A.org.id } })).webhookRegisteredAt).toBeNull();
@@ -104,6 +106,10 @@ describe("Pix Itaú — cobrança de honorários e baixa automática (Itaú simu
 
   it("registra o webhook na chave Pix e só cobra depois de ligar", async () => {
     await registerItauPixWebhook(fin.ctx);
+    // como na collection Postman do escritório: webhook sem x-itau-apikey/correlationID; cobranças continuam com eles
+    const put = fake.requests.filter((r) => r.method === "PUT" && r.path.includes("/webhook/")).at(-1)!;
+    expect(put.apikey).toBeUndefined();
+    expect(put.auth).toMatch(/^Bearer /);
     expect(fake.webhooks.get(PIX_KEY)).toBe(`https://legalos.test/api/webhooks/pix-itau/${A.org.id}/${token}`);
     expect((await testItauPix(fin.ctx)).webhookRegistered).toBe(true);
     const e = await createEntry(fin.ctx, entry(client.id));
@@ -116,6 +122,7 @@ describe("Pix Itaú — cobrança de honorários e baixa automática (Itaú simu
     const ch = await createPixCharge(fin.ctx, e.id, "COB");
     const cob = fake.cobs.get(ch.txid)!;
     expect(cob.kind).toBe("cob");
+    expect(fake.requests.find((r) => r.method === "PUT" && r.path.endsWith(`/cob/${ch.txid}`))!.apikey).toBe(fake.creds.clientId);
     expect(cob.body).toMatchObject({ valor: { original: "1234.56" }, chave: PIX_KEY, devedor: { cpf: "52998224725", nome: "Cliente Pix Itaú" } });
     const rows = await listPixCharges(fin.ctx, e.id);
     expect(rows).toHaveLength(1);

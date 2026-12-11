@@ -119,12 +119,18 @@ export async function getToken(cfg: ItauPixConfig, opts: { fresh?: boolean } = {
   return j.access_token;
 }
 
-async function api(cfg: ItauPixConfig, method: string, path: string, body?: unknown, what = "API Pix do Itaú"): Promise<HttpRes> {
+/**
+ * `bare`: só Authorization + Content-Type, sem os cabeçalhos x-itau-*. As rotas de webhook são chamadas assim na
+ * collection Postman do escritório (cabeçalhos x-itau-apikey/correlationID desligados); com eles o Itaú respondeu 503.
+ */
+async function api(cfg: ItauPixConfig, method: string, path: string, body?: unknown, what = "API Pix do Itaú", opts: { bare?: boolean } = {}): Promise<HttpRes> {
   const call = async (fresh: boolean) => {
     const token = await getToken(cfg, { fresh });
     return request(cfg, `${cfg.apiUrl.replace(/\/+$/, "")}${path}`, {
       method,
-      headers: { authorization: `Bearer ${token}`, "x-itau-apikey": cfg.clientId, "x-itau-correlationID": randomUUID(), ...(body !== undefined ? { "content-type": "application/json; charset=utf-8" } : {}) },
+      headers: opts.bare
+        ? { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }
+        : { authorization: `Bearer ${token}`, "x-itau-apikey": cfg.clientId, "x-itau-correlationID": randomUUID(), ...(body !== undefined ? { "content-type": "application/json; charset=utf-8" } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   };
@@ -176,12 +182,12 @@ export async function getPix(cfg: ItauPixConfig, e2eid: string): Promise<PixRece
 }
 
 export async function putWebhook(cfg: ItauPixConfig, chave: string, webhookUrl: string): Promise<void> {
-  await api(cfg, "PUT", `/webhook/${enc(chave)}`, { webhookUrl }, "Registrar webhook no Itaú");
+  await api(cfg, "PUT", `/webhook/${enc(chave)}`, { webhookUrl }, "Registrar webhook no Itaú", { bare: true });
 }
 
 export async function getWebhook(cfg: ItauPixConfig, chave: string): Promise<{ webhookUrl?: string } | null> {
   try {
-    return (await api(cfg, "GET", `/webhook/${enc(chave)}`, undefined, "Consultar webhook")).json as { webhookUrl?: string };
+    return (await api(cfg, "GET", `/webhook/${enc(chave)}`, undefined, "Consultar webhook", { bare: true })).json as { webhookUrl?: string };
   } catch (e) {
     if (e instanceof ItauPixError && e.status === 404) return null;
     throw e;
