@@ -39,20 +39,57 @@ sudo /opt/legalos/scripts/server/install-cron.sh
 
 Esse comando agenda `cron-call.sh pix-itau` a cada 15 minutos.
 
-### Webhook com mTLS no Caddy (recomendado)
+### Webhook com mTLS no Caddy
 
-O Caddy pede certificado de cliente por site, não por caminho. Por isso a recomendação é um subdomínio só para o
-webhook, assim o navegador de quem usa o sistema nunca recebe pedido de certificado. Crie o DNS
-`pix.legalossync.tech` apontando para o servidor e salve a CA do Itaú em `/etc/caddy/itau-webhook-ca.pem`.
+**Sintoma de que falta:** "Registrar webhook no Itaú" demora e volta "Endpoint request timed out" (504). Ao registrar,
+o Itaú testa o endereço com mTLS, e `legalossync.tech` não pede certificado de cliente (o navegador de quem usa o
+sistema não pode receber esse pedido). A solução é um subdomínio só para o webhook.
+
+#### Passo 1: subdomínio pedindo certificado (sem precisar da CA do Itaú)
+
+Crie no DNS um registro **A** `pix` → `187.127.59.92`. Depois acrescente ao `/etc/caddy/Caddyfile`:
+
+```
+pix.legalossync.tech {
+  tls {
+    client_auth {
+      mode require
+    }
+  }
+  @pix path /api/webhooks/pix-itau/*
+  handle @pix {
+    reverse_proxy 127.0.0.1:3000
+  }
+  handle {
+    respond 404
+  }
+}
+```
+
+```bash
+echo "PIX_WEBHOOK_BASE_URL=https://pix.legalossync.tech" | sudo tee -a /opt/legalos/.env.production >/dev/null
+```
+
+```bash
+sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+```bash
+sudo bash -c 'source /opt/legalos/scripts/server/lib.sh && compose up -d app'
+```
+
+Na tela, clique em **Registrar webhook no Itaú**. Com `mode require`, o Caddy exige um certificado de cliente, mas não
+confere quem o emitiu. A segurança continua no segredo do caminho e na confirmação de cada Pix na API do Itaú.
+
+#### Passo 2 (opcional): conferir que o certificado é do Itaú
+
+Quando tiver a cadeia de certificados que o Itaú usa nos avisos, salve-a em `/etc/caddy/itau-webhook-ca.pem` e troque
+o bloco do passo 1 por este, que confere o emissor e marca a chamada para o app.
 
 Gere o segredo do proxy e grave no `.env.production`:
 
 ```bash
 echo "PIX_WEBHOOK_MTLS_SECRET=$(openssl rand -hex 24)" | sudo tee -a /opt/legalos/.env.production >/dev/null
-```
-
-```bash
-echo "PIX_WEBHOOK_BASE_URL=https://pix.legalossync.tech" | sudo tee -a /opt/legalos/.env.production >/dev/null
 ```
 
 Acrescente ao `/etc/caddy/Caddyfile` (troque `SEGREDO` pelo valor gerado acima):

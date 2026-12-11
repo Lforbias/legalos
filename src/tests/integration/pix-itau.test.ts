@@ -88,6 +88,20 @@ describe("Pix Itaú — cobrança de honorários e baixa automática (Itaú simu
     await saveItauPixConfig(fin.ctx, base());
   });
 
+  it("registro do webhook com timeout do Itaú: explica o mTLS; se o Itaú salvou mesmo assim, considera registrado", async () => {
+    fake.state.webhookPut = "timeout";
+    await expect(registerItauPixWebhook(fin.ctx)).rejects.toThrow(/mTLS/);
+    expect((await db.feeItauPixConfig.findUniqueOrThrow({ where: { organizationId: A.org.id } })).webhookRegisteredAt).toBeNull();
+    fake.state.webhookPut = "timeout-but-saved";
+    await registerItauPixWebhook(fin.ctx);
+    expect((await db.feeItauPixConfig.findUniqueOrThrow({ where: { organizationId: A.org.id } })).webhookRegisteredAt).not.toBeNull();
+    fake.state.webhookPut = "ok";
+    // "Testar conexão" acompanha o que o Itaú diz
+    fake.webhooks.delete(PIX_KEY);
+    expect((await testItauPix(fin.ctx)).webhookRegistered).toBe(false);
+    expect((await db.feeItauPixConfig.findUniqueOrThrow({ where: { organizationId: A.org.id } })).webhookRegisteredAt).toBeNull();
+  });
+
   it("registra o webhook na chave Pix e só cobra depois de ligar", async () => {
     await registerItauPixWebhook(fin.ctx);
     expect(fake.webhooks.get(PIX_KEY)).toBe(`https://legalos.test/api/webhooks/pix-itau/${A.org.id}/${token}`);
