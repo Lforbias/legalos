@@ -16,6 +16,8 @@ import { FinanceNav } from "@/modules/finance/finance-nav";
 import { ENTRY_STATUS_LABEL, ENTRY_TYPE_LABEL } from "@/modules/finance/schemas";
 import { can } from "@/server/context";
 import { listCategories, listEntries } from "@/server/services/finance.service";
+import { pixQuickChargeInfo } from "@/server/services/fee-pix-itau.service";
+import { QuickPixButton } from "@/modules/finance/pix-itau-ui";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Lançamentos" };
@@ -33,6 +35,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
     listCategories(ctx, { includeInactive: true }),
   ]);
   const today = todayYmd(ctx.timezone);
+  const pix = await pixQuickChargeInfo(ctx, res.items);
   const pages = Math.max(1, Math.ceil(res.total / res.pageSize));
   const params: Record<string, string> = {};
   for (const [k, v] of Object.entries(sp)) if (v && k !== "pagina") params[k] = v;
@@ -92,9 +95,12 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
                     {e.caseTitle ? ` · ${e.caseTitle}` : ""}
                   </p>
                 </div>
-                <div className="text-right text-sm tabular-nums">
-                  <p>{formatMoneyBR(e.amount.toString())}</p>
-                  {e.status === "PARTIAL" ? <p className="text-xs text-muted">restam {formatMoneyBR(remaining)}</p> : null}
+                <div className="flex items-center gap-3">
+                  <div className="text-right text-sm tabular-nums">
+                    <p>{formatMoneyBR(e.amount.toString())}</p>
+                    {e.status === "PARTIAL" ? <p className="text-xs text-muted">restam {formatMoneyBR(remaining)}</p> : null}
+                  </div>
+                  {pix[e.id] ? <QuickPixButton entryId={e.id} openPix={pix[e.id]!.openPix} /> : null}
                 </div>
               </li>
             );

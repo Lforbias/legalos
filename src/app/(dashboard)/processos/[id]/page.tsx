@@ -18,6 +18,9 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { formatCnj, CNJ_SEGMENTS, isValidCnj, parseCnj } from "@/lib/validation/br-documents";
 import { uuidSchema } from "@/lib/validation/common";
 import { formatMoneyBR } from "@/lib/validation/money";
+import { listEntries } from "@/server/services/finance.service";
+import { pixQuickChargeInfo } from "@/server/services/fee-pix-itau.service";
+import { QuickPixButton } from "@/modules/finance/pix-itau-ui";
 import { ArchiveCaseButton, MembersPanel, NoteForm, PartiesPanel, StatusControl } from "@/modules/cases/case-panels";
 import { CASE_STATUS_LABEL } from "@/modules/cases/schemas";
 import { deadlineDue, DUE_BADGE, dueText, STATUS_TONE } from "@/modules/deadlines/tone";
@@ -143,6 +146,8 @@ export default async function CaseDetailPage({
   const noteHistory = tab === "notas" ? await listNoteHistory(ctx, c.id) : [];
   const customDefs = tab === "resumo" ? await listCustomFields(ctx) : [];
   const feesData = tab === "honorarios" && can(ctx, "finance:read") ? await listCaseFees(ctx, c.id) : null;
+  const caseReceivables = feesData ? await listEntries(ctx, { kind: "RECEIVABLE", caseId: c.id, status: "aberto" }) : null;
+  const casePix = caseReceivables ? await pixQuickChargeInfo(ctx, caseReceivables.items) : {};
   const appealsData = tab === "recursos" ? await listAppeals(ctx, c.id) : null;
   const linksData = tab === "recursos" ? await listCaseLinks(ctx, c.id) : null;
   const linkOptions = tab === "recursos" && canWrite ? (await listCaseOptions(ctx)).filter((o) => o.id !== c.id) : [];
@@ -487,6 +492,29 @@ export default async function CaseDetailPage({
               <p className="mt-3 text-xs text-muted">Os valores a receber e as parcelas ficam em <Link className="text-primary-text hover:underline" href={`/financeiro/lancamentos?processo=${c.id}`}>Financeiro › Lançamentos</Link>.</p>
             </CardBody>
           </Card>
+          {caseReceivables ? (
+            <Card>
+              <CardHeader title="A receber deste processo" description="Lançamentos em aberto ligados a este processo. Cobrar no Pix gera o QR Code e o Copia e Cola na conta Itaú do escritório." />
+              <CardBody>
+                {caseReceivables.items.length === 0 ? <p className="text-sm text-muted">Nenhum lançamento a receber em aberto.</p> : null}
+                <ul className="divide-y divide-border">
+                  {caseReceivables.items.map((e) => (
+                    <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm" data-testid="case-receivable">
+                      <div className="min-w-0">
+                        <Link href={`/financeiro/lancamentos/${e.id}`} className="font-medium text-primary-text hover:underline">{e.description}</Link>
+                        <p className="text-xs text-muted">vence {formatYmd(dateToYmd(e.dueDate))}{e.clientName ? ` · ${e.clientName}` : ""}</p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="tabular-nums">{formatMoneyBR(e.amount.toString())}</span>
+                        {casePix[e.id] ? <QuickPixButton entryId={e.id} openPix={casePix[e.id]!.openPix} /> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {caseReceivables.total > caseReceivables.items.length ? <p className="mt-2 text-xs text-muted">Mostrando {caseReceivables.items.length} de {caseReceivables.total}. <Link className="text-primary-text hover:underline" href={`/financeiro/lancamentos?processo=${c.id}`}>Ver todos</Link></p> : null}
+              </CardBody>
+            </Card>
+          ) : null}
           {canWrite && can(ctx, "finance:write") ? (
             <Card><CardHeader title="Registrar honorário" /><CardBody><FeeForm caseId={c.id} /></CardBody></Card>
           ) : null}

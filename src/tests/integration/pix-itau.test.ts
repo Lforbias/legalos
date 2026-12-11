@@ -6,7 +6,7 @@ import { __clearItauTokenCache } from "@/lib/pix/itau";
 import { POST as webhookRoute } from "@/app/api/webhooks/pix-itau/[orgId]/[token]/[[...rest]]/route";
 import { createClient } from "@/server/services/client.service";
 import { createAccount, createEntry } from "@/server/services/finance.service";
-import { cancelPixCharge, checkPixCharge, createPixCharge, getItauPixStatus, handleItauPixWebhook, listPixCharges, PixWebhookAuthError, reconcileItauPix, registerItauPixWebhook, saveItauPixConfig, setItauPixEnabled, testItauPix, __setItauPixCaForTests } from "@/server/services/fee-pix-itau.service";
+import { cancelPixCharge, checkPixCharge, pixQuickChargeInfo, createPixCharge, getItauPixStatus, handleItauPixWebhook, listPixCharges, PixWebhookAuthError, reconcileItauPix, registerItauPixWebhook, saveItauPixConfig, setItauPixEnabled, testItauPix, __setItauPixCaForTests } from "@/server/services/fee-pix-itau.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 import { startFakeItauPix } from "./fake-itau-pix";
 
@@ -228,6 +228,21 @@ describe("Pix Itaú — cobrança de honorários e baixa automática (Itaú simu
     await handleItauPixWebhook(A.org.id, token, webhookBody);
     expect(await db.financePayment.count({ where: { entryId: e.id } })).toBe(0);
     expect(await db.notification.count({ where: { organizationId: A.org.id, link: `/financeiro/lancamentos/${e.id}` } })).toBeGreaterThan(0);
+  });
+
+  it("atalho Cobrar no Pix (lista e processo): só a receber em aberto com cliente; avisa Pix já aberto; some para quem não lança", async () => {
+    const ok = await createEntry(fin.ctx, entry(client.id));
+    const withPix = await createEntry(fin.ctx, entry(client.id));
+    await createPixCharge(fin.ctx, withPix.id, "COB");
+    const noClient = await createEntry(fin.ctx, entry("", { counterparty: "Avulso" }));
+    const payable = await createEntry(fin.ctx, entry(client.id, { kind: "PAYABLE", type: "EXPENSE" }));
+    const rows = await db.financeEntry.findMany({ where: { id: { in: [ok.id, withPix.id, noClient.id, payable.id] } }, select: { id: true, kind: true, status: true, clientId: true } });
+    const info = await pixQuickChargeInfo(fin.ctx, rows);
+    expect(info[ok.id]).toEqual({ can: true, openPix: false });
+    expect(info[withPix.id]).toEqual({ can: true, openPix: true });
+    expect(info[noClient.id]).toBeUndefined();
+    expect(info[payable.id]).toBeUndefined();
+    expect(await pixQuickChargeInfo(lawyer.ctx, rows)).toEqual({});
   });
 
   it("outro escritório não vê nem usa as cobranças; desligado ignora avisos", async () => {

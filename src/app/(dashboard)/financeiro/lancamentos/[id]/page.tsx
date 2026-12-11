@@ -122,7 +122,7 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
       ) : null}
 
       {entry.kind === "RECEIVABLE" && ((pixItauOn && open) || pixCharges.length > 0) ? (
-        <Card className="mt-4">
+        <Card className="mt-4 scroll-mt-20" id="pix-itau">
           <CardHeader title="Pix Itaú" description="QR Code e Pix Copia e Cola para enviar ao cliente. Quando ele paga, o Itaú avisa e a baixa é automática." />
           <CardBody><PixItauCard entryId={entry.id} enabled={pixItauOn && open} canWrite={canWrite} rows={pixCharges} /></CardBody>
         </Card>
