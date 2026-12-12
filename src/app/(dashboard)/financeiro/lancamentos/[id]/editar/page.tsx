@@ -7,7 +7,8 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { uuidSchema } from "@/lib/validation/common";
 import { EntryForm } from "@/modules/finance/entry-form";
 import { can } from "@/server/context";
-import { listCaseOptions } from "@/server/services/case.service";
+import { db } from "@/lib/db/client";
+import { caseVisibility } from "@/server/services/case.service";
 import { getEntry, listAccounts, listCategories, listCostCenters } from "@/server/services/finance.service";
 import { requireTenant } from "@/server/session";
 
@@ -28,16 +29,16 @@ export default async function EditEntryPage({ params }: { params: Promise<{ id: 
   }
   const { entry, client } = data;
   if (entry.status === "CANCELED") redirect(`/financeiro/lancamentos/${entry.id}`);
-  const [accounts, categories, costCenters, caseRows] = await Promise.all([
+  const canCases = can(ctx, "cases:read");
+  const [accounts, categories, costCenters, cur] = await Promise.all([
     listAccounts(ctx),
     listCategories(ctx),
     listCostCenters(ctx),
-    can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([]),
+    canCases && entry.caseId ? db.case.findFirst({ where: { AND: [{ id: entry.caseId, organizationId: ctx.organizationId }, caseVisibility(ctx)] }, select: { title: true, number: true } }) : Promise.resolve(null),
   ]);
   // mantém a referência atual mesmo se foi desativada depois
   const withCurrent = async <T extends { id: string; name: string }>(list: T[], currentId: string | null, name: string | null) =>
     currentId && name && !list.some((x) => x.id === currentId) ? [...list, { id: currentId, name: `${name} (inativo)` } as T] : list;
-  const cases = caseRows.map((c) => ({ id: c.id, name: c.number ? `${c.title} (${c.number})` : c.title }));
   const [accs, cats, ccs] = await Promise.all([
     withCurrent(accounts, entry.accountId, data.accountName),
     withCurrent(categories, entry.categoryId, data.categoryName),
@@ -69,7 +70,7 @@ export default async function EditEntryPage({ params }: { params: Promise<{ id: 
         accounts={accs}
         categories={cats}
         costCenters={ccs}
-        cases={cases}
+        caseLabel={canCases ? (cur ? (cur.number ? `${cur.title} (${cur.number})` : cur.title) : entry.caseId ? "Processo vinculado" : "") : null}
         clientLabel={client?.name ?? ""}
       />
     </div>

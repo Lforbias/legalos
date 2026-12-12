@@ -577,6 +577,37 @@ export async function listCaseOptions(ctx: TenantContext) {
   });
 }
 
+/**
+ * Busca de processos para seletores (ex.: lançamento do financeiro). Com `clientId`, só os processos em que o cliente
+ * é parte. Busca pelo título ou pelo número (com ou sem pontuação). Respeita sigilo e visibilidade.
+ */
+export async function searchCaseOptions(ctx: TenantContext, opts: { q?: string; clientId?: string | null }) {
+  assertCan(ctx, "cases:read");
+  const term = (opts.q ?? "").trim().slice(0, 80);
+  const digits = term.replace(/\D/g, "");
+  // Número digitado sem pontuação: casa com o número guardado formatado (0001234-56.2024.8.26.0100).
+  const byDigits = digits.length >= 4
+    ? (await db.$queryRaw<{ id: string }[]>`SELECT id FROM cases WHERE organization_id = ${ctx.organizationId}::uuid AND deleted_at IS NULL AND regexp_replace(coalesce(number, ''), '\\D', '', 'g') LIKE ${`%${digits}%`} LIMIT 200`).map((r) => r.id)
+    : [];
+  const or: Prisma.CaseWhereInput[] = term
+    ? [{ title: { contains: term, mode: "insensitive" } }, { number: { contains: term } }, ...(byDigits.length ? [{ id: { in: byDigits } }] : [])]
+    : [];
+  const rows = await db.case.findMany({
+    where: {
+      AND: [
+        { organizationId: ctx.organizationId, deletedAt: null, status: { not: "ARCHIVED" } },
+        caseVisibility(ctx),
+        ...(opts.clientId ? [{ parties: { some: { clientId: opts.clientId } } }] : []),
+        ...(or.length ? [{ OR: or }] : []),
+      ],
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 30,
+    select: { id: true, title: true, number: true },
+  });
+  return rows.map((c) => ({ id: c.id, title: c.title, number: c.number }));
+}
+
 export async function listAssignableMembers(ctx: TenantContext) {
   assertCan(ctx, "cases:read");
   const rows = await db.membership.findMany({
