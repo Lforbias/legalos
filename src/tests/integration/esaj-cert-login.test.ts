@@ -1,5 +1,8 @@
 import { createHash, verify, X509Certificate } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// como em produção: Box desligado, a fila só aceita os fluxos autorizados do piloto
+vi.unmock("@/lib/box-retirement");
 import { db } from "@/lib/db/client";
 import { totpCode, totpStep } from "@/lib/security/totp";
 import { ESAJ_LOGIN_URL, ESAJ_SERVICE } from "@/lib/robots/esaj/cas-login";
