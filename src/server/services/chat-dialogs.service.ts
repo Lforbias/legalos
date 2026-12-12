@@ -206,7 +206,7 @@ async function runTimer(d: { id: string; organizationId: string; text: string; t
   if (!cfg.success) return;
   const limit = new Date(now.getTime() - cfg.data.minutes * 60_000);
   const oldest = new Date(now.getTime() - 3 * 86_400_000);
-  const convs = await db.whatsappConversation.findMany({ where: { organizationId: d.organizationId, status: "OPEN", lastMessageAt: { lte: limit, gte: oldest } }, select: { id: true, contactName: true, waId: true, client: { select: { name: true } } }, take: 300 });
+  const convs = await db.whatsappConversation.findMany({ where: { organizationId: d.organizationId, status: "OPEN", botPaused: false, lastMessageAt: { lte: limit, gte: oldest } }, select: { id: true, contactName: true, waId: true, client: { select: { name: true } } }, take: 300 });
   for (const c of convs) {
     const last = await db.whatsappMessage.findFirst({ where: { conversationId: c.id, direction: { in: ["IN", "OUT"] } }, orderBy: { createdAt: "desc" }, select: { id: true, direction: true, automatic: true, createdAt: true } });
     // só se a última fala foi NOSSA (de uma pessoa) e o cliente não respondeu
@@ -231,6 +231,8 @@ export async function runInboundDialogs(account: InboundAccount, conversationId:
     const s = await db.whatsappExtrasSettings.findUnique({ where: { organizationId: orgId }, select: { delegateEnabled: true, intentsEnabled: true } });
     if (s?.delegateEnabled) await delegateToResponsible(orgId, conversationId).catch((e) => logger.warn("whatsapp.delegate_failed", { error: String(e) }));
     if (!m.text) return;
+    const paused = (await db.whatsappConversation.findUnique({ where: { id: conversationId }, select: { botPaused: true } }))?.botPaused;
+    if (paused) return; // "Chatbot: Não": sem respostas por palavra-chave nem intenções
     const text = norm(m.text);
     const hours = await db.whatsappDialog.findMany({ where: { organizationId: orgId, kind: "HOURS", active: true }, take: 5 });
     for (const d of hours) {

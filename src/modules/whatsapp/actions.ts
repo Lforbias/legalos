@@ -10,7 +10,7 @@ import { attachMessageToDocuments, caseOptions, createDeadlineFromConversation, 
 import { deleteQueue, distributePending, saveQueue, setMyAvailability, transferToQueue } from "@/server/services/chat-queue.service";
 import { deleteAutomation, saveAutomation, setAutomationActive } from "@/server/services/chat-automation.service";
 import { setSwitch, stopAllMessaging, SWITCH_KEYS } from "@/server/services/chat-switches.service";
-import { saveBot } from "@/server/services/chat-bot.service";
+import { saveBot, setConversationBot } from "@/server/services/chat-bot.service";
 import { saveSla } from "@/server/services/chat-sla.service";
 import { createTriageRules } from "@/server/services/chat-triage.service";
 import { sendToClient } from "@/server/services/chat-send.service";
@@ -454,6 +454,15 @@ export async function deleteAutomationAction(id: string): Promise<ActionState> {
     await deleteAutomation(ctx, parse(uuidSchema, id));
     revalidatePath("/atendimento/configuracoes");
     return undefined;
+  });
+}
+
+export async function setConversationBotAction(conversationId: string, on: boolean): Promise<ActionState<{ on: boolean }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await setConversationBot(ctx, parse(uuidSchema, conversationId), parse(z.boolean(), on));
+    revalidatePath("/atendimento");
+    return r;
   });
 }
 

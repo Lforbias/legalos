@@ -1,3 +1,4 @@
+import { officeHasAutoReplies } from "@/server/services/chat-bot.service";
 import { getTranscriber } from "@/lib/ai/gemini";
 import { listChatResources } from "@/server/services/chat-workbench.service";
 import { viewHref } from "@/lib/whatsapp/workbench";
@@ -112,6 +113,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   }
   let tools: ConvToolsData | null = null;
   let transcripts: Record<string, string> = {};
+  const botOffice = opened ? await officeHasAutoReplies(ctx.organizationId) : false;
   let canTranscribe = false;
   if (opened) {
     const [statuses, checklists, library, st] = await Promise.all([listChatStatuses(ctx), listChecklists(ctx, true), listLibrary(ctx, true), getExtrasSettings(ctx)]);
@@ -254,6 +256,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 title: opened.conversation.client?.name ?? opened.conversation.contactName ?? formatWaId(opened.conversation.waId),
                 phone: formatWaId(opened.conversation.waId),
                 status: opened.conversation.status, serviceStatus:opened.conversation.serviceStatus,
+                bot: { on: !opened.conversation.botPaused, office: botOffice },
                 client: opened.conversation.client,
                 case: opened.conversation.case,
                 cases: opened.conversation.caseLinks.map(({ case: linkedCase }) => linkedCase),

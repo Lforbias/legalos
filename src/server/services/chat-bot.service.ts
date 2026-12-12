@@ -3,7 +3,7 @@ import { hadRecentBilling } from "./chat-billing.service";
 import { systemSendInteractive } from "./whatsapp.service";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
-import { ValidationError } from "@/lib/permissions/check";
+import { NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { botOptionSchema, botSchema, BOT_HANDOFF_KEY, type BotOption } from "@/modules/whatsapp/bot-schema";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
@@ -79,8 +79,8 @@ export async function runBot(organizationId: string, conversationId: string, m: 
     if (!bot?.enabled) return;
     const options = botOptionSchema.array().catch([]).parse(bot.options);
     if (options.length === 0) return;
-    const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId }, select: { id: true, waId: true } });
-    if (!conv) return;
+    const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId }, select: { id: true, waId: true, botPaused: true } });
+    if (!conv || conv.botPaused) return; // "Chatbot: Não" nesta conversa
     let ses: Ses | null = await db.whatsappBotSession.findUnique({ where: { conversationId } });
     const humanSince = async (since: Date) => (await db.whatsappMessage.count({ where: { conversationId, organizationId, direction: "OUT", automatic: false, createdAt: { gt: since } } })) > 0;
     if (ses && ses.state !== "DONE" && !m.reopened && (m.now.getTime() - ses.updatedAt.getTime() > SESSION_TTL_MS || (await humanSince(ses.startedAt)))) {
@@ -188,4 +188,31 @@ async function onQuestion(c: Ctx) {
     return;
   }
   await finish(c, `opção “${opt.label}”`, next);
+}
+
+// ---------------- chave por conversa ----------------
+
+/** "Chatbot: Sim/Não" na conversa. Em Não, nada automático responde este cliente; a equipe continua atendendo normalmente. */
+export async function setConversationBot(ctx: TenantContext, conversationId: string, on: boolean) {
+  assertCan(ctx, "whatsapp:write");
+  const c = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { id: true, botPaused: true } });
+  if (!c) throw new NotFoundError("Conversa não encontrada.");
+  if (c.botPaused === !on) return { on };
+  await db.whatsappConversation.update({ where: { id: conversationId }, data: on ? { botPaused: false, botPausedAt: null, botPausedById: null } : { botPaused: true, botPausedAt: new Date(), botPausedById: ctx.userId } });
+  if (!on) await db.whatsappBotSession.updateMany({ where: { conversationId, state: { not: "DONE" } }, data: { state: "DONE" } }); // encerra um menu em andamento
+  const who = (await db.user.findUnique({ where: { id: ctx.userId }, select: { name: true } }))?.name ?? "alguém da equipe";
+  await note(ctx.organizationId, conversationId, on ? `Chatbot ligado nesta conversa por ${who}.` : `Chatbot desligado nesta conversa por ${who}: respostas automáticas pausadas para este cliente.`);
+  await audit({ action: on ? "whatsapp.bot_resume" : "whatsapp.bot_pause", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, meta: ctx.meta });
+  return { on };
+}
+
+/** O escritório tem alguma resposta automática ligada (menu, ausência, palavra-chave, reenvio ou intenções)? */
+export async function officeHasAutoReplies(organizationId: string): Promise<boolean> {
+  const [bot, away, dialogs, extras] = await Promise.all([
+    db.whatsappBot.findUnique({ where: { organizationId }, select: { enabled: true } }),
+    db.whatsappAccount.count({ where: { organizationId, awayEnabled: true } }),
+    db.whatsappDialog.count({ where: { organizationId, active: true, kind: { in: ["HOURS", "TIMER"] } } }),
+    db.whatsappExtrasSettings.findUnique({ where: { organizationId }, select: { intentsEnabled: true } }),
+  ]);
+  return !!bot?.enabled || away > 0 || dialogs > 0 || !!extras?.intentsEnabled;
 }

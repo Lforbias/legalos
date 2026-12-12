@@ -24,7 +24,7 @@ import { sanitizeFileName } from "./document.service";
 export type ConversationFilter = "mine" | "unassigned" | "open" | "closed" | "waiting";
 
 const listSelect = {
-  id: true, serviceStatus:true, waId: true, contactName: true, status: true, lastMessageAt: true, lastInboundAt: true, lastPreview: true, unreadCount: true, accountId: true, account: { select: { label: true, isPrimary: true, provider: true } },
+  id: true, serviceStatus:true, botPaused: true, waId: true, contactName: true, status: true, lastMessageAt: true, lastInboundAt: true, lastPreview: true, unreadCount: true, accountId: true, account: { select: { label: true, isPrimary: true, provider: true } },
   client: { select: { id: true, name: true } }, case: { select: { id: true, number: true, title: true } }, caseLinks: { select: { case: { select: { id: true, number: true, title: true } } }, orderBy: { createdAt: "asc" } }, lead: { select: { id: true, name: true } }, assignedTo: { select: { id: true, name: true } }, queue: { select: { id: true, name: true } },
   labels: { select: { label: { select: { id: true, name: true, color: true } } }, orderBy: { label: { name: "asc" } } },
 } satisfies Prisma.WhatsappConversationSelect;
