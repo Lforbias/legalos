@@ -506,7 +506,9 @@ export async function searchClientsForLink(ctx: TenantContext, q: string) {
   assertCan(ctx, "clients:read");
   const term = q.trim().slice(0, 80);
   if (term.length < 2) return [];
-  return db.client.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, OR: [{ name: { contains: term, mode: "insensitive" } }, { document: { contains: term.replace(/\D/g, "") || "\u0000" } }] }, orderBy: { name: "asc" }, take: 8, select: { id: true, name: true } });
+  const digits = term.replace(/\D/g, "");
+  // sem números, busca só pelo nome (o Postgres recusa o caractere nulo que antes ocupava esse lugar)
+  return db.client.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, OR: [{ name: { contains: term, mode: "insensitive" } }, ...(digits ? [{ document: { contains: digits } }] : [])] }, orderBy: { name: "asc" }, take: 8, select: { id: true, name: true } });
 }
 
 /** Inicia uma conversa para falar com um cliente que ainda não escreveu (na API oficial, fora da janela de 24 h, só por modelo aprovado). */
