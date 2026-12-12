@@ -15,6 +15,9 @@ import { can } from "@/server/context";
 import { getStatementImport, listStatementImports } from "@/server/services/bank-reconciliation.service";
 import { listAccounts } from "@/server/services/finance.service";
 import { requireTenant } from "@/server/session";
+import { ItauStatementImport } from "@/modules/finance/itau-statement-ui";
+import { db } from "@/lib/db/client";
+import { todayYmd } from "@/lib/dates/ymd";
 
 export const metadata: Metadata = { title: "Conciliação bancária" };
 
@@ -30,6 +33,7 @@ export default async function BankReconciliationPage({ searchParams }: { searchP
     importId ? getStatementImport(ctx, importId).catch(() => null) : Promise.resolve(null),
   ]);
   if (importId && !selected) notFound();
+  const itauStatement = can(ctx, "finance:write") ? await db.itauStatementConfig.findUnique({ where: { organizationId: ctx.organizationId }, select: { lastImportAt: true } }) : null;
   const lines = selected?.lines.map((line) => ({
     id: line.id,
     postedOn: line.postedOn.toISOString().slice(0, 10),
@@ -70,6 +74,12 @@ export default async function BankReconciliationPage({ searchParams }: { searchP
         </>
       ) : (
         <>
+          {itauStatement ? (
+            <Card>
+              <CardHeader title="Extrato do Itaú" description="Busca os lançamentos direto no Itaú e abre para conciliar." />
+              <CardBody><ItauStatementImport today={todayYmd(ctx.timezone)} lastImportAt={itauStatement.lastImportAt?.toISOString() ?? null} /></CardBody>
+            </Card>
+          ) : null}
           {can(ctx, "finance:write") ? <StatementImportForm accounts={accounts.map((account) => ({ id: account.id, name: account.name }))} /> : null}
           <Card>
             <CardHeader title="Extratos importados" />

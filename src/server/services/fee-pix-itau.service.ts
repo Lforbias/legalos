@@ -11,6 +11,7 @@ import { certKey } from "@/lib/security/pfx";
 import { decryptSecret, encryptSecret } from "@/lib/security/totp";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { cancelBolecode, checkBolecode, settleCreatingBolecode } from "./fee-bolecode-itau.service";
 import { appUrl } from "./auth.service";
 import { notify } from "./notification.service";
 
@@ -38,10 +39,11 @@ export const MAX_PEM_BYTES = 20 * 1024;
 let caOverride: string | undefined;
 /** Só para testes: confiar no certificado do servidor simulado. */
 export function __setItauPixCaForTests(ca: string | undefined) { caOverride = ca; }
+export const __itauCaForTests = () => caOverride;
 
 type Loaded = { row: FeeItauPixConfig; cfg: itau.ItauPixConfig };
 
-function toClientCfg(row: FeeItauPixConfig): itau.ItauPixConfig {
+export function toClientCfg(row: FeeItauPixConfig): itau.ItauPixConfig {
   const urls = row.sandbox ? itau.ITAU_URLS.sandbox : itau.ITAU_URLS.prod;
   return {
     clientId: open(row.clientIdEnc),
@@ -54,7 +56,7 @@ function toClientCfg(row: FeeItauPixConfig): itau.ItauPixConfig {
   };
 }
 
-async function loadConfig(orgId: string, opts: { requireEnabled: boolean }): Promise<Loaded> {
+export async function loadConfig(orgId: string, opts: { requireEnabled: boolean }): Promise<Loaded> {
   const row = await db.feeItauPixConfig.findUnique({ where: { organizationId: orgId } });
   if (!row) throw new ConflictError("Pix Itaú não configurado. Cadastre as credenciais em Financeiro → Cobrança.");
   if (opts.requireEnabled && !row.enabled) throw new ConflictError("A cobrança por Pix Itaú está desligada. Ligue em Financeiro → Cobrança.");
@@ -62,7 +64,7 @@ async function loadConfig(orgId: string, opts: { requireEnabled: boolean }): Pro
 }
 
 /** Converte erro do Itaú em erro de negócio (mensagem já em português). */
-async function call<T>(fn: () => Promise<T>): Promise<T> {
+export async function call<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
@@ -288,7 +290,9 @@ export async function listPixCharges(ctx: TenantContext, entryId: string) {
     dueDate: r.dueDate ? dateToYmd(r.dueDate) : null,
     expiresAt: r.expiresAt?.toISOString() ?? null,
     paidAt: r.paidAt?.toISOString() ?? null,
-    pixCopiaECola: r.status === "PENDING" ? r.pixCopiaECola : null,
+    pixCopiaECola: r.status === "PENDING" && r.pixCopiaECola ? r.pixCopiaECola : null,
+    boletoLine: r.boletoLine,
+    boletoOurNumber: r.boletoOurNumber,
     qrDataUrl: r.status === "PENDING" && r.pixCopiaECola ? await QRCode.toDataURL(r.pixCopiaECola, { errorCorrectionLevel: "M", margin: 1, width: 240 }) : null,
   })));
 }
@@ -297,8 +301,9 @@ export async function cancelPixCharge(ctx: TenantContext, chargeId: string) {
   assertCan(ctx, "finance:write");
   const ch = await db.feePixCharge.findFirst({ where: { id: chargeId, organizationId: ctx.organizationId } });
   if (!ch) throw new NotFoundError("Cobrança não encontrada.");
-  if (ch.status !== "PENDING") throw new ConflictError("Só dá para cancelar Pix em aberto.");
   const { row, cfg } = await loadConfig(ctx.organizationId, { requireEnabled: false });
+  if (ch.kind === "BOLECODE") return cancelBolecode(ctx, row, ch);
+  if (ch.status !== "PENDING") throw new ConflictError("Só dá para cancelar Pix em aberto.");
   // Antes de cancelar, confere se já foi pago (evita cancelar algo que o cliente acabou de pagar).
   const cob = await call(() => itau.getCob(cfg, ch.kind as "COB" | "COBV", ch.txid));
   if (cob.pix?.length) {
@@ -316,22 +321,26 @@ export async function checkPixCharge(ctx: TenantContext, chargeId: string) {
   const ch = await db.feePixCharge.findFirst({ where: { id: chargeId, organizationId: ctx.organizationId } });
   if (!ch) throw new NotFoundError("Cobrança não encontrada.");
   const { row, cfg } = await loadConfig(ctx.organizationId, { requireEnabled: false });
+  if (ch.kind === "BOLECODE") return { status: await call(() => checkBolecode(row, ch, "CHECK")) };
   const cob = await call(() => itau.getCob(cfg, ch.kind as "COB" | "COBV", ch.txid));
   return { status: await applyCob(row, ch, cob, "CHECK") };
 }
 
 // ---------------- baixa (núcleo comum de webhook, conferência e "conferir agora") ----------------
-type Source = "WEBHOOK" | "RECONCILE" | "CHECK";
+export type Source = "WEBHOOK" | "RECONCILE" | "CHECK";
 
-async function notifyAdmins(orgId: string, title: string, link: string, key: string) {
+export async function notifyAdmins(orgId: string, title: string, link: string, key: string) {
   const admins = await db.membership.findMany({ where: { organizationId: orgId, role: { key: { in: ["OWNER", "ADMIN"] } } }, select: { userId: true }, take: 5 });
   await notify(admins.map((a) => ({ organizationId: orgId, userId: a.userId, kind: "finance", title, link, dedupeKey: `${key}:${a.userId}` })));
 }
 
-/** Dá a baixa de UM Pix recebido (dados vindos da API do Itaú). Idempotente pelo endToEndId. */
-async function settlePix(cfgRow: FeeItauPixConfig, ch: FeePixCharge, pix: itau.PixRecebido, source: Source): Promise<"paid" | "duplicate" | "recorded_only"> {
+/**
+ * Dá a baixa de UM pagamento recebido (dados vindos da API do Itaú). Idempotente pelo identificador (endToEndId do
+ * Pix; no boleto pago pelo código de barras, "BOLETO-" + nosso número).
+ */
+export async function settlePix(cfgRow: FeeItauPixConfig, ch: FeePixCharge, pix: itau.PixRecebido, source: Source, via: "PIX" | "BOLETO" = "PIX"): Promise<"paid" | "duplicate" | "recorded_only"> {
   const orgId = cfgRow.organizationId;
-  if (pix.txid && pix.txid !== ch.txid) throw new Error("Pix não pertence a esta cobrança (txid diferente).");
+  if (via === "PIX" && pix.txid && pix.txid !== ch.txid) throw new Error("Pix não pertence a esta cobrança (txid diferente).");
   const received = toCents(String(pix.valor));
   if (received === null || received <= 0n) throw new Error("Valor do Pix inválido na resposta do Itaú.");
   const paidAt = Number.isNaN(Date.parse(pix.horario)) ? new Date() : new Date(pix.horario);
@@ -359,9 +368,9 @@ async function settlePix(cfgRow: FeeItauPixConfig, ch: FeePixCharge, pix: itau.P
     await tx.$executeRaw`UPDATE finance_entries SET paid_amount = paid_amount + ${amt}::numeric,
       status = CASE WHEN paid_amount + ${amt}::numeric >= amount THEN 'PAID'::"FinanceEntryStatus" ELSE 'PARTIAL'::"FinanceEntryStatus" END, updated_at = now()
       WHERE id = ${ch.entryId}::uuid AND organization_id = ${orgId}::uuid`;
-    const payment = await tx.financePayment.create({ data: { organizationId: orgId, entryId: ch.entryId, accountId: cfgRow.accountId!, amount: amt, paidOn: ymdToDate(todayYmd("America/Sao_Paulo", paidAt)), method: "PIX", note: `Baixa automática Pix Itaú (txid ${ch.txid}, E2E ${pix.endToEndId})`, createdById: null }, select: { id: true } });
+    const payment = await tx.financePayment.create({ data: { organizationId: orgId, entryId: ch.entryId, accountId: cfgRow.accountId!, amount: amt, paidOn: ymdToDate(todayYmd("America/Sao_Paulo", paidAt)), method: via, note: via === "BOLETO" ? `Baixa automática boleto Itaú (nosso número ${ch.boletoOurNumber ?? "—"})` : `Baixa automática ${ch.kind === "BOLECODE" ? "Pix do boleto" : "Pix"} Itaú (txid ${ch.txid}, E2E ${pix.endToEndId})`, createdById: null }, select: { id: true } });
     await tx.feePixReceipt.update({ where: { e2eId: pix.endToEndId }, data: { paymentId: payment.id } });
-    await audit({ action: "finance.pix_itau_paid", organizationId: orgId, resourceType: "finance_entry", resourceId: ch.entryId, metadata: { chargeId: ch.id, txid: ch.txid, e2eId: pix.endToEndId, amount: amt, received: fromCents(received), source }, meta: undefined }, tx);
+    await audit({ action: via === "BOLETO" ? "finance.boleto_itau_paid" : "finance.pix_itau_paid", organizationId: orgId, resourceType: "finance_entry", resourceId: ch.entryId, metadata: { chargeId: ch.id, txid: ch.txid, e2eId: pix.endToEndId, amount: amt, received: fromCents(received), source }, meta: undefined }, tx);
     return received === pay ? ("paid" as const) : ("recorded_only" as const);
     });
   } catch (e) {
@@ -369,12 +378,12 @@ async function settlePix(cfgRow: FeeItauPixConfig, ch: FeePixCharge, pix: itau.P
     throw e;
   }
   if (outcome === "recorded_only" || (outcome === "paid" && received !== cents(ch.value))) {
-    await notifyAdmins(orgId, "Pix Itaú recebido com valor diferente do esperado (ou lançamento já quitado/cancelado): confira a baixa", `/financeiro/lancamentos/${ch.entryId}`, `pixdiff:${pix.endToEndId}`);
+    await notifyAdmins(orgId, via === "BOLETO" ? "Boleto Itaú pago com valor diferente do esperado (ou lançamento já quitado/cancelado): confira a baixa" : "Pix Itaú recebido com valor diferente do esperado (ou lançamento já quitado/cancelado): confira a baixa", `/financeiro/lancamentos/${ch.entryId}`, `pixdiff:${pix.endToEndId}`);
   }
   return outcome;
 }
 
-async function settleFromCob(cfgRow: FeeItauPixConfig, ch: FeePixCharge, cob: itau.CobResponse, source: Source) {
+export async function settleFromCob(cfgRow: FeeItauPixConfig, ch: FeePixCharge, cob: itau.CobResponse, source: Source) {
   let any = false;
   for (const p of cob.pix ?? []) {
     if (!p?.endToEndId) continue;
@@ -423,7 +432,7 @@ export async function handleItauPixWebhook(orgId: string, token: string | null, 
   const want = Buffer.from(row?.webhookToken ?? "");
   if (!row || given.length === 0 || given.length !== want.length || !timingSafeEqual(given, want)) throw new PixWebhookAuthError();
   await db.feeItauPixConfig.update({ where: { organizationId: orgId }, data: { webhookLastAt: new Date() } });
-  if (!row.enabled) return { status: "ignored_disabled", paid: 0, ignored: 0 };
+  if (!row.enabled && !row.boletoEnabled) return { status: "ignored_disabled", paid: 0, ignored: 0 };
   const list = (body as { pix?: unknown } | null)?.pix;
   if (!Array.isArray(list)) return { status: "ignored_no_pix", paid: 0, ignored: 0 };
   const cfg = toClientCfg(row);
@@ -455,7 +464,7 @@ export async function handleItauPixWebhook(orgId: string, token: string | null, 
 export async function reconcileItauPix(opts: { organizationId?: string; olderThanMs?: number; now?: Date } = {}) {
   const now = opts.now ?? new Date();
   const olderThan = new Date(now.getTime() - (opts.olderThanMs ?? 60_000));
-  const configs = await db.feeItauPixConfig.findMany({ where: { enabled: true, ...(opts.organizationId ? { organizationId: opts.organizationId } : {}) } });
+  const configs = await db.feeItauPixConfig.findMany({ where: { OR: [{ enabled: true }, { boletoEnabled: true }], ...(opts.organizationId ? { organizationId: opts.organizationId } : {}) } });
   const report = { orgs: 0, checked: 0, paid: 0, expired: 0, canceled: 0, errors: 0 };
   for (const row of configs) {
     report.orgs++;
@@ -465,6 +474,7 @@ export async function reconcileItauPix(opts: { organizationId?: string; olderTha
     const stale = await db.feePixCharge.findMany({ where: { organizationId: row.organizationId, status: "CREATING", createdAt: { lt: new Date(now.getTime() - 10 * 60_000) } }, take: 20 });
     for (const s of stale) {
       try {
+        if (s.kind === "BOLECODE") { await settleCreatingBolecode(row, s); continue; }
         const cob = await itau.getCob(cfg, s.kind as "COB" | "COBV", s.txid);
         if (cob.pixCopiaECola) await db.feePixCharge.update({ where: { id: s.id }, data: { status: "PENDING", pixCopiaECola: cob.pixCopiaECola } });
         else await itau.removeCob(cfg, s.kind as "COB" | "COBV", s.txid).then(() => db.feePixCharge.delete({ where: { id: s.id } }));
@@ -477,8 +487,7 @@ export async function reconcileItauPix(opts: { organizationId?: string; olderTha
     for (const ch of pending) {
       report.checked++;
       try {
-        const cob = await itau.getCob(cfg, ch.kind as "COB" | "COBV", ch.txid);
-        const st = await applyCob(row, ch, cob, "RECONCILE");
+        const st = ch.kind === "BOLECODE" ? await checkBolecode(row, ch, "RECONCILE") : await applyCob(row, ch, await itau.getCob(cfg, ch.kind as "COB" | "COBV", ch.txid), "RECONCILE");
         if (st === "PAID") report.paid++;
         else if (st === "EXPIRED") report.expired++;
         else if (st === "CANCELED") report.canceled++;
