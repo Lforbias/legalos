@@ -83,17 +83,25 @@ async function handleEvent(accountId: string, live: NonNullable<ReturnType<typeo
         select: { id: true, organizationId: true },
       });
       if (!account) return;
-      for (const msg of e.messages) {
+      // Mais antigas primeiro: a prévia da conversa termina na mensagem mais recente.
+      const ordered = [...e.messages].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+      for (const msg of ordered) {
         if (live.stopped) return;
+        const media = msg.media;
         await ingestHistoricalMessage(account, {
           waMessageId: qrMessageId(accountId, msg.id),
           waId: msg.chat,
           contactName: msg.name,
-          type: msg.media?.kind ?? "text",
+          type: media?.kind ?? "text",
           text: msg.text,
           timestamp: msg.timestamp,
           fromMe: msg.fromMe,
+          media: media ? { mime: media.mime, filename: media.filename, fetch: async () => ({ buffer: await media.download(), mime: media.mime ?? "application/octet-stream" }) } : null,
         }).catch((err) => logger.error("whatsapp.qr_history_message_failed", { accountId, error: err instanceof Error ? err.message : String(err) }));
+      }
+      // Nome salvo na agenda do celular: só preenche conversas sem nome (não sobrescreve o que a equipe ajustou).
+      for (const c of e.contacts ?? []) {
+        await db.whatsappConversation.updateMany({ where: { accountId, waId: c.chat, contactName: null }, data: { contactName: c.name.slice(0, 200) } }).catch(() => undefined);
       }
     }).catch((err) => logger.error("whatsapp.qr_history_failed", { accountId, error: err instanceof Error ? err.message : String(err) }));
   } else if (e.type === "status") {
@@ -222,4 +230,26 @@ export async function restartQr(ctx: TenantContext) {
   await stopQrSession(a.id, { logout: true });
   await startQrSession(a.id);
   await audit({action:"whatsapp.qr_repair",organizationId:ctx.organizationId,userId:ctx.userId,resourceType:"whatsapp_account",resourceId:a.id,meta:ctx.meta});
+}
+
+/**
+ * Pede ao celular conectado as mensagens anteriores à mais antiga desta conversa (até 50 por pedido).
+ * Elas chegam alguns segundos depois pelo histórico, sem acionar atendimento nem automações.
+ */
+export async function requestOlderFromPhone(ctx: TenantContext, conversationId: string): Promise<void> {
+  assertCan(ctx, "whatsapp:read");
+  const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { waId: true, accountId: true, account: { select: { provider: true } } } });
+  if (!conv) throw new NotFoundError("Conversa não encontrada.");
+  if (conv.account.provider !== "QR") throw new ValidationError("Só é possível buscar mensagens antigas no celular quando o número está conectado por QR-Code.");
+  const prefix = `qr:${conv.accountId}:`;
+  const oldest = await db.whatsappMessage.findFirst({
+    where: { conversationId, organizationId: ctx.organizationId, waMessageId: { startsWith: prefix }, direction: { in: ["IN", "OUT"] } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { waMessageId: true, direction: true, createdAt: true },
+  });
+  if (!oldest?.waMessageId) throw new ValidationError("Esta conversa ainda não tem mensagens vindas do celular para servir de ponto de partida.");
+  const live = liveSessions.get(conv.accountId);
+  const session = live?.session;
+  if (!session?.fetchOlder) throw new ConflictError("O WhatsApp não está conectado agora. Confira a conexão em Atendimento → Configurações.");
+  await session.fetchOlder(conv.waId, { id: oldest.waMessageId.slice(prefix.length), fromMe: oldest.direction === "OUT", timestamp: oldest.createdAt }, 50);
 }

@@ -250,7 +250,7 @@ export async function integrationsHealth(pc: PlatformCtx): Promise<IntegrationHe
       database, migrations,
       flags: [
         { name: "Assistente de IA (ANTHROPIC_API_KEY)", configured: has("ANTHROPIC_API_KEY") },
-        { name: "DataJud (DATAJUD_API_KEY)", configured: has("DATAJUD_API_KEY") },
+        { name: "DataJud (chave pública do CNJ, embutida)", configured: true },
         { name: "Cofre de certificados (CERT_ENCRYPTION_KEY)", configured: has("CERT_ENCRYPTION_KEY") },
         { name: "2FA (MFA_ENCRYPTION_KEY)", configured: has("MFA_ENCRYPTION_KEY") },
         { name: "Agendador do DJEN e do MNI (CRON_SECRET)", configured: has("CRON_SECRET") },

@@ -16,6 +16,9 @@ export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024; // abaixo do limite de 10 MB 
 type Sniff = (b: Buffer) => boolean;
 const startsWith = (sig: number[]): Sniff => (b) => sig.every((v, i) => b[i] === v);
 const textLike: Sniff = (b) => !b.subarray(0, 8192).includes(0);
+const at = (offset: number, ascii: string): Sniff => (b) => b.subarray(offset, offset + ascii.length).toString("latin1") === ascii;
+const isoMedia: Sniff = at(4, "ftyp");
+const mp3: Sniff = (b) => at(0, "ID3")(b) || (b[0] === 0xff && ((b[1] ?? 0) & 0xe0) === 0xe0);
 
 /** Lista de permissão por extensão: o tipo MIME é definido por nós (nunca pelo navegador) e o conteúdo é conferido pela assinatura. */
 export const ALLOWED_TYPES: Record<string, { mime: string; sniff: Sniff }> = {
@@ -33,7 +36,29 @@ export const ALLOWED_TYPES: Record<string, { mime: string; sniff: Sniff }> = {
   csv: { mime: "text/csv; charset=utf-8", sniff: textLike },
   html: { mime: "text/html; charset=utf-8", sniff: textLike },
   htm: { mime: "text/html; charset=utf-8", sniff: textLike },
+  // mídia (fotos, áudios e vídeos recebidos pelo WhatsApp, por exemplo)
+  webp: { mime: "image/webp", sniff: (b) => at(0, "RIFF")(b) && at(8, "WEBP")(b) },
+  gif: { mime: "image/gif", sniff: at(0, "GIF8") },
+  ogg: { mime: "audio/ogg", sniff: at(0, "OggS") },
+  opus: { mime: "audio/ogg", sniff: at(0, "OggS") },
+  mp3: { mime: "audio/mpeg", sniff: mp3 },
+  m4a: { mime: "audio/mp4", sniff: isoMedia },
+  aac: { mime: "audio/aac", sniff: (b) => b[0] === 0xff && ((b[1] ?? 0) & 0xf6) === 0xf0 },
+  amr: { mime: "audio/amr", sniff: at(0, "#!AMR") },
+  wav: { mime: "audio/wav", sniff: (b) => at(0, "RIFF")(b) && at(8, "WAVE")(b) },
+  mp4: { mime: "video/mp4", sniff: isoMedia },
+  "3gp": { mime: "video/3gpp", sniff: isoMedia },
+  mov: { mime: "video/quicktime", sniff: isoMedia },
 };
+
+/** Extensão a partir do tipo MIME (arquivos que chegam sem nome, como áudio e foto do WhatsApp). */
+export function extensionForMime(mime: string | null | undefined): string {
+  const m = (mime ?? "").split(";")[0]!.trim().toLowerCase();
+  const special: Record<string, string> = { "image/jpeg": "jpg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "video/3gpp": "3gp", "video/quicktime": "mov", "text/plain": "txt" };
+  if (special[m]) return special[m];
+  const hit = Object.entries(ALLOWED_TYPES).find(([, t]) => t.mime.split(";")[0] === m);
+  return hit?.[0] ?? "";
+}
 
 export function sanitizeFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "";
@@ -41,13 +66,13 @@ export function sanitizeFileName(name: string): string {
   return clean.slice(-150) || "arquivo";
 }
 
-export function classifyFile(fileName: string, buffer: Buffer): { name: string; mime: string } {
+export function classifyFile(fileName: string, buffer: Buffer, maxBytes = MAX_DOCUMENT_BYTES): { name: string; mime: string } {
   const name = sanitizeFileName(fileName);
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   const type = ALLOWED_TYPES[ext];
   if (!type) throw new ValidationError("Tipo de arquivo não permitido.", { file: [`Formatos aceitos: ${Object.keys(ALLOWED_TYPES).join(", ")}.`] });
   if (buffer.length === 0) throw new ValidationError("O arquivo está vazio.", { file: ["O arquivo está vazio."] });
-  if (buffer.length > MAX_DOCUMENT_BYTES) throw new ValidationError("Arquivo muito grande.", { file: ["O tamanho máximo é 8 MB."] });
+  if (buffer.length > maxBytes) throw new ValidationError("Arquivo muito grande.", { file: [`O tamanho máximo é ${Math.round(maxBytes / 1024 / 1024)} MB.`] });
   if (!type.sniff(buffer)) throw new ValidationError("O conteúdo do arquivo não corresponde à extensão.", { file: ["O conteúdo não corresponde ao formato informado."] });
   return { name, mime: type.mime };
 }
@@ -153,13 +178,14 @@ export async function listRepository(ctx: TenantContext, f: RepositoryFilters = 
   return { items, total, truncated: total > items.length };
 }
 
-export async function uploadDocument(ctx: TenantContext, owner: Owner, file: { name: string; buffer: Buffer }, meta?: DocMeta) {
+/** `opts.externalKey`: identifica a origem (ex.: a mensagem do WhatsApp) e impede guardar o mesmo arquivo duas vezes. */
+export async function uploadDocument(ctx: TenantContext, owner: Owner, file: { name: string; buffer: Buffer }, meta?: DocMeta, opts: { externalKey?: string; maxBytes?: number } = {}) {
   assertCan(ctx, "documents:write");
   if (owner.caseId && owner.clientId) throw new ValidationError("Vincule o documento a um processo OU a um cliente.");
   await assertOwnerReadable(ctx, owner);
-  const { name, mime } = classifyFile(file.name, file.buffer);
+  const { name, mime } = classifyFile(file.name, file.buffer, opts.maxBytes);
   const { category, description } = cleanMeta(meta);
-  const doc = await storeNewDocument(ctx, owner, { name, mime, buffer: file.buffer }, { category, description, source: "UPLOAD", templateId: null });
+  const doc = await storeNewDocument(ctx, owner, { name, mime, buffer: file.buffer }, { category, description, source: "UPLOAD", templateId: null, externalKey: opts.externalKey ?? null });
   await runWorkflows(ctx, "DOCUMENT_UPLOADED", { type: "document", id: doc.id, userId: ctx.userId, label: doc.name, baseDate: todayYmd(ctx.timezone), caseId: doc.caseId, clientId: doc.clientId });
   return doc;
 }

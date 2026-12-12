@@ -16,10 +16,18 @@ import { createTriageRules } from "@/server/services/chat-triage.service";
 import { sendToClient } from "@/server/services/chat-send.service";
 import { billingPreview, removeOptout, saveBillingSettings, sendBillingNow } from "@/server/services/chat-billing.service";
 import { deleteField, deleteLabel, saveField, saveLabel, setConversationLabels, setFieldValues } from "@/server/services/chat-meta.service";
-import { connectQr, disconnectQr, getQrStatus, restartQr, type QrStatus } from "@/server/services/whatsapp-qr.service";
+import { connectQr, disconnectQr, getQrStatus, requestOlderFromPhone, restartQr, type QrStatus } from "@/server/services/whatsapp-qr.service";
 import { addNote, assignConversation, linkClient, readOlderMessages, searchClientsForLink, sendMessage, sendTemplateMessage, setConversationStatus, startClientWhatsapp, startConversation, startLeadWhatsapp } from "@/server/services/whatsapp.service";
 
 const text = z.string().max(5000);
+
+/** Pede ao celular (QR-Code) as mensagens anteriores às que já estão no LegalOS. */
+export async function requestOlderFromPhoneAction(conversationId: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await requestOlderFromPhone(ctx, parse(uuidSchema, conversationId));
+  });
+}
 
 export async function readOlderMessagesAction(conversationId: string, beforeId: string) {
   return runAction(async () => {
@@ -308,7 +316,7 @@ export async function createLeadFromChatAction(conversationId: string, input: { 
   });
 }
 
-export async function attachToDocumentsAction(messageId: string, target: "case" | "client", caseId?: string | null): Promise<ActionState<{ id: string }>> {
+export async function attachToDocumentsAction(messageId: string, target: "case" | "client", caseId?: string | null): Promise<ActionState<{ id: string; already: boolean }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     const r = await attachMessageToDocuments(ctx, parse(uuidSchema, messageId), parse(z.enum(["case", "client"]), target), parse(uuidSchema.nullable().optional(), caseId));

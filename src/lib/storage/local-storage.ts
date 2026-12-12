@@ -28,10 +28,11 @@ export async function putObject(key: string, data: Buffer): Promise<void> {
   await writeFile(full, data, { flag: "wx", mode: 0o600 });
 }
 
-export async function getObjectStream(key: string): Promise<ReadableStream<Uint8Array>> {
+/** `range`: bytes de `start` a `end` (inclusive), para tocar e avançar vídeo e áudio. */
+export async function getObjectStream(key: string, range?: { start: number; end: number }): Promise<ReadableStream<Uint8Array>> {
   const full = resolveKey(key);
   await stat(full);
-  return Readable.toWeb(createReadStream(full)) as ReadableStream<Uint8Array>;
+  return Readable.toWeb(createReadStream(full, range)) as ReadableStream<Uint8Array>;
 }
 
 export async function deleteObject(key: string): Promise<void> {

@@ -1,4 +1,5 @@
 import { previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
+import { archiveKey } from "@/lib/whatsapp/archive-key";
 import { humanReplyLifecycle, setServiceStatus } from "./chat-lifecycle.service";
 import { interactivePayload,interactiveSchema } from "@/lib/whatsapp/interactive";
 import { sendInteractive } from "@/lib/whatsapp/client";
@@ -95,9 +96,16 @@ async function readConversationPage(ctx: TenantContext, id: string, limit: numbe
   });
   const hasMore = messages.length > limit;
   if (hasMore) messages.pop();
+  // Mídias já arquivadas nos documentos do cliente vinculado (para o balão mostrar "Arquivado").
+  const withMedia = messages.filter((m) => m.mediaKey).map((m) => m.id);
+  const conv = withMedia.length ? await db.whatsappConversation.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { clientId: true } }) : null;
+  const clientId = conv?.clientId;
+  const archived = clientId
+    ? new Set((await db.document.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, externalKey: { in: withMedia.map((mid) => archiveKey(mid, { clientId })) } }, select: { externalKey: true } })).map((d) => d.externalKey!.split(":")[1]!))
+    : new Set<string>();
   return {
     historyCursor: hasMore ? messages.at(-1)?.id ?? null : null,
-    messages: messages.reverse().map(({ mediaKey, ...m }) => ({ ...m, hasMedia: !!mediaKey })),
+    messages: messages.reverse().map(({ mediaKey, ...m }) => ({ ...m, hasMedia: !!mediaKey, archived: archived.has(m.id) })),
   };
 }
 
@@ -390,11 +398,13 @@ function sniffOk(mime: string, b: Buffer): boolean {
   if (mime === "application/pdf") return b.subarray(0, 5).toString("latin1") === "%PDF-";
   if (mime === "image/png") return b.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
   if (mime === "image/jpeg") return b[0] === 0xff && b[1] === 0xd8;
+  if (mime === "audio/ogg") return b.subarray(0, 4).toString("latin1") === "OggS";
   return true;
 }
 
 /** Envia um arquivo. O tipo é decidido pela EXTENSÃO e conferido pelo conteúdo; só formatos aceitos pelo WhatsApp. */
-export async function sendFile(ctx: TenantContext, conversationId: string, file: { name: string; buffer: Buffer }, caption?: string | null) {
+/** `voice`: áudio gravado na plataforma (Ogg/Opus) — chega ao cliente como mensagem de voz, não como arquivo. */
+export async function sendFile(ctx: TenantContext, conversationId: string, file: { name: string; buffer: Buffer }, caption?: string | null, opts: { voice?: boolean } = {}) {
   assertCan(ctx, "whatsapp:write");
   const c = await loadConversation(ctx, conversationId);
   await assertChatContactAllowed(ctx.organizationId,c.accountId,c.waId);
@@ -409,15 +419,16 @@ export async function sendFile(ctx: TenantContext, conversationId: string, file:
   const kind: OutKind = rule?.kind ?? "document";
   const max = rule?.max ?? 16 * 1024 * 1024;
   if (file.buffer.length > max) throw new ValidationError("Arquivo grande demais para este tipo no WhatsApp.", { file: [`Limite de ${Math.round(max / 1024 / 1024)} MB para este tipo.`] });
-  const cap = caption?.trim() ? cleanText(caption) : null;
+  const voice = !!opts.voice && mime === "audio/ogg";
+  const cap = caption?.trim() && kind !== "audio" ? cleanText(caption) : null;
   await assertStorageAvailable(ctx.organizationId, file.buffer.length);
   const tr = await getTransport(ctx.organizationId, c.accountId);
   const key = `${ctx.organizationId}/${randomUUID()}`;
   await putObject(key, file.buffer);
   try {
-    const d = await deliver(() => tr.sendFile(c.waId, { kind, buffer: file.buffer, mime, name, caption: cap }));
+    const d = await deliver(() => tr.sendFile(c.waId, { kind, buffer: file.buffer, mime, name, caption: cap, voice }));
     const m = await saveOut({ organizationId: ctx.organizationId, conversationId, direction: "OUT", type: kind, body: cap, mediaKey: key, mediaMime: mime, mediaName: name, mediaSize: file.buffer.length, status: d.status, error: d.error, waMessageId: d.waMessageId, authorId: ctx.userId });
-    await touch(conversationId, cap, name, m.createdAt);
+    await touch(conversationId, cap, voice ? "Mensagem de voz" : name, m.createdAt);
   if(d.status==="SENT")await humanReplyLifecycle(ctx.organizationId,conversationId);
     return { id: m.id, status: d.status, error: d.error };
   } catch (e) {

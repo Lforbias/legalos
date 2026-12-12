@@ -16,7 +16,7 @@ import { OfficialTargetsForm, ConnectionForm, ConnectionList } from "@/modules/m
 import { listTribunals } from "@/lib/mni/tribunals";
 import { listCertificates, vaultAvailable } from "@/server/services/certificate.service";
 import { listConnections } from "@/server/services/mni.service";
-import { DatajudKeyForm, DatajudToggle } from "@/modules/organizations/datajud-toggle";
+import { DatajudTest, DatajudToggle } from "@/modules/organizations/datajud-toggle";
 import { ApiKeyForm, ApiKeyList } from "@/modules/api-keys/api-keys-ui";
 import { API_SCOPES, listApiKeys } from "@/server/services/apikey.service";
 import { WebhookForm, WebhookList } from "@/modules/webhooks/webhooks-ui";
@@ -124,11 +124,10 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           <CardHeader title="DataJud (CNJ)" action={active ? <Badge tone="info">Consulta habilitada</Badge> : <Badge tone="warning">Desligada</Badge>} />
           <CardBody className="space-y-3 text-sm">
             <p>Importa os andamentos públicos de um processo a partir do número CNJ (Justiça Estadual, Federal, do Trabalho, Eleitoral, STJ e TST). Só o número do processo é enviado ao CNJ; processos sigilosos nunca são consultados. Cada andamento é importado uma única vez.</p>
-            {!s.keyConfigured ? <Alert tone="warning">Cadastre a chave pública do DataJud abaixo para habilitar a consulta.</Alert> : null}
             <p className="text-xs text-muted">Fonte: Conselho Nacional de Justiça (CNJ), Base Nacional de Dados do Poder Judiciário (DataJud). Habilitar a consulta não confirma a disponibilidade do CNJ. Esta consulta pública é independente do Box retirado: funciona mesmo com o Box desligado.</p>
             <p className="text-xs" role="status">{s.lastTest ? `Último teste: ${formatDateTime(s.lastTest.at, ctx.timezone)} — ${s.lastTest.ok ? "autenticação aceita pelo CNJ" : ({ TIMEOUT: "tempo de resposta esgotado", NETWORK: "falha de conexão", AUTH: "acesso recusado (chave ou permissão)", RATE_LIMIT: "limite de consultas atingido", UNAVAILABLE: "serviço indisponível ou resposta incompleta", INVALID_RESPONSE: "resposta inválida" }[s.lastTest.reason ?? ""] ?? "não concluído")}.` : "Conexão ainda não testada com a chave atual."}</p>
-            <DatajudKeyForm ownKey={s.ownKey} vaultAvailable={s.vaultAvailable} configured={s.keyConfigured} />
-            {s.keyConfigured ? <DatajudToggle enabled={s.orgEnabled} /> : null}
+            <DatajudTest />
+            <DatajudToggle enabled={s.orgEnabled} />
           </CardBody>
         </Card>
         <Card>

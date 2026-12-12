@@ -37,6 +37,15 @@
   --wa-in-fg: #e9edef;
   --wa-meta: rgba(233, 237, 239, 0.6);
   --wa-tick: #53bdeb;
+  --wa-link: #53bdeb;
+  --wa-bar: #202c33;
+  --wa-input: #2a3942;
+  --wa-chip: #182229;
+  --wa-play: #8696a0;
+  --wa-wave: rgba(233, 237, 239, 0.35);
+  --wa-wave-played: #53bdeb;
+  --wa-wave-played-out: #53bdeb;
+  --wa-viewer: rgba(11, 20, 26, 0.96);
 }
 
 :root[data-theme="light"],
@@ -72,6 +81,15 @@
   --wa-in-fg: #111b21;
   --wa-meta: rgba(17, 27, 33, 0.55);
   --wa-tick: #2a9fd6;
+  --wa-link: #027eb5;
+  --wa-bar: #f0f2f5;
+  --wa-input: #ffffff;
+  --wa-chip: #ffffff;
+  --wa-play: #54656f;
+  --wa-wave: rgba(17, 27, 33, 0.25);
+  --wa-wave-played: #027eb5;
+  --wa-wave-played-out: #34b7f1;
+  --wa-viewer: rgba(11, 20, 26, 0.96);
 }
 
 /* Os arquivos de marca têm versões próprias para fundos claros e escuros. */
@@ -179,6 +197,14 @@ textarea { font: inherit; }
   background-size: 26px 26px;
   background-position: 0 0, 13px 13px;
 }
+/* Rabicho do primeiro balão de uma sequência, como no WhatsApp Web. */
+.wa-tail-in::before, .wa-tail-out::before {
+  content: ""; position: absolute; top: 0; width: 8px; height: 13px;
+}
+.wa-tail-in::before { left: -8px; background: var(--wa-in); clip-path: polygon(100% 0, 0 0, 100% 100%); }
+.wa-tail-out::before { right: -8px; background: var(--wa-out); clip-path: polygon(0 0, 100% 0, 0 100%); }
+.wa-scroll::-webkit-scrollbar { width: 6px; }
+.wa-scroll::-webkit-scrollbar-thumb { background: rgba(127, 127, 127, 0.35); border-radius: 3px; }
 
 /* ───── Página pública /produto ───── */
 .prod-grid-bg {

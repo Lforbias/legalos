@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
-import { saveOrgDatajudKey, testOrgDatajud, setOrgDatajudEnabled, syncCaseFromDatajud, type DatajudSyncResult } from "@/server/services/datajud.service";
+import { testOrgDatajud, setOrgDatajudEnabled, syncCaseFromDatajud, type DatajudSyncResult } from "@/server/services/datajud.service";
 import { requireTenant } from "@/server/session";
 
 export async function syncDatajudAction(caseId: string): Promise<ActionState<DatajudSyncResult>> {
@@ -26,14 +26,6 @@ export async function setDatajudEnabledAction(enabled: boolean): Promise<ActionS
   });
 }
 
-export async function saveDatajudKeyAction(key: string): Promise<ActionState> {
-  return runAction(async () => {
-    const { ctx } = await requireTenant();
-    await saveOrgDatajudKey(ctx, key);
-    revalidatePath("/integracoes");
-    return undefined;
-  });
-}
 export async function testDatajudAction(): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();

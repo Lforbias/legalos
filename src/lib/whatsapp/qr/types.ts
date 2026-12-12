@@ -22,15 +22,18 @@ export type QrEvent =
   | { type: "open"; phone: string | null }
   | { type: "close"; loggedOut: boolean; reason: string }
   | { type: "message"; msg: QrInbound }
-  | { type: "history"; messages: QrInbound[] }
+  /** Histórico vindo do aparelho (na leitura do QR-Code, em mensagens sincronizadas depois ou a pedido). `contacts` traz os nomes da agenda. */
+  | { type: "history"; messages: QrInbound[]; contacts?: { chat: string; name: string }[] }
   | { type: "status"; id: string; status: "sent" | "delivered" | "read" | "failed" };
 
-export type OutMedia = { kind: "image" | "document" | "audio" | "video"; buffer: Buffer; mime: string; filename: string; caption: string | null };
+export type OutMedia = { kind: "image" | "document" | "audio" | "video"; buffer: Buffer; mime: string; filename: string; caption: string | null; /** Mensagem de voz (Ogg/Opus gravado na plataforma). */ voice?: boolean };
 
 export interface QrSession {
   profilePictureUrl?(chat: string): Promise<string | undefined>;
   sendText(chat: string, body: string): Promise<string>;
   sendMedia(chat: string, m: OutMedia): Promise<string>;
+  /** Pede ao celular mensagens anteriores à mais antiga conhecida; chegam depois como evento `history`. Exige o celular online. */
+  fetchOlder?(chat: string, oldest: { id: string; fromMe: boolean; timestamp: Date }, count: number): Promise<void>;
   logout(): Promise<void>;
   close(): void;
 }

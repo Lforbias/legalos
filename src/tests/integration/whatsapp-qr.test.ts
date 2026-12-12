@@ -9,7 +9,7 @@ import { setQrDriver } from "@/lib/whatsapp/qr";
 import { liveSessions } from "@/lib/whatsapp/qr/live";
 import { confirmEnrollment, startEnrollment } from "@/server/services/mfa.service";
 import { connectAccount, getAccount, removeAccount, setAccountEnabled, syncTemplates } from "@/server/services/whatsapp-account.service";
-import { connectQr, disconnectQr, getQrStatus, restartQr, stopQrSession } from "@/server/services/whatsapp-qr.service";
+import { connectQr, disconnectQr, getQrStatus, requestOlderFromPhone, restartQr, stopQrSession } from "@/server/services/whatsapp-qr.service";
 import { listConversations, listConversationsAwaitingReply, openConversation, readOlderMessages, sendFile, sendMessage, sendTemplateMessage } from "@/server/services/whatsapp.service";
 import { APP_SECRET, startFakeWhatsapp, WA_TOKEN } from "./fake-whatsapp";
 import { META, makeOrgWithOwner } from "./helpers";
@@ -127,6 +127,41 @@ describe("atendimento por WhatsApp — conexão por QR-Code (driver FALSO)", () 
     }
   });
 
+  it("histórico traz a mídia antiga, sem limite de quantidade, e o nome salvo na agenda", async () => {
+    const JOAO = "5571988887777";
+    const old = new Date(Date.now() - 30 * 86_400_000);
+    const many = Array.from({ length: 1200 }, (_, i) => ({ ...inboundMsg(`BULK${i}`, JOAO, `antiga ${i}`), name: null, timestamp: new Date(old.getTime() + i * 1000) }));
+    const photo = { ...inboundMsg("PHOTO1", JOAO, ""), text: null, name: null, timestamp: new Date(old.getTime() - 1000), media: { kind: "image" as const, mime: "image/jpeg", filename: null, download: async () => Buffer.from("jpeg") } };
+    fakeQr.emit(accountId, { type: "history", messages: [photo, ...many], contacts: [{ chat: JOAO, name: "João da Agenda" }] });
+    await liveSessions.get(accountId)?.history;
+    const conv = await db.whatsappConversation.findFirstOrThrow({ where: { accountId, waId: JOAO } });
+    try {
+      expect(conv.contactName).toBe("João da Agenda");
+      expect(conv.lastPreview).toBe("antiga 1199");
+      expect(await db.whatsappMessage.count({ where: { conversationId: conv.id, historical: true } })).toBe(1201);
+      const img = await db.whatsappMessage.findFirstOrThrow({ where: { waMessageId: `qr:${accountId}:PHOTO1` } });
+      expect(img).toMatchObject({ type: "image", body: null, mediaMime: "image/jpeg" });
+      expect(img.mediaKey).toBeTruthy();
+    } finally {
+      await db.whatsappConversation.delete({ where: { id: conv.id } });
+    }
+  }, 60_000);
+
+  it("pede ao celular mensagens anteriores à mais antiga da conversa", async () => {
+    const conv = await db.whatsappConversation.findFirstOrThrow({ where: { accountId, waId: MARIA } });
+    const asked: unknown[] = [];
+    const session = liveSessions.get(accountId)!.session!;
+    session.fetchOlder = async (chat, oldest, count) => void asked.push({ chat, oldest, count });
+    try {
+      await requestOlderFromPhone(A.ctx, conv.id);
+      const first = await db.whatsappMessage.findFirstOrThrow({ where: { conversationId: conv.id, direction: { in: ["IN", "OUT"] } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+      expect(asked).toEqual([{ chat: MARIA, oldest: { id: first.waMessageId!.split(":").at(-1), fromMe: first.direction === "OUT", timestamp: first.createdAt }, count: 50 }]);
+      await expect(requestOlderFromPhone(B.ctx, conv.id)).rejects.toBeInstanceOf(NotFoundError);
+    } finally {
+      delete session.fetchOlder;
+    }
+  });
+
   it("envia texto e arquivo pela sessão; o eco do envio não duplica a mensagem", async () => {
     const conv = await db.whatsappConversation.findFirstOrThrow({ where: { organizationId: A.org.id, waId: MARIA } });
     const r = await sendMessage(A.ctx, conv.id, "Olá, Maria!");
@@ -155,6 +190,18 @@ describe("atendimento por WhatsApp — conexão por QR-Code (driver FALSO)", () 
     const f = await sendFile(A.ctx, conv.id, { name: "contrato.pdf", buffer: pdf }, "Segue");
     expect(f.status).toBe("SENT");
     expect(fakeQr.state.sent.at(-1)).toMatchObject({ chat: MARIA, kind: "media", filename: "contrato.pdf" });
+
+    // mensagem de voz gravada na plataforma (Ogg/Opus) vai como voz; áudio anexado comum, não
+    const ogg = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(200, 1)]);
+    const v = await sendFile(A.ctx, conv.id, { name: "mensagem-de-voz.ogg", buffer: ogg }, null, { voice: true });
+    expect(v.status).toBe("SENT");
+    expect(fakeQr.state.sent.at(-1)).toMatchObject({ kind: "media", voice: true, mime: "audio/ogg" });
+    const vm = await db.whatsappMessage.findUniqueOrThrow({ where: { id: v.id } });
+    expect(vm).toMatchObject({ type: "audio", mediaMime: "audio/ogg", body: null });
+    expect((await db.whatsappConversation.findUniqueOrThrow({ where: { id: conv.id } })).lastPreview).toBe("[Mensagem de voz]");
+    await sendFile(A.ctx, conv.id, { name: "musica.ogg", buffer: ogg });
+    expect(fakeQr.state.sent.at(-1)!.voice).toBe(false);
+    await expect(sendFile(A.ctx, conv.id, { name: "falso.ogg", buffer: Buffer.from("nao e ogg") }, null, { voice: true })).rejects.toBeInstanceOf(ValidationError);
   });
 
   it("modelos da Meta não existem no QR; recusa do WhatsApp vira mensagem FALHOU", async () => {

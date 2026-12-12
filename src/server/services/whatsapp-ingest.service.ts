@@ -47,14 +47,14 @@ async function matchClient(organizationId: string, waId: string, client: Pick<Pr
   return rows.length === 1 ? (rows[0]?.id ?? null) : null; // ambiguidade (mesmo telefone em 2 clientes): não vincula sozinho
 }
 
-async function storeMedia(organizationId: string, m: IngestMessage) {
-  if (!m.media) return null;
+async function storeMedia(organizationId: string, media: IngestMessage["media"] | undefined) {
+  if (!media) return null;
   try {
-    const f = await m.media.fetch();
+    const f = await media.fetch();
     await assertStorageAvailable(organizationId, f.buffer.length);
     const key = `${organizationId}/${randomUUID()}`;
     await putObject(key, f.buffer);
-    return { key, mime: (m.media.mime ?? f.mime).slice(0, 100), size: f.buffer.length };
+    return { key, mime: (media.mime ?? f.mime).slice(0, 100), size: f.buffer.length };
   } catch (e) {
     logger.warn("whatsapp.media_failed", { error: e instanceof Error ? e.message : String(e) });
     return { error: e instanceof WhatsappApiError ? e.message : "A mídia não pôde ser baixada." };
@@ -86,15 +86,19 @@ export async function ensureHistoricalConversation(account: Pick<IngestAccount, 
 export type HistoricalExtra = { authorId?: string | null; automatic?: boolean; note?: boolean };
 
 /** Registra a cópia histórica sem mexer em atendimento, contadores ou automações. */
-export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" | "organizationId">, m: Omit<IngestMessage, "media" | "referral">, extra: HistoricalExtra = {}): Promise<boolean> {
+export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" | "organizationId">, m: Omit<IngestMessage, "media" | "referral"> & { media?: IngestMessage["media"] }, extra: HistoricalExtra = {}): Promise<boolean> {
   if (Number.isNaN(m.timestamp.getTime())) return false;
   const { organizationId } = account;
   const key = { accountId: account.id, waId: m.waId };
   const label = TYPE_LABEL[m.type] ?? "Mensagem";
-  const body = m.text ?? (m.type === "text" ? null : `[${label}]`);
+  if (await db.whatsappMessage.findFirst({ where: { waMessageId: m.waMessageId }, select: { id: true } })) return false;
+  // Mídia antiga: baixada fora da transação (pode demorar); se o WhatsApp não a tiver mais, fica só o rótulo.
+  const media = m.media ? await storeMedia(organizationId, m.media) : null;
+  const stored = media && "key" in media ? media : null;
+  const body = m.text ?? (stored ? null : m.type === "text" ? null : `[${label}]`);
   const preview = previewLine(safeChatPreview(body) ?? `[${label}]`);
 
-  return db.$transaction(async (tx) => {
+  const saved = await db.$transaction(async (tx) => {
     const duplicate = await tx.whatsappMessage.findFirst({ where: { waMessageId: m.waMessageId }, select: { id: true } });
     if (duplicate) return false;
 
@@ -113,6 +117,7 @@ export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" 
         organizationId, conversationId: conversation.id, waMessageId: m.waMessageId, historical: true,
         direction: extra.note ? "NOTE" : m.fromMe ? "OUT" : "IN", status: extra.note ? "NOTE" : m.fromMe ? "SENT" : "RECEIVED",
         type: m.type, body, createdAt: m.timestamp, authorId: extra.authorId ?? null, automatic: extra.automatic ?? false,
+        mediaKey: stored?.key ?? null, mediaMime: stored?.mime ?? m.media?.mime ?? null, mediaName: m.media?.filename ?? null, mediaSize: stored?.size ?? null,
       },
       skipDuplicates: true,
     });
@@ -124,6 +129,8 @@ export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" 
     }
     return result.count > 0;
   });
+  if (!saved && stored?.key) await deleteObject(stored.key).catch(() => undefined);
+  return saved;
 }
 
 /** Grava uma mensagem recebida (ou enviada pelo próprio aparelho) uma única vez. */
@@ -148,7 +155,7 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
     if (clientId) await db.whatsappConversation.update({ where: { id: conv.id }, data: { clientId } });
   }
 
-  const media = await storeMedia(account.organizationId, m);
+  const media = await storeMedia(account.organizationId, m.media);
   const stored = media && "key" in media ? media : null;
   const mediaError = media && "error" in media ? media.error : null;
   const label = TYPE_LABEL[m.type] ?? "Mensagem";

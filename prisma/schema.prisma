@@ -161,7 +161,7 @@ model Organization {
   settings                Json                     @default("{}")
   aiEnabled               Boolean                  @default(false) @map("ai_enabled")
   datajudApiKeyEnc        String?                  @map("datajud_api_key_enc")
-  datajudEnabled          Boolean                  @default(false) @map("datajud_enabled")
+  datajudEnabled          Boolean                  @default(true) @map("datajud_enabled")
   /// 3.0-F5: permite agendar o protocolo de petições aprovadas (nasce desligado).
   petitionScheduleEnabled Boolean                  @default(false) @map("petition_schedule_enabled")
   /// 3.0-F10: cobra créditos por ação (nasce desligado). `creditsLowThreshold` = aviso de saldo baixo (0 = sem aviso).

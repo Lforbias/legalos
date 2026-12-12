@@ -23,6 +23,7 @@ function buildCsp(nonce: string): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://tile.openstreetmap.org",
     "font-src 'self' data:",
+    "media-src 'self' blob:",
     `connect-src 'self'${liveKitCspOrigins().map((o) => ` ${o}`).join("")}`,
     "worker-src 'self'",
     "manifest-src 'self'",

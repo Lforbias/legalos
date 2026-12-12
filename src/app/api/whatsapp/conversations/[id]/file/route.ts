@@ -24,7 +24,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(file instanceof File)) return NextResponse.json({ error: "Selecione um arquivo." }, { status: 422 });
     if (file.size > MAX) return NextResponse.json({ error: "O tamanho máximo é 16 MB." }, { status: 413 });
     const caption = form.get("caption");
-    const r = await sendFile(tenant.ctx, id.data, { name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }, typeof caption === "string" ? caption : null);
+    const r = await sendFile(tenant.ctx, id.data, { name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }, typeof caption === "string" ? caption : null, { voice: form.get("voice") === "1" });
     return NextResponse.json(r, { status: 201 });
   } catch (err) {
     return errorResponse(err);

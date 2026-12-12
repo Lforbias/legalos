@@ -220,13 +220,10 @@ export async function testIntegration(pc: PlatformCtx, key: string): Promise<Tes
       }
     } else if (k === "datajud") {
       const apiKey = datajudApiKey();
-      if (!apiKey) message = "DATAJUD_API_KEY não configurada.";
-      else {
-        const base = (process.env.DATAJUD_BASE_URL?.trim() || "https://api-publica.datajud.cnj.jus.br").replace(/\/$/, "");
-        const res = await fetch(`${base}/api_publica_tjba/_search`, { method: "POST", headers: { "content-type": "application/json", authorization: `APIKey ${apiKey}` }, body: JSON.stringify({ size: 0, query: { match_all: {} } }), signal: AbortSignal.timeout(20_000) });
-        ok = res.ok;
-        message = res.ok ? "DataJud respondeu." : res.status === 401 || res.status === 403 ? "DataJud recusou a chave." : `DataJud respondeu HTTP ${res.status}.`;
-      }
+      const base = (process.env.DATAJUD_BASE_URL?.trim() || "https://api-publica.datajud.cnj.jus.br").replace(/\/$/, "");
+      const res = await fetch(`${base}/api_publica_tjba/_search`, { method: "POST", headers: { "content-type": "application/json", authorization: `APIKey ${apiKey}` }, body: JSON.stringify({ size: 0, query: { match_all: {} } }), signal: AbortSignal.timeout(20_000) });
+      ok = res.ok;
+      message = res.ok ? "DataJud respondeu." : res.status === 401 || res.status === 403 ? "DataJud recusou a chave." : `DataJud respondeu HTTP ${res.status}.`;
     } else {
       const today = new Date().toISOString().slice(0, 10);
       const r = await fetchDjen({ numeroOab: "1", ufOab: "BA", inicio: today, fim: today }, defaultHttp, { pauseMs: 0, retries: 0 });
