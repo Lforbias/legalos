@@ -5,7 +5,7 @@ import { sendMedia, sendText, uploadMedia, WhatsappApiError, type OutKind } from
 import { enqueueSend } from "@/lib/whatsapp/qr/live";
 import { loadAuth } from "./whatsapp-auth";
 
-export type OutFile = { kind: OutKind; buffer: Buffer; mime: string; name: string; caption: string | null };
+export type OutFile = { kind: OutKind; buffer: Buffer; mime: string; name: string; caption: string | null; voice?: boolean };
 export type Transport = {
   provider: "META" | "QR";
   accountId: string;
@@ -35,7 +35,7 @@ export async function getTransport(organizationId: string, accountId?: string): 
       provider: "QR",
       accountId: a.id,
       sendText: (waId, body) => wrap(async () => { await assertChatContactAllowed(organizationId,a.id,waId); return qrMessageId(a.id, await enqueueSend(a.id, (s) => s.sendText(waId, body))); }),
-      sendFile: (waId, f) => wrap(async () => { await assertChatContactAllowed(organizationId,a.id,waId); return qrMessageId(a.id, await enqueueSend(a.id, (s) => s.sendMedia(waId, { kind: f.kind, buffer: f.buffer, mime: f.mime, filename: f.name, caption: f.caption }))); }),
+      sendFile: (waId, f) => wrap(async () => { await assertChatContactAllowed(organizationId,a.id,waId); return qrMessageId(a.id, await enqueueSend(a.id, (s) => s.sendMedia(waId, { kind: f.kind, buffer: f.buffer, mime: f.mime, filename: f.name, caption: f.caption, voice: f.voice }))); }),
     };
   }
   const { auth, cfg } = await loadAuth(organizationId, a.id);
@@ -46,7 +46,7 @@ export async function getTransport(organizationId: string, accountId?: string): 
     sendFile: async (waId, f) => {
       await assertChatContactAllowed(organizationId,a.id,waId);
       const mediaId = await uploadMedia(cfg, auth, { buffer: f.buffer, mime: f.mime, name: f.name });
-      return sendMedia(cfg, auth, waId, { kind: f.kind, mediaId, caption: f.caption, filename: f.name });
+      return sendMedia(cfg, auth, waId, { kind: f.kind, mediaId, caption: f.caption, filename: f.name, voice: f.voice });
     },
   };
 }

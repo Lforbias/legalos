@@ -193,6 +193,10 @@ describe("atendimento por WhatsApp (Meta simulada)", () => {
     expect(fake.requests.some((x) => /\/media$/.test(x.path))).toBe(true);
     const last = out().at(-1)!;
     expect(last.body).toMatchObject({ type: "document", document: { filename: "procuracao.pdf", caption: "Segue a procuração" } });
+    const ogg = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(100, 1)]);
+    expect((await sendFile(A.ctx, convId, { name: "mensagem-de-voz.ogg", buffer: ogg }, "ignorada", { voice: true })).status).toBe("SENT");
+    expect(out().at(-1)!.body).toMatchObject({ type: "audio", audio: { voice: true } });
+    expect((out().at(-1)!.body as { audio: Record<string, unknown> }).audio.caption).toBeUndefined();
     await expect(sendFile(A.ctx, convId, { name: "virus.exe", buffer: Buffer.from("MZ") })).rejects.toBeInstanceOf(ValidationError);
     await expect(sendFile(A.ctx, convId, { name: "falso.pdf", buffer: Buffer.from("não é pdf") })).rejects.toBeInstanceOf(ValidationError);
     await expect(sendFile(A.ctx, convId, { name: "vazio.pdf", buffer: Buffer.alloc(0) })).rejects.toBeInstanceOf(ValidationError);

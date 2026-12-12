@@ -1,3 +1,4 @@
+import { getTranscriber } from "@/lib/ai/gemini";
 import { listChatResources } from "@/server/services/chat-workbench.service";
 import { viewHref } from "@/lib/whatsapp/workbench";
 import { SERVICE_STATUSES, SERVICE_STATUS_LABEL, type ServiceStatus, isClosedService } from "@/lib/whatsapp/lifecycle";
@@ -115,9 +116,9 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   if (opened) {
     const [statuses, checklists, library, st] = await Promise.all([listChatStatuses(ctx), listChecklists(ctx, true), listLibrary(ctx, true), getExtrasSettings(ctx)]);
     const row = await db.whatsappConversation.findFirst({ where: { id: opened.conversation.id, organizationId: ctx.organizationId }, select: { chatStatusId: true } });
-    const audioIds = opened.messages.filter((m) => m.type === "audio" && m.direction === "IN").map((m) => m.id);
+    const audioIds = opened.messages.filter((m) => m.type === "audio" && m.direction !== "NOTE").map((m) => m.id);
     transcripts = audioIds.length ? await transcriptsFor(ctx, audioIds).catch(() => ({})) : {};
-    canTranscribe = st.transcribeEnabled && can(ctx, "ai:use");
+    canTranscribe = st.transcribeEnabled && can(ctx, "ai:use") && getTranscriber() !== null;
     const fwd = opened.messages.filter((m) => m.direction !== "NOTE" && (m.body ?? "").trim()).slice(-8).reverse().map((m) => ({ id: m.id, label: `${m.direction === "IN" ? "Cliente" : "Equipe"}: ${(m.body ?? "").replace(/\s+/g, " ").slice(0, 50)}` }));
     tools = {
       conversationId: opened.conversation.id, canWrite: writer, statusId: row?.chatStatusId ?? null,
@@ -266,7 +267,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 me: ctx.userId,
                 queueId: opened.conversation.queue?.id ?? null,
               }}
-              messages={opened.messages.map((m) => ({ id: m.id, direction: m.direction as "IN" | "OUT" | "NOTE", type: m.type, body: m.body, mediaMime: m.mediaMime, mediaName: m.mediaName, hasMedia: m.hasMedia, status: m.status, error: m.error, automatic: m.automatic, historical: m.historical, createdAt: m.createdAt.toISOString(), authorName: m.author?.name ?? null }))}
+              messages={opened.messages.map((m) => ({ id: m.id, direction: m.direction as "IN" | "OUT" | "NOTE", type: m.type, body: m.body, mediaMime: m.mediaMime, mediaName: m.mediaName, hasMedia: m.hasMedia, archived: m.archived, status: m.status, error: m.error, automatic: m.automatic, historical: m.historical, createdAt: m.createdAt.toISOString(), authorName: m.author?.name ?? null }))}
               team={team}
               meta={{ labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })), selected: cmeta.labelIds, fields: fields.map((f) => ({ id: f.id, name: f.name, kind: f.kind, options: f.options })), values: cmeta.values }}
               queues={queues.filter((x) => x.active).map((x) => ({ id: x.id, name: x.name }))}

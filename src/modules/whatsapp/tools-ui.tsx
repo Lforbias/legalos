@@ -409,12 +409,23 @@ export function TranscribeButton({ messageId, initial, enabled }: { messageId: s
   const [text, setText] = React.useState<string | null>(initial);
   const [err, setErr] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-  if (text) return <p className="mt-1 whitespace-pre-wrap rounded border border-border/60 bg-surface/60 p-1.5 text-xs" data-testid="audio-transcript"><span className="font-semibold">Transcrição:</span> {text}</p>;
+  const [open, setOpen] = React.useState(true);
+  if (text) {
+    return (
+      <div className="mt-1 border-t border-black/10 pt-1.5 dark:border-white/10" data-testid="audio-transcript">
+        <button type="button" className="mb-0.5 text-[11.5px] font-medium text-[var(--wa-link)] hover:underline" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? "Ocultar transcrição" : "Ver transcrição"}</button>
+        {open ? <p className="whitespace-pre-wrap break-words text-[13.5px] leading-[18px]">{text}</p> : null}
+      </div>
+    );
+  }
   if (!enabled) return null;
   return (
-    <div className="mt-1">
-      <button type="button" disabled={busy} className="text-xs underline disabled:opacity-50" onClick={async () => { setBusy(true); setErr(null); const r = await transcribeAction(messageId); setBusy(false); if (r.ok && r.data) setText(r.data.text); else setErr(r.message ?? "Não foi possível transcrever."); }}>{busy ? "Transcrevendo…" : "Transcrever áudio"}</button>
-      {err ? <p className="text-xs text-danger">{err}</p> : null}
+    <div className="mt-0.5 pl-1">
+      <button type="button" disabled={busy} data-testid="audio-transcribe" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--wa-link)] hover:underline disabled:no-underline disabled:opacity-60" onClick={async () => { setBusy(true); setErr(null); const r = await transcribeAction(messageId); setBusy(false); if (r.ok && r.data) setText(r.data.text); else setErr(r.message ?? "Não foi possível transcrever."); }}>
+        {busy ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : null}
+        {busy ? "Transcrevendo…" : "Transcrever"}
+      </button>
+      {err ? <p className="text-[11.5px] text-danger">{err}</p> : null}
     </div>
   );
 }

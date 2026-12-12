@@ -1,6 +1,7 @@
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError } from "@/lib/permissions/check";
 import { getObjectStream } from "@/lib/storage/local-storage";
+import { archiveKey } from "@/lib/whatsapp/archive-key";
 import { formatWaId } from "@/lib/whatsapp/phone";
 import { EMPTY_EVENT, type EventInput } from "@/modules/agenda/schemas";
 import { EMPTY_LEAD } from "@/modules/crm/schemas";
@@ -11,7 +12,7 @@ import { audit } from "./audit.service";
 import { assertCaseVisible, caseVisibility, logCaseEvent } from "./case.service";
 import { createLead } from "./crm.service";
 import { createDeadline } from "./deadline.service";
-import { uploadDocument } from "./document.service";
+import { extensionForMime, uploadDocument } from "./document.service";
 import { createTask } from "./task.service";
 
 /**
@@ -197,13 +198,18 @@ export async function attachMessageToDocuments(ctx: TenantContext, messageId: st
   assertCan(ctx, "documents:write");
   const m = await db.whatsappMessage.findFirst({
     where: { id: messageId, organizationId: ctx.organizationId, mediaKey: { not: null } },
-    select: { id: true, conversationId: true, mediaKey: true, mediaName: true, mediaMime: true, type: true, createdAt: true },
+    select: { id: true, conversationId: true, mediaKey: true, mediaName: true, mediaMime: true, type: true, direction: true, createdAt: true },
   });
   if (!m?.mediaKey) throw new NotFoundError("Arquivo não encontrado.");
   const c = await loadConv(ctx, m.conversationId);
   const selectedCaseId = target === "case" ? await actionCase(ctx, m.conversationId, targetCaseId === undefined ? c.caseId : targetCaseId) : null;
   const owner = target === "case" ? { caseId: selectedCaseId } : { clientId: c.clientId };
   if (!owner.caseId && !owner.clientId) throw new ConflictError(target === "case" ? "Vincule a conversa a um processo primeiro." : "Vincule a conversa a um cliente primeiro.");
+  // Uma vez por destino: clicar de novo não duplica o documento.
+  const externalKey = archiveKey(m.id, target === "case" ? { caseId: owner.caseId! } : { clientId: owner.clientId! });
+  const existing = await db.document.findFirst({ where: { organizationId: ctx.organizationId, externalKey }, select: { id: true, deletedAt: true } });
+  if (existing && !existing.deletedAt) return { id: existing.id, already: true };
+  if (existing) await db.document.update({ where: { id: existing.id }, data: { externalKey: null } }); // o anterior foi excluído: pode guardar de novo
   const chunks: Uint8Array[] = [];
   const reader = (await getObjectStream(m.mediaKey)).getReader();
   for (;;) {
@@ -211,13 +217,18 @@ export async function attachMessageToDocuments(ctx: TenantContext, messageId: st
     if (done) break;
     chunks.push(value);
   }
-  const ext = (m.mediaMime ?? "").split("/")[1]?.split(";")[0]?.replace("jpeg", "jpg") ?? "";
-  const name = m.mediaName ?? `whatsapp-${m.createdAt.toISOString().slice(0, 10)}${ext ? `.${ext}` : ""}`;
+  const ext = extensionForMime(m.mediaMime);
+  const kind = m.type === "audio" ? "audio" : m.type === "image" ? "foto" : m.type === "video" ? "video" : "arquivo";
+  const stamp = m.createdAt.toLocaleString("sv-SE", { timeZone: ctx.timezone }).slice(0, 16).replace(" ", "-").replace(":", "h");
+  const given = m.mediaName && m.mediaName.includes(".") && !/^mensagem-de-voz\./.test(m.mediaName) ? m.mediaName : null;
+  const name = given ?? `whatsapp-${kind}-${stamp}${ext ? `.${ext}` : ""}`;
   const when = m.createdAt.toLocaleString("pt-BR", { timeZone: ctx.timezone });
-  const doc = await uploadDocument(ctx, owner, { name, buffer: Buffer.concat(chunks) }, { description: `Recebido por WhatsApp em ${when}.` });
+  const doc = await uploadDocument(ctx, owner, { name, buffer: Buffer.concat(chunks) }, { description: `${m.direction === "IN" ? "Recebido" : "Enviado"} por WhatsApp em ${when}.` }, { externalKey, maxBytes: 16 * 1024 * 1024 });
   await note(ctx, m.conversationId, `Arquivo “${doc.name}” guardado em Documentos (${target === "case" ? "processo" : "cliente"}).`);
-  return { id: doc.id };
+  return { id: doc.id, already: false };
 }
+
+
 
 // ---------------- o outro lado: conversas na ficha ----------------
 

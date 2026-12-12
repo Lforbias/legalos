@@ -88,8 +88,9 @@ export async function uploadMedia(cfg: WaConfig, a: WaAuth, file: { buffer: Buff
 }
 
 export type OutKind = "image" | "document" | "audio" | "video";
-export async function sendMedia(cfg: WaConfig, a: WaAuth, to: string, m: { kind: OutKind; mediaId: string; caption?: string | null; filename?: string | null }): Promise<string> {
+export async function sendMedia(cfg: WaConfig, a: WaAuth, to: string, m: { kind: OutKind; mediaId: string; caption?: string | null; filename?: string | null; voice?: boolean }): Promise<string> {
   const payload: Record<string, unknown> = { id: m.mediaId };
+  if (m.kind === "audio" && m.voice) payload.voice = true; // mensagem de voz (Ogg/Opus)
   if (m.caption && (m.kind === "image" || m.kind === "document" || m.kind === "video")) payload.caption = m.caption;
   if (m.kind === "document" && m.filename) payload.filename = m.filename;
   return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to, type: m.kind, [m.kind]: payload }));

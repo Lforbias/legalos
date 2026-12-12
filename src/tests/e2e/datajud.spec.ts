@@ -4,7 +4,7 @@ import { completeWelcomeOnboarding } from "./support/welcome";
 const password = "SenhaForte123";
 const uid = () => Math.random().toString(36).slice(2, 8);
 
-test("DataJud sem chave: página de integrações avisa, não oferece ligar e o processo não mostra o botão", async ({ page }) => {
+test("DataJud vem ligado com a chave pública do CNJ: integrações oferece testar e desligar, sem cadastro de chave", async ({ page }) => {
   const id = uid();
   await page.goto("/register");
   await page.getByLabel("Nome completo").fill(`Dona dj${id}`);
@@ -16,14 +16,14 @@ test("DataJud sem chave: página de integrações avisa, não oferece ligar e o 
 
   await page.goto("/integracoes");
   await expect(page.getByRole("heading", { name: "Integrações" })).toBeVisible();
-  await expect(page.getByText("Cadastre a chave pública do DataJud abaixo para habilitar a consulta.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Ligar DataJud/ })).toHaveCount(0);
+  await expect(page.getByText(/chave pública do CNJ já vem configurada/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Desligar DataJud neste escritório" })).toBeVisible();
+  await expect(page.getByLabel("Chave pública do DataJud", { exact: true })).toHaveCount(0);
 
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso DJ ${id}`);
   await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso DJ ${id}` })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Consultar DataJud" })).toHaveCount(0);
 });
 
 test("DataJud: falha externa aparece sem referência genérica e último teste persiste", async ({ page }) => {
@@ -46,14 +46,11 @@ test("DataJud: falha externa aparece sem referência genérica e último teste p
     await completeWelcomeOnboarding(page, `Conexão ${id}`);
     await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
     await page.goto("/integracoes");
-    await page.getByLabel("Chave pública do DataJud", { exact: true }).fill("chave-publica-ficticia-para-teste-123");
-    await page.getByRole("button", { name: "Guardar chave DataJud", exact: true }).click();
-    await expect(page.getByText(/Chave guardada\. Teste/)).toBeVisible();
     await page.getByRole("button", { name: "Testar DataJud", exact: true }).click();
     await expect(page.getByText(/O DataJud está indisponível.*HTTP 503/)).toBeVisible();
     await expect(page.getByText(/Último teste:.*serviço indisponível/)).toBeVisible();
     await expect(page.getByText(/ref\./)).toHaveCount(0);
-    expect(authorization).toBe("APIKey chave-publica-ficticia-para-teste-123");
+    expect(authorization).toMatch(/^APIKey \S+$/);
     await page.reload();
     await expect(page.getByText(/Último teste:.*serviço indisponível/)).toBeVisible();
     status = 200; body = { hits: { hits: [] }, timed_out: true };

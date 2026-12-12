@@ -67,9 +67,14 @@ async function requestDatajud(alias: string, key: string, body: object): Promise
   }
 }
 
-export function datajudApiKey(): string | null {
-  const k = process.env.DATAJUD_API_KEY?.trim();
-  return k ? k : null;
+/**
+ * Chave pública da API do DataJud, divulgada pelo CNJ para qualquer pessoa (não é segredo nem é por escritório).
+ * Vale para todos os escritórios. Se o CNJ trocar a chave, basta definir DATAJUD_API_KEY no servidor.
+ */
+export const DATAJUD_PUBLIC_KEY = "TXpyMllLSUJIOW84aDU4bldtY2M6ZnQxaTN0WkxRcENaanQzWU9aRGw2dw==";
+
+export function datajudApiKey(): string {
+  return process.env.DATAJUD_API_KEY?.trim() || DATAJUD_PUBLIC_KEY;
 }
 const baseUrl = () => (process.env.DATAJUD_BASE_URL?.trim() || "https://api-publica.datajud.cnj.jus.br").replace(/\/$/, "");
 

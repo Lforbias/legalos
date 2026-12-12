@@ -59,9 +59,24 @@ export const baileysDriver: QrDriver = {
         if (s) emit({ type: "status", id: key.id, status: s });
       }
     });
+    /** Identificador oculto (@lid) → número, aprendido no histórico e nos avisos do WhatsApp: evita a mesma pessoa em duas conversas. */
+    const lidToPn = new Map<string, string>();
+    const learnLid = (lid?: string | null, pn?: string | null) => {
+      if (lid?.endsWith("@lid") && pn?.endsWith("@s.whatsapp.net")) lidToPn.set(lid.split("@")[0]!.split(":")[0]!, pn);
+    };
+    sock.ev.on("lid-mapping.update", ({ lid, pn }) => learnLid(lid, pn));
+    const keyOf = (k: { remoteJid?: string | null; remoteJidAlt?: string | null }) => {
+      const jid = k.remoteJid;
+      if (jid?.endsWith("@lid") && !k.remoteJidAlt?.endsWith("@s.whatsapp.net")) {
+        const pn = lidToPn.get(jid.split("@")[0]!.split(":")[0]!);
+        if (pn) return { remoteJid: jid, remoteJidAlt: pn };
+      }
+      return k;
+    };
+
     function readMessage(m: import("@whiskeysockets/baileys").WAMessage, historical = false): QrInbound | null {
       try {
-        const chat = chatFromKey(m.key as { remoteJid?: string | null; remoteJidAlt?: string | null });
+        const chat = chatFromKey(keyOf(m.key as { remoteJid?: string | null; remoteJidAlt?: string | null }));
         if (!chat || !m.key.id || !m.message) return null;
         const content = B.normalizeMessageContent(m.message) as Record<string, unknown> | undefined;
         if (!content) return null;
@@ -75,6 +90,8 @@ export const baileysDriver: QrDriver = {
           media = { kind: kind[1], mime: x.mimetype ?? null, filename: x.fileName ?? null, download: async () => (await B.downloadMediaMessage(m, "buffer", {}, { logger: silent, reuploadRequest: sock.updateMediaMessage })) as Buffer };
         } else if (typeof content.conversation === "string") text = content.conversation;
         else if (content.extendedTextMessage) text = (content.extendedTextMessage as { text?: string }).text ?? null;
+        else if (content.contactMessage) text = `Contato: ${(content.contactMessage as { displayName?: string }).displayName ?? "—"}`;
+        else if (content.pollCreationMessage || content.pollCreationMessageV3) text = `Enquete: ${((content.pollCreationMessage ?? content.pollCreationMessageV3) as { name?: string }).name ?? ""}`;
         else if (content.buttonsResponseMessage) text = (content.buttonsResponseMessage as { selectedDisplayText?: string }).selectedDisplayText ?? null;
         else if (content.listResponseMessage) text = (content.listResponseMessage as { title?: string }).title ?? null;
         else if (content.locationMessage) {
@@ -90,7 +107,23 @@ export const baileysDriver: QrDriver = {
       }
     }
 
+    // "notify" = mensagem nova (aciona atendimento); "append" = mensagem que o aparelho sincronizou depois (entra como histórico).
+    const historicalIds = new Set<string>();
+    const emitHistory = (messages: import("@whiskeysockets/baileys").WAMessage[], contacts: { chat: string; name: string }[] = []) => {
+      const batch: QrInbound[] = [];
+      for (const message of messages) {
+        const parsed = readMessage(message, true);
+        if (!parsed || historicalIds.has(parsed.id)) continue;
+        historicalIds.add(parsed.id);
+        batch.push(parsed);
+      }
+      // Em lotes, para a fila de gravação não segurar milhares de mensagens de uma vez.
+      for (let i = 0; i < batch.length; i += 500) emit({ type: "history", messages: batch.slice(i, i + 500), contacts: i === 0 ? contacts : [] });
+      if (!batch.length && contacts.length) emit({ type: "history", messages: [], contacts });
+    };
+
     sock.ev.on("messages.upsert", ({ messages, type }) => {
+      if (type === "append") return emitHistory(messages);
       if (type !== "notify") return;
       for (const message of messages) {
         const msg = readMessage(message);
@@ -98,17 +131,21 @@ export const baileysDriver: QrDriver = {
       }
     });
 
-    const historicalIds = new Set<string>();
-    sock.ev.on("messaging-history.set", ({ messages }) => {
-      const batch: QrInbound[] = [];
-      for (const message of messages) {
-        if (historicalIds.size >= 1000) break;
-        const parsed = readMessage(message, true);
-        if (!parsed || parsed.timestamp.getTime() >= syncStartedAt || historicalIds.has(parsed.id)) continue;
-        historicalIds.add(parsed.id);
-        batch.push(parsed);
+    sock.ev.on("messaging-history.set", ({ messages, contacts, chats, lidPnMappings }) => {
+      for (const x of lidPnMappings ?? []) learnLid(x.lid, x.pn);
+      for (const c of contacts ?? []) learnLid(c.lid ?? c.id, c.phoneNumber ?? (c.id?.endsWith("@s.whatsapp.net") ? c.id : null));
+      const names = new Map<string, string>();
+      for (const c of chats ?? []) {
+        const chat = c.id ? chatFromKey(keyOf({ remoteJid: c.id })) : null;
+        if (chat && c.name?.trim()) names.set(chat, c.name.trim());
       }
-      if (batch.length) emit({ type: "history", messages: batch });
+      for (const c of contacts ?? []) {
+        const chat = chatFromKey(keyOf({ remoteJid: c.id, remoteJidAlt: c.phoneNumber }));
+        const name = (c.name ?? c.notify ?? c.verifiedName)?.trim();
+        if (chat && name && !names.has(chat)) names.set(chat, name);
+      }
+      // Mensagens com data posterior ao início da conexão chegam também como "notify"; o resto é histórico.
+      emitHistory(messages.filter((m) => Number(m.messageTimestamp ?? 0) * 1000 < syncStartedAt), [...names].map(([chat, name]) => ({ chat, name })));
     });
 
     const session: QrSession = {
@@ -121,10 +158,14 @@ export const baileysDriver: QrDriver = {
       async sendMedia(chat, m: OutMedia) {
         const jid = jidOfChat(chat);
         const cap = m.caption ?? undefined;
-        const content = m.kind === "image" ? { image: m.buffer, caption: cap } : m.kind === "video" ? { video: m.buffer, caption: cap } : m.kind === "audio" ? { audio: m.buffer, mimetype: m.mime } : { document: m.buffer, mimetype: m.mime, fileName: m.filename, caption: cap };
+        const content = m.kind === "image" ? { image: m.buffer, caption: cap } : m.kind === "video" ? { video: m.buffer, caption: cap } : m.kind === "audio" ? (m.voice ? { audio: m.buffer, mimetype: "audio/ogg; codecs=opus", ptt: true } : { audio: m.buffer, mimetype: m.mime }) : { document: m.buffer, mimetype: m.mime, fileName: m.filename, caption: cap };
         const r = await sock.sendMessage(jid, content);
         if (!r?.key.id) throw new Error("O WhatsApp não confirmou o envio.");
         return r.key.id;
+      },
+      async fetchOlder(chat, oldest, count) {
+        const jid = jidOfChat(chat);
+        await sock.fetchMessageHistory(Math.min(50, Math.max(1, count)), { remoteJid: jid, fromMe: oldest.fromMe, id: oldest.id }, Math.floor(oldest.timestamp.getTime() / 1000));
       },
       async logout() {
         closed = true;
