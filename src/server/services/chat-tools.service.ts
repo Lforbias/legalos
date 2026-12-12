@@ -4,11 +4,17 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions
 import { deleteObject, getObjectStream, putObject } from "@/lib/storage/local-storage";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
-import { classifyFile } from "./document.service";
+import { classifyFile, extensionForMime } from "./document.service";
 import { notify } from "./notification.service";
 import { assertStorageAvailable } from "./plan.service";
 import { LABEL_COLORS, saveLabel } from "./chat-meta.service";
 import { sendFile, sendMessage } from "./whatsapp.service";
+import { sendMessage as postCowork } from "./cowork-message.service";
+import { formatYmd } from "@/lib/dates/ymd";
+import { utcToZoned } from "@/lib/dates/zoned";
+import { formatWaId } from "@/lib/whatsapp/phone";
+import { TYPE_LABEL } from "@/lib/whatsapp/constants";
+import { ATTACHMENT_MAX_BYTES } from "@/modules/cowork/constants";
 import { randomUUID } from "node:crypto";
 
 /**
@@ -111,6 +117,70 @@ export async function forwardMessage(ctx: TenantContext, messageId: string, targ
   }
   await audit({ action: "whatsapp.forward", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_message", resourceId: messageId, metadata: { targets: ids.length, sent: out.filter((o) => o.ok).length }, meta: ctx.meta });
   return out;
+}
+
+// ======================= encaminhar ao Cowork =======================
+
+export type CoworkForwardInput = { conversationId: string; messageId?: string | null; channelId: string; comment?: string | null };
+
+/**
+ * Leva uma conversa do WhatsApp (ou uma mensagem dela) para uma conversa do Cowork.
+ * A conversa vai como cartão "Conversa do WhatsApp": cada colega só a abre se tiver acesso ao Chat.
+ * A mensagem vai citada (texto) e com a mídia anexada, porque quem encaminha escolheu mostrar aquele conteúdo.
+ */
+export async function forwardToCowork(ctx: TenantContext, input: CoworkForwardInput): Promise<{ channelId: string; messageId: string; attached: boolean }> {
+  assertCan(ctx, "whatsapp:read");
+  const conv = await db.whatsappConversation.findFirst({ where: { id: input.conversationId, organizationId: ctx.organizationId }, select: { id: true, waId: true, contactName: true, client: { select: { name: true } } } });
+  if (!conv) throw new NotFoundError("Conversa não encontrada.");
+  const who = conv.client?.name ?? conv.contactName ?? (conv.waId.startsWith("lid:") ? "Contato do WhatsApp" : formatWaId(conv.waId));
+  const comment = (input.comment ?? "").replace(/\r\n/g, "\n").trim();
+  if (comment.length > 2000) throw new ValidationError("O comentário pode ter no máximo 2.000 caracteres.", { comment: ["Máximo de 2.000 caracteres."] });
+
+  let body = comment;
+  const files: { name: string; buffer: Buffer }[] = [];
+  let attached = false;
+  if (input.messageId) {
+    const m = await db.whatsappMessage.findFirst({
+      where: { id: input.messageId, conversationId: conv.id, organizationId: ctx.organizationId, direction: { in: ["IN", "OUT"] } },
+      select: { id: true, direction: true, type: true, body: true, mediaKey: true, mediaName: true, mediaMime: true, mediaSize: true, createdAt: true, author: { select: { name: true } } },
+    });
+    if (!m) throw new NotFoundError("Mensagem não encontrada.");
+    if (!m.body && !m.mediaKey) throw new ValidationError("Esta mensagem não tem conteúdo para encaminhar.");
+    const z = utcToZoned(m.createdAt, ctx.timezone);
+    const from = m.direction === "IN" ? who : (m.author?.name ?? "Equipe");
+    const kind = m.mediaKey ? (TYPE_LABEL[m.type] ?? "Arquivo") : null;
+    const lines = [`Mensagem do WhatsApp — ${from}, ${formatYmd(z.ymd)} às ${z.hhmm}:`];
+    if (m.body) lines.push(`“${m.body.trim()}”`);
+    if (m.mediaKey) {
+      const fits = (m.mediaSize ?? 0) <= ATTACHMENT_MAX_BYTES;
+      if (fits) {
+        const buffer = await readAll(m.mediaKey);
+        if (buffer.length <= ATTACHMENT_MAX_BYTES) {
+          files.push({ name: m.mediaName ?? `whatsapp-${(kind ?? "arquivo").toLowerCase()}${extensionForMime(m.mediaMime) ? `.${extensionForMime(m.mediaMime)}` : ""}`, buffer });
+          attached = true;
+        }
+      }
+      if (!attached) lines.push(`(${kind} grande demais para anexar: abra a conversa para ver.)`);
+    }
+    body = [comment, lines.join("\n")].filter(Boolean).join("\n\n");
+  } else if (!body) {
+    body = `Conversa do WhatsApp com ${who}`;
+  }
+
+  const send = (withFiles: { name: string; buffer: Buffer }[]) =>
+    postCowork(ctx, input.channelId, { body, clientNonce: randomUUID().replace(/-/g, ""), resources: [{ kind: "CHAT", resourceId: conv.id }] }, withFiles);
+  let msg;
+  try {
+    msg = await send(files);
+  } catch (e) {
+    // Tipo de arquivo que o Cowork não aceita: vai sem o anexo, com o cartão para abrir a conversa.
+    if (!files.length || !(e instanceof ValidationError)) throw e;
+    body += `\n(${files[0]!.name} não pôde ser anexado: abra a conversa para ver.)`;
+    attached = false;
+    msg = await send([]);
+  }
+  await audit({ action: "whatsapp.forward_cowork", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: input.messageId ? "whatsapp_message" : "whatsapp_conversation", resourceId: input.messageId ?? conv.id, metadata: { channelId: input.channelId, attached }, meta: ctx.meta });
+  return { channelId: input.channelId, messageId: msg.id, attached };
 }
 
 // ======================= F2: biblioteca de arquivos =======================

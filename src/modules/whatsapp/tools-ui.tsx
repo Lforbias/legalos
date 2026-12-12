@@ -1,6 +1,7 @@
 "use client";
 import { parseCampaignContacts } from "@/lib/whatsapp/campaign-import";
 
+import Link from "next/link";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
 import { setExtrasSettingsAction } from "./extras-actions";
-import { campaignClientOptionsAction, approveCampaignAction, cancelCampaignAction, campaignReportAction, createCampaignAction, deleteChatStatusAction, deleteChecklistAction, deleteDialogAction, deleteIntentAction, deleteLibraryFileAction, forwardMessageAction, pauseCampaignAction, presetLabelsAction, saveChatStatusAction, saveChecklistAction, saveDialogAction, saveIntentAction, saveReportScheduleAction, saveSecurityAction, revokeOrgSessionAction, sendChecklistAction, sendLibraryFileAction, setChatStatusAction, setDialogActiveAction, setIntentActiveAction, testIntentsAction, transcribeAction } from "./tools-actions";
+import { campaignClientOptionsAction, approveCampaignAction, cancelCampaignAction, campaignReportAction, createCampaignAction, deleteChatStatusAction, deleteChecklistAction, deleteDialogAction, deleteIntentAction, deleteLibraryFileAction, forwardMessageAction, forwardToCoworkAction, pauseCampaignAction, presetLabelsAction, saveChatStatusAction, saveChecklistAction, saveDialogAction, saveIntentAction, saveReportScheduleAction, saveSecurityAction, revokeOrgSessionAction, sendChecklistAction, sendLibraryFileAction, setChatStatusAction, setDialogActiveAction, setIntentActiveAction, testIntentsAction, transcribeAction } from "./tools-actions";
 
 const Msg = ({ error, done }: { error: string | null; done: string | null }) => (error ? <Alert tone="error">{error}</Alert> : done ? <Alert tone="success">{done}</Alert> : null);
 const fmt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
@@ -355,6 +356,8 @@ export type ConvToolsData = {
   library: { id: string; title: string }[];
   forwardable: { id: string; label: string }[]; // últimas mensagens desta conversa
   others: { id: string; name: string }[]; // outras conversas abertas
+  /** Encaminhar ao Cowork: conversas do Cowork onde a pessoa pode escrever e as últimas mensagens (inclusive mídia). */
+  cowork: { channels: { id: string; name: string }[]; messages: { id: string; label: string }[] } | null;
 };
 
 export function ConversationTools({ d }: { d: ConvToolsData }) {
@@ -390,6 +393,7 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
           <Button size="sm" loading={pending} disabled={!ck} onClick={() => run(() => sendChecklistAction(d.conversationId, ck), "Checklist enviada.", () => setCk(""))}>Enviar</Button>
         </section>
       ) : null}
+      {d.cowork && d.cowork.channels.length ? <ForwardToCowork conversationId={d.conversationId} data={d.cowork} /> : null}
       {d.canWrite && d.forwardable.length && d.others.length ? (
         <details className="space-y-1">
           <summary className="cursor-pointer font-semibold uppercase tracking-wide text-primary-text">Encaminhar mensagem a outros chats</summary>
@@ -401,6 +405,41 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
         </details>
       ) : null}
     </div>
+  );
+}
+
+function ForwardToCowork({ conversationId, data }: { conversationId: string; data: NonNullable<ConvToolsData["cowork"]> }) {
+  const { run, pending, error } = useRun();
+  const [what, setWhat] = React.useState("");
+  const [to, setTo] = React.useState("");
+  const [comment, setComment] = React.useState("");
+  const [sent, setSent] = React.useState<{ href: string; attached: boolean; withMessage: boolean } | null>(null);
+  return (
+    <details className="space-y-1.5" data-testid="fwd-cowork">
+      <summary className="cursor-pointer font-semibold uppercase tracking-wide text-primary-text">Encaminhar ao Cowork</summary>
+      {error ? <Alert tone="error">{error}</Alert> : null}
+      <Select aria-label="O que encaminhar ao Cowork" value={what} onChange={(e) => { setWhat(e.target.value); setSent(null); }}>
+        <option value="">A conversa inteira</option>
+        {data.messages.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+      </Select>
+      <Select aria-label="Conversa do Cowork" value={to} onChange={(e) => { setTo(e.target.value); setSent(null); }}>
+        <option value="">Para qual conversa do Cowork…</option>
+        {data.channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </Select>
+      <Textarea aria-label="Comentário para o Cowork" rows={2} maxLength={2000} placeholder="Comentário (opcional): ex. @Luana, pode ver este caso?" value={comment} onChange={(e) => setComment(e.target.value)} />
+      <Button size="sm" loading={pending} disabled={!to} onClick={() => run(() => forwardToCoworkAction({ conversationId, messageId: what || null, channelId: to, comment }), undefined, (r) => {
+        if (!r) return;
+        setSent({ href: `/cowork?c=${r.channelId}&m=${r.messageId}`, attached: r.attached, withMessage: !!what });
+        setComment("");
+      })}>Encaminhar ao Cowork</Button>
+      {sent ? (
+        <p role="status" className="text-success">
+          {sent.withMessage ? (sent.attached ? "Mensagem e arquivo encaminhados." : "Mensagem encaminhada.") : "Conversa encaminhada."}{" "}
+          <Link href={sent.href} className="font-medium underline">Abrir no Cowork</Link>
+        </p>
+      ) : null}
+      <p className="text-muted">A conversa aparece como cartão: cada colega só a abre se tiver acesso ao Chat.</p>
+    </details>
   );
 }
 

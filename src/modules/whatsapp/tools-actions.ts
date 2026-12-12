@@ -8,7 +8,7 @@ import { requireTenant } from "@/server/session";
 import { campaignClientOptions, approveCampaign, campaignReport, cancelCampaign, createCampaign, pauseCampaign } from "@/server/services/chat-campaigns.service";
 import { deleteDialog, deleteIntent, saveDialog, saveIntent, setDialogActive, setIntentActive, testIntents } from "@/server/services/chat-dialogs.service";
 import { saveReportSchedule } from "@/server/services/chat-report.service";
-import { createLabelPreset, deleteChatStatus, deleteChecklist, deleteLibraryFile, forwardMessage, saveChatStatus, saveChecklist, sendChecklist, sendLibraryFile, setChatStatus, type ForwardResult, type LabelPresetKey } from "@/server/services/chat-tools.service";
+import { createLabelPreset, deleteChatStatus, deleteChecklist, deleteLibraryFile, forwardMessage, forwardToCowork, saveChatStatus, saveChecklist, sendChecklist, sendLibraryFile, setChatStatus, type ForwardResult, type LabelPresetKey } from "@/server/services/chat-tools.service";
 import { transcribeMessage } from "@/server/services/chat-transcribe.service";
 import { revokeOrgSession, saveSecuritySettings } from "@/server/services/org-security.service";
 
@@ -45,6 +45,15 @@ export async function sendLibraryFileAction(conversationId: string, fileId: stri
 }
 export async function forwardMessageAction(messageId: string, targetIds: string[]): Promise<ActionState<{ results: ForwardResult[] }>> {
   return runAction(async () => { const { ctx } = await requireTenant(); const results = await forwardMessage(ctx, parse(uuidSchema, messageId), parse(ids, targetIds)); revalidatePath("/atendimento"); return { results }; });
+}
+export async function forwardToCoworkAction(input: { conversationId: string; messageId: string | null; channelId: string; comment: string }): Promise<ActionState<{ channelId: string; messageId: string; attached: boolean }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const v = parse(z.object({ conversationId: uuidSchema, messageId: uuidSchema.nullable(), channelId: uuidSchema, comment: z.string().max(2000) }), input);
+    const r = await forwardToCowork(ctx, v);
+    revalidatePath("/cowork");
+    return r;
+  });
 }
 export async function transcribeAction(messageId: string): Promise<ActionState<{ text: string; cached: boolean }>> {
   return runAction(async () => { const { ctx } = await requireTenant(); const r = await transcribeMessage(ctx, parse(uuidSchema, messageId)); revalidatePath("/atendimento"); return r; });
