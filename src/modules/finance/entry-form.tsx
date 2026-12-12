@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { createEntryAction, updateEntryAction } from "./actions";
 import { ENTRY_KIND_LABEL, ENTRY_KINDS, ENTRY_TYPE_LABEL, ENTRY_TYPES, entrySchema, type EntryInput } from "./schemas";
@@ -19,7 +20,7 @@ export function EntryForm({
   accounts,
   categories,
   costCenters,
-  cases,
+  caseLabel,
   clientLabel,
   locked,
 }: {
@@ -28,13 +29,15 @@ export function EntryForm({
   accounts: Opt[];
   categories: Opt[];
   costCenters: Opt[];
-  cases: Opt[];
+  /** Rótulo do processo já escolhido; `null` = a pessoa não vê processos (campo some). */
+  caseLabel: string | null;
   clientLabel: string;
   /** Na edição, o tipo (a receber/a pagar) não muda. */
   locked?: boolean;
 }) {
   const router = useRouter();
   const [label, setLabel] = React.useState(clientLabel);
+  const [caseText, setCaseText] = React.useState(caseLabel ?? "");
   const { form, submit, pending, message } = useServerForm<EntryInput, { id: string; count: number }>({
     schema: entrySchema,
     defaultValues: initial,
@@ -123,18 +126,30 @@ export function EntryForm({
               onChange={(id, l) => {
                 form.setValue("clientId", id, { shouldDirty: true });
                 setLabel(l);
+                // Trocou de cliente: o processo escolhido pode não ser dele; escolha de novo entre os processos do cliente.
+                if (id && form.getValues("caseId")) {
+                  form.setValue("caseId", "", { shouldDirty: true });
+                  setCaseText("");
+                }
               }}
               invalid={Boolean(err("clientId"))}
             />
           </Field>
-          <Field label="Processo" htmlFor="fe-case" error={err("caseId")}>
-            <Select id="fe-case" {...form.register("caseId")}>
-              <option value="">—</option>
-              {cases.map((a) => (
-                <option key={a.id} value={a.id}>{a.name}</option>
-              ))}
-            </Select>
-          </Field>
+          {caseLabel !== null ? (
+            <Field label="Processo" htmlFor="fe-case" error={err("caseId")} hint={form.watch("clientId") ? "Só os processos em que o cliente é parte." : undefined}>
+              <CasePicker
+                id="fe-case"
+                value={form.watch("caseId")}
+                label={caseText}
+                clientId={form.watch("clientId") || null}
+                onChange={(id, l) => {
+                  form.setValue("caseId", id, { shouldDirty: true });
+                  setCaseText(l);
+                }}
+                invalid={Boolean(err("caseId"))}
+              />
+            </Field>
+          ) : null}
           <div className="md:col-span-2">
             <Field label="Observações" htmlFor="fe-notes" error={err("notes")}>
               <Textarea id="fe-notes" rows={3} {...form.register("notes")} />

@@ -6,7 +6,7 @@ import { todayYmd } from "@/lib/dates/ymd";
 import { EntryForm } from "@/modules/finance/entry-form";
 import { EMPTY_ENTRY } from "@/modules/finance/schemas";
 import { can } from "@/server/context";
-import { listCaseOptions } from "@/server/services/case.service";
+import { caseVisibility } from "@/server/services/case.service";
 import { listAccounts, listCategories, listCostCenters } from "@/server/services/finance.service";
 import { requireTenant } from "@/server/session";
 
@@ -17,15 +17,13 @@ export default async function NewEntryPage({ searchParams }: { searchParams: Pro
   const { ctx } = await requireTenant();
   if (!can(ctx, "finance:write")) return <AccessDenied />;
   const sp = await searchParams;
-  const [accounts, categories, costCenters, caseRows] = await Promise.all([
-    listAccounts(ctx),
-    listCategories(ctx),
-    listCostCenters(ctx),
-    can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([]),
-  ]);
-  const cases = caseRows.map((c) => ({ id: c.id, name: c.number ? `${c.title} (${c.number})` : c.title }));
+  const [accounts, categories, costCenters] = await Promise.all([listAccounts(ctx), listCategories(ctx), listCostCenters(ctx)]);
+  const canCases = can(ctx, "cases:read");
+  const preCase = canCases && sp.processo && UUID.test(sp.processo)
+    ? await db.case.findFirst({ where: { AND: [{ id: sp.processo, organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)] }, select: { id: true, title: true, number: true } })
+    : null;
   const client = sp.cliente && UUID.test(sp.cliente) && can(ctx, "clients:read") ? await db.client.findFirst({ where: { id: sp.cliente, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, name: true } }) : null;
-  const caseId = sp.processo && cases.some((c) => c.id === sp.processo) ? sp.processo : "";
+  const caseId = preCase?.id ?? "";
   const today = todayYmd(ctx.timezone);
   const payable = sp.tipo === "pagar";
   return (
@@ -36,7 +34,7 @@ export default async function NewEntryPage({ searchParams }: { searchParams: Pro
         accounts={accounts}
         categories={categories}
         costCenters={costCenters}
-        cases={cases}
+        caseLabel={canCases ? (preCase ? (preCase.number ? `${preCase.title} (${preCase.number})` : preCase.title) : "") : null}
         clientLabel={client?.name ?? ""}
       />
     </div>
