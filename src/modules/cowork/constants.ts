@@ -23,7 +23,7 @@ export function isCoworkDepartment(v: unknown): v is CoworkDepartment {
   return typeof v === "string" && (COWORK_DEPARTMENTS as readonly string[]).includes(v);
 }
 
-export const RESOURCE_KINDS = ["CLIENT", "CASE", "DOCUMENT", "FOLDER", "TASK", "DEADLINE", "EVENT", "MEETING"] as const;
+export const RESOURCE_KINDS = ["CLIENT", "CASE", "DOCUMENT", "FOLDER", "TASK", "DEADLINE", "EVENT", "MEETING", "CHAT"] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
 export const RESOURCE_KIND_LABEL: Record<ResourceKind, string> = {
@@ -35,6 +35,7 @@ export const RESOURCE_KIND_LABEL: Record<ResourceKind, string> = {
   DEADLINE: "Prazo",
   EVENT: "Compromisso",
   MEETING: "Reunião",
+  CHAT: "Conversa do WhatsApp",
 };
 
 export const WORK_PURPOSES = ["TASK", "ACTIVITY", "FORWARD", "APPOINTMENT", "REVIEW", "PENDING"] as const;

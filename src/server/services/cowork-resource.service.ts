@@ -6,6 +6,7 @@ import { ForbiddenError, ValidationError } from "@/lib/permissions/check";
 import { can, type TenantContext } from "@/server/context";
 import { CASE_NATURE_LABEL } from "@/modules/cases/schemas";
 import { RESOURCE_KIND_LABEL, RESOURCE_KINDS, type ResourceKind } from "@/modules/cowork/constants";
+import { formatWaId } from "@/lib/whatsapp/phone";
 import { caseVisibility } from "./case.service";
 import { documentVisibilityWhere } from "./document.service";
 import { taskVisibility } from "./task.service";
@@ -22,6 +23,8 @@ export type ResourceCard =
   | { kind: ResourceKind; id: string; accessible: false; label: string };
 
 const TASK_STATUS: Record<string, string> = { TODO: "A fazer", IN_PROGRESS: "Em andamento", WAITING: "Aguardando", DONE: "Concluída", CANCELED: "Cancelada" };
+
+const chatTitle = (r: { waId: string; contactName: string | null; client: { name: string } | null }) => r.client?.name ?? r.contactName ?? (r.waId.startsWith("lid:") ? "Contato do WhatsApp" : formatWaId(r.waId));
 
 const caseWhere = (ctx: TenantContext): Prisma.CaseWhereInput => ({ AND: [{ organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)] });
 
@@ -84,6 +87,11 @@ export async function resolveCards(ctx: TenantContext, refs: { kind: ResourceKin
       found.set(key("MEETING", r.id), { title: r.title, subtitle: `${formatYmd(z.ymd)} às ${z.hhmm}`, href: `/cowork/reunioes/${r.id}` });
     }
   }
+  const chatIds = by("CHAT");
+  if (chatIds.length && can(ctx, "whatsapp:read")) {
+    const rows = await db.whatsappConversation.findMany({ where: { id: { in: chatIds }, organizationId: org }, select: { id: true, waId: true, contactName: true, client: { select: { name: true } } } });
+    for (const r of rows) found.set(key("CHAT", r.id), { title: chatTitle(r), subtitle: r.waId.startsWith("lid:") ? "WhatsApp" : `WhatsApp · ${formatWaId(r.waId)}`, href: `/atendimento?c=${r.id}` });
+  }
   return refs.map((r) => {
     const f = found.get(key(r.kind, r.resourceId));
     return f ? { kind: r.kind, id: r.resourceId, accessible: true as const, label: RESOURCE_KIND_LABEL[r.kind], ...f } : { kind: r.kind, id: r.resourceId, accessible: false as const, label: RESOURCE_KIND_LABEL[r.kind] };
@@ -140,6 +148,14 @@ export async function searchShareable(ctx: TenantContext, kind: ResourceKind, q:
       if (!can(ctx, "deadlines:read") && !can(ctx, "tasks:read")) return [];
       const rows = await db.agendaEvent.findMany({ where: { AND: [{ organizationId: org, deletedAt: null }, { OR: [{ caseId: null }, { case: caseWhere(ctx) }] }, ...(contains ? [{ title: contains }] : [])] }, orderBy: { startsAt: "desc" }, take: 8, select: { id: true, title: true, startsAt: true } });
       return rows.map((r) => ({ kind, id: r.id, title: r.title, subtitle: formatYmd(utcToZoned(r.startsAt, ctx.timezone).ymd) }));
+    }
+    case "CHAT": {
+      if (!can(ctx, "whatsapp:read")) return [];
+      const rows = await db.whatsappConversation.findMany({
+        where: { organizationId: org, ...(contains ? { OR: [{ contactName: contains }, { client: { name: contains } }, { waId: { contains: term.replace(/\D/g, "") || term } }] } : {}) },
+        orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 8, select: { id: true, waId: true, contactName: true, client: { select: { name: true } } },
+      });
+      return rows.map((r) => ({ kind, id: r.id, title: chatTitle(r), subtitle: r.waId.startsWith("lid:") ? null : formatWaId(r.waId) }));
     }
     case "MEETING": {
       const rows = await db.coworkMeeting.findMany({ where: { organizationId: org, participants: { some: { userId: ctx.userId } }, ...(can(ctx, "cases:read") ? { OR: [{ caseId: null }, { case: caseWhere(ctx) }] } : { caseId: null }), ...(contains ? { title: contains } : {}) }, orderBy: { startsAt: "desc" }, take: 8, select: { id: true, title: true, startsAt: true } });

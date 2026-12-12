@@ -16,6 +16,8 @@ import { db } from "@/lib/db/client";
 import { formatWait } from "@/lib/whatsapp/wait-time";
 import { formatWaId } from "@/lib/whatsapp/phone";
 import { can } from "@/server/context";
+import { ensureWorkspace, listMyChannels } from "@/server/services/cowork-channel.service";
+import { TYPE_LABEL } from "@/lib/whatsapp/constants";
 import { requireTenant } from "@/server/session";
 import { getAccount, listQuickReplies, listTemplatesLocal } from "@/server/services/whatsapp-account.service";
 import { listConversations, openConversation, teamForAssignment, type ConversationFilter } from "@/server/services/whatsapp.service";
@@ -122,7 +124,18 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
     transcripts = audioIds.length ? await transcriptsFor(ctx, audioIds).catch(() => ({})) : {};
     canTranscribe = st.transcribeEnabled && can(ctx, "ai:use") && getTranscriber() !== null;
     const fwd = opened.messages.filter((m) => m.direction !== "NOTE" && (m.body ?? "").trim()).slice(-8).reverse().map((m) => ({ id: m.id, label: `${m.direction === "IN" ? "Cliente" : "Equipe"}: ${(m.body ?? "").replace(/\s+/g, " ").slice(0, 50)}` }));
+    // Encaminhar ao Cowork: só quem escreve e compartilha no Cowork; conversas arquivadas ficam de fora.
+    const coworkOk = can(ctx, "cowork:write") && can(ctx, "cowork:share");
+    const channels = coworkOk ? await ensureWorkspace(ctx).then(() => listMyChannels(ctx)).catch(() => []) : [];
+    const coworkMsgs = opened.messages
+      .filter((m) => m.direction !== "NOTE" && ((m.body ?? "").trim() || m.hasMedia))
+      .slice(-15).reverse()
+      .map((m) => {
+        const kind = m.hasMedia ? `[${TYPE_LABEL[m.type] ?? "Arquivo"}] ` : "";
+        return { id: m.id, label: `${m.direction === "IN" ? "Cliente" : "Equipe"}: ${kind}${(m.body ?? "").replace(/\s+/g, " ").slice(0, 50)}`.trim() };
+      });
     tools = {
+      cowork: coworkOk ? { channels: channels.map((c) => ({ id: c.id, name: c.kind === "CHANNEL" ? `#${c.name}` : c.name })), messages: coworkMsgs } : null,
       conversationId: opened.conversation.id, canWrite: writer, statusId: row?.chatStatusId ?? null,
       statuses: statuses.map((x) => ({ id: x.id, name: x.name, color: x.color })),
       checklists: checklists.map((c) => ({ id: c.id, title: c.title })), library: library.map((f) => ({ id: f.id, title: f.title })),
