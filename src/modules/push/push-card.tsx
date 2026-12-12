@@ -13,7 +13,7 @@ export type PushView = {
   publicKey: string | null;
   orgEnabled: boolean;
   canManageOrg: boolean;
-  prefs: { deadlines: boolean; tasks: boolean; announcements: boolean; leadDays: number };
+  prefs: { deadlines: boolean; tasks: boolean; announcements: boolean; leadDays: number; noticeAlerts: boolean; dailyDigest: boolean; emailAlerts: boolean };
   devices: { id: string; endpoint: string; userAgent: string | null; createdAt: string; lastSentAt: string | null }[];
 };
 type Msg = { tone: "error" | "success" | "info"; text: string } | null;
@@ -139,6 +139,12 @@ export function PushCard({ view }: { view: PushView }) {
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.deadlines} onChange={(e) => setPrefs({ ...prefs, deadlines: e.target.checked })} /> Avisar sobre prazos</label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.tasks} onChange={(e) => setPrefs({ ...prefs, tasks: e.target.checked })} /> Avisar sobre tarefas</label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.announcements} onChange={(e) => setPrefs({ ...prefs, announcements: e.target.checked })} /> Receber comunicados da plataforma (novidades e manutenção)</label>
+      <div className="space-y-2 rounded-md border border-border p-3" data-testid="judicial-alert-prefs">
+        <div className="text-sm font-medium">Avisos judiciais</div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.noticeAlerts} onChange={(e) => setPrefs({ ...prefs, noticeAlerts: e.target.checked })} /> Avisar quando chegar intimação, publicação ou movimentação nos processos em que sou responsável</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.emailAlerts} onChange={(e) => setPrefs({ ...prefs, emailAlerts: e.target.checked })} /> Também por e-mail (intimações novas e falhas de captura dos tribunais)</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.dailyDigest} onChange={(e) => setPrefs({ ...prefs, dailyDigest: e.target.checked })} /> Resumo diário às 8h por e-mail (intimações a tratar, prazos da semana, tarefas e tribunais com problema)</label>
+      </div>
       <Button loading={pending} onClick={savePrefs}>Salvar preferências</Button>
 
       {view.devices.length ? (

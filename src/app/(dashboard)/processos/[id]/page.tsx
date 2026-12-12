@@ -4,7 +4,7 @@ import { PreStageControl, PromoteToJudicialForm } from "@/modules/cases/pre-case
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Lock, Pencil } from "lucide-react";
+import { Lock } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { RecordBackLink } from "@/components/layout/record-back-link";
@@ -18,6 +18,9 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { formatCnj, CNJ_SEGMENTS, isValidCnj, parseCnj } from "@/lib/validation/br-documents";
 import { uuidSchema } from "@/lib/validation/common";
 import { formatMoneyBR } from "@/lib/validation/money";
+import { listEntries } from "@/server/services/finance.service";
+import { pixQuickChargeInfo } from "@/server/services/fee-pix-itau.service";
+import { QuickPixButton } from "@/modules/finance/pix-itau-ui";
 import { ArchiveCaseButton, MembersPanel, NoteForm, PartiesPanel, StatusControl } from "@/modules/cases/case-panels";
 import { CASE_STATUS_LABEL } from "@/modules/cases/schemas";
 import { deadlineDue, DUE_BADGE, dueText, STATUS_TONE } from "@/modules/deadlines/tone";
@@ -68,6 +71,11 @@ import { TimelineTree } from "@/modules/cases/timeline-tree";
 import { ConsolidatedHistoryPanel } from "@/modules/cases/consolidated-history-panel";
 import { CaseChatPanel } from "@/modules/whatsapp/case-chat-panel";
 import { TjspEprocSyncButton } from "@/modules/cases/tjsp-eproc-sync-button";
+import { CaseCourtMenu, CourtLinkBadge } from "@/modules/cases/case-court-menu";
+import { CaseCoverageLine } from "@/modules/court-catalog/coverage-panel";
+import { JurimetryCard } from "@/modules/jurimetry/jurimetry-card";
+import { caseCoverage } from "@/server/services/court-linkage.service";
+import { instancesForEvents, INSTANCE_ORDER } from "@/server/services/case-monitoring.service";
 
 export const metadata: Metadata = { title: "Processo" };
 
@@ -125,6 +133,7 @@ export default async function CaseDetailPage({
     { key: "equipe", label: "Equipe", count: c.members.length },
   ];
   const sp = await searchParams;
+  const watch = c.number && c.courtMonitoring && c.status !== "CLOSED" ? await caseCoverage(ctx, c.id).catch(() => null) : null;
   const tab = tabs.some((t) => t.key === sp.aba) ? (sp.aba as string) : "resumo";
   const tz = organization.timezone;
   const cnj = c.number ? parseCnj(c.number) : null;
@@ -137,6 +146,8 @@ export default async function CaseDetailPage({
   const noteHistory = tab === "notas" ? await listNoteHistory(ctx, c.id) : [];
   const customDefs = tab === "resumo" ? await listCustomFields(ctx) : [];
   const feesData = tab === "honorarios" && can(ctx, "finance:read") ? await listCaseFees(ctx, c.id) : null;
+  const caseReceivables = feesData ? await listEntries(ctx, { kind: "RECEIVABLE", caseId: c.id, status: "aberto" }) : null;
+  const casePix = caseReceivables ? await pixQuickChargeInfo(ctx, caseReceivables.items) : {};
   const appealsData = tab === "recursos" ? await listAppeals(ctx, c.id) : null;
   const linksData = tab === "recursos" ? await listCaseLinks(ctx, c.id) : null;
   const linkOptions = tab === "recursos" && canWrite ? (await listCaseOptions(ctx)).filter((o) => o.id !== c.id) : [];
@@ -174,11 +185,9 @@ export default async function CaseDetailPage({
             {c.datajudSyncedAt && (c.datajudClass || c.datajudCourtUnit) ? <p className="mt-2 text-xs text-muted">DataJud · {[c.datajudClass ? `Classe ${c.datajudClass}` : null, c.datajudCourtUnit].filter(Boolean).join(" · ")}</p> : null}
             {mni ? <MniConsultButton caseId={c.id} label={mni.label} /> : null}
             {mni && can(ctx, "documents:write") ? <MniAutosButton caseId={c.id} label={mni.label} /> : null}
-            {canWrite ? (
-              <Link href={`/processos/${c.id}/editar`} className={buttonVariants({ variant: "secondary" })}>
-                <Pencil className="h-4 w-4" aria-hidden /> Editar
-              </Link>
-            ) : null}
+            {c.number ? <span className="inline-flex items-center gap-1 text-xs text-muted"><CourtLinkBadge monitoring={c.courtMonitoring} />{c.courtMonitoring ? "Vinculado ao tribunal" : "Desvinculado do tribunal"}</span> : null}
+            {canWrite ? <CaseCourtMenu caseId={c.id} monitoring={c.courtMonitoring} closed={c.status === "CLOSED"} canWrite={canWrite} /> : null}
+            {watch ? <div className="basis-full"><CaseCoverageLine data={watch} /></div> : null}
           </div>
         }
       />
@@ -254,6 +263,7 @@ export default async function CaseDetailPage({
                 </CardBody>
               </Card>
             ) : null}
+            {c.number ? <JurimetryCard caseId={c.id} unit={c.courtUnit} defaultTheme={(c.subject ?? "").split(/[;,\n]/)[0]!.trim().slice(0, 60)} /> : null}
             <Card>
               <CardHeader title="Responsável" />
               <CardBody className="text-sm">{responsible ? responsible.user.name : <span className="text-muted">Não definido</span>}</CardBody>
@@ -425,7 +435,7 @@ export default async function CaseDetailPage({
         />
       ) : null}
 
-      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} source={sp.fonte} canWrite={canWrite} /> : null}
+      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} source={sp.fonte} canWrite={canWrite} orgName={organization.name} /> : null}
 
       {tab === "documentos" && canDocs ? (
         <LinkedDocumentsCard
@@ -482,6 +492,29 @@ export default async function CaseDetailPage({
               <p className="mt-3 text-xs text-muted">Os valores a receber e as parcelas ficam em <Link className="text-primary-text hover:underline" href={`/financeiro/lancamentos?processo=${c.id}`}>Financeiro › Lançamentos</Link>.</p>
             </CardBody>
           </Card>
+          {caseReceivables ? (
+            <Card>
+              <CardHeader title="A receber deste processo" description="Lançamentos em aberto ligados a este processo. Cobrar no Pix gera o QR Code e o Copia e Cola na conta Itaú do escritório." />
+              <CardBody>
+                {caseReceivables.items.length === 0 ? <p className="text-sm text-muted">Nenhum lançamento a receber em aberto.</p> : null}
+                <ul className="divide-y divide-border">
+                  {caseReceivables.items.map((e) => (
+                    <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm" data-testid="case-receivable">
+                      <div className="min-w-0">
+                        <Link href={`/financeiro/lancamentos/${e.id}`} className="font-medium text-primary-text hover:underline">{e.description}</Link>
+                        <p className="text-xs text-muted">vence {formatYmd(dateToYmd(e.dueDate))}{e.clientName ? ` · ${e.clientName}` : ""}</p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="tabular-nums">{formatMoneyBR(e.amount.toString())}</span>
+                        {casePix[e.id] ? <QuickPixButton entryId={e.id} openPix={casePix[e.id]!.openPix} /> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {caseReceivables.total > caseReceivables.items.length ? <p className="mt-2 text-xs text-muted">Mostrando {caseReceivables.items.length} de {caseReceivables.total}. <Link className="text-primary-text hover:underline" href={`/financeiro/lancamentos?processo=${c.id}`}>Ver todos</Link></p> : null}
+              </CardBody>
+            </Card>
+          ) : null}
           {canWrite && can(ctx, "finance:write") ? (
             <Card><CardHeader title="Registrar honorário" /><CardBody><FeeForm caseId={c.id} /></CardBody></Card>
           ) : null}
@@ -616,9 +649,11 @@ export default async function CaseDetailPage({
   );
 }
 
-async function Timeline({ caseId, ctx, tz, source, canWrite }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; source?: string; canWrite: boolean }) {
+async function Timeline({ caseId, ctx, tz, source, canWrite, orgName }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; source?: string; canWrite: boolean; orgName: string }) {
   const filter = source === "IMPORTED" || source === "INTERNAL" || source === "AUTOMATIC" ? source : undefined;
   const events = await listCaseEvents(ctx, caseId, filter);
+  const instances = await instancesForEvents(ctx, caseId, events);
+  const targets = can(ctx, "whatsapp:read") ? await caseMessageTargets(ctx, caseId, orgName) : [];
   const filters = [
     { key: undefined, label: "Tudo" },
     { key: "INTERNAL", label: "Registros internos" },
@@ -628,7 +663,7 @@ async function Timeline({ caseId, ctx, tz, source, canWrite }: { caseId: string;
   return (
     <div className="space-y-4">
       {canWrite ? (
-        <Card>
+        <Card id="nova-anotacao">
           <CardHeader title="Nova anotação" description="Registro interno do escritório, identificado como tal na linha do tempo." />
           <CardBody>
             <NoteForm caseId={caseId} />
@@ -652,7 +687,11 @@ async function Timeline({ caseId, ctx, tz, source, canWrite }: { caseId: string;
           </div>
           <TimelineTree
             timezone={tz}
-            events={events.map((event) => ({ ...event, occurredAt: event.occurredAt.toISOString() }))}
+            events={events.map((event) => ({ ...event, occurredAt: event.occurredAt.toISOString(), instance: instances.get(event.id) ?? "Instância não informada" }))}
+            instanceOrder={[...INSTANCE_ORDER]}
+            caseId={caseId}
+            canWrite={canWrite}
+            clientTargets={targets}
           />
         </CardBody>
       </Card>

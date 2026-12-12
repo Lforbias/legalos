@@ -24,6 +24,8 @@ import { getEntry, listAccounts } from "@/server/services/finance.service";
 import { BillNowButton } from "@/modules/whatsapp/billing-ui";
 import { ChargesCard } from "@/modules/finance/fee-ui";
 import { listFeeCharges } from "@/server/services/fee-charge.service";
+import { isItauPixEnabled, listPixCharges } from "@/server/services/fee-pix-itau.service";
+import { PixItauCard } from "@/modules/finance/pix-itau-ui";
 import { db } from "@/lib/db/client";
 import { requireTenant } from "@/server/session";
 
@@ -67,6 +69,7 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
   const [billAv, billHist] = showBilling ? await Promise.all([billingAvailability(ctx, entry.id), billingHistoryForEntry(ctx, entry.id)]) : [null, []];
   const feeCfg = entry.kind === "RECEIVABLE" ? await db.feeAsaasConfig.findUnique({ where: { organizationId: ctx.organizationId }, select: { enabled: true } }) : null;
   const charges = entry.kind === "RECEIVABLE" ? await listFeeCharges(ctx, entry.id) : [];
+  const [pixItauOn, pixCharges] = entry.kind === "RECEIVABLE" ? await Promise.all([isItauPixEnabled(ctx.organizationId), listPixCharges(ctx, entry.id)]) : [false, []];
   const sign = entry.kind === "RECEIVABLE" ? "Recebido" : "Pago";
   return (
     <div className="mx-auto max-w-4xl">
@@ -115,6 +118,13 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
           <CardBody>
             <PaymentForm entryId={entry.id} accounts={accounts.map((a) => ({ id: a.id, name: a.name }))} defaultAccountId={entry.accountId ?? ""} remaining={remaining} today={today} />
           </CardBody>
+        </Card>
+      ) : null}
+
+      {entry.kind === "RECEIVABLE" && ((pixItauOn && open) || pixCharges.length > 0) ? (
+        <Card className="mt-4 scroll-mt-20" id="pix-itau">
+          <CardHeader title="Pix Itaú" description="QR Code e Pix Copia e Cola para enviar ao cliente. Quando ele paga, o Itaú avisa e a baixa é automática." />
+          <CardBody><PixItauCard entryId={entry.id} enabled={pixItauOn && open} canWrite={canWrite} rows={pixCharges} /></CardBody>
         </Card>
       ) : null}
 

@@ -4,12 +4,12 @@ import { decryptSecret, encryptSecret } from "./totp";
 
 export type KeyPair = { old: Buffer; next: Buffer };
 export type RotateInput = { mfa?: KeyPair; cert?: KeyPair };
-export type RotateReport = { mfa: { userMfa: number; webhooks: number; datajud: number } | null; cert: { certificates: number; connections: number; whatsapp: number; courtCredentials: number; clientCredentials: number } | null; applied: boolean };
+export type RotateReport = { mfa: { userMfa: number; webhooks: number; datajud: number } | null; cert: { certificates: number; connections: number; whatsapp: number; courtCredentials: number; clientCredentials: number; pixItau: number } | null; applied: boolean };
 
 /**
  * Troca as chaves de cifra em repouso SEM perder dados: abre cada segredo com a chave antiga e regrava com a nova.
  * MFA_ENCRYPTION_KEY protege: segredos do 2FA, segredos de webhooks e chaves DataJud por escritório. CERT_ENCRYPTION_KEY protege: certificados
- * (arquivo e senha), as credenciais das conexões PJe/MNI, as credenciais dos tribunais por usuário, o cofre de senhas de clientes e o token do WhatsApp. Tudo ou nada: numa única transação; se QUALQUER segredo não
+ * (arquivo e senha), as credenciais das conexões PJe/MNI, as credenciais dos tribunais por usuário, o cofre de senhas de clientes, o token do WhatsApp e as credenciais/certificado da API Pix do Itaú. Tudo ou nada: numa única transação; se QUALQUER segredo não
  * abrir com a chave antiga, nada é gravado (evita meia-troca). Com `apply: false` só confere e conta.
  */
 export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { apply: boolean }): Promise<RotateReport> {
@@ -102,7 +102,17 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
         failures.push(`cofre de cliente ${c.id}: não abre com a chave de cofre antiga`);
       }
     }
-    report.cert = { certificates: nCerts, connections: conns.length, whatsapp: wa.filter((w) => w.tokenEnc).length + qr.length, courtCredentials: courtCreds.length, clientCredentials: clientCreds.length };
+    const pixCfgs = await db.feeItauPixConfig.findMany({ select: { id: true, clientIdEnc: true, clientSecretEnc: true, certEnc: true, keyEnc: true } });
+    for (const c of pixCfgs) {
+      try {
+        const r = (v: string) => encryptSecret(decryptSecret(v, old), next);
+        const data = { clientIdEnc: r(c.clientIdEnc), clientSecretEnc: r(c.clientSecretEnc), certEnc: c.certEnc ? r(c.certEnc) : null, keyEnc: c.keyEnc ? r(c.keyEnc) : null };
+        work.push((tx) => tx.feeItauPixConfig.update({ where: { id: c.id }, data }));
+      } catch {
+        failures.push(`Pix Itaú ${c.id}: não abre com a chave de cofre antiga`);
+      }
+    }
+    report.cert = { pixItau: pixCfgs.length, certificates: nCerts, connections: conns.length, whatsapp: wa.filter((w) => w.tokenEnc).length + qr.length, courtCredentials: courtCreds.length, clientCredentials: clientCreds.length };
   }
 
   if (failures.length) throw new Error(`Nada foi alterado. Segredos que não abrem com a chave antiga:\n- ${failures.join("\n- ")}`);

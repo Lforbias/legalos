@@ -97,6 +97,8 @@ export type NoticeQuery = {
   /** Identidade profissional (OAB) cujas comunicações serão buscadas. */
   oabNumber: string;
   oabUf: string;
+  /** Busca por frase exata no teor (nome de parte, CPF/CNPJ). Quando presente, substitui a OAB na consulta. */
+  text?: string;
   /** Janela de disponibilização (YYYY-MM-DD, inclusive). */
   from: string;
   to: string;
@@ -170,4 +172,6 @@ export type NormalizedCommunication = {
   cancelled: boolean;
   /** Hash do conteúdo bruto recebido (prova de integridade da captura; não contém o texto). */
   rawHash: string;
+  /** Código oficial da comunicação na fonte (no DJEN, o `hash` que gera a certidão de publicação). */
+  officialHash?: string | null;
 };

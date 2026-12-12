@@ -13,6 +13,9 @@ import { formatMoneyBR } from "@/lib/validation/money";
 import { CASE_AREAS, CASE_NATURE_LABEL, CASE_NATURES, CASE_STATUS_LABEL, CASE_STATUSES, PRE_STAGE_LABEL, type PreStage } from "@/modules/cases/schemas";
 import { StatusControl } from "@/modules/cases/case-panels";
 import { CaseActionsMenu } from "@/modules/cases/case-actions-menu";
+import { formatDate } from "@/lib/dates/format";
+import { CourtLinkBadge } from "@/modules/cases/case-court-menu";
+import { lastCourtMovements } from "@/server/services/case-monitoring.service";
 import { can } from "@/server/context";
 import { listAssignableMembers, listCaseDepartments, listCases } from "@/server/services/case.service";
 import { requireTenant } from "@/server/session";
@@ -41,6 +44,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
     listCaseDepartments(ctx),
   ]);
   const canWrite = can(ctx, "cases:write");
+  const lastMov = board ? new Map<string, Date>() : await lastCourtMovements(ctx, result.items.map((c) => c.id));
   const filtered = Boolean(sp.q || status || area || nature || departmentId || responsibleId || acervo);
   const viewHref = (v: "tabela" | "quadro", ac: boolean = Boolean(acervo)) => {
     const q = new URLSearchParams();
@@ -189,6 +193,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
                     <th scope="col" className="hidden px-4 py-2 font-medium md:table-cell">Cliente(s)</th>
                     <th scope="col" className="hidden px-4 py-2 font-medium lg:table-cell">Departamento / área / órgão</th>
                     <th scope="col" className="hidden px-4 py-2 font-medium lg:table-cell">Responsável</th>
+                    <th scope="col" className="hidden px-4 py-2 font-medium sm:table-cell">Últ. mov.</th>
                     <th scope="col" className="px-4 py-2 font-medium">Situação</th>
                     <th scope="col" className="hidden px-4 py-2 text-right font-medium xl:table-cell">Valor da causa</th>
                   </tr>
@@ -209,6 +214,9 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
                         {c.court ? <p>{c.court}</p> : null}
                       </td>
                       <td className="hidden px-4 py-2.5 text-xs text-muted lg:table-cell">{c.responsible?.name ?? "—"}</td>
+                      <td className="hidden whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-muted sm:table-cell">
+                        <span className="inline-flex items-center gap-1.5">{c.number ? <CourtLinkBadge monitoring={c.courtMonitoring} /> : null}{lastMov.has(c.id) ? formatDate(lastMov.get(c.id)!, ctx.timezone) : "—"}</span>
+                      </td>
                       <td className="px-4 py-2.5">
                         <Badge tone={TONE[c.status]}>{CASE_STATUS_LABEL[c.status]}</Badge>
                       </td>

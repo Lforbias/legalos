@@ -6,6 +6,9 @@ import {
   EVOLUTION_PJE_JOB_ORIGIN,
   EVOLUTION_EPROC_JOB_ORIGIN,
   EVOLUTION_EPROC_SYSTEM,
+  EVOLUTION_ESAJ_JOB_ORIGIN,
+  ESAJ_SYSTEM,
+  ESAJ_TARGET_KEY,
 } from "@/lib/evolution-judicial-login";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
@@ -14,16 +17,17 @@ import { loginEprocPortal } from "@/lib/robots/eproc/login";
 import { observeEprocPanel, type EprocPanelObservation } from "@/lib/robots/eproc/panel";
 import { getTjmgReportLink, readTjmgReport, TJMG_REPORT_LABELS } from "@/lib/robots/eproc/report";
 import { encryptSecret } from "@/lib/security/totp";
-import { MAX_ATTEMPTS, backoffMs, mapOutcome } from "@/lib/robots/pje/outcome";
+import { MAX_ATTEMPTS, backoffMs, eprocCertificateRetry, mapOutcome, type Mapped } from "@/lib/robots/pje/outcome";
 import { failureCodeForLogin } from "@/lib/judicial/robot-evidence";
 import { recordEvidence } from "@/server/judicial/evidence.service";
 import { probePjePanel } from "@/lib/robots/pje/panel";
-import { getPjeTarget, PJE_TARGETS } from "@/lib/robots/pje/targets";
+import { createA1Signer } from "@/lib/robots/pje/pjeoffice";
+import { getPjeTarget, PJE_TARGETS, type PjeTarget } from "@/lib/robots/pje/targets";
 import { EPROC_PORTAL_TARGETS, eprocAllowedOrigins, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 import { openBytes, certKey } from "@/lib/security/pfx";
 import { audit } from "@/server/services/audit.service";
 import { sanitizeError } from "@/server/job-runs";
-import { isRegionalPjeTarget, type PortalSecret } from "@/server/services/portal-access.service";
+import { effectiveCredential, isRegionalPjeTarget, type PortalSecret } from "@/server/services/portal-access.service";
 import { resolveTenantContext } from "@/server/services/tenant.service";
 import { getCertificateMaterial } from "@/server/services/certificate.service";
 import { PJE_SSO_ORIGIN } from "@/lib/robots/pje/targets";
@@ -31,6 +35,14 @@ import { discoverEprocPortfolio, type EprocPortfolioDiscovery } from "@/lib/robo
 import { isValidCnj } from "@/lib/validation/br-documents";
 import { ConflictError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
+import { eprocCaseIds, recentEprocMisses } from "@/server/services/eproc-case-sync.service";
+import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
+import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
+import { proxyAppliesTo } from "@/lib/robots/proxy";
+import { readEprocNotices } from "@/lib/robots/eproc/notices";
+import { runEsajJob } from "@/server/robots/esaj-runner";
+import { inboxEprocNotices } from "@/server/robots/eproc-notices";
+import { dropPjeSession, dropPjeSso, loadPjeSession, loadPjeSso, openPjeHttpSession, savePjeSession, savePjeSso } from "@/server/robots/pje-session";
 
 /**
  * Executor da fila do robô. Pega UM trabalho por vez (FOR UPDATE SKIP LOCKED), abre o navegador, faz o login no portal e
@@ -41,18 +53,35 @@ import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-
  *  - falha de rede/tempo → tenta de novo com espera crescente, no máximo 3 vezes.
  */
 export const STUCK_AFTER_MS = 10 * 60_000;
+/** Intervalo entre execuções enquanto há retrocarga de documentos do PJe. */
+const PJE_BACKFILL_DELAY_MS = 10 * 60_000;
 
-export type RobotPage = { page: Page; close: () => Promise<void> };
+export type RobotPage = { page: Page; close: () => Promise<void>; /** Pista mascarada do proxy de saída usado, quando houver. */ proxyHint?: string };
+/** Rede de saída pedida pelo trabalho: o PJe pode sair por proxy brasileiro; o eproc sai direto. */
+export type RobotNetwork = { system: "pje" | "eproc"; /** Chave do tribunal (para decidir se sai pelo proxy). */ targetKey?: string; /** Tribunal com firewall rígido (TRF3): navegador headless novo e sem HTTP/2. */ strictFirewall?: boolean; /** Sai direto pelo servidor, ignorando o proxy. */ direct?: boolean };
 export type PortalClientCertificate = { pfx: Buffer; passphrase: string; origins: string[] };
 export type RobotDeps = {
   /** Abre uma página de navegador limpa (sem cookies) para um trabalho. */
-  openPage: (certificate?: PortalClientCertificate) => Promise<RobotPage>;
+  openPage: (certificate?: PortalClientCertificate, network?: RobotNetwork) => Promise<RobotPage>;
   now?: () => Date;
   /** Só para teste: troca o login e a leitura do painel por versões de mentira. */
   login?: typeof loginPje;
   probe?: typeof probePjePanel;
+  loginEproc?: typeof loginEprocPortal;
   discoverPortfolio?: typeof discoverEprocPortfolio;
+  syncPjeAcervo?: typeof syncPjeKzAcervo;
+  /** Só para teste: troca o contexto HTTP da sessão guardada (checagem sem navegador). */
+  openPjeHttp?: typeof openPjeHttpSession;
+  /** Leitura da lista de citações/intimações do eproc (injetável nos testes). */
+  readEprocNotices?: typeof readEprocNotices;
+  /** Só para teste: transporte HTTP do e-SAJ. */
+  esajFetch?: typeof fetch;
+  /** O worker está desligando (deploy): lotes longos param entre um processo e outro e voltam para a fila. */
+  shouldStop?: () => boolean;
 };
+
+/** Erro do Playwright quando o navegador/página foi fechado por fora (worker reiniciando), não pelo tribunal. */
+const BROWSER_CLOSED = /Target page, context or browser has been closed|Browser has been closed|browser has disconnected/i;
 
 type Claimed = { id: string };
 
@@ -64,17 +93,51 @@ export async function recoverStuckJobs(now: Date = new Date()): Promise<number> 
   return Number(requeued) + Number(failed);
 }
 
-/** Reserva o próximo trabalho da fila. Dois workers nunca pegam o mesmo. */
-export async function claimNextJob(now: Date = new Date()): Promise<Claimed | null> {
+/** Trabalhos que rodam só com HTTP (sessão guardada), sem Chromium. O resto precisa de navegador. */
+export const HTTP_JOB_KINDS = ["CHECK_UPDATES"] as const;
+/** Classe de trabalho que uma faixa do worker aceita: navegador (pesado), HTTP (leve) ou qualquer um. */
+export type JobClass = "browser" | "http" | "any";
+const envInt = (name: string, fallback: number, min = 1, max = 100) => Math.min(max, Math.max(min, Number(process.env[name] ?? fallback) || fallback));
+/** Teto de trabalhos de navegador ao mesmo tempo no MESMO tribunal (somando todos os escritórios). */
+export const MAX_BROWSER_PER_TRIBUNAL = envInt("ROBOT_MAX_PER_TRIBUNAL", 2);
+/** Teto de checagens HTTP ao mesmo tempo no mesmo tribunal. */
+export const MAX_HTTP_PER_TRIBUNAL = envInt("ROBOT_HTTP_MAX_PER_TRIBUNAL", 6);
+
+/**
+ * Reserva o próximo trabalho da fila. Regras (SaaS com muitos escritórios):
+ *  - faixa por acesso (escritório + advogado + tribunal): o mesmo acesso nunca tem dois trabalhos rodando;
+ *  - teto por tribunal somando todos os escritórios (navegador e HTTP contados à parte), para não pesar no site do
+ *    tribunal nem chamar a atenção do firewall;
+ *  - revezamento: entre os trabalhos prontos, vem primeiro o do escritório com MENOS trabalhos rodando agora (quem tem
+ *    fila grande não passa na frente de quem pediu uma coisa só); depois, o mais antigo;
+ *  - `jobClass` separa faixas de navegador e de HTTP (worker com papéis diferentes).
+ * A reserva é serializada por trava do banco: duas faixas nunca furam os tetos ao mesmo tempo.
+ */
+export async function claimNextJob(now: Date = new Date(), opts: { jobClass?: JobClass; organizationId?: string } = {}): Promise<Claimed | null> {
+  const orgId = opts.organizationId ?? null;
   const loginOnly = !BOX_AVAILABLE && evolutionJudicialLoginEnabled();
   if (!BOX_AVAILABLE && !loginOnly) return null;
   const regionalPjeKeys = PJE_TARGETS.filter(isRegionalPjeTarget).map((target) => target.key);
   const eprocKeys = EPROC_PORTAL_TARGETS.map((target) => target.key);
-  const rows = await db.$queryRaw<Claimed[]>`
-    UPDATE robot_jobs SET status = 'RUNNING', started_at = ${now}, attempts = attempts + 1
-    WHERE id = (SELECT id FROM robot_jobs WHERE status = 'QUEUED' AND run_after <= ${now} AND (${loginOnly} = false OR ((kind = 'LOGIN_TEST' AND summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = 'pje' AND target IN (${Prisma.join(regionalPjeKeys)}))) OR (kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND access_id IN (SELECT id FROM portal_accesses WHERE system = ${EVOLUTION_EPROC_SYSTEM} AND target IN (${Prisma.join(eprocKeys)}))))) ORDER BY run_after, created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-    RETURNING id`;
-  return rows[0] ?? null;
+  const jobClass = opts.jobClass ?? "any";
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('robot-jobs:claim', 0))`;
+    const rows = await tx.$queryRaw<Claimed[]>`
+      UPDATE robot_jobs SET status = 'RUNNING', started_at = ${now}, attempts = attempts + 1
+      WHERE id = (SELECT j.id FROM robot_jobs j JOIN portal_accesses pa ON pa.id = j.access_id
+        WHERE j.status = 'QUEUED' AND j.run_after <= ${now}
+          AND (${orgId}::uuid IS NULL OR j.organization_id = ${orgId}::uuid)
+          AND (${jobClass}::text = 'any' OR (${jobClass}::text = 'http') = (j.kind = 'CHECK_UPDATES'))
+          AND NOT EXISTS (SELECT 1 FROM robot_jobs r WHERE r.status = 'RUNNING' AND r.access_id = j.access_id)
+          AND (SELECT count(*) FROM robot_jobs r JOIN portal_accesses ra ON ra.id = r.access_id
+               WHERE r.status = 'RUNNING' AND ra.system = pa.system AND ra.target = pa.target AND (r.kind = 'CHECK_UPDATES') = (j.kind = 'CHECK_UPDATES'))
+              < CASE WHEN j.kind = 'CHECK_UPDATES' THEN ${MAX_HTTP_PER_TRIBUNAL}::int ELSE ${MAX_BROWSER_PER_TRIBUNAL}::int END
+          AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','CHECK_UPDATES') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)}))))
+        ORDER BY (SELECT count(*) FROM robot_jobs r WHERE r.status = 'RUNNING' AND r.organization_id = j.organization_id), j.run_after, j.created_at
+        FOR UPDATE OF j SKIP LOCKED LIMIT 1)
+      RETURNING id`;
+    return rows[0] ?? null;
+  });
 }
 
 const usedOtpSteps = new Map<string, Set<number>>();
@@ -83,12 +146,29 @@ function nameWords(name: string): string[] {
   return [...new Set(name.split(/\s+/).map((w) => w.trim()).filter((w) => w.length >= 3))];
 }
 
+/** Sinal de vida de 1 em 1 min enquanto o trabalho roda: um login lento pelo proxy pode passar de STUCK_AFTER_MS numa
+ * única espera, e sem isso outra faixa o daria como travado e rodaria o mesmo trabalho de novo. */
+const JOB_HEARTBEAT_MS = 60_000;
+
 export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: string }> {
+  const now = deps.now ?? (() => new Date());
+  const beat = setInterval(() => {
+    db.robotJob.updateMany({ where: { id: jobId, status: "RUNNING" }, data: { startedAt: now() } }).catch(() => undefined);
+  }, JOB_HEARTBEAT_MS);
+  beat.unref?.();
+  try {
+    return await runJobOnce(jobId, deps);
+  } finally {
+    clearInterval(beat);
+  }
+}
+
+async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: string }> {
   if (!BOX_AVAILABLE && !evolutionJudicialLoginEnabled()) return { status: "SKIPPED" };
   const now = deps.now ?? (() => new Date());
   const job = await db.robotJob.findUnique({
     where: { id: jobId },
-    include: { access: { include: { user: { select: { id: true, name: true } } } } },
+    include: { access: { include: { user: { select: { id: true, name: true } }, identity: true } } },
   });
   if (!job || job.status !== "RUNNING") return { status: "SKIPPED" };
   const savedSummary = job.summary && typeof job.summary === "object" && !Array.isArray(job.summary) ? job.summary as Record<string, unknown> : {};
@@ -115,7 +195,13 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   const isEvolutionEproc = origin === EVOLUTION_EPROC_JOB_ORIGIN && job.access.system === EVOLUTION_EPROC_SYSTEM && Boolean(accessEprocTarget);
   const isEvolutionPilot = isEvolutionPje || isEvolutionEproc;
   const allowedEvolutionEprocJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO" || job.kind === "SYNC_CASE";
-  if ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : job.kind !== "LOGIN_TEST")))) {
+  const allowedEvolutionPjeJob = job.kind === "LOGIN_TEST" || job.kind === "SYNC_PORTFOLIO" || job.kind === "CHECK_UPDATES";
+  const isEsaj = job.access.system === ESAJ_SYSTEM && job.access.target === ESAJ_TARGET_KEY && origin === EVOLUTION_ESAJ_JOB_ORIGIN;
+  if (job.access.system === ESAJ_SYSTEM && !isEsaj) {
+    await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Trabalho do e-SAJ fora do fluxo autorizado.", finishedAt: now() } });
+    return { status: "SKIPPED" };
+  }
+  if (!isEsaj && ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : !allowedEvolutionPjeJob))))) {
     await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Este trabalho não pertence ao piloto judicial autorizado da Evolution.", finishedAt: now() } });
     return { status: "SKIPPED" };
   }
@@ -125,6 +211,8 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     jobSummary = { ...jobSummary, ...summary, terminalEvents };
     await db.robotJob.update({ where: { id: job.id }, data: { status, message: message.slice(0, 400), finishedAt: status === "QUEUED" ? null : now(), summary: jobSummary as never } });
   };
+
+  if (isEsaj) return runEsajJob({ job, now, recordProgress, finishJob, ...(deps.esajFetch ? { fetchImpl: deps.esajFetch } : {}) });
 
   if (!access.enabled) {
     await finishJob("FAILED", "Este acesso está desligado.");
@@ -139,9 +227,19 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     return { status: "FAILED" };
   }
 
+  if (job.kind === "CHECK_UPDATES") {
+    if (!isEvolutionPje || !target || !isKzTarget(target.key)) {
+      await finishJob("FAILED", "A checagem rápida só existe para o PJe dos TRTs.");
+      return { status: "FAILED" };
+    }
+    return runPjeCheck({ job, access, target, deps, now, recordProgress, finishJob });
+  }
+
+  // Credencial única do advogado (PJe) quando existir; senão a cópia própria do acesso.
+  const credential = effectiveCredential(access);
   let secret: PortalSecret;
   try {
-    secret = JSON.parse(openBytes(access.secretEnc, key).toString("utf8")) as PortalSecret;
+    secret = JSON.parse(openBytes(credential.secretEnc, key).toString("utf8")) as PortalSecret;
   } catch {
     const msg = "Não foi possível abrir os dados guardados. Atualize o acesso ao tribunal.";
     await finishJob("FAILED", msg);
@@ -149,7 +247,8 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     return { status: "FAILED" };
   }
   await recordProgress("Acesso protegido aberto no cofre; segredo e código não são exibidos.");
-  if (isEvolutionPilot && !secret.otpSecret) {
+  // No eproc o autenticador é obrigatório; no PJe por certificado o SSO só pede o código quando a conta tem 2º fator.
+  if (isEvolutionEproc && !secret.otpSecret) {
     const msg = "Cadastre a chave do autenticador antes de conectar ao tribunal.";
     await finishJob("FAILED", msg, { origin, code: "OTP_MISSING" });
     await db.portalAccess.update({ where: { id: access.id }, data: { status: "NEEDS_ACTION", statusMessage: msg, statusAt: now() } });
@@ -158,7 +257,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
 
   let certMaterial: Awaited<ReturnType<typeof getCertificateMaterial>> | null = null;
   if (isEvolutionPilot) {
-    if (!access.certificateId || access.authMethod !== "CERTIFICATE") {
+    if (!credential.certificateId || credential.authMethod !== "CERTIFICATE") {
       const msg = "Atualize este acesso e selecione um certificado digital.";
       await finishJob("FAILED", msg, { origin, code: "CERTIFICATE_REQUIRED" });
       await db.portalAccess.update({ where: { id: access.id }, data: { status: "NEEDS_ACTION", statusMessage: msg, statusAt: now() } });
@@ -174,7 +273,7 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       return { status: "FAILED" };
     }
     try {
-      certMaterial = await getCertificateMaterial(tenant, access.certificateId, "portal:login", null, "portal");
+      certMaterial = await getCertificateMaterial(tenant, credential.certificateId, "portal:login", null, "portal");
       await recordProgress("Certificado digital carregado no navegador isolado desta tentativa (o tribunal ainda não o validou); dados privados ocultos.");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Não foi possível usar o certificado digital selecionado.";
@@ -194,18 +293,59 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   let portfolioFailure: string | null = null;
   let caseSync: CaseSyncSummary | null = null;
   let caseSyncFailure: string | null = null;
+  let batchInterrupted = false;
+  const shouldStop = deps.shouldStop ?? (() => false);
+  let pjeAcervo: KzAcervoSummary | null = null;
   let rp: RobotPage | null = null;
   try {
     // O certificado do cofre só é apresentado às origens oficiais do próprio fluxo (catálogo fixo; nunca URL informada pelo usuário).
     const origins = isEvolutionEproc ? eprocAllowedOrigins(accessEprocTarget!) : [target!.origin, PJE_SSO_ORIGIN];
-    rp = await deps.openPage(certMaterial ? { pfx: certMaterial.pfx, passphrase: certMaterial.passphrase, origins } : undefined);
+    const certArg = certMaterial ? { pfx: certMaterial.pfx, passphrase: certMaterial.passphrase, origins } : undefined;
+    const network: RobotNetwork = { system: isEvolutionEproc ? "eproc" : "pje", ...(target ? { targetKey: target.key } : {}), strictFirewall: !isEvolutionEproc && Boolean(target?.strictFirewall) };
+    rp = await deps.openPage(certArg, network);
+    if (!isEvolutionEproc && target?.strictFirewall) await recordProgress("Este tribunal tem firewall mais rígido: o navegador abre no modo compatível (sem HTTP/2).");
+    if (rp.proxyHint) await recordProgress(`Saindo pelo proxy brasileiro configurado (${rp.proxyHint}) para o tribunal; o login nacional (SSO) vai direto pelo servidor.`);
     await recordProgress(`Navegador isolado pronto; iniciando o fluxo ${portalLabel}.`);
     const steps = usedOtpSteps.get(access.id) ?? new Set<number>();
     usedOtpSteps.set(access.id, steps);
     const credentials = { document: secret.document, password: secret.password, otpSecret: secret.otpSecret, certificateAuth: isEvolutionPilot };
+    // Login nacional: se a mesma credencial já entrou em outro tribunal há pouco, o navegador leva a sessão do SSO e o PJe
+    // só pede a assinatura do certificado (sem repetir o autenticador). Falhou? Segue o login completo de sempre.
+    const identityId = !isEvolutionEproc && isEvolutionPje ? access.identityId : null;
+    let reusedSso = false;
+    if (identityId) {
+      try {
+        const sso = await loadPjeSso(identityId, now());
+        if (sso?.length) {
+          await rp.page.context().addCookies(sso);
+          reusedSso = true;
+          await recordProgress("Reaproveitando o login nacional do PJe feito em outro tribunal (sem repetir o autenticador).");
+        }
+      } catch (error) {
+        logger.warn("robot.pje_sso_reuse_failed", { jobId: job.id, error: sanitizeError(error) });
+      }
+    }
     outcome = isEvolutionEproc
-      ? await loginEprocPortal(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
-      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress });
+      ? await (deps.loginEproc ?? loginEprocPortal)(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress })
+      : await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(rp.proxyHint ? { diagnoseNetwork: true, slowNetwork: true } : {}), ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
+    // O portal não abriu pelo proxy (antes de qualquer credencial ir ao tribunal): tenta uma vez direto pelo servidor.
+    // Alguns TRTs aceitam o servidor e recusam certos IPs de proxy; outros (firewall rígido) só abrem pelo proxy.
+    if (!isEvolutionEproc && !outcome.ok && outcome.code === "NETWORK" && outcome.atOpen && rp.proxyHint && !target?.strictFirewall) {
+      await recordProgress("A saída pelo proxy não abriu o portal; tentando uma vez direto pelo servidor (nada foi enviado ao tribunal ainda).", "WARN");
+      await rp.close().catch(() => undefined);
+      rp = await deps.openPage(certArg, { ...network, direct: true });
+      if (reusedSso && identityId) {
+        const sso = await loadPjeSso(identityId, now()).catch(() => null);
+        if (sso?.length) await rp.page.context().addCookies(sso).catch(() => undefined);
+      }
+      await recordProgress("Navegador isolado reaberto, saindo direto pelo servidor (sem proxy).");
+      outcome = await (deps.login ?? loginPje)(rp.page, target!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress, ...(isEvolutionPje && certMaterial ? { certificateSigner: createA1Signer(certMaterial.pfx, certMaterial.passphrase) } : {}) });
+    }
+    if (identityId) {
+      const page = rp.page;
+      if (outcome.ok) await Promise.resolve().then(() => savePjeSso(identityId, page.context(), now())).catch((error) => logger.warn("robot.pje_sso_save_failed", { jobId: job.id, error: sanitizeError(error) }));
+      else if (reusedSso) await dropPjeSso(identityId).catch(() => undefined);
+    }
     if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_PORTFOLIO") {
       try {
       const discovery = await (deps.discoverPortfolio ?? discoverEprocPortfolio)(rp.page, accessEprocTarget!, { onProgress: recordProgress });
@@ -284,6 +424,22 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
         await recordProgress(`Importação interrompida: ${portfolioFailure}. O login do tribunal continua validado.`, "ERROR");
       }
     }
+    if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_PORTFOLIO") {
+      // Caixa única: a lista "Citações/Intimações" (só a lista; nenhuma intimação é aberta) vai para a Central Judicial.
+      try {
+        const list = await (deps.readEprocNotices ?? readEprocNotices)(rp.page, accessEprocTarget!);
+        const owner = list?.recognized ? await resolveTenantContext(access.userId, access.organizationId, {}) : null;
+        if (!list) await recordProgress("Lista de citações/intimações não encontrada no painel deste tribunal; nada foi aberto.", "WARN");
+        else if (!list.recognized) await recordProgress("A lista de citações/intimações abriu, mas a tabela não foi reconhecida; nada foi registrado.", "WARN");
+        else if (owner) {
+          const created = await inboxEprocNotices({ ctx: owner, target: access.target, courtCode: accessEprocTarget!.courtCode, rows: list.rows });
+          await recordProgress(`Citações/intimações: ${list.rows.length} na lista${list.truncated ? " (parcial)" : ""}, ${created} nova(s) na Central Judicial. Nenhuma foi aberta.`, "SUCCESS");
+        }
+      } catch (error) {
+        logger.warn("robot.eproc_notices_failed", { jobId, error: sanitizeError(error) });
+        await recordProgress("Não foi possível ler a lista de citações/intimações nesta rodada.", "WARN");
+      }
+    }
     if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_CASE" && savedSummary.batch === true) {
       // "Sincronizar todos": um login, vários processos na mesma sessão. Se a sessão cair, refaz o login uma vez.
       const ids = Array.isArray(savedSummary.caseIds) ? savedSummary.caseIds.filter((id): id is string => typeof id === "string") : [];
@@ -291,38 +447,49 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       const requestedBy = typeof savedSummary.requestedBy === "string" ? savedSummary.requestedBy : access.userId;
       const requester = (await resolveTenantContext(requestedBy, access.organizationId, {})) ?? (await resolveTenantContext(access.userId, access.organizationId, {}));
       const totals = { total: ids.length, done: done.size, complete: 0, partial: 0, failed: 0, events: 0, documents: 0 };
+      // resultado por processo: o painel de vinculação mostra o motivo de cada falha
+      const batchResults: Record<string, { ok: boolean; message: string; at: string }> = savedSummary.batchResults && typeof savedSummary.batchResults === "object" && !Array.isArray(savedSummary.batchResults) ? { ...(savedSummary.batchResults as Record<string, { ok: boolean; message: string; at: string }>) } : {};
       let relogins = 0;
       if (!requester) caseSyncFailure = "A pessoa que pediu a sincronização não tem mais acesso a este escritório.";
       for (const caseId of ids) {
         if (!requester || done.has(caseId)) continue;
+        if (shouldStop()) { batchInterrupted = true; break; }
         let result: CaseSyncSummary | null = null;
         try {
           result = await syncEprocCase({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: async () => undefined, maxRounds: 1 });
+          // Navegador fechado no meio (ex.: o worker reiniciou num deploy): o processo não é culpa dele. Para aqui e o
+          // lote volta para a fila, retomando deste processo.
+          if (result.status === "failed" && BROWSER_CLOSED.test(result.message)) { batchInterrupted = true; break; }
           if (result.status === "failed" && /caixa de pesquisa|login|sess[aã]o/i.test(result.message) && relogins < 2) {
             relogins += 1;
             await recordProgress("A sessão do eproc parece ter expirado; fazendo login de novo com o cofre.", "WARN");
-            const again = await loginEprocPortal(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress });
+            const again = await (deps.loginEproc ?? loginEprocPortal)(rp.page, accessEprocTarget!, credentials, { names, usedOtpSteps: steps, onProgress: recordProgress });
             if (!again.ok) { caseSyncFailure = `Novo login recusado pelo tribunal: ${again.message}`; break; }
             result = await syncEprocCase({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: async () => undefined, maxRounds: 1 });
           }
         } catch (error) {
+          if (BROWSER_CLOSED.test(error instanceof Error ? error.message : String(error))) { batchInterrupted = true; break; }
           logger.warn("robot.eproc_batch_case_failed", { jobId, error: sanitizeError(error) });
+          batchResults[caseId] = { ok: false, message: (error instanceof Error ? error.message : "falhou").replace(/[\r\n]+/g, " ").slice(0, 240), at: now().toISOString() };
           result = null;
         }
+        if (result) batchResults[caseId] = { ok: result.status !== "failed", message: result.message.slice(0, 240), at: now().toISOString() };
         done.add(caseId);
         totals.done = done.size;
         if (!result || result.status === "failed") totals.failed += 1;
         else { totals[result.status] += 1; totals.events += result.insertedEvents; totals.documents += result.transferredDocuments; }
         await recordProgress(`[${totals.done}/${totals.total}] ${result?.processNumber ?? caseId}: ${result ? result.message : "falhou"}`, !result || result.status === "failed" ? "WARN" : "SUCCESS");
         // Ponto de retomada + "batimento" (evita que o trabalho seja tratado como travado durante lotes longos).
-        jobSummary = { ...jobSummary, batchDone: [...done], batchTotals: totals };
+        jobSummary = { ...jobSummary, batchDone: [...done], batchTotals: totals, batchResults };
         await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now(), message: `Sincronizando: ${totals.done}/${totals.total} processo(s).`, summary: { ...jobSummary, terminalEvents } as never } }).catch(() => undefined);
       }
       caseSync = {
         caseId: "", processNumber: null, status: totals.failed === 0 && totals.partial === 0 ? "complete" : "partial",
         events: totals.events, insertedEvents: totals.events, documents: totals.documents, transferredDocuments: totals.documents,
         failedDocuments: 0, pendingDocuments: 0, courtSyncId: null,
-        message: `Lote concluído: ${totals.done}/${totals.total} processo(s) — ${totals.complete} completo(s), ${totals.partial} parcial(is), ${totals.failed} com falha; ${totals.events} evento(s) novo(s) e ${totals.documents} documento(s) salvos. Rode de novo para continuar a retrocarga de anexos.`,
+        message: batchInterrupted
+          ? `Lote pausado em ${totals.done}/${totals.total} processo(s) porque o robô reiniciou; ele volta para a fila e continua deste ponto.`
+          : `Lote concluído: ${totals.done}/${totals.total} processo(s) — ${totals.complete} completo(s), ${totals.partial} parcial(is), ${totals.failed} com falha; ${totals.events} evento(s) novo(s) e ${totals.documents} documento(s) salvos. Rode de novo para continuar a retrocarga de anexos.`,
       };
     } else if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_CASE") {
       try {
@@ -370,6 +537,28 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       }
       if (reports.length) jobSummary.eprocReportsEnc = encryptSecret(JSON.stringify(reports), key);
     }
+    if (outcome.ok && isEvolutionPje && job.kind === "SYNC_PORTFOLIO" && target) {
+      try {
+        if (!isKzTarget(target.key)) throw new Error(`a importação do acervo ainda não está disponível para ${target.label} (PJe versão 1.x); por enquanto só os TRTs`);
+        const owner = await resolveTenantContext(access.userId, access.organizationId, {});
+        if (!owner) throw new Error("a pessoa dona deste acesso não tem mais acesso ao escritório");
+        pjeAcervo = await (deps.syncPjeAcervo ?? syncPjeKzAcervo)({
+          page: rp.page, target, access, ctx: owner, jobId: job.id, onProgress: recordProgress, slowNetwork: Boolean(rp.proxyHint),
+          heartbeat: async () => { await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now() } }).catch(() => undefined); },
+        });
+        await recordProgress(pjeAcervo.message, "SUCCESS");
+        try {
+          await savePjeSession({ accessId: access.id, organizationId: access.organizationId, context: rp.page.context(), target, painelUserId: pjeAcervo.painelUserId, loggedIn: true, now: now() });
+          await recordProgress("Sessão do PJe guardada no cofre: as próximas checagens rodam sem abrir navegador.");
+        } catch (error) {
+          logger.warn("robot.pje_session_save_failed", { jobId, error: sanitizeError(error) });
+        }
+      } catch (error) {
+        portfolioFailure = error instanceof Error ? error.message.replace(/[\r\n]+/g, " ").slice(0, 240) : "Não foi possível concluir a importação do acervo.";
+        logger.warn("robot.pje_acervo_sync_failed", { jobId, error: sanitizeError(error) });
+        await recordProgress(`Importação interrompida: ${portfolioFailure}. O login do tribunal continua validado.`, "ERROR");
+      }
+    }
     if (outcome.ok && job.kind === "SYNC_NOTICES" && target) panel = await (deps.probe ?? probePjePanel)(rp.page, target, names);
   } catch (e) {
     logger.error("robot.job_crashed", { jobId, error: sanitizeError(e) });
@@ -382,15 +571,26 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     secret.otpSecret = null;
   }
 
-  const m = portfolioFailure
+  let m: Mapped = portfolioFailure
     ? { accessStatus: "CONNECTED" as const, jobStatus: "FAILED" as const, message: `Login validado; a importação do acervo falhou: ${portfolioFailure}` }
     : caseSyncFailure
       ? { accessStatus: "CONNECTED" as const, jobStatus: "FAILED" as const, message: `Login validado; a sincronização do processo falhou: ${caseSyncFailure}` }
       : outcome.ok && caseSync
         ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: caseSync.message }
+        : outcome.ok && pjeAcervo
+          ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: pjeAcervo.message }
         : outcome.ok && portfolio
           ? { accessStatus: "CONNECTED" as const, jobStatus: "DONE" as const, message: `Acervo ${portfolio.complete ? "completo" : "parcial"}: ${portfolio.numbers.length} processo(s) no eproc; ${portfolio.imported} novo(s) criado(s), ${portfolio.alreadyPresent} já cadastrado(s).` }
         : mapOutcome(outcome, job.attempts, portalLabel);
+  if (isEvolutionEproc && !outcome.ok && outcome.code === "CERTIFICATE_REJECTED") {
+    const certRetry = eprocCertificateRetry({ attempts: job.attempts, lastLoginAt: access.lastLoginAt, now: now() });
+    const lastOk = access.lastLoginAt?.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
+    if (certRetry) {
+      m = { accessStatus: "CONNECTED", jobStatus: "QUEUED", retry: true, retryInMs: certRetry.retryInMs, message: `O ${accessEprocTarget!.courtCode} recusou o certificado nesta tentativa, mas o mesmo certificado entrou em ${lastOk}. Costuma ser instabilidade do tribunal; nova tentativa automática em ${Math.round(certRetry.retryInMs / 60_000)} min.` };
+    } else if (lastOk && job.attempts > 1) {
+      m = { ...m, message: `${outcome.message} O robô tentou ${job.attempts} vezes nas últimas horas (último login com sucesso: ${lastOk}). Use "Testar de novo" depois de conferir.` };
+    }
+  }
   await recordProgress(outcome.ok ? "Resultado: acesso confirmado pelo tribunal." : `Resultado: ${outcome.message}`, outcome.ok ? "SUCCESS" : "ERROR");
   // Evidência real do acesso (login): é isto — e não o cadastro do acesso — que sustenta o estado "conectado" na Central de Conexões.
   try {
@@ -410,11 +610,16 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
   } catch (e) {
     logger.error("robot.evidence_failed", { jobId, error: sanitizeError(e) });
   }
-  const summary = { ...jobSummary, ...(isEvolutionPilot ? { origin: isEvolutionEproc ? EVOLUTION_EPROC_JOB_ORIGIN : EVOLUTION_PJE_JOB_ORIGIN } : {}), terminalEvents, code: portfolioFailure ? "PORTFOLIO_IMPORT_FAILED" : caseSyncFailure ? "CASE_SYNC_FAILED" : outcome.ok ? "OK" : outcome.code, ...(caseSync ? { caseSync } : {}), ...(portfolioFailure ? { portfolioFailure } : {}), ...(!outcome.ok && outcome.detail ? { detail: outcome.detail } : {}), signature: outcome.signature, ...(panel ? { panel } : {}), ...(eprocPanel ? { eprocPanel } : {}), ...(portfolio ? { portfolio: { pagesRead: portfolio.pagesRead, processCount: portfolio.numbers.length, imported: portfolio.imported, alreadyPresent: portfolio.alreadyPresent, complete: portfolio.complete, message: portfolio.message } } : {}) };
-  if (m.retry) {
+  const summary = { ...jobSummary, ...(isEvolutionPilot ? { origin: isEvolutionEproc ? EVOLUTION_EPROC_JOB_ORIGIN : EVOLUTION_PJE_JOB_ORIGIN } : {}), terminalEvents, code: portfolioFailure ? "PORTFOLIO_IMPORT_FAILED" : caseSyncFailure ? "CASE_SYNC_FAILED" : outcome.ok ? "OK" : outcome.code, ...(caseSync ? { caseSync } : {}), ...(portfolioFailure ? { portfolioFailure } : {}), ...(!outcome.ok && outcome.detail ? { detail: outcome.detail } : {}), signature: outcome.signature, ...(panel ? { panel } : {}), ...(eprocPanel ? { eprocPanel } : {}), ...(pjeAcervo ? { pjeAcervo } : {}), ...(portfolio ? { portfolio: { pagesRead: portfolio.pagesRead, processCount: portfolio.numbers.length, imported: portfolio.imported, alreadyPresent: portfolio.alreadyPresent, complete: portfolio.complete, message: portfolio.message } } : {}) };
+  if (batchInterrupted) {
+    // Interrupção do próprio LegalOS (deploy/reinício), não do tribunal: não conta como tentativa e retoma do ponto salvo.
+    await recordProgress("Lote pausado porque o robô reiniciou; ele volta para a fila e continua do processo em que parou.", "WARN");
+    summary.terminalEvents = terminalEvents;
+    await db.robotJob.update({ where: { id: job.id }, data: { status: "QUEUED", attempts: { decrement: 1 }, runAfter: new Date(now().getTime() + 2 * 60_000), message: (caseSync?.message ?? "Lote pausado; continua em instantes.").slice(0, 400), summary: summary as never } });
+  } else if (m.retry) {
     await recordProgress(`Tentativa encerrada: ${outcome.ok ? m.message : outcome.message}. O robô tentará novamente depois da espera de segurança.`, "WARN");
     summary.terminalEvents = terminalEvents;
-    await db.robotJob.update({ where: { id: job.id }, data: { status: "QUEUED", runAfter: new Date(now().getTime() + backoffMs(job.attempts)), message: m.message.slice(0, 400), summary: summary as never } });
+    await db.robotJob.update({ where: { id: job.id }, data: { status: "QUEUED", runAfter: new Date(now().getTime() + (m.retryInMs ?? backoffMs(job.attempts))), message: m.message.slice(0, 400), summary: summary as never } });
   } else {
     await finishJob(m.jobStatus, m.message, summary);
   }
@@ -422,7 +627,9 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     where: { id: access.id },
     data: {
       status: m.accessStatus,
-      statusMessage: (job.kind === "SYNC_PORTFOLIO" && outcome.ok && portfolio
+      statusMessage: (job.kind === "SYNC_PORTFOLIO" && outcome.ok && pjeAcervo
+        ? `Sincronizado em ${now().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}: ${pjeAcervo.total} processo(s); ${pjeAcervo.newEvents} movimentação(ões) e ${pjeAcervo.newDocuments} documento(s) novos.`
+        : job.kind === "SYNC_PORTFOLIO" && outcome.ok && portfolio
         ? `Acervo ${portfolio.complete ? "importado" : "importado parcialmente"}: ${portfolio.imported} novo(s), ${portfolio.alreadyPresent} já cadastrado(s).`
         : job.kind === "SYNC_CASE" && outcome.ok
           ? "Conectado. Última sincronização de processo concluída pelo robô."
@@ -432,6 +639,13 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
       ...(m.disable ? { enabled: false } : {}),
     },
   });
+  if (pjeAcervo && (pjeAcervo.casesLeft > 0 || pjeAcervo.pendingDocuments > 0)) {
+    // Retrocarga em andamento: agenda a continuação (uma por vez por acesso).
+    const open = await db.robotJob.findFirst({ where: { accessId: access.id, kind: "SYNC_PORTFOLIO", status: { in: ["QUEUED", "RUNNING"] }, id: { not: job.id } }, select: { id: true } });
+    if (!open) {
+      await db.robotJob.create({ data: { organizationId: access.organizationId, accessId: access.id, kind: "SYNC_PORTFOLIO", runAfter: new Date(now().getTime() + PJE_BACKFILL_DELAY_MS), summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, followUp: true, terminalEvents: [{ at: now().toISOString(), level: "INFO", message: "Continuação automática da sincronização (retrocarga de documentos)." }] } } });
+    }
+  }
   if (outcome.ok && job.kind === "LOGIN_TEST" && !isEvolutionPilot) {
     // mesmo login aceito: testa, uma vez, os outros tribunais cadastrados junto (um de cada vez pela fila)
     const siblings = await db.portalAccess.findMany({ where: { organizationId: access.organizationId, userId: access.userId, system: access.system, enabled: true, status: "PENDING", id: { not: access.id } }, select: { id: true } });
@@ -451,13 +665,171 @@ export async function runJob(jobId: string, deps: RobotDeps): Promise<{ status: 
     metadata: { system: access.system, target: access.target, kind: job.kind, code: outcome.ok ? "OK" : outcome.code },
     result: outcome.ok ? "SUCCESS" : "FAILURE",
   });
-  return { status: m.jobStatus };
+  return { status: batchInterrupted ? "QUEUED" : m.jobStatus };
+}
+
+/**
+ * Minutos entre checagens automáticas do PJe dos TRTs (0 desliga). Só para acessos que já importaram o acervo uma vez.
+ * Com sessão guardada e válida → CHECK_UPDATES (só HTTP, segundos); sem sessão → SYNC_PORTFOLIO (login com navegador,
+ * que também renova a sessão e passa nos arquivados). `PJE_SYNC_INTERVAL_HOURS` antigo continua aceito.
+ */
+const PJE_CHECK_INTERVAL_MS = process.env.PJE_CHECK_INTERVAL_MIN !== undefined
+  ? Math.max(0, Number(process.env.PJE_CHECK_INTERVAL_MIN) || 0) * 60_000
+  : process.env.PJE_SYNC_INTERVAL_HOURS !== undefined ? Math.max(0, Number(process.env.PJE_SYNC_INTERVAL_HOURS) || 0) * 3_600_000 : 30 * 60_000;
+let lastAutoCheck = 0;
+
+/** eproc: cada atualização exige login com navegador (sem sessão reaproveitável), então o intervalo é maior. */
+export const EPROC_CHECK_INTERVAL_MS = Math.max(0, Number(process.env.EPROC_CHECK_INTERVAL_MIN ?? 60) || 0) * 60_000;
+
+/**
+ * Atualização automática do eproc: acessos conectados que já importaram o acervo uma vez e não rodam há
+ * EPROC_CHECK_INTERVAL_MIN entram na fila (login → processos novos → lista de citações/intimações para a Central).
+ */
+async function enqueueDueEprocSyncs(now: Date): Promise<number> {
+  if (!EPROC_CHECK_INTERVAL_MS) return 0;
+  const keys = EPROC_PORTAL_TARGETS.map((t) => t.key);
+  const due = await db.portalAccess.findMany({
+    where: { system: EVOLUTION_EPROC_SYSTEM, target: { in: keys }, enabled: true, status: "CONNECTED", lastSyncAt: { not: null, lt: new Date(now.getTime() - EPROC_CHECK_INTERVAL_MS) }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    select: { id: true, organizationId: true },
+    orderBy: { lastSyncAt: "asc" },
+    take: 500,
+  });
+  const jitterMs = Math.max(0, Number(process.env.PJE_SCHEDULE_JITTER_SEC ?? (process.env.VITEST ? 0 : 120)) || 0) * 1000 * 5;
+  for (const a of due) {
+    await db.robotJob.create({ data: {
+      organizationId: a.organizationId, accessId: a.id, kind: "SYNC_PORTFOLIO", runAfter: new Date(now.getTime() + Math.floor(Math.random() * jitterMs)),
+      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: "Atualização automática do eproc agendada (processos novos e citações/intimações)." }] },
+    } });
+  }
+  return due.length + (await enqueueDueEprocCaseBatches(now));
+}
+
+/** Intervalo da busca automática dos processos de cada tribunal eproc ligado (padrão: 1 vez por dia). */
+export const EPROC_CASE_SYNC_INTERVAL_MS = Math.max(0, Number(process.env.EPROC_CASE_SYNC_INTERVAL_HOURS ?? 24) || 0) * 3600_000;
+const EPROC_AUTO_BATCH_MAX = Math.max(1, Number(process.env.EPROC_AUTO_BATCH_MAX ?? 150) || 150);
+
+/**
+ * Vinculação automática: sem ninguém clicar em "Sincronizar todos", cada acesso eproc conectado busca seus processos
+ * (os nunca buscados primeiro) num lote com um único login, uma vez por intervalo.
+ */
+async function enqueueDueEprocCaseBatches(now: Date): Promise<number> {
+  if (!EPROC_CASE_SYNC_INTERVAL_MS) return 0;
+  const keys = EPROC_PORTAL_TARGETS.map((t) => t.key);
+  const accesses = await db.portalAccess.findMany({
+    where: { system: EVOLUTION_EPROC_SYSTEM, target: { in: keys }, enabled: true, status: "CONNECTED", organization: { deletedAt: null, suspendedAt: null }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    select: { id: true, organizationId: true, userId: true, target: true },
+    take: 200,
+  });
+  let created = 0;
+  for (const a of accesses) {
+    const last = await db.robotJob.findFirst({ where: { accessId: a.id, kind: "SYNC_CASE", summary: { path: ["batch"], equals: true } }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+    if (last && last.createdAt.getTime() > now.getTime() - EPROC_CASE_SYNC_INTERVAL_MS) continue;
+    const target = EPROC_PORTAL_TARGETS.find((t) => t.key === a.target);
+    if (!target) continue;
+    const all = await eprocCaseIds(a.organizationId, target.courtCode, target.key, target.degree);
+    // Quem falhou no último lote (ex.: processo ainda no e-SAJ) vai para o fim: o lote começa pelos que respondem no eproc.
+    const misses = await recentEprocMisses(a.id, new Date(now.getTime() - 7 * 86_400_000));
+    const caseIds = [...all.filter((id) => !misses.has(id)), ...all.filter((id) => misses.has(id))].slice(0, EPROC_AUTO_BATCH_MAX);
+    if (!caseIds.length) continue;
+    await db.robotJob.create({ data: {
+      organizationId: a.organizationId, accessId: a.id, kind: "SYNC_CASE",
+      message: `Na fila: busca automática de ${caseIds.length} processo(s) com um único login.`,
+      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, batch: true, scheduled: true, caseIds, requestedBy: a.userId, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: `Busca automática agendada: ${caseIds.length} processo(s) (primeiro os do acervo do eproc).` }] },
+    } });
+    created++;
+  }
+  return created;
+}
+
+/** Agenda as checagens periódicas do PJe trabalhista (uma por acesso; nunca duplica trabalho aberto). */
+export async function enqueueDuePjeSyncs(now: Date = new Date(), opts: { force?: boolean } = {}): Promise<number> {
+  if (!evolutionJudicialLoginEnabled()) return 0;
+  if (!opts.force && now.getTime() - lastAutoCheck < 60_000) return 0;
+  lastAutoCheck = now.getTime();
+  const kzKeys = PJE_TARGETS.filter((t) => isRegionalPjeTarget(t) && isKzTarget(t.key)).map((t) => t.key);
+  const eproc = await enqueueDueEprocSyncs(now);
+  if (!PJE_CHECK_INTERVAL_MS || !kzKeys.length) return eproc;
+  const due = await db.portalAccess.findMany({
+    where: { system: "pje", target: { in: kzKeys }, enabled: true, status: "CONNECTED", lastSyncAt: { not: null, lt: new Date(now.getTime() - PJE_CHECK_INTERVAL_MS) }, jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    select: { id: true, organizationId: true, session: { select: { expiresAt: true, painelUserId: true } } },
+    orderBy: { lastSyncAt: "asc" },
+    take: 500,
+  });
+  // Espalha os horários (até PJE_SCHEDULE_JITTER_SEC, padrão 2 min; logins com navegador até 5x isso): 500 escritórios
+  // vencendo no mesmo minuto não viram uma rajada no tribunal.
+  const jitterMs = Math.max(0, Number(process.env.PJE_SCHEDULE_JITTER_SEC ?? (process.env.VITEST ? 0 : 120)) || 0) * 1000;
+  for (const a of due) {
+    const live = Boolean(a.session?.painelUserId && a.session.expiresAt.getTime() - 5 * 60_000 > now.getTime());
+    const spread = Math.floor(Math.random() * jitterMs * (live ? 1 : 5));
+    await db.robotJob.create({ data: {
+      organizationId: a.organizationId, accessId: a.id, kind: live ? "CHECK_UPDATES" : "SYNC_PORTFOLIO", runAfter: new Date(now.getTime() + spread),
+      summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: live ? "Checagem automática agendada (sessão guardada, sem navegador)." : "Sincronização automática agendada (novo login: a sessão guardada expirou)." }] },
+    } });
+  }
+  return due.length + eproc;
+}
+
+/**
+ * Checagem leve (sem navegador): monta um contexto HTTP com a sessão guardada, lê o painel, as intimações de "Meus
+ * Expedientes" e a linha do tempo dos processos ativos vencidos. Se o PJe recusar a sessão mesmo depois de renovar o
+ * token, descarta a sessão e agenda um login com navegador na hora.
+ */
+async function runPjeCheck(args: {
+  job: { id: string };
+  access: { id: string; organizationId: string; userId: string; target: string };
+  target: PjeTarget;
+  deps: RobotDeps;
+  now: () => Date;
+  recordProgress: (message: string, level?: "INFO" | "SUCCESS" | "WARN" | "ERROR") => Promise<void>;
+  finishJob: (status: string, message: string, summary?: object) => Promise<void>;
+}): Promise<{ status: string }> {
+  const { job, access, target, deps, now, recordProgress, finishJob } = args;
+  const relogin = async (reason: string) => {
+    await dropPjeSession(access.id);
+    const open = await db.robotJob.findFirst({ where: { accessId: access.id, kind: "SYNC_PORTFOLIO", status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+    if (!open) await db.robotJob.create({ data: { organizationId: access.organizationId, accessId: access.id, kind: "SYNC_PORTFOLIO", summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, relogin: true, terminalEvents: [{ at: now().toISOString(), level: "INFO", message: `Novo login agendado: ${reason}` }] } } });
+    await finishJob("DONE", `${reason} Novo login com navegador agendado.`, { code: "SESSION_EXPIRED" });
+    return { status: "DONE" };
+  };
+  const session = await loadPjeSession(access.id, now());
+  if (!session) return relogin("A sessão guardada do PJe expirou.");
+  const owner = await resolveTenantContext(access.userId, access.organizationId, {});
+  if (!owner) {
+    await finishJob("FAILED", "A pessoa dona deste acesso não tem mais acesso ao escritório.");
+    return { status: "FAILED" };
+  }
+  await recordProgress(`Sessão guardada aberta (válida até ${session.expiresAt.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}); checagem sem navegador.`);
+  const http = await (deps.openPjeHttp ?? openPjeHttpSession)(session, target.key);
+  const viaProxy = Boolean(process.env.ROBOT_PJE_PROXY?.trim()) && proxyAppliesTo(target.key);
+  try {
+    const result = await (deps.syncPjeAcervo ?? syncPjeKzAcervo)({
+      http: { client: kzClientFor(http.request, target.origin, { slowNetwork: viaProxy }), painelUserId: session.painelUserId }, mode: "check", slowNetwork: viaProxy,
+      target, access, ctx: owner, jobId: job.id, onProgress: recordProgress,
+      heartbeat: async () => { await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now() } }).catch(() => undefined); },
+    });
+    await savePjeSession({ accessId: access.id, organizationId: access.organizationId, context: http.request, target, now: now() }).catch((error) => logger.warn("robot.pje_session_save_failed", { jobId: job.id, error: sanitizeError(error) }));
+    await db.portalAccess.update({ where: { id: access.id }, data: {
+      lastSyncAt: now(), status: "CONNECTED", statusAt: now(),
+      statusMessage: `Checado em ${now().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}: ${result.newEvents} movimentação(ões), ${result.newDocuments} documento(s) e ${result.newNotices} intimação(ões) novas.`,
+    } });
+    await finishJob("DONE", result.message, { pjeAcervo: result, code: "OK" });
+    return { status: "DONE" };
+  } catch (error) {
+    if (error instanceof KzApiError && (error.status === 401 || error.status === 403)) return relogin("O PJe não aceitou mais a sessão guardada.");
+    logger.warn("robot.pje_check_failed", { jobId: job.id, error: sanitizeError(error) });
+    const msg = `Checagem não concluída: ${(error instanceof Error ? error.message : "erro").replace(/[\r\n]+/g, " ").slice(0, 200)}. Nova tentativa na próxima rodada.`;
+    await finishJob("FAILED", msg, { code: "CHECK_FAILED" });
+    return { status: "FAILED" };
+  } finally {
+    await http.close().catch(() => undefined);
+  }
 }
 
 /** Processa a fila até esvaziar (ou até `maxJobs`). Devolve quantos trabalhos rodou. */
 export async function drainQueue(deps: RobotDeps, maxJobs = 10): Promise<number> {
   if (!BOX_AVAILABLE && !evolutionJudicialLoginEnabled()) return 0;
   await recoverStuckJobs((deps.now ?? (() => new Date()))());
+  await enqueueDuePjeSyncs((deps.now ?? (() => new Date()))()).catch((error) => logger.warn("robot.pje_autosync_enqueue_failed", { error: sanitizeError(error) }));
   let n = 0;
   while (n < maxJobs) {
     const c = await claimNextJob((deps.now ?? (() => new Date()))());
@@ -466,4 +838,50 @@ export async function drainQueue(deps: RobotDeps, maxJobs = 10): Promise<number>
     n++;
   }
   return n;
+}
+
+/**
+ * Faixas em paralelo. Sem `httpConcurrency`: `concurrency` faixas que pegam qualquer trabalho. Com `httpConcurrency`:
+ * `concurrency` faixas de NAVEGADOR (login, importação) e `httpConcurrency` faixas de HTTP (checagens leves), ao mesmo
+ * tempo — uma checagem de segundos nunca espera atrás de uma importação de minutos. Cada faixa pega trabalho até a fila
+ * esvaziar; enquanto outra ainda roda, a parada volta a olhar a fila a cada `pollMs`. Devolve quantos trabalhos rodou.
+ */
+export async function drainQueueParallel(deps: RobotDeps, concurrency: number, opts: { pollMs?: number; shouldStop?: () => boolean; httpConcurrency?: number; role?: "all" | "browser" | "http" } = {}): Promise<number> {
+  if (!BOX_AVAILABLE && !evolutionJudicialLoginEnabled()) return 0;
+  const now = deps.now ?? (() => new Date());
+  await recoverStuckJobs(now());
+  await enqueueDuePjeSyncs(now()).catch((error) => logger.warn("robot.pje_autosync_enqueue_failed", { error: sanitizeError(error) }));
+  const pollMs = opts.pollMs ?? 10_000;
+  let running = 0;
+  let total = 0;
+  const lane = (jobClass: JobClass) => async () => {
+    for (;;) {
+      if (opts.shouldStop?.()) return;
+      const c = await claimNextJob(now(), { jobClass });
+      if (c) {
+        running++;
+        try {
+          await runJob(c.id, deps);
+        } catch (error) {
+          logger.warn("robot.job_crashed", { jobId: c.id, error: sanitizeError(error) });
+        } finally {
+          running--;
+          total++;
+        }
+        continue;
+      }
+      if (running === 0) return;
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  };
+  const n = (v: number) => Math.max(0, Math.floor(v));
+  const role = opts.role ?? "all";
+  const lanes = opts.httpConcurrency === undefined && role === "all"
+    ? Array.from({ length: Math.max(1, n(concurrency)) }, () => lane("any"))
+    : [
+      ...(role === "http" ? [] : Array.from({ length: Math.max(1, n(concurrency)) }, () => lane("browser"))),
+      ...(role === "browser" ? [] : Array.from({ length: Math.max(1, n(opts.httpConcurrency ?? 4)) }, () => lane("http"))),
+    ];
+  await Promise.all(lanes.map((l) => l()));
+  return total;
 }

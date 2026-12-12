@@ -20,7 +20,7 @@ const done = () => { revalidatePath("/integracoes/mcp"); revalidatePath("/rute")
 export async function setFeatureAction(input: { feature: string; on: boolean; consent?: boolean }): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const v = parse(z.object({ feature: z.enum(["mcp", "proposals", "assistant"]), on: z.boolean(), consent: z.boolean().optional() }), input);
+    const v = parse(z.object({ feature: z.enum(["mcp", "proposals", "assistant", "whatsapp"]), on: z.boolean(), consent: z.boolean().optional() }), input);
     await setRuteFeature(ctx, v.feature, v.on, { consent: v.consent });
     done();
     return undefined;

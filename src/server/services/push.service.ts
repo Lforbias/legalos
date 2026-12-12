@@ -67,7 +67,7 @@ export async function getPushView(ctx: TenantContext) {
     configured: pushConfigured(),
     publicKey: vapidPublicKey(),
     orgEnabled: org?.enabled ?? false,
-    prefs: { deadlines: prefs?.deadlines ?? true, tasks: prefs?.tasks ?? true, announcements: prefs?.announcements ?? true, leadDays: prefs?.leadDays ?? 1 },
+    prefs: { deadlines: prefs?.deadlines ?? true, tasks: prefs?.tasks ?? true, announcements: prefs?.announcements ?? true, leadDays: prefs?.leadDays ?? 1, noticeAlerts: prefs?.noticeAlerts ?? true, dailyDigest: prefs?.dailyDigest ?? true, emailAlerts: prefs?.emailAlerts ?? true },
     devices: devices.map((d) => ({ id: d.id, endpoint: d.endpoint, userAgent: d.userAgent, createdAt: d.createdAt, lastSentAt: d.lastSentAt })),
   };
 }

@@ -43,7 +43,7 @@ export async function ingestCommunication(ctx: TenantContext, c: NormalizedCommu
         receivedAt: o.receivedOn,
         caseId: "",
       },
-      { source: "IMPORTED", externalKey, capture },
+      { source: "IMPORTED", externalKey, capture, dedupeText: c.content.slice(0, 50_000) },
     );
     return { outcome: "CREATED", noticeId: created.id, duplicateContent: created.duplicate, autoLinked: created.autoLinked };
   } catch (e) {

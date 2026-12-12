@@ -199,8 +199,10 @@ export const REFERENCE_INSTITUTIONS = COURT_CATALOG.filter((c) => c.branch === "
 /** Tribunais dentro do escopo de conectores solicitado: Sul/Sudeste, estadual/federal/trabalho. */
 export const CONNECTOR_SCOPE_UFS = ["ES", "MG", "RJ", "SP", "PR", "RS", "SC"] as const;
 export const CONNECTOR_SCOPE_BRANCHES: readonly CourtBranch[] = ["ESTADUAL", "FEDERAL", "TRABALHO"];
+/** Tribunais fora do Sul/Sudeste incluídos a pedido de escritórios do piloto (TRT14: Rondônia e Acre). */
+export const CONNECTOR_EXTRA_COURTS: readonly string[] = ["TRT14"];
 export const REGIONAL_CONNECTOR_COURTS = JURISDICTIONAL_COURTS.filter(
-  (court) => CONNECTOR_SCOPE_BRANCHES.includes(court.branch) && court.ufs.some((uf) => CONNECTOR_SCOPE_UFS.includes(uf as (typeof CONNECTOR_SCOPE_UFS)[number])),
+  (court) => CONNECTOR_EXTRA_COURTS.includes(court.code) || (CONNECTOR_SCOPE_BRANCHES.includes(court.branch) && court.ufs.some((uf) => CONNECTOR_SCOPE_UFS.includes(uf as (typeof CONNECTOR_SCOPE_UFS)[number]))),
 );
 
 export const getCourtByCode = (code: string) => COURT_CATALOG.find((c) => c.code === code) ?? null;

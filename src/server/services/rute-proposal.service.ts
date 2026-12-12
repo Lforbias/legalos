@@ -15,6 +15,8 @@ import { createDeadline } from "./deadline.service";
 import { createPetition, requestReview } from "./petition.service";
 import { assertRuteOn } from "./rute-settings.service";
 import { createTask } from "./task.service";
+import { sendToClient } from "./chat-send.service";
+import { FULL_INTERNAL_FIELDS, FULL_TARGET_FIELDS } from "./rute-full-operations";
 
 /**
  * 6.0-F3/F9 — propostas da IA. A IA (pelo MCP ou pelo assistente) nunca grava: ela cria uma PROPOSTA em nome da pessoa que a conectou.
@@ -35,6 +37,8 @@ export const KINDS = {
   ANDAMENTO: { label: "Andamento anotado no processo", risk: "HIGH", permission: "cases:write" },
   PETICAO: { label: "Petição em rascunho", risk: "HIGH", permission: "petitions:write" },
   PROTOCOLO_PREPARO: { label: "Enviar petição para revisão (preparo de protocolo)", risk: "HIGH", permission: "petitions:write" },
+  /** Mensagem de WhatsApp ao cliente: SÓ existe como proposta. Nunca há ação direta; sai apenas quando uma pessoa aprova. */
+  CLIENT_MESSAGE: { label: "Enviar mensagem ao cliente (WhatsApp)", risk: "HIGH", permission: "whatsapp:write" },
 } as const satisfies Record<string, { label: string; risk: "LOW" | "HIGH"; permission: PermissionKey }>;
 export type ProposalKind = keyof typeof KINDS;
 export const KIND_LIST = Object.keys(KINDS) as ProposalKind[];
@@ -48,12 +52,13 @@ export const PROPOSAL_SCHEMAS = {
   ANDAMENTO: z.object({ caseId: uuid, text: clip(4000).min(3) }),
   PETICAO: z.object({ caseId: uuid, title: clip(100).min(3), text: clip(30_000).min(50), kind: clip(80).optional().default("") }),
   PROTOCOLO_PREPARO: z.object({ petitionId: uuid }),
+  CLIENT_MESSAGE: z.object({ clientId: uuid, caseId: uuid.optional().or(z.literal("")).default(""), text: clip(1000).min(2), targetTitle: clip(200).optional() }),
 } satisfies Record<ProposalKind, z.ZodType>;
 
 export const TTL_DAYS = 14;
 const MAX_PENDING = 30;
 
-export type ProposalOrigin = { via: "MCP" | "ASSISTANT" | "API"; connection?: string | null; traceId?: string | null };
+export type ProposalOrigin = { via: "MCP" | "ASSISTANT" | "API" | "WHATSAPP"; connection?: string | null; traceId?: string | null };
 
 function parsePayload(kind: ProposalKind, raw: unknown): Record<string, unknown> {
   const r = PROPOSAL_SCHEMAS[kind].safeParse(raw);
@@ -86,6 +91,12 @@ export async function createProposal(ctx: TenantContext, origin: ProposalOrigin,
     if (p.status !== "DRAFT") throw new ConflictError("Só petição em rascunho pode ser enviada para revisão.");
     caseId = p.caseId;
     payload.petitionTitle = p.title;
+  }
+  if (kind === "CLIENT_MESSAGE") {
+    assertCan(ctx, "clients:read");
+    const c = await db.client.findFirst({ where: { id: payload.clientId as string, organizationId: ctx.organizationId, deletedAt: null }, select: { name: true } });
+    if (!c) throw new NotFoundError("Cliente não encontrado.");
+    payload.targetTitle = c.name;
   }
   if (caseId) await assertCaseVisible(ctx, caseId);
   if (clientId && !(await db.client.findFirst({ where: { id: clientId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true } }))) throw new NotFoundError("Cliente não encontrado.");
@@ -146,7 +157,7 @@ export async function updateProposal(ctx: TenantContext, id: string, payload: un
   if (p.status !== "PENDING") throw new ConflictError("Esta proposta já foi decidida.");
   assertCan(ctx, KINDS[p.kind].permission);
   const changes = payload as Record<string, unknown>;
-  for (const key of ["caseId", "clientId", "taskId", "eventId", "packageId", "petitionId", "expectedUpdatedAt", "targetTitle", "collaboratorName", "stageId", "stageName", "workflowPreview"]) {
+  for (const key of ["caseId", "clientId", "taskId", "eventId", "packageId", "petitionId", "expectedUpdatedAt", "targetTitle", "collaboratorName", "stageId", "stageName", "workflowPreview", ...FULL_TARGET_FIELDS, ...FULL_INTERNAL_FIELDS]) {
     if (Object.hasOwn(changes, key) && changes[key] !== p.payload[key]) throw new ValidationError("O registro de destino e a versão da proposta não podem ser alterados. Crie uma nova proposta.");
   }
   const clean = parsePayload(p.kind, { ...p.payload, ...changes });
@@ -187,6 +198,11 @@ async function execute(ctx: TenantContext, kind: ProposalKind, p: Record<string,
     case "PROTOCOLO_PREPARO": {
       await requestReview(ctx, p.petitionId as string);
       return { type: "petition", id: p.petitionId as string };
+    }
+    case "CLIENT_MESSAGE": {
+      const r = await sendToClient(ctx, { clientId: p.clientId, caseId: (p.caseId as string) || null, text: p.text }, p.caseId ? "case" : "client");
+      // Não relança falha de entrega: a tentativa fica registrada na conversa e repetir poderia duplicar a mensagem.
+      return { type: "whatsapp_conversation", id: r.conversationId };
     }
   }
   void id;

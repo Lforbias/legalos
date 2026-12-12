@@ -13,7 +13,11 @@ import {
   setPortalAccessEnabled,
   testPortalAccess,
   syncEprocPortfolio,
+  syncPjePortfolio,
   isRegionalPjeTarget,
+  enablePjeTarget,
+  enableEsaj,
+  getMyPjeIdentity,
 } from "@/server/services/portal-access.service";
 import { getPjeTarget } from "@/lib/robots/pje/targets";
 import { requestEprocBatchSync } from "@/server/services/eproc-case-sync.service";
@@ -42,8 +46,8 @@ export async function connectAdapterAction(raw: unknown) {
     const { ctx } = await requireTenant();
     assertCan(ctx, "integrations:manage");
     const input = connectSchema.parse(raw);
-    if (!input.otp) throw new ValidationError("Informe a chave do autenticador.", { otp: ["A chave do autenticador é obrigatória."] });
     if (input.adapterKey === "eproc-portal") {
+      if (!input.otp) throw new ValidationError("Informe a chave do autenticador.", { otp: ["A chave do autenticador é obrigatória."] });
       const target = getEprocPortalTarget(input.targetKey);
       if (!target || target.courtCode !== input.courtCode || target.degree !== input.degree) throw new ValidationError("Destino eproc inválido.", { targetKey: ["Escolha um destino da lista."] });
       const { id, jobId } = await connectEprocPortal(ctx, { targetKey: target.key, username: input.document, password: input.password, certificateId: input.certificateId, otp: input.otp });
@@ -61,7 +65,7 @@ export async function connectAdapterAction(raw: unknown) {
       document: input.document,
       password: input.password,
       certificateId: input.certificateId,
-      otp: input.otp,
+      otp: input.otp || undefined,
     }, "evolution");
 
     touch();
@@ -109,6 +113,16 @@ export async function syncEprocPortfolioAction(id: string) {
   });
 }
 
+export async function syncPjePortfolioAction(id: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const { jobId } = await syncPjePortfolio(ctx, parse(uuidSchema, id));
+    touch();
+    return { jobId };
+  });
+}
+
 /** "Sincronizar todos os processos": um login e todos os processos eproc do escritório na mesma sessão. */
 export async function syncAllEprocCasesAction(id: string) {
   return runAction(async () => {
@@ -137,5 +151,67 @@ export async function deleteConnectionAction(id: string, rawSurface: unknown = "
     await deletePortalAccess(ctx, parse(uuidSchema, id), parse(surfaceSchema, rawSurface));
     touch();
     return undefined;
+  });
+}
+
+/** Credencial única do PJe do próprio usuário (resumo, sem segredo) e situação dos tribunais ligados a ela. */
+export async function getPjeIdentityAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    return getMyPjeIdentity(ctx, "evolution");
+  });
+}
+
+/** Liga (ou testa de novo) o e-SAJ do TJSP com o certificado da credencial do PJe. */
+export async function enableEsajAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const result = await enableEsaj(ctx, "evolution");
+    touch();
+    return result;
+  });
+}
+
+/** Liga mais um tribunal PJe com a credencial única (um clique, sem recadastrar certificado e autenticador). */
+export async function enablePjeTargetAction(targetKey: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const result = await enablePjeTarget(ctx, parse(z.string().min(3).max(40), targetKey), "evolution");
+    touch();
+    return result;
+  });
+}
+
+/** Tribunais PJe onde o escritório tem processos e que ainda não estão ligados com a credencial única. */
+export async function recommendedPjeTargetsAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const { recommendedPjeTargets } = await import("@/server/services/court-linkage.service");
+    return recommendedPjeTargets(ctx);
+  });
+}
+
+/** Liga de uma vez todos os PJe recomendados (cada um entra na fila do teste de login). */
+export async function enableRecommendedPjeAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    assertCan(ctx, "integrations:manage");
+    const { recommendedPjeTargets } = await import("@/server/services/court-linkage.service");
+    const list = await recommendedPjeTargets(ctx);
+    const results: { key: string; ok: boolean; message?: string }[] = [];
+    for (const t of list) {
+      try {
+        await enablePjeTarget(ctx, t.key, "evolution");
+        results.push({ key: t.key, ok: true });
+      } catch (e) {
+        results.push({ key: t.key, ok: false, message: e instanceof Error ? e.message : "Falhou." });
+      }
+    }
+    touch();
+    return { enabled: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok) };
   });
 }

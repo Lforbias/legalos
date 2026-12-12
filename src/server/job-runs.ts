@@ -15,7 +15,10 @@ export const JOBS = {
   "autos-queue": { label: "Fila de download dos autos", everyMin: 1, manual: false },
   monitoring: { label: "Saúde e alertas do Box (conexões, certificados, rotinas)", everyMin: 5, manual: true },
   robots: { label: "Leitura dos portais dos tribunais (robô)", everyMin: 15, manual: false },
+  esaj: { label: "Andamentos do TJSP pela consulta pública do e-SAJ", everyMin: 10, manual: false },
   "whatsapp-billing": { label: "Lembretes de cobrança no WhatsApp", everyMin: 60, manual: false },
+  "pix-itau": { label: "Conferência dos Pix Itaú em aberto (baixa se o webhook falhar)", everyMin: 15, manual: false },
+  "judicial-alerts": { label: "Avisos judiciais (intimações, captura e resumo diário)", everyMin: 15, manual: false },
 } as const;
 export type JobKey = keyof typeof JOBS;
 

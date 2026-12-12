@@ -1,16 +1,15 @@
 import Link from "next/link";
-import { Activity, CircleDollarSign, Files, GitBranch, LayoutDashboard, ListChecks } from "lucide-react";
+import { Activity, CircleDollarSign, Files, LayoutDashboard, ListChecks } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type CaseTab = { key: string; label: string; count?: number };
 
 const GROUPS = [
-  { label: "Visão geral", icon: LayoutDashboard, keys: ["resumo", "partes", "equipe"] },
-  { label: "Atividade", icon: Activity, keys: ["andamentos", "notas", "historico"] },
-  { label: "Prazos e tarefas", icon: ListChecks, keys: ["prazos", "tarefas", "intimacoes"] },
+  { label: "Resumo", icon: LayoutDashboard, keys: ["resumo", "partes", "equipe", "portal"] },
+  { label: "Atividades", icon: ListChecks, keys: ["prazos", "tarefas", "publicacoes", "intimacoes", "notas"] },
+  { label: "Histórico", icon: Activity, keys: ["andamentos", "historico", "recursos"] },
   { label: "Documentos", icon: Files, keys: ["documentos", "peticoes"] },
   { label: "Financeiro", icon: CircleDollarSign, keys: ["honorarios", "valores"] },
-  { label: "Vínculos", icon: GitBranch, keys: ["portal", "recursos"] },
 ] as const;
 
 export function CaseSectionsNav({ base, current, tabs }: { base: string; current: string; tabs: CaseTab[] }) {

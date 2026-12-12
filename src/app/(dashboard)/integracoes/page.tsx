@@ -7,7 +7,8 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
-import { MonitorForm, MonitorList } from "@/modules/djen/djen-ui";
+import { MonitorClientsButton, MonitorForm, MonitorList } from "@/modules/djen/djen-ui";
+import { monitorView } from "@/modules/djen/view";
 import { listMonitors } from "@/server/services/djen.service";
 import { listActiveMembers } from "@/server/services/members";
 import { listTeams } from "@/server/services/inbox-flow.service";
@@ -19,6 +20,7 @@ import { listConnections } from "@/server/services/mni.service";
 import { DatajudTest, DatajudToggle } from "@/modules/organizations/datajud-toggle";
 import { ApiKeyForm, ApiKeyList } from "@/modules/api-keys/api-keys-ui";
 import { API_SCOPES, listApiKeys } from "@/server/services/apikey.service";
+import { subscriptionLabel, webhookCatalog, WILDCARD_ALL } from "@/lib/webhooks/events";
 import { WebhookForm, WebhookList } from "@/modules/webhooks/webhooks-ui";
 import { listWebhooks, recentDeliveries, webhooksAvailable, WEBHOOK_EVENTS } from "@/server/services/webhook.service";
 import { db } from "@/lib/db/client";
@@ -41,15 +43,16 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   if (!canManageIntegrations && !canManagePublications) return <AccessDenied />;
   const sp = await searchParams;
   if (!canManageIntegrations) {
-    const [monitors, datajud] = await Promise.all([listMonitors(ctx), datajudStatus(ctx)]);
+    const [monitors, datajud, people] = await Promise.all([listMonitors(ctx), datajudStatus(ctx), listActiveMembers(ctx)]);
     return (
       <div className="mx-auto max-w-3xl space-y-4">
         <PageHeader title="Integrações" description="Configure as fontes públicas usadas nos processos do escritório." />
         <Card>
-          <CardHeader title="DJEN — publicações por OAB" description="Cadastre a OAB do advogado para consultar publicações públicas." action={monitors.some((m) => m.enabled) ? <Badge tone="success">Monitoramento ativo</Badge> : <Badge tone="warning">Sem monitoramento ativo</Badge>} />
+          <CardHeader title="DJEN — monitoramento de publicações" description="Monitore por OAB, por nome (pessoa física ou jurídica) ou por CPF/CNPJ." action={monitors.some((m) => m.enabled) ? <Badge tone="success">Monitoramento ativo</Badge> : <Badge tone="warning">Sem monitoramento ativo</Badge>} />
           <CardBody className="space-y-4 text-sm">
-            <p>Informe o nome do advogado, o número da OAB e a seccional. O sistema consulta publicações públicas do Diário de Justiça Eletrônico Nacional; não precisa de senha nem certificado. Depois do cadastro, use “Verificar agora”. As publicações aparecem na Central Judicial e na ficha do processo correspondente.</p>
-            <MonitorList items={monitors.map((m) => ({ id: m.id, label: m.label, oabNumber: m.oabNumber, oabUf: m.oabUf, enabled: m.enabled, lastSyncAt: m.lastSyncAt ? m.lastSyncAt.toISOString() : null, lastStatus: m.lastStatus, lastMessage: m.lastMessage, defaultAssigneeId: m.defaultAssigneeId, defaultTeamId: m.defaultTeamId }))} />
+            <p>Monitore pela OAB do advogado, pelo nome de uma parte ou pelo CPF/CNPJ. O sistema consulta o Diário de Justiça Eletrônico Nacional (fonte pública, sem senha nem certificado) automaticamente a cada 30 minutos; “Verificar agora” busca na hora. As publicações aparecem na Central Judicial e na ficha do processo correspondente. Em “Configurar”: tribunais, filtros contra homônimos, quem recebe aviso e descarte de duplicadas.</p>
+            <MonitorList items={monitors.map(monitorView)} people={people.map((u) => ({ id: u.id, name: u.name }))} />
+            <MonitorClientsButton />
             <MonitorForm ufs={UFS} />
           </CardBody>
         </Card>
@@ -68,6 +71,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   // As opções de distribuição pertencem à Entrada, cujas permissões são bloqueadas com o Box;
   // não chame listTeams (que exige inbox:read) nem carregue destinatários nessa situação.
   const [rcvMembers, rcvTeams] = BOX_AVAILABLE ? await Promise.all([listActiveMembers(ctx), listTeams(ctx)]) : [[], []];
+  const people = BOX_AVAILABLE ? rcvMembers : await listActiveMembers(ctx);
   const tribunals = listTribunals();
   const names = new Map(tribunals.map((t) => [t.jtr, t.label]));
   const vault = vaultAvailable();
@@ -84,8 +88,8 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const scopeOptions = Object.entries(API_SCOPES).filter(([key, v]) => key !== "legalmail:ingest" && (BOX_AVAILABLE || (!key.startsWith("pje:") && !isBoxPermission(v.permission)))).map(([key, v]) => ({ key, label: v.label, allowed: can(ctx, v.permission) }));
   const [hooks, deliveries] = await Promise.all([listWebhooks(ctx), recentDeliveries(ctx)]);
   const tjspEprocRuntime = await getTjspEprocRuntimeStatus(ctx);
-  const eventLabels: Record<string, string> = { ...WEBHOOK_EVENTS, ping: "Teste" };
-  const eventOptions = Object.entries(WEBHOOK_EVENTS).filter(([key]) => BOX_AVAILABLE || !isBoxEvent(key)).map(([key, label]) => ({ key, label }));
+  const eventGroups = webhookCatalog((t) => BOX_AVAILABLE || !isBoxEvent(t));
+  const eventLabels: Record<string, string> = { ...WEBHOOK_EVENTS, ping: "Teste", [WILDCARD_ALL]: subscriptionLabel(WILDCARD_ALL), ...Object.fromEntries(eventGroups.map((g) => [g.wildcard, subscriptionLabel(g.wildcard)])) };
   const active = s.keyConfigured && s.orgEnabled;
   return (
     <div className="mx-auto max-w-3xl">
@@ -131,10 +135,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title="DJEN — publicações por OAB" action={monitors.some((m) => m.enabled) ? <Badge tone="success">Ativo</Badge> : <Badge tone="warning">Desligado</Badge>} />
+          <CardHeader title="DJEN — monitoramento de publicações" action={monitors.some((m) => m.enabled) ? <Badge tone="success">Ativo</Badge> : <Badge tone="warning">Desligado</Badge>} />
           <CardBody className="space-y-4 text-sm">
-            <p>Consulta a base pública do Diário de Justiça Eletrônico Nacional pela OAB do advogado e mostra as publicações na Central Judicial, sem repetir. Não precisa de certificado nem de senha. Nesta versão a verificação é manual: use “Verificar agora” (a verificação automática volta numa próxima versão). Se o serviço público estiver indisponível, a tela informa a falha em vez de apresentar uma captura vazia como sucesso.</p>
-            <MonitorList items={monitors.map((m) => ({ id: m.id, label: m.label, oabNumber: m.oabNumber, oabUf: m.oabUf, enabled: m.enabled, lastSyncAt: m.lastSyncAt ? m.lastSyncAt.toISOString() : null, lastStatus: m.lastStatus, lastMessage: m.lastMessage, defaultAssigneeId: m.defaultAssigneeId, defaultTeamId: m.defaultTeamId }))} recipients={BOX_AVAILABLE ? { members: rcvMembers.map((u) => ({ id: u.id, name: u.name })), teams: rcvTeams.map((t) => ({ id: t.id, name: t.name })) } : undefined} />
+            <p>Consulta a base pública do Diário de Justiça Eletrônico Nacional pela OAB do advogado, pelo nome de uma parte (pessoa física ou jurídica) ou pelo CPF/CNPJ, e mostra as publicações na Central Judicial, sem repetir. Não precisa de certificado nem de senha. A verificação é automática, a cada 30 minutos; “Verificar agora” busca na hora. Em “Configurar” você define os tribunais, filtros contra homônimos, quem recebe aviso e o descarte de duplicadas. Se o serviço público estiver indisponível, a tela informa a falha em vez de apresentar uma captura vazia como sucesso.</p>
+            <MonitorList items={monitors.map(monitorView)} people={people.map((u) => ({ id: u.id, name: u.name }))} recipients={BOX_AVAILABLE ? { members: rcvMembers.map((u) => ({ id: u.id, name: u.name })), teams: rcvTeams.map((t) => ({ id: t.id, name: t.name })) } : undefined} />
+            <MonitorClientsButton />
             <MonitorForm ufs={UFS} />
           </CardBody>
         </Card>
@@ -180,7 +185,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             <p>O LegalOS envia um aviso (POST em JSON, assinado) ao endereço que você cadastrar sempre que algo acontece: processo ou prazo cadastrado. O aviso traz só identificadores; o sistema receptor busca os detalhes pela API usando uma chave. Entregas que falham são repetidas (1 min, 5 min, 30 min, 2 h e 6 h) e dá para reenviar manualmente. A entrega depende de um agendador chamando o sistema a cada minuto (CRON_SECRET; veja docs/api.md). Assinatura, formato e verificação estão em docs/api.md.</p>
             {!webhooksAvailable() ? <Alert tone="warning">Falta a chave de cifra do sistema (MFA_ENCRYPTION_KEY): webhooks ficam indisponíveis.</Alert> : null}
             <WebhookList items={hooks.map((h) => ({ id: h.id, name: h.name, url: h.url, events: h.events, enabled: h.enabled, disabledReason: h.disabledReason, lastSuccessAt: h.lastSuccessAt ? h.lastSuccessAt.toISOString() : null }))} deliveries={deliveries.map((d) => ({ id: d.id, endpoint: d.endpoint.name, eventType: d.eventType, status: d.status as "PENDING" | "SUCCEEDED" | "FAILED", attempts: d.attempts, lastStatusCode: d.lastStatusCode, lastError: d.lastError, createdAt: d.createdAt.toISOString() }))} eventLabels={eventLabels} />
-            {webhooksAvailable() ? <WebhookForm events={eventOptions} /> : null}
+            {webhooksAvailable() ? <WebhookForm groups={eventGroups} /> : null}
           </CardBody>
         </Card>
       </div>

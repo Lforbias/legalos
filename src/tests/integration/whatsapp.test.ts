@@ -311,6 +311,7 @@ describe("atendimento por WhatsApp (Meta simulada)", () => {
     const oldK = Buffer.alloc(32, 7);
     await db.courtConnection.deleteMany(); // sobras de outros arquivos de teste, cifradas com outras chaves
     await db.certificate.deleteMany();
+    await db.feeItauPixConfig.deleteMany();
     const newK = Buffer.alloc(32, 8);
     const rep = await rotateKeys(db, { cert: { old: oldK, next: newK } }, { apply: true });
     expect(rep.cert?.whatsapp).toBeGreaterThanOrEqual(1);

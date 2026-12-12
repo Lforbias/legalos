@@ -1,8 +1,13 @@
+import { isKzTarget } from "@/lib/robots/pje/kz-api";
 import { assertBoxAvailable } from "@/server/box-guard";
 import {
   assertEvolutionJudicialLoginEnabled, evolutionJudicialLoginEnabled,
   EVOLUTION_EPROC_JOB_ORIGIN,
   EVOLUTION_EPROC_SYSTEM,
+  ESAJ_SYSTEM,
+  ESAJ_TARGET_KEY,
+  ESAJ_TARGET_LABEL,
+  EVOLUTION_ESAJ_JOB_ORIGIN,
   EVOLUTION_PJE_JOB_ORIGIN,
 } from "@/lib/evolution-judicial-login";
 import { z } from "zod";
@@ -57,7 +62,7 @@ export const connectPjeSchema = z.object({
   document: z.string().trim().max(20).optional(),
   password: z.string().max(200).optional(),
   certificateId: z.uuid().optional(),
-  /** Chave Base32 ou endereço otpauth lido do QR Code do 2º fator. Obrigatória nos logins do piloto. */
+  /** Chave Base32 ou endereço otpauth lido do QR Code do 2º fator. Obrigatória no eproc; no PJe por certificado, só se a conta tiver 2º fator. */
   otp: z.string().trim().max(2048).optional(),
 }).strict();
 
@@ -100,13 +105,13 @@ export async function listMyPortalAccesses(ctx: TenantContext, surface: PortalAc
       ...(surface === "evolution-eproc" ? { system: EVOLUTION_EPROC_SYSTEM, target: { in: EPROC_PORTAL_TARGETS.map((t) => t.key) } } : {}),
     },
     orderBy: [{ system: "asc" }, { target: "asc" }],
-    include: { jobs: { orderBy: { createdAt: "desc" }, take: 1 } },
+    include: { jobs: { orderBy: { createdAt: "desc" }, take: 1 }, identity: true },
   });
   const key = rows.length ? requireKey() : null;
   return rows.map((r) => {
     let secret: PortalSecret | null = null;
     try {
-      secret = JSON.parse(openBytes(r.secretEnc, key!).toString("utf8")) as PortalSecret;
+      secret = JSON.parse(openBytes(effectiveCredential(r).secretEnc, key!).toString("utf8")) as PortalSecret;
     } catch {
       secret = null;
     }
@@ -125,7 +130,7 @@ export async function listMyPortalAccesses(ctx: TenantContext, surface: PortalAc
       lastSyncAt: r.lastSyncAt,
       documentHint: secret?.document ? (surface === "evolution-eproc" ? "Usuário eproc cadastrado" : hint(secret.document)) : "—",
       hasOtp: Boolean(secret?.otpSecret),
-      hasCertificate: Boolean(r.certificateId),
+      hasCertificate: Boolean(effectiveCredential(r).certificateId),
       lastJob: j ? { status: j.status, message: j.message, finishedAt: j.finishedAt, createdAt: j.createdAt, summary: j.summary } : null,
     };
   });
@@ -154,7 +159,6 @@ export async function connectPje(ctx: TenantContext, raw: unknown, surface: Port
   const input = connectPjeSchema.parse(raw);
   const certificatePilot = surface !== "legacy";
   if (certificatePilot && !input.certificateId) throw new ValidationError("Selecione um certificado digital válido.", { certificateId: ["O certificado é obrigatório neste acesso."] });
-  if (certificatePilot && !input.otp) throw new ValidationError("Informe a chave do autenticador.", { otp: ["A chave do autenticador é obrigatória."] });
   if (!input.certificateId && !input.password) throw new ValidationError("Informe a senha ou selecione um certificado.", { password: ["A senha é obrigatória quando não há certificado."] });
   const key = requireKey();
   await requireOwnMfa(ctx.userId);
@@ -170,9 +174,18 @@ export async function connectPje(ctx: TenantContext, raw: unknown, surface: Port
   if (document && !(document.length === 11 ? isValidCpf(document) : document.length === 14 ? isValidCnpj(document) : false)) throw new ValidationError("CPF/CNPJ inválido.", { document: ["Confira o CPF/CNPJ do certificado."] });
   const otpSecret = input.otp ? parseCourtOtpSecret(input.otp) : null;
   const secretEnc = sealBytes(Buffer.from(JSON.stringify({ document, password: input.password ?? "", otpSecret } satisfies PortalSecret), "utf8"), key);
+  const authMethod = input.certificateId ? "CERTIFICATE" : "PASSWORD_OTP";
+  const identity = await db.portalIdentity.upsert({
+    where: { organizationId_userId_family: { organizationId: ctx.organizationId, userId: ctx.userId, family: PJE_FAMILY } },
+    create: { organizationId: ctx.organizationId, userId: ctx.userId, family: PJE_FAMILY, authMethod, certificateId: input.certificateId ?? null, secretEnc },
+    update: { authMethod, certificateId: input.certificateId ?? null, secretEnc },
+    select: { id: true },
+  });
+  // Os outros PJe deste advogado passam a usar a credencial atualizada (o 2º fator do PJe é um só para todos).
+  await db.portalAccess.updateMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje" }, data: { identityId: identity.id, authMethod, certificateId: input.certificateId ?? null, secretEnc } });
   const ids: string[] = [];
   for (const target of targets) {
-    const data = { authMethod: input.certificateId ? "CERTIFICATE" : "PASSWORD_OTP", certificateId: input.certificateId ?? null, secretEnc, enabled: true, status: "PENDING", statusMessage: certificatePilot ? "Aguardando o primeiro teste de login por certificado." : "Aguardando o primeiro teste de login.", statusAt: new Date() };
+    const data = { identityId: identity.id, authMethod, certificateId: input.certificateId ?? null, secretEnc, enabled: true, status: "PENDING", statusMessage: certificatePilot ? "Aguardando o primeiro teste de login por certificado." : "Aguardando o primeiro teste de login.", statusAt: new Date() };
     const row = await db.portalAccess.upsert({
       where: { organizationId_userId_system_target: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target } },
       create: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target, label: getPjeTarget(target)!.label, ...data },
@@ -185,6 +198,105 @@ export async function connectPje(ctx: TenantContext, raw: unknown, surface: Port
   await db.portalAccess.update({ where: { id: ids[0]! }, data: { status: "CONNECTING", statusMessage: "Na fila para o teste de login.", statusAt: new Date() } });
   await audit({ action: "portal_access.save", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: ids[0], metadata: { system: "pje", targets, withOtp: Boolean(otpSecret) }, meta: ctx.meta });
   return { ids, jobId };
+}
+
+/** Família de sistemas com login nacional único: todos os PJe usam o mesmo SSO e o mesmo 2º fator. */
+export const PJE_FAMILY = "pje";
+
+type CredentialSource = { secretEnc: string; certificateId: string | null; authMethod: string; identity?: { secretEnc: string; certificateId: string | null; authMethod: string } | null };
+/** Credencial que vale para um acesso: a única do advogado, quando existir; senão a cópia própria (acessos antigos/eproc). */
+export function effectiveCredential(access: CredentialSource): { secretEnc: string; certificateId: string | null; authMethod: string } {
+  const src = access.identity ?? access;
+  return { secretEnc: src.secretEnc, certificateId: src.certificateId, authMethod: src.authMethod };
+}
+
+export type PjeIdentitySummary = {
+  exists: boolean;
+  documentHint: string | null;
+  hasOtp: boolean;
+  hasCertificate: boolean;
+  certificateLabel: string | null;
+  updatedAt: Date | null;
+  tribunals: { total: number; connected: number; working: number; needsAction: number };
+  /** e-SAJ do TJSP ligado com esta credencial (null = ainda não ligado). */
+  esaj: { id: string; enabled: boolean; status: string; statusMessage: string | null } | null;
+};
+
+/** Resumo da credencial PJe do próprio usuário (nunca devolve segredo) e a situação dos tribunais ligados a ela. */
+export async function getMyPjeIdentity(ctx: TenantContext, surface: PortalAccessSurface = "evolution"): Promise<PjeIdentitySummary> {
+  assertPortalSurface(surface);
+  assertPortalPermission(ctx, surface);
+  const identity = await db.portalIdentity.findUnique({
+    where: { organizationId_userId_family: { organizationId: ctx.organizationId, userId: ctx.userId, family: PJE_FAMILY } },
+    include: { certificate: { select: { label: true } }, accesses: { select: { id: true, system: true, target: true, status: true, enabled: true, statusMessage: true } } },
+  });
+  const empty = { total: 0, connected: 0, working: 0, needsAction: 0 };
+  if (!identity) return { exists: false, documentHint: null, hasOtp: false, hasCertificate: false, certificateLabel: null, updatedAt: null, tribunals: empty, esaj: null };
+  const esajRow = identity.accesses.find((a) => a.system === ESAJ_SYSTEM && a.target === ESAJ_TARGET_KEY);
+  let secret: PortalSecret | null = null;
+  try { secret = JSON.parse(openBytes(identity.secretEnc, requireKey()).toString("utf8")) as PortalSecret; } catch { secret = null; }
+  const on = identity.accesses.filter((a) => a.enabled);
+  return {
+    exists: true,
+    documentHint: secret?.document ? hint(secret.document) : null,
+    hasOtp: Boolean(secret?.otpSecret),
+    hasCertificate: Boolean(identity.certificateId),
+    certificateLabel: identity.certificate?.label ?? null,
+    updatedAt: identity.updatedAt,
+    tribunals: {
+      total: identity.accesses.length,
+      connected: on.filter((a) => a.status === "CONNECTED").length,
+      working: on.filter((a) => ["PENDING", "CONNECTING", "SYNCING"].includes(a.status)).length,
+      needsAction: on.filter((a) => ["NEEDS_ACTION", "ERROR"].includes(a.status)).length,
+    },
+    esaj: esajRow ? { id: esajRow.id, enabled: esajRow.enabled, status: esajRow.status, statusMessage: esajRow.statusMessage } : null,
+  };
+}
+
+/**
+ * Liga (ou testa de novo) o e-SAJ do TJSP com o certificado da credencial única do PJe.
+ * O robô só testa o login por HTTP; não lê intimações nem documentos nesta etapa.
+ */
+export async function enableEsaj(ctx: TenantContext, surface: PortalAccessSurface = "evolution") {
+  assertPortalSurface(surface);
+  assertPortalPermission(ctx, surface);
+  await requireOwnMfa(ctx.userId);
+  const identity = await db.portalIdentity.findUnique({ where: { organizationId_userId_family: { organizationId: ctx.organizationId, userId: ctx.userId, family: PJE_FAMILY } } });
+  if (!identity) throw new ConflictError("Cadastre primeiro a credencial do PJe com certificado; o e-SAJ usa o mesmo certificado.");
+  if (!identity.certificateId || identity.authMethod !== "CERTIFICATE") throw new ConflictError("O e-SAJ entra com certificado digital: cadastre um certificado A1 na credencial do PJe.");
+  await assertCertificateUsable(ctx, identity.certificateId, "portal");
+  const data = { identityId: identity.id, authMethod: identity.authMethod, certificateId: identity.certificateId, secretEnc: identity.secretEnc, enabled: true, status: "CONNECTING", statusMessage: "Na fila para o teste de login no e-SAJ (certificado da credencial do PJe).", statusAt: new Date() };
+  const row = await db.portalAccess.upsert({
+    where: { organizationId_userId_system_target: { organizationId: ctx.organizationId, userId: ctx.userId, system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY } },
+    create: { organizationId: ctx.organizationId, userId: ctx.userId, system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY, label: ESAJ_TARGET_LABEL, ...data },
+    update: data,
+    select: { id: true },
+  });
+  const jobId = await enqueue(ctx.organizationId, row.id, "LOGIN_TEST", EVOLUTION_ESAJ_JOB_ORIGIN);
+  await audit({ action: "portal_access.enable", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: row.id, metadata: { system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY, viaIdentity: true }, meta: ctx.meta });
+  return { id: row.id, jobId };
+}
+
+/** Liga mais um tribunal PJe com a credencial única já cadastrada (sem pedir certificado, senha ou 2º fator de novo). */
+export async function enablePjeTarget(ctx: TenantContext, targetKey: string, surface: PortalAccessSurface = "evolution") {
+  assertPortalSurface(surface);
+  assertPortalPermission(ctx, surface);
+  await requireOwnMfa(ctx.userId);
+  const target = getPjeTarget(targetKey);
+  if (!target || (surface === "evolution" && !isRegionalPjeTarget(target))) throw new ValidationError("Tribunal inválido.", { targets: ["Escolha um tribunal da lista."] });
+  const identity = await db.portalIdentity.findUnique({ where: { organizationId_userId_family: { organizationId: ctx.organizationId, userId: ctx.userId, family: PJE_FAMILY } } });
+  if (!identity) throw new ConflictError("Cadastre primeiro o certificado e o autenticador do PJe em um tribunal; depois os outros ligam com um clique.");
+  if (identity.certificateId) await assertCertificateUsable(ctx, identity.certificateId, surface !== "legacy" ? "portal" : "legacy");
+  const data = { identityId: identity.id, authMethod: identity.authMethod, certificateId: identity.certificateId, secretEnc: identity.secretEnc, enabled: true, status: "CONNECTING", statusMessage: "Na fila para o teste de login (credencial única do PJe).", statusAt: new Date() };
+  const row = await db.portalAccess.upsert({
+    where: { organizationId_userId_system_target: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target: target.key } },
+    create: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target: target.key, label: target.label, ...data },
+    update: data,
+    select: { id: true },
+  });
+  const jobId = await enqueue(ctx.organizationId, row.id, "LOGIN_TEST", surface === "evolution" ? EVOLUTION_PJE_JOB_ORIGIN : undefined);
+  await audit({ action: "portal_access.enable", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: row.id, metadata: { system: "pje", target: target.key, viaIdentity: true }, meta: ctx.meta });
+  return { id: row.id, jobId };
 }
 
 const connectEprocSchema = z.object({
@@ -247,6 +359,25 @@ export async function syncEprocPortfolio(ctx: TenantContext, id: string) {
   return { jobId };
 }
 
+/** PJe trabalhista: importa o acervo e sincroniza movimentações e documentos (o robô continua sozinho a retrocarga). */
+export async function syncPjePortfolio(ctx: TenantContext, id: string) {
+  assertPortalSurface("evolution");
+  assertCan(ctx, "integrations:manage");
+  assertCan(ctx, "cases:write");
+  const access = await db.portalAccess.findFirst({
+    where: { id, organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target: { in: PJE_TARGETS.filter(isRegionalPjeTarget).map((t) => t.key) } },
+    select: { id: true, target: true, enabled: true, status: true },
+  });
+  if (!access) throw new NotFoundError("Acesso ao PJe não encontrado.");
+  if (!isKzTarget(access.target)) throw new ConflictError("A importação do acervo ainda não está disponível para este tribunal; por enquanto, só nos TRTs.");
+  if (!access.enabled) throw new ConflictError("Ligue este acesso antes de importar o acervo.");
+  if (access.status !== "CONNECTED") throw new ConflictError("Valide o login do tribunal antes de importar o acervo.");
+  const jobId = await enqueue(ctx.organizationId, access.id, "SYNC_PORTFOLIO", EVOLUTION_PJE_JOB_ORIGIN);
+  await db.portalAccess.update({ where: { id: access.id }, data: { status: "SYNCING", statusMessage: "Importação do acervo na fila.", statusAt: new Date() } });
+  await audit({ action: "portal_access.sync_portfolio", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: access.id, metadata: { system: "pje", target: access.target }, meta: ctx.meta });
+  return { jobId };
+}
+
 /** Enfileira um novo teste de login (no máximo um por minuto por acesso). */
 export async function testPortalAccess(ctx: TenantContext, id: string, surface: PortalAccessSurface = "legacy") {
   assertPortalSurface(surface);
@@ -280,10 +411,16 @@ export async function deletePortalAccess(ctx: TenantContext, id: string, surface
   // Revocation remains available while the Evolution pilot is off; deletion cannot
   // start a browser job or touch the retired BOX.
   if (surface === "legacy") assertBoxAvailable();
-  const a = await db.portalAccess.findFirst({ where: { id, organizationId: ctx.organizationId, ...(can(ctx, "integrations:manage") ? {} : { userId: ctx.userId }), ...(surface === "evolution" ? { system: "pje", target: { in: PJE_TARGETS.filter(isRegionalPjeTarget).map((t) => t.key) } } : {}), ...(surface === "evolution-eproc" ? { system: EVOLUTION_EPROC_SYSTEM, target: { in: EPROC_PORTAL_TARGETS.map((t) => t.key) } } : {}) }, select: { id: true } });
+  const a = await db.portalAccess.findFirst({ where: { id, organizationId: ctx.organizationId, ...(can(ctx, "integrations:manage") ? {} : { userId: ctx.userId }), ...(surface === "evolution" ? { system: "pje", target: { in: PJE_TARGETS.filter(isRegionalPjeTarget).map((t) => t.key) } } : {}), ...(surface === "evolution-eproc" ? { system: EVOLUTION_EPROC_SYSTEM, target: { in: EPROC_PORTAL_TARGETS.map((t) => t.key) } } : {}) }, select: { id: true, identityId: true } });
   if (!a) throw new NotFoundError("Acesso não encontrado.");
   await db.portalAccess.delete({ where: { id: a.id } });
-  await audit({ action: "portal_access.delete", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: id, meta: ctx.meta });
+  // Removido o último tribunal que usava a credencial única, ela também é apagada (o botão promete apagar as credenciais).
+  let identityDeleted = false;
+  if (a.identityId && !(await db.portalAccess.count({ where: { identityId: a.identityId } }))) {
+    await db.portalIdentity.delete({ where: { id: a.identityId } }).catch(() => undefined);
+    identityDeleted = true;
+  }
+  await audit({ action: "portal_access.delete", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: id, metadata: { identityDeleted }, meta: ctx.meta });
 }
 
 /**

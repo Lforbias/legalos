@@ -138,6 +138,18 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
   const dup = await db.whatsappMessage.findFirst({ where: { waMessageId: m.waMessageId }, select: { id: true } });
   if (dup) return; // reenvio da Meta, eco do próprio envio, ou histórico repetido
 
+  // Publicações pelo WhatsApp: o eco do aviso enviado ao advogado e a resposta "OK <código>" não viram conversa no Chat.
+  {
+    const nw = await import("./notice-whatsapp.service");
+    if (m.fromMe && (await nw.isNoticeAskEcho(m.waMessageId).catch(() => false))) return;
+    if (!m.fromMe && m.text && (await nw.handleNoticeReply(account.organizationId, account.id, m.waId, m.text).catch((e) => { logger.warn("notice_whatsapp.reply_error", { error: e instanceof Error ? e.message : String(e) }); return false; }))) return;
+  }
+  // Assistente do LegalOS: mensagem de alguém da equipe (celular cadastrado, recurso ligado) vai para o assistente, não para o Chat.
+  {
+    const agent = await import("./whatsapp-agent.service");
+    if (await agent.routeToAgent(account, m).catch((e) => { logger.warn("whatsapp_agent.route_error", { error: e instanceof Error ? e.message : String(e) }); return false; })) return;
+  }
+
   const sel = { id: true, clientId: true, lastAwayAt: true, status: true, assignedToId: true, lastMessageAt:true } as const;
   let created = false;
   let conv = await db.whatsappConversation.findUnique({ where: { accountId_waId: { accountId: account.id, waId: m.waId } }, select: sel });

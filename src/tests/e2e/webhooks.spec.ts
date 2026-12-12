@@ -19,6 +19,7 @@ test("Webhooks: exige 2FA, recusa endereço inseguro, mostra o segredo uma vez, 
   await expect(page.getByLabel("Intimação registrada")).toHaveCount(0);
   await page.getByLabel("Nome (para que serve)").fill("Planilha de processos");
   await page.getByLabel("Endereço que receberá os avisos (https://…)").fill("https://exemplo.invalid/legalos");
+  await page.locator("details").evaluateAll((ds) => ds.forEach((d) => ((d as HTMLDetailsElement).open = true))); // eventos ficam agrupados em seções recolhidas
   await page.getByLabel("Processo cadastrado").check();
   await page.getByRole("button", { name: "Criar webhook" }).click();
   await expect(page.getByText(/verificação em duas etapas/i).first()).toBeVisible();
@@ -33,6 +34,7 @@ test("Webhooks: exige 2FA, recusa endereço inseguro, mostra o segredo uma vez, 
   await page.goto("/integracoes");
   await page.getByLabel("Nome (para que serve)").fill("Planilha de processos");
   await page.getByLabel("Endereço que receberá os avisos (https://…)").fill("http://exemplo.com.br/legalos");
+  await page.locator("details").evaluateAll((ds) => ds.forEach((d) => ((d as HTMLDetailsElement).open = true))); // eventos ficam agrupados em seções recolhidas
   await page.getByLabel("Processo cadastrado").check();
   await page.getByRole("button", { name: "Criar webhook" }).click();
   await expect(page.getByText(/deve começar com https/)).toBeVisible();

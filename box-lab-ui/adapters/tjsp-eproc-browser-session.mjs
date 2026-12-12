@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
 const maxDocumentBytes = Number(process.env.BOX_LAB_MAX_DOCUMENT_BYTES ?? 100 * 1024 * 1024);
-const processLookupTimeoutMs = 120_000;
+// Um processo que está no eproc abre em segundos; 60 s ainda cobre o tribunal lento sem prender o lote por um que não está.
+const processLookupTimeoutMs = Math.max(15_000, Number(process.env.EPROC_LOOKUP_TIMEOUT_MS ?? 60_000) || 60_000);
 const sessionOpenTimeoutMs = 30_000;
 const documentRequestTimeoutMs = 10_000;
 const documentCaptureTimeoutMs = 15_000;
@@ -305,14 +306,26 @@ export class EprocBrowserSession {
       stage = 'enviar a pesquisa ao eproc';
       await search.press('Enter');
       stage = 'aguardar o resultado do processo';
-      await this.page.waitForFunction(
+      // Termina assim que a capa do processo aparece OU o eproc avisa que não achou: um processo que não está neste
+      // sistema (ex.: ainda no e-SAJ ou físico) não pode prender a sessão por 2 minutos.
+      const outcome = await this.page.waitForFunction(
         (expectedDigits) => {
           const cover = document.querySelector('#fldCapa');
-          return cover && cover.innerText.replace(/\D/g, '').includes(expectedDigits);
+          if (cover && cover.innerText.replace(/\D/g, '').includes(expectedDigits)) return 'found';
+          const text = (document.body?.innerText ?? '').slice(0, 20000);
+          if (/processo\s+(n[ãa]o\s+(foi\s+)?encontrado|inexistente)|nenhum\s+(processo|registro)\s+(foi\s+)?encontrado|n[ãa]o\s+h[áa]\s+processos?|processo\s+n[ãa]o\s+localizado/i.test(text)) return 'not_found';
+          if (/sem\s+permiss[ãa]o|acesso\s+negado|segredo\s+de\s+justi[çc]a|sigilos/i.test(text) && !cover) return 'restricted';
+          return false;
         },
         expected,
         { timeout: processLookupTimeoutMs },
-      );
+      ).then((handle) => handle.jsonValue());
+      if (outcome === 'not_found') {
+        return { status: 'not_found', reason: 'EPROC_PROCESS_NOT_FOUND', message: `O ${this.label} informou que o processo ${displayCnj(processNumber)} não foi encontrado neste sistema (pode estar no e-SAJ, ser físico ou de outro grau).` };
+      }
+      if (outcome === 'restricted') {
+        return { status: 'restricted', reason: 'EPROC_PROCESS_RESTRICTED', message: `O ${this.label} não mostrou o processo ${displayCnj(processNumber)} para esta credencial (sigilo ou sem permissão).` };
+      }
 
       stage = 'ler os eventos e anexos do processo';
       const extracted = await this.page.evaluate((allowedHostname) => {

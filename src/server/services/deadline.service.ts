@@ -21,7 +21,7 @@ export type DeadlineFilters = { status?: Status; caseId?: string; responsibleId?
 export function calculateAuxiliary(ctx: TenantContext, raw: CalcInput) {
   assertCan(ctx, "deadlines:read");
   const i = calcSchema.parse(raw);
-  return calculateDeadline({ startDate: i.startDate, days: Number(i.days), countType: i.countType });
+  return calculateDeadline({ startDate: i.startDate, days: Number(i.days), countType: i.countType, forensic: true });
 }
 
 export async function listDeadlines(ctx: TenantContext, f: DeadlineFilters = {}) {
