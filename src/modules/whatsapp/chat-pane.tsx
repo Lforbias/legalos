@@ -6,7 +6,7 @@ import { ManualCallForm } from "./operations-ui";
 import { VoiceRecorder } from "./voice-recorder";
 import { AudioPlayer } from "./audio-player";
 import { MediaViewerProvider, useOpenMedia, type ViewerItem } from "./media-viewer";
-import { ArrowLeft, Check, CheckCheck, ChevronDown, Clock, Download, FileText, FolderCheck, FolderInput, History, PanelRight, Paperclip, Phone, Play, SendHorizontal, TriangleAlert, X, Zap } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, Bot, ChevronDown, Clock, Download, FileText, FolderCheck, FolderInput, History, PanelRight, Paperclip, Phone, Play, SendHorizontal, TriangleAlert, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -23,7 +23,7 @@ import { ConversationTools, TranscribeButton, type ConvToolsData } from "./tools
 import { MetaPanel, type FieldOpt, type LabelOpt } from "./meta-panel";
 import { WaText, isJumboEmoji } from "./wa-format";
 import { ChatActions, MessageActions, type Can, type Links, type Panel } from "./links-panel";
-import { addNoteAction, assignAction, attachToDocumentsAction, linkClientAction, readOlderMessagesAction, requestOlderFromPhoneAction, searchClientsAction, sendMessageAction, sendTemplateAction, setStatusAction, transferQueueAction } from "./actions";
+import { addNoteAction, assignAction, attachToDocumentsAction, setConversationBotAction, linkClientAction, readOlderMessagesAction, requestOlderFromPhoneAction, searchClientsAction, sendMessageAction, sendTemplateAction, setStatusAction, transferQueueAction } from "./actions";
 
 export type MessageView = { id: string; direction: "IN" | "OUT" | "NOTE"; type: string; body: string | null; mediaMime: string | null; mediaName: string | null; hasMedia: boolean; status: string; error: string | null; automatic: boolean; historical?: boolean; archived?: boolean; createdAt: string; authorName: string | null };
 export type TemplateView = { id: string; name: string; language: string; body: string; variableCount: number };
@@ -34,6 +34,8 @@ export type ChatView = {
   case: Links["case"]; cases: Links["cases"]; actionCaseId?: string; lead: Links["lead"]; can: Can;
   windowOpen: boolean; windowClosesAt: string | null; canWrite: boolean; canLinkClient: boolean; me: string;
   queueId: string | null;
+  /** Chatbot nesta conversa (on) e se o escritório tem alguma resposta automática ligada (office). */
+  bot?: { on: boolean; office: boolean };
 };
 
 const STATUS_LABEL: Record<string, string> = { PENDING: "Enviando…", SENT: "Enviada", DELIVERED: "Entregue", READ: "Lida", FAILED: "Falhou" };
@@ -68,6 +70,39 @@ function Meta({ m, overlay }: { m: MessageView; overlay?: boolean }) {
       <time dateTime={m.createdAt}>{hm(m.createdAt)}</time>
       {mine ? <span className="inline-flex items-center" title={STATUS_LABEL[m.status] ?? m.status}><Ticks status={m.status} /><span className="sr-only">{STATUS_LABEL[m.status] ?? m.status}</span></span> : null}
     </span>
+  );
+}
+
+/** "Chatbot: Sim/Não" da conversa (como no ChatGuru). */
+function BotSwitch({ conversationId, initial, office, onMsg }: { conversationId: string; initial: boolean; office: boolean; onMsg: (m: { tone: "error" | "success"; text: string }) => void }) {
+  const [on, setOn] = React.useState(initial);
+  const [pending, start] = React.useTransition();
+  const router = useRouter();
+  const toggle = () => {
+    const next = !on;
+    setOn(next);
+    start(async () => {
+      const r = await setConversationBotAction(conversationId, next);
+      if (!r.ok) {
+        setOn(!next);
+        onMsg({ tone: "error", text: r.message ?? "Não foi possível mudar o chatbot." });
+      } else router.refresh();
+    });
+  };
+  return (
+    <div className="py-1" data-testid="wa-bot-switch">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2 text-sm"><Bot className="h-4 w-4 text-muted" aria-hidden />Chatbot:</span>
+        <button type="button" role="switch" aria-checked={on} aria-label="Chatbot nesta conversa" disabled={pending} onClick={toggle}
+          className={`relative inline-flex h-7 w-[62px] shrink-0 items-center rounded-md border text-xs font-semibold transition-colors disabled:opacity-60 ${on ? "border-primary bg-primary text-primary-fg" : "border-border bg-surface-3 text-muted"}`}>
+          <span aria-hidden className={`absolute top-0.5 h-[22px] w-2 rounded-sm bg-white shadow transition-all ${on ? "right-0.5" : "left-0.5"}`} />
+          <span className={`w-full ${on ? "pr-3" : "pl-3"}`}>{on ? "Sim" : "Não"}</span>
+        </button>
+      </div>
+      <p className="mt-1 text-[11.5px] leading-4 text-muted">
+        {!on ? "Nada automático responde este cliente (menu, ausência, palavra-chave, reenvio e intenções)." : office ? "As respostas automáticas do escritório valem nesta conversa." : "O escritório não tem respostas automáticas ligadas (Configurar o Chat)."}
+      </p>
+    </div>
   );
 }
 
@@ -411,6 +446,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
   const controls = chat.canWrite ? (
     <div className="space-y-2 border-b border-border px-3 py-3" data-testid="wa-controls">
       <Select aria-label="Situação do atendimento" value={chat.serviceStatus??chat.status} disabled={pending} onChange={e=>run(()=>serviceStatusAction(chat.id,e.target.value))}>{SERVICE_STATUSES.map(s=><option key={s} value={s}>{SERVICE_STATUS_LABEL[s]}</option>)}</Select>
+      {chat.bot ? <BotSwitch conversationId={chat.id} initial={chat.bot.on} office={chat.bot.office} onMsg={setMsg} /> : null}
       <ManualCallForm conversationId={chat.id}/>
       <h3 className="text-xs font-semibold uppercase tracking-wide text-primary-text">Responsável</h3>
       <div className="grid grid-cols-1 gap-2">

@@ -150,7 +150,7 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
     if (await agent.routeToAgent(account, m).catch((e) => { logger.warn("whatsapp_agent.route_error", { error: e instanceof Error ? e.message : String(e) }); return false; })) return;
   }
 
-  const sel = { id: true, clientId: true, lastAwayAt: true, status: true, assignedToId: true, lastMessageAt:true } as const;
+  const sel = { id: true, clientId: true, lastAwayAt: true, status: true, assignedToId: true, lastMessageAt:true, botPaused: true } as const;
   let created = false;
   let conv = await db.whatsappConversation.findUnique({ where: { accountId_waId: { accountId: account.id, waId: m.waId } }, select: sel });
   if (!conv) {
@@ -218,7 +218,7 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
   await runInboundAutomations(account, conv.id, { created, text: m.text, messageKey: m.waMessageId, now });
   await runInboundDialogs(account, conv.id, { text: m.text, messageKey: m.waMessageId, now });
   await runBot(account.organizationId, conv.id, { created, reopened: !created && conv.status === "CLOSED", text: m.text, now });
-  await maybeAway(account, conv.id, conv.lastAwayAt, m.waId, now);
+  if (!conv.botPaused) await maybeAway(account, conv.id, conv.lastAwayAt, m.waId, now); // "Chatbot: Não" cala também a ausência
 }
 
 /** Mensagem de ausência: fora do expediente, no máximo uma vez a cada 12 horas por conversa. Falha de envio não afeta o recebimento. */
