@@ -18,7 +18,6 @@ import { runBot } from "./chat-bot.service";
 import { handleBillingReply } from "./chat-billing.service";
 import { autoAssign } from "./chat-queue.service";
 import { isUniqueViolation } from "./db-errors";
-import { assertStorageAvailable } from "./plan.service";
 import { getTransport } from "./whatsapp-transport";
 
 export type IngestAccount = { id: string; organizationId: string; awayEnabled: boolean; awayMessage: string | null; openFrom: string; openUntil: string; openDays: number[] };
@@ -47,11 +46,14 @@ async function matchClient(organizationId: string, waId: string, client: Pick<Pr
   return rows.length === 1 ? (rows[0]?.id ?? null) : null; // ambiguidade (mesmo telefone em 2 clientes): não vincula sozinho
 }
 
+/**
+ * Mídia que o cliente mandou é sempre guardada, mesmo com o teste do escritório vencido: não é a equipe aumentando
+ * o uso, e uma foto ou áudio perdido aqui não volta (o WhatsApp não reenvia). A cota do plano vale para o que a equipe envia.
+ */
 async function storeMedia(organizationId: string, media: IngestMessage["media"] | undefined) {
   if (!media) return null;
   try {
     const f = await media.fetch();
-    await assertStorageAvailable(organizationId, f.buffer.length);
     const key = `${organizationId}/${randomUUID()}`;
     await putObject(key, f.buffer);
     return { key, mime: (media.mime ?? f.mime).slice(0, 100), size: f.buffer.length };
