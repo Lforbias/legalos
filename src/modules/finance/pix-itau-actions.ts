@@ -7,7 +7,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import { createBolecodeCharge, saveBolecodeConfig, setBolecodeEnabled, testBolecode } from "@/server/services/fee-bolecode-itau.service";
-import { cancelPixCharge, checkPixCharge, createPixCharge, MAX_PEM_BYTES, registerItauPixWebhook, saveItauPixConfig, setItauPixEnabled, testItauPix } from "@/server/services/fee-pix-itau.service";
+import { cancelPixCharge, checkPixCharge, createPixCharge, MAX_PEM_BYTES, registerItauPixWebhook, saveItauPixConfig, setItauPixEnabled, setItauPixExpiration, testItauPix } from "@/server/services/fee-pix-itau.service";
 
 const str = (fd: FormData, k: string) => { const v = fd.get(k); return typeof v === "string" ? v : ""; };
 async function pem(fd: FormData, k: string): Promise<string | undefined> {
@@ -44,6 +44,16 @@ export async function registerItauPixWebhookAction(): Promise<ActionState> {
 }
 export async function setItauPixEnabledAction(on: boolean): Promise<ActionState> {
   return runAction(async () => { const { ctx } = await requireTenant(); await setItauPixEnabled(ctx, parse(z.boolean(), on)); revalidatePath("/financeiro/cobranca"); return undefined; });
+}
+export async function setItauPixExpirationAction(amount: number, unit: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const n = parse(z.number().int().positive().max(100000), amount);
+    const mult = { minutos: 60, horas: 3600, dias: 86400 }[parse(z.enum(["minutos", "horas", "dias"]), unit)];
+    await setItauPixExpiration(ctx, n * mult);
+    revalidatePath("/financeiro/cobranca");
+    return undefined;
+  });
 }
 export async function createPixChargeAction(entryId: string, kind: string): Promise<ActionState> {
   return runAction(async () => {

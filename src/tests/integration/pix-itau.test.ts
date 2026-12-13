@@ -6,7 +6,7 @@ import { __clearItauTokenCache } from "@/lib/pix/itau";
 import { POST as webhookRoute } from "@/app/api/webhooks/pix-itau/[orgId]/[token]/[[...rest]]/route";
 import { createClient } from "@/server/services/client.service";
 import { createAccount, createEntry } from "@/server/services/finance.service";
-import { cancelPixCharge, checkPixCharge, pixQuickChargeInfo, createPixCharge, getItauPixStatus, handleItauPixWebhook, listPixCharges, PixWebhookAuthError, reconcileItauPix, registerItauPixWebhook, saveItauPixConfig, setItauPixEnabled, testItauPix, __setItauPixCaForTests } from "@/server/services/fee-pix-itau.service";
+import { cancelPixCharge, checkPixCharge, pixQuickChargeInfo, createPixCharge, getItauPixStatus, handleItauPixWebhook, listPixCharges, PixWebhookAuthError, reconcileItauPix, registerItauPixWebhook, saveItauPixConfig, setItauPixEnabled, setItauPixExpiration, testItauPix, __setItauPixCaForTests } from "@/server/services/fee-pix-itau.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 import { startFakeItauPix } from "./fake-itau-pix";
 
@@ -132,6 +132,24 @@ describe("Pix Itaú — cobrança de honorários e baixa automática (Itaú simu
     await expect(createPixCharge(fin.ctx, e.id, "COB")).rejects.toBeInstanceOf(ConflictError);
     const log = await db.auditLog.findFirst({ where: { organizationId: A.org.id, action: "finance.pix_itau_charge_create", resourceId: e.id } });
     expect(log).not.toBeNull();
+  });
+
+  it("prazo do Pix definido no painel: vale para os próximos Pix; fora de 10 min a 30 dias é recusado", async () => {
+    expect((await getItauPixStatus(A.ctx)).cobExpirationS).toBe(7 * 86400);
+    await expect(setItauPixExpiration(A.ctx, 5 * 60)).rejects.toBeInstanceOf(ValidationError);
+    await expect(setItauPixExpiration(A.ctx, 31 * 86400)).rejects.toBeInstanceOf(ValidationError);
+    await setItauPixExpiration(A.ctx, 2 * 3600);
+    expect((await getItauPixStatus(A.ctx)).cobExpirationS).toBe(7200);
+    const e = await createEntry(fin.ctx, entry(client.id, { amount: "50,00" }));
+    const before = Date.now();
+    const ch = await createPixCharge(fin.ctx, e.id, "COB");
+    expect(fake.cobs.get(ch.txid)!.body).toMatchObject({ calendario: { expiracao: 7200 } });
+    const exp = new Date((await listPixCharges(fin.ctx, e.id))[0]!.expiresAt!).getTime();
+    expect(exp).toBeGreaterThan(before + 7200_000 - 60_000);
+    expect(exp).toBeLessThan(before + 7200_000 + 60_000);
+    const log = await db.auditLog.findFirst({ where: { organizationId: A.org.id, action: "finance.pix_itau_expiration" } });
+    expect(log?.metadata).toMatchObject({ seconds: 7200 });
+    await setItauPixExpiration(A.ctx, 7 * 86400);
   });
 
   it("Pix com vencimento (cobv) usa a data do lançamento e exige CPF/CNPJ; sem Copia e Cola na resposta busca o QR do Itaú", async () => {

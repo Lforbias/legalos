@@ -3743,6 +3743,8 @@ model FeeItauPixConfig {
   webhookToken        String    @map("webhook_token")
   webhookRegisteredAt DateTime? @map("webhook_registered_at") @db.Timestamptz(3)
   webhookLastAt       DateTime? @map("webhook_last_at") @db.Timestamptz(3)
+  /// Prazo para pagar o Pix imediato (cob), em segundos. Definido no painel; padrão 7 dias.
+  cobExpirationS      Int       @default(604800) @map("cob_expiration_s")
   /// Boleto com Pix (bolecode) pela mesma conexão Itaú.
   boletoEnabled       Boolean   @default(false) @map("boleto_enabled")
   /// agência (4) + conta (7) + DAC (1)

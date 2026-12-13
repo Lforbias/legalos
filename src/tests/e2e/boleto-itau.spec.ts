@@ -38,6 +38,17 @@ test("Boleto Itaú com Pix: configuração, lançamento com linha digitável e b
   await expect(page.getByText("Boleto Itaú com Pix (bolecode)")).toBeVisible();
   await expect(page.locator("#boleto-itau").getByLabel("Agência")).toHaveValue("1500");
   await expect(page.getByText("Boleto Itaú ligado")).toBeVisible();
+
+  // prazo do Pix: padrão 7 dias; muda para 2 horas e continua salvo depois de recarregar
+  await expect(page.getByLabel("Prazo para o cliente pagar o Pix")).toHaveValue("7");
+  await expect(page.getByLabel("Unidade do prazo")).toHaveValue("dias");
+  await page.getByLabel("Prazo para o cliente pagar o Pix").fill("2");
+  await page.getByLabel("Unidade do prazo").selectOption("horas");
+  await page.getByRole("button", { name: "Salvar prazo" }).click();
+  await expect(page.getByText("Prazo salvo. Vale para os próximos Pix gerados.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Prazo para o cliente pagar o Pix")).toHaveValue("2");
+  await expect(page.getByLabel("Unidade do prazo")).toHaveValue("horas");
   await page.locator("#boleto-itau").screenshot({ path: "test-results/boleto-itau-config.png" });
   // extrato Itaú (configuração na mesma página)
   await expect(page.getByText("Extrato Itaú (conciliação bancária)")).toBeVisible();

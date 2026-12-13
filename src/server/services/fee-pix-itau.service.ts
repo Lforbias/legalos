@@ -32,7 +32,10 @@ const vaultKey = () => {
 const seal = (s: string) => encryptSecret(s, vaultKey());
 const open = (s: string) => decryptSecret(s, vaultKey());
 
-const COB_EXPIRATION_S = 7 * 24 * 3600; // cob imediata vale 7 dias
+const COB_EXPIRATION_S = 7 * 24 * 3600; // padrão: cob imediata vale 7 dias
+/** Limites do prazo do Pix imediato que o escritório pode escolher: de 10 minutos a 30 dias. */
+export const COB_EXPIRATION_MIN_S = 10 * 60;
+export const COB_EXPIRATION_MAX_S = 30 * 24 * 3600;
 const COBV_DAYS_AFTER_DUE = 30; // cobv aceita pagamento até 30 dias depois do vencimento
 export const MAX_PEM_BYTES = 20 * 1024;
 
@@ -82,7 +85,7 @@ export function pixWebhookUrl(orgId: string, token: string): string {
 export async function getItauPixStatus(ctx: TenantContext) {
   assertCan(ctx, "finance:manage");
   const row = await db.feeItauPixConfig.findUnique({ where: { organizationId: ctx.organizationId } });
-  if (!row) return { configured: false as const, enabled: false, sandbox: true, accountId: null, pixKey: "", hasCert: false, certSubject: null, certNotAfter: null, clientIdHint: null, tokenUrl: null, apiUrl: null, webhookUrl: null, webhookRegisteredAt: null, webhookLastAt: null, defaults: itau.ITAU_URLS };
+  if (!row) return { configured: false as const, enabled: false, sandbox: true, accountId: null, pixKey: "", hasCert: false, certSubject: null, certNotAfter: null, clientIdHint: null, tokenUrl: null, apiUrl: null, cobExpirationS: COB_EXPIRATION_S, webhookUrl: null, webhookRegisteredAt: null, webhookLastAt: null, defaults: itau.ITAU_URLS };
   let clientIdHint: string | null = null;
   try { const id = open(row.clientIdEnc); clientIdHint = id.length > 8 ? `${id.slice(0, 4)}…${id.slice(-4)}` : "…"; } catch { clientIdHint = null; }
   return {
@@ -97,6 +100,7 @@ export async function getItauPixStatus(ctx: TenantContext) {
     clientIdHint,
     tokenUrl: row.tokenUrl,
     apiUrl: row.apiUrl,
+    cobExpirationS: row.cobExpirationS,
     webhookUrl: pixWebhookUrl(ctx.organizationId, row.webhookToken),
     webhookRegisteredAt: row.webhookRegisteredAt,
     webhookLastAt: row.webhookLastAt,
@@ -213,6 +217,18 @@ export async function setItauPixEnabled(ctx: TenantContext, on: boolean) {
   await audit({ action: on ? "finance.pix_itau_on" : "finance.pix_itau_off", organizationId: ctx.organizationId, userId: ctx.userId, meta: ctx.meta });
 }
 
+/** Prazo para pagar o Pix imediato, escolhido pelo escritório (vale para os Pix gerados daqui em diante). */
+export async function setItauPixExpiration(ctx: TenantContext, seconds: number) {
+  assertCan(ctx, "finance:manage");
+  if (!Number.isInteger(seconds) || seconds < COB_EXPIRATION_MIN_S || seconds > COB_EXPIRATION_MAX_S) {
+    throw new ValidationError("O prazo do Pix vai de 10 minutos a 30 dias.", { cobExpiration: ["Entre 10 minutos e 30 dias."] });
+  }
+  const row = await db.feeItauPixConfig.findUnique({ where: { organizationId: ctx.organizationId }, select: { id: true } });
+  if (!row) throw new ConflictError("Cadastre as credenciais do Itaú antes.");
+  await db.feeItauPixConfig.update({ where: { organizationId: ctx.organizationId }, data: { cobExpirationS: seconds, updatedById: ctx.userId } });
+  await audit({ action: "finance.pix_itau_expiration", organizationId: ctx.organizationId, userId: ctx.userId, metadata: { seconds }, meta: ctx.meta });
+}
+
 export async function isItauPixEnabled(orgId: string): Promise<boolean> {
   const row = await db.feeItauPixConfig.findUnique({ where: { organizationId: orgId }, select: { enabled: true } });
   return !!row?.enabled;
@@ -257,7 +273,7 @@ export async function createPixCharge(ctx: TenantContext, entryId: string, kind:
   let cob: itau.CobResponse;
   try {
     cob = kind === "COB"
-      ? await itau.createCob(cfg, txid, { chave: row.pixKey, valor, expiracao: COB_EXPIRATION_S, devedor, solicitacao })
+      ? await itau.createCob(cfg, txid, { chave: row.pixKey, valor, expiracao: row.cobExpirationS || COB_EXPIRATION_S, devedor, solicitacao })
       : await itau.createCobv(cfg, txid, { chave: row.pixKey, valor, vencimento, validadeAposVencimento: COBV_DAYS_AFTER_DUE, devedor: devedor!, solicitacao });
   } catch (e) {
     await db.feePixCharge.delete({ where: { id: reserved.id } }).catch(() => undefined);
@@ -271,7 +287,7 @@ export async function createPixCharge(ctx: TenantContext, entryId: string, kind:
     await db.feePixCharge.delete({ where: { id: reserved.id } }).catch(() => undefined);
     throw new ConflictError("O Itaú criou a cobrança mas não devolveu o Pix Copia e Cola. A cobrança foi cancelada; tente de novo.");
   }
-  const expiresAt = kind === "COB" ? new Date((cob.calendario?.criacao ? Date.parse(cob.calendario.criacao) : Date.now()) + (cob.calendario?.expiracao ?? COB_EXPIRATION_S) * 1000) : null;
+  const expiresAt = kind === "COB" ? new Date((cob.calendario?.criacao ? Date.parse(cob.calendario.criacao) : Date.now()) + (Number(cob.calendario?.expiracao ?? row.cobExpirationS) || COB_EXPIRATION_S) * 1000) : null;
   await db.feePixCharge.update({ where: { id: reserved.id }, data: { status: "PENDING", pixCopiaECola: emv, location: cob.location ?? cob.loc?.location ?? null, expiresAt } });
   await audit({ action: "finance.pix_itau_charge_create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_entry", resourceId: entryId, metadata: { chargeId: reserved.id, txid, kind, value: valor }, meta: ctx.meta });
   return { id: reserved.id, txid };
