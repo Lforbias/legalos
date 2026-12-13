@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
-import { cancelPixChargeAction, checkPixChargeAction, createBolecodeAction, createPixChargeAction, saveBolecodeConfigAction, setBolecodeEnabledAction, testBolecodeAction, registerItauPixWebhookAction, saveItauPixConfigAction, setItauPixEnabledAction, testItauPixAction } from "./pix-itau-actions";
+import { cancelPixChargeAction, checkPixChargeAction, createBolecodeAction, createPixChargeAction, setItauPixExpirationAction, saveBolecodeConfigAction, setBolecodeEnabledAction, testBolecodeAction, registerItauPixWebhookAction, saveItauPixConfigAction, setItauPixEnabledAction, testItauPixAction } from "./pix-itau-actions";
 
 export type ItauPixStatusView = {
   configured: boolean;
@@ -21,6 +21,7 @@ export type ItauPixStatusView = {
   clientIdHint: string | null;
   tokenUrl: string | null;
   apiUrl: string | null;
+  cobExpirationS: number;
   webhookUrl: string | null;
   webhookRegisteredAt: string | null;
   webhookLastAt: string | null;
@@ -79,12 +80,47 @@ export function ItauPixConfigPanel({ status, accounts }: { status: ItauPixStatus
             <Badge tone={status.enabled ? "success" : "neutral"}>{status.enabled ? "Pix Itaú ligado" : "Pix Itaú desligado"}</Badge>
             <Button size="sm" variant={status.enabled ? "ghost" : "primary"} loading={pending} onClick={() => run(() => setItauPixEnabledAction(!status.enabled))}>{status.enabled ? "Desligar" : "Ligar"}</Button>
           </div>
+          <PixExpirationForm seconds={status.cobExpirationS} />
           <p className="text-xs text-muted">Antes de baixar, o sistema confere cada Pix na própria API do Itaú. A cada 15 minutos uma rotina confere os Pix em aberto, caso algum aviso se perca.</p>
         </div>
       ) : null}
       {error ? <Alert tone="error">{error}</Alert> : null}
       {done ? <Alert tone="success">{done}</Alert> : null}
     </div>
+  );
+}
+
+/** Mostra o prazo na maior unidade exata (dias, horas ou minutos). */
+export function splitExpiration(s: number): { amount: number; unit: "minutos" | "horas" | "dias" } {
+  if (s % 86400 === 0) return { amount: s / 86400, unit: "dias" };
+  if (s % 3600 === 0) return { amount: s / 3600, unit: "horas" };
+  return { amount: Math.max(1, Math.round(s / 60)), unit: "minutos" };
+}
+
+function PixExpirationForm({ seconds }: { seconds: number }) {
+  const { run, pending, error, done } = useRun();
+  const init = splitExpiration(seconds);
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        run(() => setItauPixExpirationAction(Number(fd.get("amount")), String(fd.get("unit"))), "Prazo salvo. Vale para os próximos Pix gerados.");
+      }}
+    >
+      <Field label="Prazo para o cliente pagar o Pix" htmlFor="ip-exp" hint="De 10 minutos a 30 dias. Depois disso o QR Code para de funcionar.">
+        <Input id="ip-exp" name="amount" type="number" min={1} step={1} defaultValue={init.amount} required className="w-24" />
+      </Field>
+      <Select aria-label="Unidade do prazo" name="unit" defaultValue={init.unit} className="w-32">
+        <option value="minutos">minutos</option>
+        <option value="horas">horas</option>
+        <option value="dias">dias</option>
+      </Select>
+      <Button type="submit" size="sm" variant="secondary" loading={pending}>Salvar prazo</Button>
+      {error ? <span role="alert" className="w-full text-xs text-danger">{error}</span> : null}
+      {done ? <span className="w-full text-xs text-success">{done}</span> : null}
+    </form>
   );
 }
 
