@@ -20,7 +20,7 @@ import { ensureWorkspace, listMyChannels } from "@/server/services/cowork-channe
 import { TYPE_LABEL } from "@/lib/whatsapp/constants";
 import { requireTenant } from "@/server/session";
 import { getAccount, listQuickReplies, listTemplatesLocal } from "@/server/services/whatsapp-account.service";
-import { listConversations, openConversation, teamForAssignment, type ConversationFilter } from "@/server/services/whatsapp.service";
+import { listConversations, openConversation, teamForAssignment, type ConversationDrill, type ConversationFilter } from "@/server/services/whatsapp.service";
 import { listQueues, myAvailability } from "@/server/services/chat-queue.service";
 import { AvailabilityButton } from "@/modules/whatsapp/availability-button";
 import { conversationMeta, listFields, listLabels } from "@/server/services/chat-meta.service";
@@ -57,11 +57,16 @@ function listTime(d: Date | null, tz: string): string {
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export default async function AtendimentoPage({ searchParams }: { searchParams: Promise<{ f?: string; c?: string; q?: string; fila?: string; etq?: string; num?: string; s?:string }> }) {
+export default async function AtendimentoPage({ searchParams }: { searchParams: Promise<{ f?: string; c?: string; q?: string; fila?: string; etq?: string; num?: string; s?:string; resp?: string }> }) {
   const { ctx } = await requireTenant();
   if (!can(ctx, "whatsapp:read")) return <AccessDenied />;
   const sp = await searchParams;
   const serviceStatus=SERVICE_STATUSES.includes(sp.s as ServiceStatus)?sp.s as ServiceStatus:undefined;
+  // Vindo do Painel do Chat: "pendentes" = não resolvidos (aberto, em atendimento, aguardando); resp = responsável ("ninguem" = sem responsável); fila=nenhuma = fora de fila.
+  const pendingOnly = sp.s === "pendentes";
+  const respParam = sp.resp === "ninguem" || (sp.resp && UUID.test(sp.resp)) ? sp.resp : undefined;
+  const noQueue = sp.fila === "nenhuma";
+  const sValue = pendingOnly ? "pendentes" : serviceStatus;
   const filter = serviceStatus&&isClosedService(serviceStatus)?"closed":FILTERS.find((f) => f.key === sp.f)?.key ?? "open";
   const account = await getAccount(ctx);
   const manage = can(ctx, "whatsapp:manage");
@@ -92,7 +97,16 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   const numbers = await listNumbers(ctx);
   const multi = numbers.length > 1;
   const numId = sp.num && UUID.test(sp.num) && numbers.some((n) => n.id === sp.num) ? sp.num : undefined;
-  const list = await listConversations(ctx, filter, sp.q, queueId, labelId, numId,serviceStatus);
+  const unresolvedSet = ["OPEN", "IN_SERVICE", "WAITING"];
+  const drill: ConversationDrill | undefined = pendingOnly || respParam || noQueue || (serviceStatus && unresolvedSet.includes(serviceStatus))
+    ? { ...(pendingOnly ? { serviceStatuses: unresolvedSet } : serviceStatus && unresolvedSet.includes(serviceStatus) ? { serviceStatuses: [serviceStatus] } : {}), ...(respParam ? { assignedToId: respParam === "ninguem" ? null : respParam } : {}), ...(noQueue ? { noQueue: true } : {}) }
+    : undefined;
+  const list = await listConversations(ctx, filter, sp.q, queueId, labelId, numId, drill?.serviceStatuses ? undefined : serviceStatus, drill);
+  const respName = respParam && respParam !== "ninguem" ? (await db.user.findFirst({ where: { id: respParam, memberships: { some: { organizationId: ctx.organizationId } } }, select: { name: true } }))?.name ?? "Usuário removido" : null;
+  const drillParts = [
+    pendingOnly ? "Não resolvidas" : serviceStatus ? SERVICE_STATUS_LABEL[serviceStatus] : null,
+    respParam === "ninguem" ? (noQueue ? "Ninguém delegado" : queueId ? `Fila ${queues.find((x) => x.id === queueId)?.name ?? ""}, sem responsável` : "Sem responsável") : respName,
+  ].filter(Boolean);
   const selectedId = sp.c && UUID.test(sp.c) ? sp.c : null;
   const opened = selectedId ? await openConversation(ctx, selectedId).catch(() => null) : null;
   const [team, quick, templates] = opened ? await Promise.all([teamForAssignment(ctx), listQuickReplies(ctx), listTemplatesLocal(ctx)]) : [[], [], []];
@@ -145,7 +159,11 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   }
   const qs = (o: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    if (serviceStatus && (o.f ?? filter) === filter) p.set("s", serviceStatus);
+    if ((o.f ?? filter) === filter) {
+      if (sValue) p.set("s", sValue);
+      if (respParam) p.set("resp", respParam);
+      if (noQueue && !o.fila) p.set("fila", "nenhuma");
+    }
     for (const [k, v] of Object.entries(o)) if (v) p.set(k, v);
     const s = p.toString();
     return `/atendimento${s ? `?${s}` : ""}`;
@@ -182,14 +200,15 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
           {savedViews.length>0&&<nav aria-label="Listas salvas" className="flex flex-wrap gap-2 border-b border-border p-3 text-xs">{savedViews.map(v=><Link className="rounded-full border border-border px-2 py-1" key={v.id} href={viewHref(v.payload)}>{v.name}</Link>)}</nav>}
           <form action="/atendimento" className="px-4 pb-3 pt-4">
             <input type="hidden" name="f" value={filter} />
-            {queueId ? <input type="hidden" name="fila" value={queueId} /> : null}
+            {queueId ? <input type="hidden" name="fila" value={queueId} /> : noQueue ? <input type="hidden" name="fila" value="nenhuma" /> : null}
+            {respParam ? <input type="hidden" name="resp" value={respParam} /> : null}
             {labelId ? <input type="hidden" name="etq" value={labelId} /> : null}
             {numId ? <input type="hidden" name="num" value={numId} /> : null}
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted" aria-hidden="true" />
               <Input name="q" defaultValue={sp.q ?? ""} aria-label="Buscar conversa" placeholder="Buscar conversa…" className="rounded-xl bg-surface-2 pl-9" />
             </div>
-            <details className="mt-3"><summary className="cursor-pointer text-xs text-muted">Situação do atendimento{serviceStatus ? ` · ${SERVICE_STATUS_LABEL[serviceStatus]}` : ""}</summary><div className="mt-2 flex items-center gap-2"><Select name="s" aria-label="Filtrar situação do atendimento" defaultValue={serviceStatus??""} className="h-9 min-w-0 flex-1 text-xs"><option value="">Todas as situações</option>{SERVICE_STATUSES.map(s=><option key={s} value={s}>{SERVICE_STATUS_LABEL[s]}</option>)}</Select><button type="submit" className="h-9 rounded-lg border border-border px-3 text-xs hover:bg-surface-2">Aplicar</button></div></details>
+            <details className="mt-3"><summary className="cursor-pointer text-xs text-muted">Situação do atendimento{pendingOnly ? " · Não resolvidas" : serviceStatus ? ` · ${SERVICE_STATUS_LABEL[serviceStatus]}` : ""}</summary><div className="mt-2 flex items-center gap-2"><Select name="s" aria-label="Filtrar situação do atendimento" defaultValue={sValue??""} className="h-9 min-w-0 flex-1 text-xs"><option value="">Todas as situações</option><option value="pendentes">Não resolvidas</option>{SERVICE_STATUSES.map(s=><option key={s} value={s}>{SERVICE_STATUS_LABEL[s]}</option>)}</Select><button type="submit" className="h-9 rounded-lg border border-border px-3 text-xs hover:bg-surface-2">Aplicar</button></div></details>
           </form>
           <nav aria-label="Caixas de conversa" className="flex flex-wrap gap-1.5 border-b border-border px-4 pb-3">
             {FILTERS.map((f) => (
@@ -207,7 +226,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
               <summary className="flex cursor-pointer items-center gap-1 px-3 py-1.5 text-xs text-muted hover:bg-surface-2"><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" /> Filtros{activeFilters > 0 ? ` (${activeFilters})` : ""}</summary>
               {queues.length > 0 ? (
                 <div className="flex flex-wrap gap-1 p-2" data-testid="wa-queue-filter">
-                  <Link href={qs({ f: filter, q: sp.q, etq: labelId, num: numId })} className={`rounded-md px-2 py-1 text-xs ${!queueId ? "bg-primary text-primary-fg" : "hover:bg-surface-2"}`}>Todas as filas</Link>
+                  <Link href={qs({ f: filter, q: sp.q, fila: noQueue ? "todas" : undefined, etq: labelId, num: numId })} className={`rounded-md px-2 py-1 text-xs ${!queueId ? "bg-primary text-primary-fg" : "hover:bg-surface-2"}`}>Todas as filas</Link>
                   {queues.map((x) => (
                     <Link key={x.id} href={qs({ f: filter, q: sp.q, fila: x.id, etq: labelId, num: numId })} className={`rounded-md px-2 py-1 text-xs ${x.id === queueId ? "bg-primary text-primary-fg" : "hover:bg-surface-2"}`}>
                       {x.name}{x.waiting > 0 ? ` (${x.waiting} na espera)` : ""}
@@ -224,6 +243,15 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 </div>
               ) : null}
             </details>
+          ) : null}
+          {drillParts.length ? (
+            <div className="flex items-center justify-between gap-2 border-b border-border bg-primary/5 px-3 py-2 text-xs" data-testid="wa-drill">
+              <span className="min-w-0 truncate"><span className="text-muted">Do painel: </span><span className="font-medium">{drillParts.join(" · ")}</span></span>
+              <span className="flex shrink-0 items-center gap-3">
+                <Link href="/atendimento/painel" className="text-muted underline underline-offset-2 hover:text-fg">Painel</Link>
+                <Link href="/atendimento" className="font-medium text-primary-text underline underline-offset-2">Limpar</Link>
+              </span>
+            </div>
           ) : null}
           <div className="border-b border-border px-3 py-1 text-[11px] text-muted" aria-live="polite">Exibindo {list.length} {list.length === 1 ? "conversa" : "conversas"}</div>
           <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2" data-testid="wa-list">

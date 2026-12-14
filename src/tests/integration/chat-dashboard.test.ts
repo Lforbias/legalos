@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { ForbiddenError } from "@/lib/permissions/check";
 import { sealBytes } from "@/lib/security/pfx";
 import { chatDashboard } from "@/server/services/chat-dashboard.service";
+import { listConversations } from "@/server/services/whatsapp.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 
 const saved = { ...process.env };
@@ -64,6 +65,31 @@ describe("LegalOS Chat — painel de controle", () => {
     expect(d.unresolved.rows.find((r) => r.kind === "QUEUE" && r.name === "Documentos")).toMatchObject({ waiting: 1, total: 1 });
     expect(d.unresolved.totals).toEqual({ open: 1, inService: 1, waiting: 1, total: 3 });
     expect(d.status).toMatchObject({ open: 1, inService: 1, waiting: 1, resolved: 1, closed: 0 });
+  });
+
+  it("cada número do painel abre exatamente essas conversas na lista (mesmo recorte)", async () => {
+    const pend = ["OPEN", "IN_SERVICE", "WAITING"];
+    const ids_ = async (drill: Parameters<typeof listConversations>[7], queueId?: string) => (await listConversations(A.ctx, "open", undefined, queueId, undefined, undefined, undefined, drill)).map((c) => c.id).sort();
+    const queue = await db.whatsappQueue.findFirstOrThrow({ where: { organizationId: A.org.id, name: "Documentos" } });
+    // Ana: 1 em atendimento
+    expect(await ids_({ serviceStatuses: ["IN_SERVICE"], assignedToId: agent.user.id })).toEqual([ids.mine]);
+    expect(await ids_({ serviceStatuses: ["OPEN"], assignedToId: agent.user.id })).toEqual([]);
+    // Ninguém delegado: sem responsável e fora de fila
+    expect(await ids_({ serviceStatuses: ["OPEN"], assignedToId: null, noQueue: true })).toEqual([ids.loose]);
+    expect(await ids_({ serviceStatuses: pend, assignedToId: null, noQueue: true })).toEqual([ids.loose]);
+    // Fila Documentos sem responsável
+    expect(await ids_({ serviceStatuses: ["WAITING"], assignedToId: null }, queue.id)).toEqual([ids.queued]);
+    // Total do cabeçalho: todos os não resolvidos (o resolvido fica de fora)
+    expect(await ids_({ serviceStatuses: pend })).toEqual([ids.mine, ids.loose, ids.queued].sort());
+    // Fila desativada: a conversa conta como "ninguém delegado" no painel e também aparece no clique
+    await db.whatsappQueue.update({ where: { id: queue.id }, data: { active: false } });
+    try {
+      const d = await chatDashboard(A.ctx);
+      expect(d.unresolved.rows.find((r) => r.key === "none")).toMatchObject({ waiting: 1, total: 2 });
+      expect(await ids_({ serviceStatuses: pend, assignedToId: null, noQueue: true })).toEqual([ids.loose, ids.queued].sort());
+    } finally {
+      await db.whatsappQueue.update({ where: { id: queue.id }, data: { active: true } });
+    }
   });
 
   it("séries do período: novos chats, atendimentos, mensagens e acumulado", async () => {

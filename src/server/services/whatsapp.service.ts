@@ -29,15 +29,22 @@ const listSelect = {
   labels: { select: { label: { select: { id: true, name: true, color: true } } }, orderBy: { label: { name: "asc" } } },
 } satisfies Prisma.WhatsappConversationSelect;
 
-export async function listConversations(ctx: TenantContext, filter: ConversationFilter = "open", search?: string, queueId?: string, labelId?: string, accountId?: string,serviceStatus?:string) {
+/** Recorte vindo do Painel do Chat: mesma conta do painel (situação do atendimento + responsável + fila), sem exigir conversa "aberta". */
+export type ConversationDrill = { serviceStatuses?: string[]; assignedToId?: string | null; noQueue?: boolean };
+
+export async function listConversations(ctx: TenantContext, filter: ConversationFilter = "open", search?: string, queueId?: string, labelId?: string, accountId?: string,serviceStatus?:string, drill?: ConversationDrill) {
   assertCan(ctx, "whatsapp:read");
   const where: Prisma.WhatsappConversationWhereInput = { organizationId: ctx.organizationId };
   if(serviceStatus)where.serviceStatus=serviceStatus;
+  if (drill?.serviceStatuses?.length) where.serviceStatus = { in: drill.serviceStatuses };
   if (filter === "closed") where.status = "CLOSED";
-  else where.status = "OPEN";
+  else if (!drill?.serviceStatuses?.length) where.status = "OPEN";
   if (filter === "mine") where.assignedToId = ctx.userId;
   if (filter === "unassigned") where.assignedToId = null;
+  if (drill && drill.assignedToId !== undefined) where.assignedToId = drill.assignedToId;
   if (queueId) where.queueId = queueId;
+  // "Ninguém delegado" no painel inclui conversas de filas desativadas (o painel só lista filas ativas).
+  else if (drill?.noQueue) where.AND = [{ OR: [{ queueId: null }, { queue: { active: false } }] }];
   if (accountId) where.accountId = accountId;
   if (labelId) where.labels = { some: { labelId } };
   const q = search?.trim().slice(0, 80);
