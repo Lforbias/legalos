@@ -9,17 +9,20 @@ import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
-import { ActivityCard } from "@/modules/activities/activity-card";
+import { AgendaRow, AgendaSummary, MonthChip, WeekItem } from "@/modules/agenda/calendar";
 import { addDays, formatYmd, isYmd, todayYmd, weekday } from "@/lib/dates/ymd";
 import { cn } from "@/lib/utils";
 import { can } from "@/server/context";
-import { activityFilterSchema, listActivities } from "@/server/services/activity.service";
+import { activityFilterSchema, listActivities, type Activity } from "@/server/services/activity.service";
 import { listActiveMembers } from "@/server/services/members";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Agenda" };
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const WEEK = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+const WEEK_LONG = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+/** Quantas atividades cabem num dia da grade do mês antes do "+N mais". */
+const MONTH_CELL_MAX = 3;
 const VIEWS = [{ value: "dia", label: "Dia" }, { value: "semana", label: "Semana" }, { value: "mes", label: "Mês" }, { value: "lista", label: "Lista" }] as const;
 type SearchParams = { mes?: string; data?: string; visao?: string; tipo?: string; responsavel?: string; closed?: string };
 
@@ -33,7 +36,9 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const ym = selected.slice(0, 7);
   const first = `${ym}-01`;
   const from = view === "dia" ? selected : view === "semana" ? addDays(selected, -((weekday(selected) + 6) % 7)) : view === "mes" ? addDays(first, -weekday(first)) : selected;
-  const length = view === "dia" ? 1 : view === "semana" ? 7 : view === "mes" ? 42 : 31;
+  const monthDays = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+  // mês: só as semanas que o mês ocupa (4 a 6 linhas), em vez de sempre 6
+  const length = view === "dia" ? 1 : view === "semana" ? 7 : view === "mes" ? Math.ceil((weekday(first) + monthDays) / 7) * 7 : 31;
   const to = addDays(from, length - 1);
   const filters = activityFilterSchema.safeParse({ from, to, kind: sp.tipo || undefined, assigneeId: sp.responsavel || undefined, includeClosed: sp.closed === "1" });
   const [data, members] = await Promise.all([
@@ -41,6 +46,14 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     listActiveMembers(ctx),
   ]);
   const days = Array.from({ length }, (_, i) => addDays(from, i));
+  const byDay = new Map<string, Activity[]>();
+  for (const item of data.items) if (item.date) byDay.set(item.date, [...(byDay.get(item.date) ?? []), item]);
+  // No dia: compromissos com hora primeiro (em ordem), depois os de dia todo, prazos e tarefas.
+  const rank = (i: Activity) => (i.kind === "EVENT" ? (i.time ? 0 : 1) : i.kind === "DEADLINE" ? 2 : 3);
+  for (const list of byDay.values()) list.sort((a, b) => rank(a) - rank(b) || (a.time ?? "").localeCompare(b.time ?? ""));
+  const grid = view === "mes" || view === "semana";
+  // Lista (e mês/semana no celular): só os dias com atividade; no Dia, o próprio dia mesmo vazio.
+  const listDays = days.filter((d) => view === "dia" || ((byDay.get(d)?.length ?? 0) > 0 && (view !== "mes" || d.startsWith(ym))));
   const shifted = (direction: number) => view === "mes"
     ? new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + direction, 1)).toISOString().slice(0, 10)
     : addDays(selected, direction * (view === "dia" ? 1 : view === "semana" ? 7 : 31));
@@ -98,34 +111,80 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
             {VIEWS.map((v) => <Link key={v.value} href={href(selected, v.value)} aria-current={view === v.value ? "page" : undefined} className={cn("rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary", view === v.value ? "bg-surface-3 font-medium text-fg" : "text-muted hover:text-fg")}>{v.label}</Link>)}
           </nav>
         </div>
-        <p className="text-xs leading-5 text-muted">{data.total} atividade(s) no período. {data.truncated ? "Exibindo até 300; refine os filtros. " : ""}Tarefas sem data ficam na lista de tarefas.</p>
-        <div className={view === "mes" || view === "semana" ? "grid gap-2 md:grid-cols-7" : "space-y-3"}>
-          {days.map((day) => {
-            const items = data.items.filter((i) => i.date === day);
-            if (view === "lista" && !items.length) return null;
+        <AgendaSummary items={data.items} today={today} truncated={data.truncated} />
+
+        {view === "mes" ? (
+          <div className="hidden overflow-hidden rounded-xl border border-border bg-surface md:block" data-testid="agenda-month">
+            <div className="grid grid-cols-7 border-b border-border bg-surface-2">
+              {WEEK.map((w) => <div key={w} className="px-2.5 py-2 text-[11px] font-medium uppercase tracking-wide text-muted">{w}</div>)}
+            </div>
+            <div className="grid auto-rows-[minmax(7.25rem,auto)] grid-cols-7">
+              {days.map((day, idx) => {
+                const items = byDay.get(day) ?? [];
+                const shown = items.slice(0, items.length > MONTH_CELL_MAX ? MONTH_CELL_MAX - 1 : MONTH_CELL_MAX);
+                const rest = items.length - shown.length;
+                const isToday = day === today;
+                const outside = !day.startsWith(ym);
+                return (
+                  <section key={day} aria-label={`${WEEK_LONG[weekday(day)]}, ${formatYmd(day)}: ${items.length} atividade(s)`} className={cn("min-w-0 border-border p-1.5", idx % 7 !== 6 && "border-r", idx < days.length - 7 && "border-b", outside && "bg-surface-2/50")}>
+                    <Link href={href(day, "dia")} aria-label={`Abrir o dia ${formatYmd(day)}`} aria-current={isToday ? "date" : undefined} className={cn("mb-1 ml-0.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-xs font-medium tabular-nums transition-colors", isToday ? "bg-primary text-primary-fg" : outside ? "text-muted hover:bg-surface-3" : "text-fg hover:bg-surface-3")}>
+                      {Number(day.slice(8))}
+                    </Link>
+                    <div className="space-y-px">
+                      {shown.map((i) => <MonthChip key={`${i.kind}:${i.id}`} item={i} today={today} />)}
+                      {rest > 0 ? <Link href={href(day, "dia")} className="block rounded px-1.5 py-0.5 text-xs font-medium text-muted hover:bg-surface-3 hover:text-fg">+{rest} mais</Link> : null}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {view === "semana" ? (
+          <div className="hidden gap-2 md:grid md:grid-cols-7" data-testid="agenda-week">
+            {days.map((day) => {
+              const items = byDay.get(day) ?? [];
+              const isToday = day === today;
+              return (
+                <section key={day} aria-label={`${WEEK_LONG[weekday(day)]}, ${formatYmd(day)}`} className={cn("flex min-h-64 min-w-0 flex-col rounded-xl border bg-surface", isToday ? "border-primary/50" : "border-border")}>
+                  <Link href={href(day, "dia")} className="flex items-baseline justify-between gap-1 border-b border-border px-2.5 py-2 hover:bg-surface-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wide text-muted">{WEEK[weekday(day)]}</span>
+                    <span className={cn("inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-sm font-semibold tabular-nums", isToday && "bg-primary text-primary-fg")} aria-current={isToday ? "date" : undefined}>{Number(day.slice(8))}</span>
+                  </Link>
+                  <div className="flex-1 space-y-1.5 p-1.5">
+                    {items.map((i) => <WeekItem key={`${i.kind}:${i.id}`} item={i} today={today} />)}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        ) : null}
+
+        <div className={cn("space-y-3", grid && "md:hidden")} data-testid="agenda-list">
+          {listDays.map((day) => {
+            const items = byDay.get(day) ?? [];
             const isToday = day === today;
-            const outsideMonth = view === "mes" && !day.startsWith(ym);
             return (
-              <section key={day} aria-label={formatYmd(day)} className={cn(
-                "min-w-0 rounded-xl border p-3",
-                isToday ? "border-primary/50 bg-info-bg" : "border-border bg-surface",
-                (view === "mes" || view === "semana") && "md:min-h-32",
-                outsideMonth && "bg-surface-2/50 text-muted",
-                view === "mes" && !items.length && !isToday && "hidden md:block",
-              )}>
-                <h3 className="mb-3 flex flex-wrap items-center justify-between gap-1 text-xs font-medium">
-                  <span><span className="text-muted">{WEEK[weekday(day)]}</span> · <time dateTime={day} aria-current={isToday ? "date" : undefined}>{day.slice(8)}/{day.slice(5, 7)}</time></span>
-                  {isToday ? <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-fg">Hoje</span> : null}
+              <section key={day} aria-label={formatYmd(day)} className={cn("overflow-hidden rounded-xl border bg-surface", isToday ? "border-primary/50" : "border-border")}>
+                <h3 className="flex items-center gap-3 border-b border-border bg-surface-2/60 px-3 py-2">
+                  <span className={cn("inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold tabular-nums", isToday ? "bg-primary text-primary-fg" : "border border-border bg-surface text-fg")}>{Number(day.slice(8))}</span>
+                  <span className="min-w-0 text-sm">
+                    <span className="inline-block font-medium first-letter:uppercase">{WEEK_LONG[weekday(day)]}</span>
+                    <span className="text-muted"> · <time dateTime={day} aria-current={isToday ? "date" : undefined}>{formatYmd(day)}</time></span>
+                  </span>
+                  <span className={cn("ml-auto shrink-0 text-xs", isToday ? "font-medium text-primary-text" : "text-muted")}>{isToday ? "Hoje" : `${items.length} atividade(s)`}</span>
                 </h3>
-                <div className={cn("gap-3", view === "dia" || view === "lista" ? "grid lg:grid-cols-2 xl:grid-cols-3" : "space-y-2")}>
-                  {items.map((i) => <ActivityCard key={`${i.kind}:${i.id}`} item={i} />)}
-                  {!items.length ? <p className="py-2 text-xs text-muted">Sem atividades.</p> : null}
-                </div>
+                {items.length ? (
+                  <ul className="divide-y divide-border">{items.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
+                ) : (
+                  <p className="px-3 py-6 text-center text-sm text-muted">Nada marcado para este dia.</p>
+                )}
               </section>
             );
           })}
         </div>
-        {!data.total ? <Card className="px-6 py-8 text-center"><p className="text-sm font-medium">Nenhuma atividade no período.</p><p className="mt-1 text-xs text-muted">Escolha outra data{hasFilters ? " ou limpe os filtros" : " para consultar a agenda"}.</p>{hasFilters ? <Link href={clearHref} className="mt-3 inline-block text-sm underline underline-offset-4">Limpar filtros</Link> : null}</Card> : null}
+        {!data.total && view !== "dia" ? <Card className="px-6 py-8 text-center"><p className="text-sm font-medium">Nenhuma atividade no período.</p><p className="mt-1 text-xs text-muted">Escolha outra data{hasFilters ? " ou limpe os filtros" : " para consultar a agenda"}.</p>{hasFilters ? <Link href={clearHref} className="mt-3 inline-block text-sm underline underline-offset-4">Limpar filtros</Link> : null}</Card> : null}
       </section>
     </div>
   );

@@ -6,7 +6,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
-import { deleteDriveAction, disconnectDriveAction, pullFromDriveAction, saveDriveCredentialsAction, sendToDriveAction, setDriveEnabledAction, unlinkDriveAction } from "./actions";
+import { deleteDriveAction, disconnectDriveAction, includeOldDocumentsInDriveAction, retryDriveFailuresAction, setDriveAutoSyncAction, pullFromDriveAction, saveDriveCredentialsAction, sendToDriveAction, setDriveEnabledAction, unlinkDriveAction } from "./actions";
 
 function useRun() {
   const router = useRouter();
@@ -84,6 +84,55 @@ export function DriveSettingsPanel({ s }: { s: { vault: boolean; redirectUri: st
           </Button>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+export function DriveAutoSyncPanel({ s }: { s: { autoSync: boolean; includesOld: boolean; notSentOld: number; pending: number; failed: number; lastError: string | null } }) {
+  const { run, pending, error, done } = useRun();
+  return (
+    <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="font-medium">Envio automático</p>
+          <p className="text-xs text-muted">
+            {s.autoSync ? "Ligado: cada documento novo (e cada nova versão) vai sozinho para a pasta do cliente / do processo em poucos minutos." : "Desligado: os documentos só vão ao Drive pelo botão na página de cada documento."}
+          </p>
+        </div>
+        <Button size="sm" variant={s.autoSync ? "secondary" : "primary"} loading={pending} onClick={() => run(() => setDriveAutoSyncAction(!s.autoSync))}>
+          {s.autoSync ? "Desligar envio automático" : "Ligar envio automático"}
+        </Button>
+      </div>
+      {error ? <Alert tone="error">{error}</Alert> : null}
+      {done ? <Alert tone="success">{done}</Alert> : null}
+      {s.autoSync ? (
+        <ul className="space-y-1 text-xs text-muted">
+          {s.pending > 0 ? <li>{s.pending} documento(s) na fila, aguardando envio ou nova tentativa.</li> : null}
+          {s.failed > 0 ? (
+            <li className="flex flex-wrap items-center gap-2 text-danger">
+              {s.failed} documento(s) não foram enviados depois de várias tentativas{s.lastError ? ` (último erro: ${s.lastError})` : ""}.
+              <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => retryDriveFailuresAction(), "Os documentos voltaram para a fila.")}>Tentar de novo</Button>
+            </li>
+          ) : null}
+          {!s.includesOld && s.notSentOld > 0 ? (
+            <li className="flex flex-wrap items-center gap-2">
+              {s.notSentOld} documento(s) guardados antes de ligar o envio automático ainda não estão no Drive.
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={pending}
+                onClick={() => {
+                  if (!window.confirm(`Enviar ao Drive os ${s.notSentOld} documento(s) que já estavam guardados? Eles vão aos poucos, em segundo plano. Processos sigilosos continuam fora.`)) return;
+                  run(() => includeOldDocumentsInDriveAction(), "Os documentos antigos entraram na fila e vão aos poucos.");
+                }}
+              >
+                Enviar os antigos também
+              </Button>
+            </li>
+          ) : null}
+          {s.pending === 0 && s.failed === 0 && (s.includesOld || s.notSentOld === 0) ? <li>Tudo em dia.</li> : null}
+        </ul>
+      ) : null}
     </div>
   );
 }
