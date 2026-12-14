@@ -451,7 +451,7 @@ export default async function CaseDetailPage({
           canWrite={can(ctx, "documents:write")}
           timezone={tz}
           revalidate={`/processos/${c.id}`}
-          documents={(await listDocuments(ctx, { caseId: c.id })).map((d) => ({ id: d.id, name: d.name, sizeBytes: d.sizeBytes, createdAt: d.createdAt.toISOString(), currentVersion: d.currentVersion }))}
+          documents={(await listDocuments(ctx, { caseId: c.id })).map((d) => ({ id: d.id, name: d.name, mimeType: d.mimeType, sizeBytes: d.sizeBytes, createdAt: d.createdAt.toISOString(), currentVersion: d.currentVersion }))}
         />
       ) : null}
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileText, Search, Upload } from "lucide-react";
+import { Download, Eye, FileText, Search, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -11,8 +11,9 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { formatDateTime } from "@/lib/dates/format";
 import { formatBytes } from "@/lib/format/phone";
 import { deleteDocumentAction } from "@/modules/cases/actions";
+import { DocumentViewer } from "./document-viewer";
 
-export type DocumentRow = { id: string; name: string; sizeBytes: number; createdAt: string; currentVersion: number };
+export type DocumentRow = { id: string; name: string; mimeType?: string; sizeBytes: number; createdAt: string; currentVersion: number };
 
 const ACCEPT = ".pdf,.png,.jpg,.jpeg,.docx,.xlsx,.pptx,.odt,.doc,.xls,.txt,.csv";
 
@@ -41,6 +42,8 @@ export function DocumentsPanel({
   const [pending, startTransition] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
   const [query, setQuery] = React.useState("");
+  const [viewing, setViewing] = React.useState<DocumentRow | null>(null);
+  const closeViewer = React.useCallback(() => setViewing(null), []);
   const visibleDocuments = documents.filter((document) => document.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const inputId = owner.caseId ? "document-file" : `document-file-${owner.clientId ?? "repository"}`;
 
@@ -124,6 +127,14 @@ export function DocumentsPanel({
                 </div>
               </div>
               <div className="flex items-start gap-2">
+                <button
+                  type="button"
+                  onClick={() => setViewing(d)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface-2 px-3 text-sm hover:bg-surface-3"
+                  aria-label={`Visualizar ${d.name}`}
+                >
+                  <Eye className="h-3.5 w-3.5" aria-hidden /> Visualizar
+                </button>
                 <a
                   href={`/api/documents/${d.id}`}
                   className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface-2 px-3 text-sm hover:bg-surface-3"
@@ -144,6 +155,7 @@ export function DocumentsPanel({
             </li>
           ))}
         </ul>
+        {viewing ? <DocumentViewer doc={viewing} onClose={closeViewer} /> : null}
       </CardBody>
     </Card>
   );

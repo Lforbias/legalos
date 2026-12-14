@@ -77,15 +77,21 @@ async function api(f: FetchFn, accessToken: string, url: string, init: RequestIn
 
 const escapeQ = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 
+/** Dono de uma subpasta criada pelo LegalOS (cliente ou processo): a pasta é achada pela marca, não pelo nome (o nome pode mudar). */
+export type FolderOwner = { parentId: string; id: string; key?: "legalosClientId" | "legalosCaseId"; parentResourceKey?: string | null };
+
 /** Localiza uma pasta acessível ao aplicativo ou cria uma nova no mesmo local. */
-export async function ensureFolder(accessToken: string, name: string, f: FetchFn = fetch, client?: { parentId: string; id: string }): Promise<string> {
-  const location = client
-    ? `'${escapeQ(client.parentId)}' in parents and appProperties has { key='legalosClientId' and value='${escapeQ(client.id)}' }`
+export async function ensureFolder(accessToken: string, name: string, f: FetchFn = fetch, owner?: FolderOwner): Promise<string> {
+  const key = owner?.key ?? "legalosClientId";
+  const location = owner
+    ? `'${escapeQ(owner.parentId)}' in parents and appProperties has { key='${key}' and value='${escapeQ(owner.id)}' }`
     : `'root' in parents and name='${escapeQ(name)}'`;
   const q = `${location} and mimeType='${GOOGLE_FOLDER_MIME}' and trashed=false`;
-  const found = (await (await api(f, accessToken, `${API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1&spaces=drive`)).json()) as { files?: { id: string }[] };
+  const keys = owner?.parentResourceKey ? { "X-Goog-Drive-Resource-Keys": `${owner.parentId}/${owner.parentResourceKey}` } : undefined;
+  const found = (await (await api(f, accessToken, `${API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1&spaces=drive${owner ? "&supportsAllDrives=true&includeItemsFromAllDrives=true" : ""}`, keys ? { headers: keys } : {})).json()) as { files?: { id: string }[] };
   if (found.files?.[0]) return found.files[0].id;
-  const made = (await (await api(f, accessToken, `${API}/files?fields=id`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, mimeType: GOOGLE_FOLDER_MIME, ...(client ? { parents: [client.parentId], appProperties: { legalosClientId: client.id } } : {}) }) })).json()) as { id: string };
+  const safeName = name.replace(/[\\/]/g, "-").replace(/\s+/g, " ").trim().slice(0, 150) || "Sem nome";
+  const made = (await (await api(f, accessToken, `${API}/files?fields=id${owner ? "&supportsAllDrives=true" : ""}`, { method: "POST", headers: { "Content-Type": "application/json", ...keys }, body: JSON.stringify({ name: safeName, mimeType: GOOGLE_FOLDER_MIME, ...(owner ? { parents: [owner.parentId], appProperties: { [key]: owner.id } } : {}) }) })).json()) as { id: string };
   return made.id;
 }
 
@@ -125,6 +131,14 @@ export async function uploadFile(accessToken: string, p: { name: string; mimeTyp
   const res = await api(f, accessToken, `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink,mimeType`, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}`, ...(p.parentResourceKey ? { "X-Goog-Drive-Resource-Keys": `${p.parentId}/${p.parentResourceKey}` } : {}) }, body });
   const j = (await res.json()) as { id: string; webViewLink?: string; mimeType?: string };
   return { id: j.id, webViewLink: j.webViewLink ?? `https://drive.google.com/file/d/${j.id}/view`, isGoogleDoc: j.mimeType === GOOGLE_DOC_MIME };
+}
+
+/** Troca o conteúdo de um arquivo que já está no Drive (mesmo link). Documento Google não é sobrescrito (perderia a edição feita lá). */
+export async function updateFileContent(accessToken: string, p: { fileId: string; mimeType: string; buffer: Buffer }, f: FetchFn = fetch): Promise<{ id: string; webViewLink: string }> {
+  if (p.buffer.length > MAX_DRIVE_BYTES) throw new DriveError("Arquivo grande demais para enviar ao Drive.");
+  const res = await api(f, accessToken, `${UPLOAD}/files/${encodeURIComponent(p.fileId)}?uploadType=media&supportsAllDrives=true&fields=id,webViewLink`, { method: "PATCH", headers: { "Content-Type": p.mimeType }, body: new Uint8Array(p.buffer) });
+  const j = (await res.json()) as { id: string; webViewLink?: string };
+  return { id: j.id, webViewLink: j.webViewLink ?? `https://drive.google.com/file/d/${j.id}/view` };
 }
 
 /** Baixa o conteúdo: Documento Google → exporta como .docx; outros arquivos → conteúdo original. */

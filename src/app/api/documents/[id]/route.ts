@@ -18,7 +18,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const version = vParam && /^[0-9]{1,5}$/.test(vParam) ? Number(vParam) : undefined;
     const doc = await getDocumentForDownload(tenant.ctx, parsed.data, version);
     const inline = req.nextUrl.searchParams.get("inline") === "1";
-    if (inline && !["application/pdf", "image/png", "image/jpeg", "text/html"].includes(doc.mimeType)) return NextResponse.json({ error: "Este formato só está disponível para download." }, { status: 415 });
+    const baseMime = doc.mimeType.split(";")[0]!.trim().toLowerCase();
+    if (inline && !["application/pdf", "image/png", "image/jpeg", "text/html", "text/plain", "text/csv"].includes(baseMime)) return NextResponse.json({ error: "Este formato só está disponível para download." }, { status: 415 });
     const stream = await getObjectStream(doc.storageKey).catch(() => null);
     if (!stream) return NextResponse.json({ error: "Arquivo indisponível no armazenamento." }, { status: 410 });
     const asciiName = doc.name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");

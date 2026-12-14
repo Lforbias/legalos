@@ -669,6 +669,7 @@ model Case {
   appeals                   CaseAppeal[]
   coworkChannels            CoworkChannel[]
   coworkMeetings            CoworkMeeting[]
+  driveFolder               CaseDriveFolder?
 
   @@index([organizationId, departmentId, nature])
   @@index([organizationId, archivedAt])
@@ -855,6 +856,7 @@ model Document {
   petitionAttachments PetitionAttachment[]
   texts               DocumentText[]
   driveLink           DocumentDriveLink?
+  driveSync           DocumentDriveSync?
   bookmarks           DocumentBookmark[]
   classifications     DocumentClassification[]
   reviews             DocumentReview[]
@@ -3001,6 +3003,10 @@ model GoogleIntegration {
   enabled         Boolean   @default(false)
   folderId        String?   @map("folder_id")
   folderName      String    @default("LegalOS") @map("folder_name")
+  /// Envio automático: todo documento que entra no LegalOS vai sozinho para o Drive (pasta do cliente / do processo).
+  autoSync        Boolean   @default(true) @map("auto_sync")
+  /// Só documentos criados a partir desta data entram no envio automático. Nulo = todos (inclui os antigos).
+  autoSyncFrom    DateTime? @default(now()) @map("auto_sync_from") @db.Timestamptz(3)
   connectedById   String?   @map("connected_by_id") @db.Uuid
   connectedAt     DateTime? @map("connected_at") @db.Timestamptz(3)
   lastError       String?   @map("last_error")
@@ -3028,6 +3034,34 @@ model DocumentDriveLink {
 
   @@index([organizationId])
   @@map("document_drive_links")
+}
+
+/// Pasta do processo no Drive (dentro da pasta do cliente, ou na pasta geral se o processo não tem cliente).
+model CaseDriveFolder {
+  caseId   String @id @map("case_id") @db.Uuid
+  folderId String @map("folder_id")
+  name     String
+  parentId String @map("parent_id")
+  case     Case   @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("case_drive_folders")
+}
+
+/// Controle do envio automático ao Drive: só existe enquanto o envio de um documento está em andamento ou falhando.
+/// Some quando o envio dá certo. FAILED = desistiu depois de várias tentativas (o escritório pode mandar tentar de novo).
+model DocumentDriveSync {
+  documentId     String   @id @map("document_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  status         String   @default("PENDING")
+  attempts       Int      @default(0)
+  nextAttemptAt  DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError      String?  @map("last_error")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@map("document_drive_syncs")
 }
 
 /// 3.0-F8: sugestão de categoria feita pela IA. Nunca altera o documento sozinha: PENDING até alguém aceitar ou corrigir.

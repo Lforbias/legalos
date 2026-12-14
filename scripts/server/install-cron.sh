@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Instala os agendamentos do LegalOS em /etc/cron.d/legalos (como root). Pode rodar de novo sem problema.
 #   a cada minuto  → entrega de webhooks
+#   a cada 2 min   → envio automático de documentos ao Google Drive
 #   a cada 5 min   → fila de e-mails e SLA de resposta do Chat
 #   a cada 15 min  → avisos judiciais (intimação nova ao responsável, falha de captura, resumo das 8h)
 #   a cada 30 min  → publicações do DJEN (fonte pública, não é Box)
@@ -19,6 +20,7 @@ SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 * * * * *    root $S/cron-call.sh webhooks
 */5 * * * *  root $S/cron-call.sh mail
+*/2 * * * *  root $S/cron-call.sh drive
 17 * * * *   root $S/cron-call.sh billing
 7 * * * *    root $S/cron-call.sh whatsapp-billing
 4-59/15 * * * * root $S/cron-call.sh pix-itau

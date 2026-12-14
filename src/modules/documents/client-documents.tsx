@@ -40,7 +40,7 @@ export async function ClientDocuments({ ctx, clientId, revalidate }: {
         revalidate={revalidate}
         title="Documentos do cliente"
         searchable
-        documents={documents.map((document) => ({ id: document.id, name: document.name, sizeBytes: document.sizeBytes, createdAt: document.createdAt.toISOString(), currentVersion: document.currentVersion }))}
+        documents={documents.map((document) => ({ id: document.id, name: document.name, mimeType: document.mimeType, sizeBytes: document.sizeBytes, createdAt: document.createdAt.toISOString(), currentVersion: document.currentVersion }))}
       />
       {cases.map((process) => (
         <DocumentsPanel
@@ -52,7 +52,7 @@ export async function ClientDocuments({ ctx, clientId, revalidate }: {
           title={`Documentos · ${process.number || process.title}`}
           description="Pasta deste processo dentro dos documentos do cliente."
           searchable
-          documents={(documentsByCase.get(process.id) ?? []).map((document) => ({ id: document.id, name: document.name, sizeBytes: document.sizeBytes, createdAt: document.createdAt.toISOString(), currentVersion: document.currentVersion }))}
+          documents={(documentsByCase.get(process.id) ?? []).map((document) => ({ id: document.id, name: document.name, mimeType: document.mimeType, sizeBytes: document.sizeBytes, createdAt: document.createdAt.toISOString(), currentVersion: document.currentVersion }))}
         />
       ))}
       <LinkedDocumentsCard

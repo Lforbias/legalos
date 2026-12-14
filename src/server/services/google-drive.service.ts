@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { buildAuthUrl, downloadFile, DriveError, ensureFolder, exchangeCode, getWritableDriveFolder, isConvertible, parseDriveFolder, refreshAccessToken, revokeToken, uploadFile, type FetchFn } from "@/lib/google/drive";
+import { Prisma } from "@prisma/client";
+import { buildAuthUrl, downloadFile, DriveError, ensureFolder, exchangeCode, getWritableDriveFolder, isConvertible, parseDriveFolder, refreshAccessToken, revokeToken, updateFileContent, uploadFile, type FetchFn } from "@/lib/google/drive";
 import { db } from "@/lib/db/client";
+import { logger } from "@/lib/logging/logger";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { certKey, openBytes, sealBytes } from "@/lib/security/pfx";
 import { getObjectStream } from "@/lib/storage/local-storage";
@@ -147,13 +149,17 @@ export async function driveEnabled(ctx: TenantContext): Promise<boolean> {
 }
 
 async function accessFor(ctx: TenantContext, f: FetchFn) {
-  const g = await load(ctx.organizationId);
+  return accessForOrg(ctx.organizationId, f);
+}
+
+async function accessForOrg(organizationId: string, f: FetchFn) {
+  const g = await load(organizationId);
   if (!g?.enabled || !g.refreshTokenEnc) throw new ConflictError("O Google Drive não está ligado neste escritório.");
   try {
     const access = await refreshAccessToken({ clientId: g.clientId, clientSecret: secretOf(g), refreshToken: openBytes(g.refreshTokenEnc, requireKey()).toString("utf8") }, f);
     return { g, access };
   } catch (e) {
-    if (e instanceof DriveError) await db.googleIntegration.update({ where: { organizationId: ctx.organizationId }, data: { lastError: e.message.slice(0, 300) } });
+    if (e instanceof DriveError) await db.googleIntegration.update({ where: { organizationId }, data: { lastError: e.message.slice(0, 300) } });
     return wrap(e);
   }
 }
@@ -264,45 +270,235 @@ export async function getDocumentDriveLink(ctx: TenantContext, documentId: strin
   return db.documentDriveLink.findFirst({ where: { documentId, organizationId: ctx.organizationId } });
 }
 
-/** Envia a versão atual ao Drive do escritório. `asGoogleDoc` converte .docx/.odt/.txt/.html em Documento Google editável. Cada envio cria um arquivo novo; o link guardado é o do mais recente. */
+// ---------------- pastas: LegalOS / Cliente / Processo ----------------
+
+type Integration = NonNullable<Awaited<ReturnType<typeof load>>>;
+type Parent = { id: string; resourceKey: string | null };
+
+const lockKey = (kind: string, organizationId: string, id: string) => Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${kind}:${organizationId}:${id}`}, 0))`;
+
+async function rootFolder(g: Integration, access: string, f: FetchFn): Promise<string> {
+  if (g.folderId) return g.folderId;
+  const id = await ensureFolder(access, g.folderName, f);
+  await db.googleIntegration.update({ where: { organizationId: g.organizationId }, data: { folderId: id } });
+  g.folderId = id;
+  return id;
+}
+
+async function clientFolder(g: Integration, access: string, clientId: string, f: FetchFn): Promise<Parent | null> {
+  const organizationId = g.organizationId;
+  const client = await db.client.findFirst({ where: { id: clientId, organizationId, deletedAt: null }, select: { id: true, name: true, driveFolder: { select: { folderId: true, resourceKey: true } } } });
+  if (!client) return null;
+  if (client.driveFolder) return { id: client.driveFolder.folderId, resourceKey: client.driveFolder.resourceKey };
+  const rootId = await rootFolder(g, access, f);
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(lockKey("drive-client", organizationId, client.id));
+    const existing = await tx.clientDriveFolder.findUnique({ where: { clientId }, select: { folderId: true, resourceKey: true } });
+    if (existing) return { id: existing.folderId, resourceKey: existing.resourceKey };
+    const folderId = await ensureFolder(access, client.name, f, { parentId: rootId, id: client.id });
+    await tx.clientDriveFolder.create({ data: { clientId, folderId, name: client.name, resourceKey: null } });
+    return { id: folderId, resourceKey: null };
+  }, { timeout: 30_000 });
+}
+
+/** Pasta do processo, dentro da pasta do cliente do processo (o nosso cliente na parte), ou na pasta geral se não houver cliente. */
+async function caseFolder(g: Integration, access: string, caseId: string, fallbackClientId: string | null, f: FetchFn): Promise<Parent | null> {
+  const organizationId = g.organizationId;
+  const c = await db.case.findFirst({
+    where: { id: caseId, organizationId },
+    select: { id: true, number: true, title: true, driveFolder: { select: { folderId: true, parentId: true } }, parties: { where: { clientId: { not: null } }, select: { clientId: true, isOurClient: true }, orderBy: { createdAt: "asc" } } },
+  });
+  if (!c) return null;
+  const clientId = c.parties.find((p) => p.isOurClient)?.clientId ?? c.parties[0]?.clientId ?? fallbackClientId;
+  const parent = clientId ? await clientFolder(g, access, clientId, f) : null;
+  const parentId = parent?.id ?? (await rootFolder(g, access, f));
+  if (c.driveFolder?.parentId === parentId) return { id: c.driveFolder.folderId, resourceKey: null };
+  const name = c.number ? `${c.number} - ${c.title}` : c.title;
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(lockKey("drive-case", organizationId, c.id));
+    const existing = await tx.caseDriveFolder.findUnique({ where: { caseId }, select: { folderId: true, parentId: true } });
+    if (existing?.parentId === parentId) return { id: existing.folderId, resourceKey: null };
+    const folderId = await ensureFolder(access, name, f, { parentId, id: c.id, key: "legalosCaseId", parentResourceKey: parent?.resourceKey ?? null });
+    await tx.caseDriveFolder.upsert({ where: { caseId }, create: { caseId, folderId, name, parentId }, update: { folderId, name, parentId } });
+    return { id: folderId, resourceKey: null };
+  }, { timeout: 30_000 });
+}
+
+async function parentFor(g: Integration, access: string, doc: { caseId: string | null; clientId: string | null }, f: FetchFn): Promise<Parent> {
+  if (doc.caseId) {
+    const p = await caseFolder(g, access, doc.caseId, doc.clientId, f);
+    if (p) return p;
+  }
+  if (doc.clientId) {
+    const p = await clientFolder(g, access, doc.clientId, f);
+    if (p) return p;
+  }
+  return { id: await rootFolder(g, access, f), resourceKey: null };
+}
+
+/** Manda a versão atual. `replaceFileId`: troca o conteúdo do arquivo que já está lá (mesmo link); se sumiu do Drive, cria outro. */
+async function pushToDrive(g: Integration, access: string, doc: { id: string; caseId: string | null; clientId: string | null; currentVersion: number }, opts: { convert: boolean; replaceFileId: string | null }, f: FetchFn) {
+  const version = await db.documentVersion.findFirst({ where: { documentId: doc.id, organizationId: g.organizationId, version: doc.currentVersion } });
+  if (!version) throw new NotFoundError("Versão não encontrada.");
+  const buffer = await readStored(version.storageKey);
+  if (opts.replaceFileId) {
+    try {
+      const r = await updateFileContent(access, { fileId: opts.replaceFileId, mimeType: version.mimeType, buffer }, f);
+      return { ...r, isGoogleDoc: false, version: version.version };
+    } catch (e) {
+      if (!(e instanceof DriveError && e.status === 404)) throw e;
+    }
+  }
+  const parent = await parentFor(g, access, doc, f);
+  const sent = await uploadFile(access, { name: version.fileName, mimeType: version.mimeType, parentId: parent.id, parentResourceKey: parent.resourceKey, buffer, convertToDoc: opts.convert }, f);
+  return { ...sent, version: version.version };
+}
+
+/** Envia a versão atual ao Drive do escritório (pasta do processo ou do cliente). `asGoogleDoc` converte .docx/.odt/.txt/.html em Documento Google editável. Cada envio manual cria um arquivo novo; o link guardado é o do mais recente. */
 export async function sendDocumentToDrive(ctx: TenantContext, documentId: string, opts: { asGoogleDoc?: boolean } = {}, f: FetchFn = fetch) {
   const doc = await assertSendable(ctx, documentId);
   const { g, access } = await accessFor(ctx, f);
   const convert = !!opts.asGoogleDoc;
   if (convert && !isConvertible(doc.mimeType)) throw new ValidationError("Este tipo de arquivo não pode virar Documento Google (use .docx, .odt, .txt ou .html).");
-  const version = await db.documentVersion.findFirst({ where: { documentId: doc.id, organizationId: ctx.organizationId, version: doc.currentVersion } });
-  if (!version) throw new NotFoundError("Versão não encontrada.");
-  const buffer = await readStored(version.storageKey);
   let sent;
   try {
-    const client = doc.clientId ? await db.client.findFirst({
-      where: { id: doc.clientId, organizationId: ctx.organizationId, deletedAt: null },
-      select: { id: true, name: true, driveFolder: { select: { folderId: true, resourceKey: true } } },
-    }) : null;
-    let parentId = client?.driveFolder?.folderId;
-    if (!parentId) {
-      const rootId = g.folderId ?? (await ensureFolder(access, g.folderName, f));
-      if (!g.folderId) await db.googleIntegration.update({ where: { organizationId: ctx.organizationId }, data: { folderId: rootId } });
-      parentId = client ? await db.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`drive-client:${ctx.organizationId}:${client.id}`}, 0))`;
-        return ensureFolder(access, client.name, f, { parentId: rootId, id: client.id });
-      }, { timeout: 30_000 }) : rootId;
-    }
-    sent = await uploadFile(access, {
-      name: version.fileName, mimeType: version.mimeType, parentId, parentResourceKey: client?.driveFolder?.resourceKey, buffer, convertToDoc: convert,
-    }, f);
+    sent = await pushToDrive(g, access, doc, { convert, replaceFileId: null }, f);
   } catch (e) {
     return wrap(e);
   }
   await db.$transaction(async (tx) => {
     await tx.documentDriveLink.upsert({
       where: { documentId: doc.id },
-      create: { documentId: doc.id, organizationId: ctx.organizationId, driveFileId: sent.id, webViewLink: sent.webViewLink, isGoogleDoc: sent.isGoogleDoc, sentVersion: version.version, sentById: ctx.userId },
-      update: { driveFileId: sent.id, webViewLink: sent.webViewLink, isGoogleDoc: sent.isGoogleDoc, sentVersion: version.version, sentAt: new Date(), sentById: ctx.userId, pulledAt: null },
+      create: { documentId: doc.id, organizationId: ctx.organizationId, driveFileId: sent.id, webViewLink: sent.webViewLink, isGoogleDoc: sent.isGoogleDoc, sentVersion: sent.version, sentById: ctx.userId },
+      update: { driveFileId: sent.id, webViewLink: sent.webViewLink, isGoogleDoc: sent.isGoogleDoc, sentVersion: sent.version, sentAt: new Date(), sentById: ctx.userId, pulledAt: null },
     });
-    await audit({ action: "document.drive_send", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "document", resourceId: doc.id, metadata: { version: version.version, googleDoc: sent.isGoogleDoc }, meta: ctx.meta }, tx);
+    await tx.documentDriveSync.deleteMany({ where: { documentId: doc.id } });
+    await audit({ action: "document.drive_send", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "document", resourceId: doc.id, metadata: { version: sent.version, googleDoc: sent.isGoogleDoc }, meta: ctx.meta }, tx);
   });
   return { link: sent.webViewLink, isGoogleDoc: sent.isGoogleDoc };
+}
+
+// ---------------- envio automático ----------------
+
+const AUTO_MAX_ATTEMPTS = 8;
+const AUTO_BACKOFF_MIN = [1, 5, 15, 60, 240, 720, 1440];
+const AUTO_LEASE_MIN = 10;
+
+export type DriveAutoSyncResult = { claimed: number; sent: number; updated: number; retrying: number; failed: number };
+
+/**
+ * Envia sozinho ao Drive o que ainda não está lá: documento novo (a partir de `autoSyncFrom`) e nova versão de um documento já
+ * enviado (troca o conteúdo do mesmo arquivo; Documento Google não é sobrescrito, para não perder o que foi editado lá).
+ * Sigilosos nunca vão. Cada documento é "reservado" antes do envio, então a rotina agendada e o envio logo após o upload não
+ * mandam o mesmo arquivo duas vezes. Falha → nova tentativa com espera crescente; depois de 8, para e aparece em Integrações.
+ */
+export async function runDriveAutoSync(opts: { limit?: number; documentIds?: string[]; organizationId?: string } = {}, f: FetchFn = fetch): Promise<DriveAutoSyncResult> {
+  const out: DriveAutoSyncResult = { claimed: 0, sent: 0, updated: 0, retrying: 0, failed: 0 };
+  const limit = Math.min(100, Math.max(1, opts.limit ?? 25));
+  const only = opts.documentIds?.length ? Prisma.sql`AND d.id = ANY(${opts.documentIds}::uuid[])` : Prisma.empty;
+  const org = opts.organizationId ? Prisma.sql`AND d.organization_id = ${opts.organizationId}::uuid` : Prisma.empty;
+  const rows = await db.$queryRaw<{ id: string; organizationId: string }[]>`
+    SELECT d.id, d.organization_id AS "organizationId"
+    FROM documents d
+    JOIN google_integrations g ON g.organization_id = d.organization_id AND g.enabled AND g.auto_sync AND g.refresh_token_enc IS NOT NULL
+    LEFT JOIN cases c ON c.id = d.case_id
+    LEFT JOIN document_drive_links l ON l.document_id = d.id
+    LEFT JOIN document_drive_syncs s ON s.document_id = d.id
+    WHERE d.deleted_at IS NULL
+      AND (c.id IS NULL OR c.confidential = false)
+      AND ((l.document_id IS NULL AND (g.auto_sync_from IS NULL OR d.created_at >= g.auto_sync_from))
+        OR (l.document_id IS NOT NULL AND l.is_google_doc = false AND l.sent_version < d.current_version))
+      AND (s.document_id IS NULL OR (s.status = 'PENDING' AND s.next_attempt_at <= now()))
+      ${only}
+      ${org}
+    ORDER BY d.created_at
+    LIMIT ${limit}`;
+
+  const tokens = new Map<string, Promise<{ g: Integration; access: string }>>();
+  for (const row of rows) {
+    const claimed = await db.$queryRaw<{ attempts: number }[]>`
+      INSERT INTO document_drive_syncs (document_id, organization_id, status, attempts, next_attempt_at, updated_at)
+      VALUES (${row.id}::uuid, ${row.organizationId}::uuid, 'PENDING', 0, now() + make_interval(mins => ${AUTO_LEASE_MIN}), now())
+      ON CONFLICT (document_id) DO UPDATE SET next_attempt_at = now() + make_interval(mins => ${AUTO_LEASE_MIN}), updated_at = now()
+        WHERE document_drive_syncs.status = 'PENDING' AND document_drive_syncs.next_attempt_at <= now()
+      RETURNING attempts`;
+    if (!claimed[0]) continue; // outro processo pegou este documento
+    out.claimed++;
+    const attempts = claimed[0].attempts + 1;
+    try {
+      if (!tokens.has(row.organizationId)) tokens.set(row.organizationId, accessForOrg(row.organizationId, f));
+      const { g, access } = await tokens.get(row.organizationId)!;
+      const doc = await db.document.findFirst({ where: { id: row.id, organizationId: row.organizationId, deletedAt: null }, select: { id: true, caseId: true, clientId: true, currentVersion: true, driveLink: true } });
+      if (!doc) {
+        await db.documentDriveSync.deleteMany({ where: { documentId: row.id } });
+        continue;
+      }
+      const link = doc.driveLink;
+      if (link && (link.isGoogleDoc || link.sentVersion >= doc.currentVersion)) {
+        await db.documentDriveSync.deleteMany({ where: { documentId: doc.id } }); // já está em dia (envio manual no meio do caminho)
+        continue;
+      }
+      const sent = await pushToDrive(g, access, doc, { convert: false, replaceFileId: link?.driveFileId ?? null }, f);
+      await db.$transaction(async (tx) => {
+        await tx.documentDriveLink.upsert({
+          where: { documentId: doc.id },
+          create: { documentId: doc.id, organizationId: row.organizationId, driveFileId: sent.id, webViewLink: sent.webViewLink, isGoogleDoc: sent.isGoogleDoc, sentVersion: sent.version, sentById: null },
+          update: { driveFileId: sent.id, webViewLink: sent.webViewLink, isGoogleDoc: sent.isGoogleDoc, sentVersion: sent.version, sentAt: new Date(), sentById: null },
+        });
+        await tx.documentDriveSync.deleteMany({ where: { documentId: doc.id } });
+        await audit({ action: "document.drive_auto_send", organizationId: row.organizationId, userId: null, resourceType: "document", resourceId: doc.id, metadata: { version: sent.version, replaced: !!link && link.driveFileId === sent.id } }, tx);
+      });
+      if (link && link.driveFileId === sent.id) out.updated++;
+      else out.sent++;
+    } catch (e) {
+      const msg = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+      logger.warn("drive.auto_sync_failed", { documentId: row.id, attempts, error: msg });
+      const failed = attempts >= AUTO_MAX_ATTEMPTS;
+      const wait = AUTO_BACKOFF_MIN[Math.min(attempts - 1, AUTO_BACKOFF_MIN.length - 1)] ?? 1440;
+      await db.documentDriveSync.update({ where: { documentId: row.id }, data: { attempts, lastError: msg, status: failed ? "FAILED" : "PENDING", nextAttemptAt: new Date(Date.now() + wait * 60_000) } }).catch(() => undefined);
+      if (failed) out.failed++;
+      else out.retrying++;
+    }
+  }
+  return out;
+}
+
+/** Situação do envio automático, para a tela de Integrações. */
+export async function getDriveAutoSyncStatus(ctx: TenantContext) {
+  assertCan(ctx, "integrations:manage");
+  const g = await load(ctx.organizationId);
+  const notSentOld = g?.autoSyncFrom
+    ? await db.document.count({ where: { organizationId: ctx.organizationId, deletedAt: null, driveLink: null, createdAt: { lt: g.autoSyncFrom }, OR: [{ caseId: null }, { case: { confidential: false } }] } })
+    : 0;
+  const [pending, failed, lastFailure] = await Promise.all([
+    db.documentDriveSync.count({ where: { organizationId: ctx.organizationId, status: "PENDING" } }),
+    db.documentDriveSync.count({ where: { organizationId: ctx.organizationId, status: "FAILED" } }),
+    db.documentDriveSync.findFirst({ where: { organizationId: ctx.organizationId, lastError: { not: null } }, orderBy: { updatedAt: "desc" }, select: { lastError: true } }),
+  ]);
+  return { autoSync: g?.autoSync ?? true, includesOld: !!g && g.autoSyncFrom === null, notSentOld, pending, failed, lastError: lastFailure?.lastError ?? null };
+}
+
+export async function setDriveAutoSync(ctx: TenantContext, enabled: boolean) {
+  assertCan(ctx, "integrations:manage");
+  const r = await db.googleIntegration.updateMany({ where: { organizationId: ctx.organizationId }, data: { autoSync: enabled } });
+  if (r.count === 0) throw new ConflictError("Conecte o Google Drive primeiro.");
+  await audit({ action: enabled ? "google.auto_sync_on" : "google.auto_sync_off", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "google_integration", resourceId: ctx.organizationId, meta: ctx.meta });
+}
+
+/** Inclui no envio automático os documentos que já estavam guardados antes de ligar (vão aos poucos, pela rotina agendada). */
+export async function includeOldDocumentsInDrive(ctx: TenantContext) {
+  assertCan(ctx, "integrations:manage");
+  const r = await db.googleIntegration.updateMany({ where: { organizationId: ctx.organizationId }, data: { autoSyncFrom: null } });
+  if (r.count === 0) throw new ConflictError("Conecte o Google Drive primeiro.");
+  await audit({ action: "google.auto_sync_backfill", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "google_integration", resourceId: ctx.organizationId, meta: ctx.meta });
+}
+
+/** Volta para a fila os documentos em que o envio automático desistiu. */
+export async function retryDriveFailures(ctx: TenantContext) {
+  assertCan(ctx, "integrations:manage");
+  const r = await db.documentDriveSync.updateMany({ where: { organizationId: ctx.organizationId, status: "FAILED" }, data: { status: "PENDING", attempts: 0, nextAttemptAt: new Date(), lastError: null } });
+  await audit({ action: "google.auto_sync_retry", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "google_integration", resourceId: ctx.organizationId, metadata: { count: r.count }, meta: ctx.meta });
+  return r.count;
 }
 
 /** Traz de volta o que foi editado no Drive como NOVA versão do documento (a anterior é preservada). Petições em revisão voltam a rascunho (regra de novas versões). */
@@ -320,7 +516,8 @@ export async function pullDocumentFromDrive(ctx: TenantContext, documentId: stri
   const base = doc.name.replace(/\.[^.]+$/, "");
   const name = link.isGoogleDoc ? `${base}.docx` : doc.name;
   const r = await addDocumentVersion(ctx, doc.id, { name, buffer }, "Trazido do Google Drive");
-  await db.documentDriveLink.update({ where: { documentId: doc.id }, data: { pulledAt: new Date() } });
+  // A nova versão É o que está no Drive: marca como já enviada, para o envio automático não mandar de volta.
+  await db.documentDriveLink.update({ where: { documentId: doc.id }, data: { pulledAt: new Date(), sentVersion: r.version } });
   await audit({ action: "document.drive_pull", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "document", resourceId: doc.id, metadata: { version: r.version }, meta: ctx.meta });
   return r;
 }

@@ -5,6 +5,7 @@ import { logger } from "@/lib/logging/logger";
 export const JOBS = {
   webhooks: { label: "Entrega de webhooks", everyMin: 1, manual: true },
   mail: { label: "Fila de e-mails", everyMin: 5, manual: true },
+  drive: { label: "Envio automático ao Google Drive", everyMin: 2, manual: true },
   djen: { label: "Captura do DJEN", everyMin: 30, manual: true },
   mni: { label: "Sincronização PJe/MNI", everyMin: 30, manual: true },
   billing: { label: "Rotina de assinaturas (cobrança da plataforma)", everyMin: 60, manual: false },

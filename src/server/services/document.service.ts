@@ -7,6 +7,7 @@ import { assertCan, can, type TenantContext } from "@/server/context";
 import type { Prisma } from "@prisma/client";
 import { DOCUMENT_CATEGORIES } from "@/modules/documents/schemas";
 import { audit } from "./audit.service";
+import { syncToDriveSoon } from "./drive-sync-hook";
 import { assertCaseVisible, caseVisibility, logCaseEvent } from "./case.service";
 import { todayYmd } from "@/lib/dates/ymd";
 import { runWorkflows } from "./workflow.service";
@@ -202,7 +203,7 @@ export async function storeNewDocument(
   await putObject(key, file.buffer);
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
   try {
-    return await db.$transaction(async (tx) => {
+    const created = await db.$transaction(async (tx) => {
       const doc = await tx.document.create({
         data: {
           organizationId: ctx.organizationId,
@@ -246,6 +247,8 @@ export async function storeNewDocument(
       );
       return doc;
     });
+    syncToDriveSoon(created.id);
+    return created;
   } catch (err) {
     await deleteObject(key);
     throw err;
@@ -298,7 +301,7 @@ export async function addDocumentVersion(ctx: TenantContext, id: string, file: {
   await putObject(key, file.buffer);
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
   try {
-    return await db.$transaction(async (tx) => {
+    const result = await db.$transaction(async (tx) => {
       const next = doc.currentVersion + 1;
       const res = await tx.document.updateMany({
         where: { id: doc.id, organizationId: ctx.organizationId, deletedAt: null, currentVersion: doc.currentVersion },
@@ -317,6 +320,8 @@ export async function addDocumentVersion(ctx: TenantContext, id: string, file: {
       await audit({ action: "document.version", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "document", resourceId: doc.id, metadata: { version: next, petitionsReopened: reopened.count }, meta: ctx.meta }, tx);
       return { version: next };
     });
+    syncToDriveSoon(doc.id);
+    return result;
   } catch (err) {
     await deleteObject(key);
     throw err;
