@@ -470,6 +470,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
 
   const informationPanel = side ? (
     <SidePanel
+          chatId={chat.canWrite ? chat.id : undefined}
           title={chat.title}
           phone={chat.phone}
           data={side}

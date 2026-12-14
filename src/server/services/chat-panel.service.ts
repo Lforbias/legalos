@@ -5,6 +5,7 @@ import { fromCents, toCents } from "@/lib/finance/money";
 import { formatWaId } from "@/lib/whatsapp/phone";
 import { can, type TenantContext, assertCan } from "@/server/context";
 import { caseVisibility } from "./case.service";
+import { isItauPixEnabled } from "./fee-pix-itau.service";
 
 /**
  * Painel lateral do Chat: tudo o que o sistema sabe sobre quem está falando, num só lugar.
@@ -35,7 +36,7 @@ export type PanelData = {
     deadlines: { id: string; title: string; status: string; due: string; caseId: string; overdue: boolean }[];
     events: { id: string; title: string; kind: string; startsAt: Date }[];
   } | null;
-  finance: { openTotal: string; overdueTotal: string; overdueCount: number; entries: { id: string; description: string; due: string; remaining: string; overdue: boolean; installment: string | null }[] } | null;
+  finance: { openTotal: string; overdueTotal: string; overdueCount: number; canSendPix: boolean; entries: { id: string; description: string; due: string; remaining: string; overdue: boolean; installment: string | null }[] } | null;
   history: HistoryItem[];
 };
 
@@ -115,7 +116,8 @@ export async function conversationPanel(ctx: TenantContext, conversationId: stri
       if (overdue) { over += rest; overCount++; }
       return { id: r.id, description: r.description, due: ymd(r.dueDate)!, remaining: fromCents(rest), overdue, installment: r.installmentTotal && r.installmentTotal > 1 ? `${r.installmentNo}/${r.installmentTotal}` : null };
     });
-    finance = { openTotal: fromCents(open), overdueTotal: fromCents(over), overdueCount: overCount, entries: entries.slice(0, 8) };
+    const canSendPix = can(ctx, "whatsapp:write") && can(ctx, "finance:write") && (await isItauPixEnabled(org));
+    finance = { openTotal: fromCents(open), overdueTotal: fromCents(over), overdueCount: overCount, canSendPix, entries: entries.slice(0, 8) };
   }
 
   const KIND: Record<string, string> = { BEFORE: "antes do vencimento", DUE: "no vencimento", OVERDUE: "em atraso" };

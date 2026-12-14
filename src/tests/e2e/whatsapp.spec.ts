@@ -119,6 +119,39 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(side.getByText("Vincule a conversa a um cliente ou processo")).toBeVisible();
   await side.getByTestId("side-tab-historico").click();
   await expect(side.getByTestId("side-history")).toContainText("Lead criado no CRM");
+  // Financeiro: com o Pix Itaú ligado, cada honorário do cliente ganha "Enviar Pix", que pede confirmação antes de mandar.
+  {
+    const database = new Client({ connectionString: process.env.TEST_DATABASE_URL ?? "postgresql://legalos:legalos_dev@localhost:5432/legalos_test" });
+    await database.connect();
+    try {
+      const org = (await database.query("SELECT m.organization_id AS id FROM users u JOIN memberships m ON m.user_id = u.id WHERE u.email = $1", [`dona-zap-${id}@example.test`])).rows[0].id as string;
+      const client = (await database.query("INSERT INTO clients (id, organization_id, type, name, updated_at) VALUES (gen_random_uuid(), $1, 'PERSON', 'Cliente Pix Zap', now()) RETURNING id", [org])).rows[0].id as string;
+      await database.query("UPDATE whatsapp_conversations SET client_id = $2 WHERE organization_id = $1", [org, client]);
+      await database.query("INSERT INTO finance_entries (id, organization_id, kind, type, description, amount, issue_date, due_date, client_id, status, updated_at) VALUES (gen_random_uuid(), $1, 'RECEIVABLE', 'FEE', 'Honorários Pix', 420, current_date, current_date + 5, $2, 'OPEN', now())", [org, client]);
+      await database.query("INSERT INTO fee_itau_pix_configs (id, organization_id, client_id_enc, client_secret_enc, pix_key, webhook_token, sandbox, enabled, updated_at) VALUES (gen_random_uuid(), $1, 'x', 'x', '12345678000199', md5(random()::text), true, true, now())", [org]);
+    } finally {
+      await database.end();
+    }
+    await page.reload();
+    await openInfo();
+    await page.getByTestId("wa-side").getByTestId("side-tab-financeiro").click();
+    const fin = page.getByTestId("side-finance");
+    await expect(fin.getByText("Honorários Pix")).toBeVisible();
+    await fin.getByRole("button", { name: "Enviar Pix" }).click();
+    await expect(fin.getByRole("button", { name: "Confirmar envio de R$ 420,00" })).toBeVisible();
+    await fin.getByRole("button", { name: "Cancelar" }).click();
+    await expect(fin.getByRole("button", { name: "Enviar Pix" })).toBeVisible();
+    // desfaz o vínculo para o resto do teste seguir com a conversa só ligada ao lead
+    const undo = new Client({ connectionString: process.env.TEST_DATABASE_URL ?? "postgresql://legalos:legalos_dev@localhost:5432/legalos_test" });
+    await undo.connect();
+    try {
+      await undo.query("UPDATE whatsapp_conversations SET client_id = NULL WHERE organization_id = (SELECT m.organization_id FROM users u JOIN memberships m ON m.user_id = u.id WHERE u.email = $1)", [`dona-zap-${id}@example.test`]);
+    } finally {
+      await undo.end();
+    }
+    await page.reload();
+    await openInfo();
+  }
   await side.getByTestId("side-tab-contato").click();
   await page.getByRole("button", { name: "Fechar detalhes" }).click();
   await page.setViewportSize({ width: 390, height: 844 });

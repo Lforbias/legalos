@@ -14,6 +14,7 @@ import { saveBot, setConversationBot } from "@/server/services/chat-bot.service"
 import { saveSla } from "@/server/services/chat-sla.service";
 import { createTriageRules } from "@/server/services/chat-triage.service";
 import { sendToClient } from "@/server/services/chat-send.service";
+import { sendPixToConversation } from "@/server/services/chat-pix.service";
 import { billingPreview, removeOptout, saveBillingSettings, sendBillingNow } from "@/server/services/chat-billing.service";
 import { deleteField, deleteLabel, saveField, saveLabel, setConversationLabels, setFieldValues } from "@/server/services/chat-meta.service";
 import { connectQr, disconnectQr, getQrStatus, requestOlderFromPhone, restartQr, type QrStatus } from "@/server/services/whatsapp-qr.service";
@@ -51,6 +52,16 @@ export async function sendMessageAction(conversationId: string, body: string): P
     const r = await sendMessage(ctx, parse(uuidSchema, conversationId), parse(text, body));
     revalidatePath("/atendimento");
     return { status: r.status, error: r.error };
+  });
+}
+
+/** Envia o Pix (QR Code + Copia e Cola) de um honorário do cliente na conversa. */
+export async function sendPixAction(conversationId: string, entryId: string): Promise<ActionState<{ status: string; error: string | null; created: boolean }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await sendPixToConversation(ctx, parse(uuidSchema, conversationId), parse(uuidSchema, entryId));
+    revalidatePath("/atendimento");
+    return { status: r.status, error: r.error, created: r.created };
   });
 }
 
