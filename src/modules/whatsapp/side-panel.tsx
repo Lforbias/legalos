@@ -12,6 +12,8 @@ import { EVENT_KIND_LABEL } from "@/modules/agenda/schemas";
 import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL } from "@/modules/tasks/schemas";
 import { DEADLINE_STATUS_LABEL } from "@/modules/deadlines/schemas";
 import type { PanelData } from "@/server/services/chat-panel.service";
+import { useRouter } from "next/navigation";
+import { sendPixAction } from "./actions";
 
 type Serial<T> = T extends Date ? string : T extends (infer U)[] ? Serial<U>[] : T extends object ? { [K in keyof T]: Serial<T[K]> } : T;
 export type PanelView = Serial<PanelData>;
@@ -43,7 +45,36 @@ const Row = ({ k, v }: { k: string; v: React.ReactNode }) => (
 );
 const Empty = ({ children }: { children: React.ReactNode }) => <p className="text-sm text-muted">{children}</p>;
 
-export function SidePanel({ title, phone, data, meta, actions, controls, extras }: { title: string; phone: string; data: PanelView; meta: React.ReactNode; actions: React.ReactNode; controls?: React.ReactNode; extras?: React.ReactNode }) {
+/** Dois cliques: o primeiro pede confirmação, o segundo envia. Evita mandar cobrança ao cliente sem querer. */
+function SendPixButton({ chatId, entryId, amount }: { chatId: string; entryId: string; amount: string }) {
+  const router = useRouter();
+  const [confirm, setConfirm] = React.useState(false);
+  const [msg, setMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, start] = React.useTransition();
+  const send = () => start(async () => {
+    const r = await sendPixAction(chatId, entryId);
+    setConfirm(false);
+    if (!r.ok) setMsg({ ok: false, text: r.message ?? "Não foi possível enviar o Pix." });
+    else if (r.data?.status === "FAILED") setMsg({ ok: false, text: `O WhatsApp não entregou: ${r.data.error ?? "falha no envio"}.` });
+    else setMsg({ ok: true, text: r.data?.created ? "Pix gerado e enviado." : "Pix enviado." });
+    router.refresh();
+  });
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      {confirm ? (
+        <>
+          <button type="button" disabled={pending} onClick={send} className="rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-fg disabled:opacity-60">{pending ? "Enviando…" : `Confirmar envio de ${amount}`}</button>
+          <button type="button" disabled={pending} onClick={() => setConfirm(false)} className="rounded-md px-2 py-1 text-[11px] text-muted hover:text-fg">Cancelar</button>
+        </>
+      ) : (
+        <button type="button" onClick={() => { setMsg(null); setConfirm(true); }} className="rounded-md border border-border px-2 py-1 text-[11px] font-medium hover:bg-surface-2">Enviar Pix</button>
+      )}
+      {msg ? <span role={msg.ok ? "status" : "alert"} className={`w-full text-[11px] ${msg.ok ? "text-success" : "text-danger"}`}>{msg.text}</span> : null}
+    </div>
+  );
+}
+
+export function SidePanel({ chatId, title, phone, data, meta, actions, controls, extras }: { chatId?: string; title: string; phone: string; data: PanelView; meta: React.ReactNode; actions: React.ReactNode; controls?: React.ReactNode; extras?: React.ReactNode }) {
   const [tab, setTab] = React.useState<Tab>("contato");
   const d = data;
   const counts: Partial<Record<Tab, number>> = {
@@ -181,11 +212,12 @@ export function SidePanel({ title, phone, data, meta, actions, controls, extras 
                       <li key={e.id} className="text-xs" data-testid="side-entry">
                         <Link href={`/financeiro/lancamentos/${e.id}`} className="font-medium underline">{e.description}{e.installment ? ` · ${e.installment}` : ""}</Link>
                         <div className={e.overdue ? "text-danger" : "text-muted"}>{formatMoneyBR(e.remaining)} · {e.overdue ? "venceu " : "vence "}{day(e.due)}</div>
+                        {chatId && d.finance!.canSendPix ? <SendPixButton chatId={chatId} entryId={e.id} amount={formatMoneyBR(e.remaining)} /> : null}
                       </li>
                     ))}
                   </ul>
                 )}
-                <p className="pt-2 text-[11px] text-muted">Para cobrar pelo WhatsApp, abra o lançamento e use “Cobrar pelo WhatsApp”.</p>
+                <p className="pt-2 text-[11px] text-muted">{d.finance.canSendPix ? "“Enviar Pix” manda o QR Code e o Pix Copia e Cola nesta conversa (usa o Pix em aberto ou gera um novo com o prazo do painel)." : "Para cobrar pelo WhatsApp, abra o lançamento e use “Cobrar pelo WhatsApp”."}</p>
               </div>
             ) : <Empty>Vincule um cliente (e ter permissão do Financeiro) para ver os valores a receber.</Empty>}
           </Section>
