@@ -15,6 +15,16 @@ const MAX_ORGS_PER_USER = 10;
  * Cria escritório + perfis de sistema + vínculo do criador como Proprietário + assinatura em trial,
  * tudo em uma única transação. O trial NÃO envolve cobrança (não há provedor integrado).
  */
+/**
+ * O assistente de boas-vindas devolve o escritório que já criou (evita duplicar em reenvio).
+ * Excluído: cria um novo. Suspenso: explica, em vez de devolver um escritório que não abre.
+ */
+function reusableWelcomeOrganization<T extends { deletedAt: Date | null; suspendedAt: Date | null }>(org: T | null | undefined): T | null {
+  if (!org || org.deletedAt) return null;
+  if (org.suspendedAt) throw new ConflictError("O escritório que você criou está suspenso. Fale com o suporte do LegalOS para reativá-lo.");
+  return org;
+}
+
 export async function createOrganization(
   userId: string,
   input: { name: string; timezone: string; legalName?: string | null; document?: string | null },
@@ -28,10 +38,12 @@ export async function createOrganization(
         where: { userId, organizationId: previous.completedOrganizationId, status: "ACTIVE" },
         select: { organization: true },
       });
-      if (membership) return membership.organization;
+      const reuse = reusableWelcomeOrganization(membership?.organization);
+      if (reuse) return reuse;
     }
   }
-  const owned = await db.membership.count({ where: { userId, role: { key: "OWNER" } } });
+  // Escritório excluído não ocupa vaga no limite.
+  const owned = await db.membership.count({ where: { userId, role: { key: "OWNER" }, organization: { deletedAt: null } } });
   if (owned >= MAX_ORGS_PER_USER) throw new ConflictError("Limite de escritórios por usuário atingido.");
 
   const plan = await db.plan.findUnique({ where: { key: TRIAL_PLAN_KEY } });
@@ -50,7 +62,8 @@ export async function createOrganization(
               where: { userId, organizationId: previous.completedOrganizationId, status: "ACTIVE" },
               select: { organization: true },
             });
-            if (membership) return membership.organization;
+            const reuse = reusableWelcomeOrganization(membership?.organization);
+            if (reuse) return reuse;
           }
         }
         const org = await tx.organization.create({
