@@ -41,9 +41,22 @@ function Panel({ title, description, children, testId }: { title: string; descri
   );
 }
 
-function Cell({ value, color }: { value: number; color?: string }) {
+/** Link para a lista de conversas já filtrada: situação (`s`) + responsável/fila da linha. */
+function drillHref(rowKey: string | null, s: string) {
+  const p = new URLSearchParams({ s });
+  if (rowKey === "none") { p.set("resp", "ninguem"); p.set("fila", "nenhuma"); }
+  else if (rowKey?.startsWith("q:")) { p.set("resp", "ninguem"); p.set("fila", rowKey.slice(2)); }
+  else if (rowKey?.startsWith("u:")) p.set("resp", rowKey.slice(2));
+  return `/atendimento?${p}`;
+}
+
+function Cell({ value, color, href, label }: { value: number; color?: string; href: string; label: string }) {
   if (!value) return <span className="text-muted/60 tabular-nums">0</span>;
-  return <span className={`inline-block min-w-14 rounded-md border px-3 py-1 text-center tabular-nums ${color ? "" : "border-border-strong font-semibold"}`} style={color ? { borderColor: color, color } : undefined}>{value}</span>;
+  return (
+    <Link href={href} aria-label={`Ver ${value} conversa(s): ${label}`} title="Ver estas conversas" data-testid="dash-cell" className={`inline-block min-w-14 rounded-md border px-3 py-1 text-center tabular-nums transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-primary ${color ? "" : "border-border-strong font-semibold"}`} style={color ? { borderColor: color, color } : undefined}>
+      {value}
+    </Link>
+  );
 }
 
 function Heatmap({ grid, label }: { grid: number[][]; label: string }) {
@@ -104,16 +117,16 @@ export default async function ChatDashboardPage({ searchParams }: { searchParams
         }
       />
 
-      <Panel title="Chats não resolvidos" description="Todas as conversas que ainda não tiveram o atendimento concluído, por responsável." testId="dash-unresolved">
+      <Panel title="Chats não resolvidos" description="Todas as conversas que ainda não tiveram o atendimento concluído, por responsável. Clique num número para ver e responder essas conversas." testId="dash-unresolved">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-sm">
             <thead>
               <tr className="border-b border-border text-xs uppercase tracking-wide text-muted">
                 <th className="py-2 text-left">Fila ou usuário</th>
-                <th className="py-2 text-center">Aberto ({d.unresolved.totals.open})</th>
-                <th className="py-2 text-center">Em atendimento ({d.unresolved.totals.inService})</th>
-                <th className="py-2 text-center">Aguardando ({d.unresolved.totals.waiting})</th>
-                <th className="py-2 text-center">Total ({d.unresolved.totals.total})</th>
+                <th className="py-2 text-center"><Link className="hover:text-fg hover:underline" href={drillHref(null, "OPEN")}>Aberto ({d.unresolved.totals.open})</Link></th>
+                <th className="py-2 text-center"><Link className="hover:text-fg hover:underline" href={drillHref(null, "IN_SERVICE")}>Em atendimento ({d.unresolved.totals.inService})</Link></th>
+                <th className="py-2 text-center"><Link className="hover:text-fg hover:underline" href={drillHref(null, "WAITING")}>Aguardando ({d.unresolved.totals.waiting})</Link></th>
+                <th className="py-2 text-center"><Link className="hover:text-fg hover:underline" href={drillHref(null, "pendentes")}>Total ({d.unresolved.totals.total})</Link></th>
               </tr>
             </thead>
             <tbody>
@@ -128,10 +141,10 @@ export default async function ChatDashboardPage({ searchParams }: { searchParams
                       </div>
                     </div>
                   </td>
-                  <td className="py-2 text-center"><Cell value={r.open} color={C.open} /></td>
-                  <td className="py-2 text-center"><Cell value={r.inService} color={C.inService} /></td>
-                  <td className="py-2 text-center"><Cell value={r.waiting} color={C.waiting} /></td>
-                  <td className="py-2 text-center"><Cell value={r.total} /></td>
+                  <td className="py-2 text-center"><Cell value={r.open} color={C.open} href={drillHref(r.key, "OPEN")} label={`abertas · ${r.name}`} /></td>
+                  <td className="py-2 text-center"><Cell value={r.inService} color={C.inService} href={drillHref(r.key, "IN_SERVICE")} label={`em atendimento · ${r.name}`} /></td>
+                  <td className="py-2 text-center"><Cell value={r.waiting} color={C.waiting} href={drillHref(r.key, "WAITING")} label={`aguardando · ${r.name}`} /></td>
+                  <td className="py-2 text-center"><Cell value={r.total} href={drillHref(r.key, "pendentes")} label={`não resolvidas · ${r.name}`} /></td>
                 </tr>
               ))}
             </tbody>
