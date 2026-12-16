@@ -29,6 +29,7 @@ import { createClient, getClient, updateClient } from "./client.service";
 import { createEvent, deleteEvent, getEvent, updateEvent, changeEventStatus } from "./agenda.service";
 import { addTaskComment, changeTaskStatus, getTask, updateTask } from "./task.service";
 import { FULL_OPERATION_KINDS, FULL_OPERATION_SCHEMAS, executeFullOperation, isFullOperation, prepareFullOperation } from "./rute-full-operations";
+import { SECTOR_OPERATION_KINDS, SECTOR_OPERATION_SCHEMAS, executeSectorOperation, isSectorOperation, prepareSectorOperation } from "./rute-sector-operations";
 
 const text = (n: number) => z.string().trim().max(n);
 const date = z.string().refine(isYmd, "Use AAAA-MM-DD.");
@@ -59,6 +60,7 @@ export const OPERATION_KINDS = {
   EVENT_UPDATE: { label: "Atualizar compromisso", risk: "LOW", permission: "deadlines:write" },
   EVENT_CANCEL: { label: "Cancelar compromisso", risk: "HIGH", permission: "deadlines:write" },
   ...FULL_OPERATION_KINDS,
+  ...SECTOR_OPERATION_KINDS,
 } as const satisfies Record<string, { label: string; risk: "LOW" | "HIGH"; permission: PermissionKey }>;
 export type OperationKind = keyof typeof OPERATION_KINDS;
 const changed = (id: string) => (v: Record<string, unknown>) => Object.keys(v).some(k => ![id, "expectedUpdatedAt", "targetTitle"].includes(k) && v[k] !== undefined);
@@ -89,6 +91,7 @@ export const OPERATION_SCHEMAS = {
   EVENT_UPDATE: z.object({ eventId: z.uuid(), ...version, title: eventFields.title.optional(), kind: eventFields.kind.optional(), date: date.optional(), allDay: eventFields.allDay.optional(), startTime: eventFields.startTime.optional(), endTime: eventFields.endTime.optional(), location: eventFields.location.optional(), description: eventFields.description.optional() }).refine(changed("eventId"), "Informe ao menos um campo para alterar."),
   EVENT_CANCEL: z.object({ eventId: z.uuid(), ...version }),
   ...FULL_OPERATION_SCHEMAS,
+  ...SECTOR_OPERATION_SCHEMAS,
 };
 
 function clientInput(c?: Awaited<ReturnType<typeof getClient>>): ClientInput {
@@ -111,6 +114,7 @@ function checkVersion(p: Record<string, unknown>, date: Date) {
 /** Identifica o alvo e guarda uma versão para evitar aplicar alteração com contexto antigo. Não modifica o cadastro. */
 export async function prepareOperation(ctx: TenantContext, kind: OperationKind, p: Record<string, unknown>): Promise<{ caseId?: string | null; clientId?: string | null }> {
   if (isFullOperation(kind)) return prepareFullOperation(ctx, kind, p);
+  if (isSectorOperation(kind)) return prepareSectorOperation(ctx, kind, p);
   if (kind === "CASE_CREATE") return { clientId: p.clientId as string || null };
   if (kind === "LEAD_CREATE") return {};
   if (["FINANCE_ACCOUNT_CREATE", "FINANCE_CATEGORY_CREATE", "FINANCE_COST_CENTER_CREATE", "SNIPPET_CREATE", "TEMPLATE_CREATE", "BOARD_CREATE"].includes(kind)) return {};
@@ -153,6 +157,7 @@ export async function prepareOperation(ctx: TenantContext, kind: OperationKind, 
 
 export async function executeOperation(ctx: TenantContext, kind: OperationKind, p: Record<string, unknown>): Promise<{ type: string; id: string }> {
   if (isFullOperation(kind)) return executeFullOperation(ctx, kind, p);
+  if (isSectorOperation(kind)) return executeSectorOperation(ctx, kind, p);
   if (kind === "CASE_CREATE") return { type: "case", id: (await createCase(ctx, createCaseSchema.parse(p))).id };
   if (kind === "LEAD_CREATE") return { type: "lead", id: (await createLead(ctx, p)).id };
 
