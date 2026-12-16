@@ -31,7 +31,7 @@ test("reportar problema: o escritório envia pelo botão flutuante e a plataform
   const dialog = office.getByTestId("feedback-dialog");
   await expect(dialog.getByRole("heading", { name: "Reportar problema ou sugerir melhoria" })).toBeVisible();
   await dialog.getByLabel("O que aconteceu?").fill(description);
-  await dialog.locator("#feedback-file").setInputFiles({ name: "captura.png", mimeType: "image/png", buffer: PNG });
+  await dialog.getByLabel("Anexo do reporte (opcional)").setInputFiles({ name: "captura.png", mimeType: "image/png", buffer: PNG });
   await expect(dialog.getByTestId("feedback-file-name")).toHaveText("captura.png");
   await dialog.getByTestId("feedback-submit").click();
   await expect(dialog.getByTestId("feedback-sent")).toBeVisible();
@@ -54,9 +54,13 @@ test("reportar problema: o escritório envia pelo botão flutuante e a plataform
   await expect(row).toContainText(`Banca fb-escritorio ${id}`);
   await expect(row).toContainText("/prazos");
   await expect(row.getByRole("link", { name: "captura.png" })).toBeVisible();
-  await row.getByTestId("feedback-status-select").selectOption("RESOLVED");
+  await row.getByTestId("feedback-status-select").selectOption("IN_PROGRESS");
   await row.getByTestId("feedback-status-save").click();
   await expect(row.getByText("Salvo.")).toBeVisible();
+  // resolvido sai da lista padrão (abertos e em andamento)
+  await row.getByTestId("feedback-status-select").selectOption("RESOLVED");
+  await row.getByTestId("feedback-status-save").click();
+  await expect(page.getByTestId("feedback-row").filter({ hasText: description })).toHaveCount(0);
   await page.goto(`/admin/reportes?status=RESOLVED&q=${encodeURIComponent(description)}`);
   await expect(page.getByTestId("feedback-row").filter({ hasText: description })).toContainText("Resolvido");
 

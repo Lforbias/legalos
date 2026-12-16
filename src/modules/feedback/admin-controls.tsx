@@ -16,7 +16,9 @@ export function FeedbackStatusControl({ id, status, note }: { id: string; status
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState("");
   const [saved, setSaved] = React.useState(false);
-  const dirty = value !== status || text !== (note ?? "");
+  // referência do que está gravado: atualiza ao salvar (sem esperar a página recarregar)
+  const [base, setBase] = React.useState({ status, note: note ?? "" });
+  const dirty = value !== base.status || text !== base.note;
 
   async function save() {
     setPending(true);
@@ -25,6 +27,7 @@ export function FeedbackStatusControl({ id, status, note }: { id: string; status
     const r = await setFeedbackStatusAction(id, value, text);
     setPending(false);
     if (!r.ok) return setError(r.message ?? "Não foi possível salvar.");
+    setBase({ status: value, note: text });
     setSaved(true);
     router.refresh();
   }

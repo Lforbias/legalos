@@ -79,6 +79,8 @@ export function FeedbackButton({ organizationName, userName, variant = "floating
   const [error, setError] = React.useState("");
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string[] | undefined>>({});
   const [sent, setSent] = React.useState(false);
+  /** O conteúdo do painel só existe no DOM enquanto está aberto (não polui a página nem a árvore de acessibilidade). */
+  const [isOpen, setIsOpen] = React.useState(false);
 
   const hideFloating = NO_FLOATING_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
@@ -87,13 +89,17 @@ export function FeedbackButton({ organizationName, userName, variant = "floating
     setSent(false);
     setError("");
     setFieldErrors({});
-    dialog.current?.showModal();
+    setIsOpen(true);
   }
   function close() {
     dialog.current?.close();
   }
+  // abre depois de renderizar o conteúdo, para o foco cair no primeiro campo
+  React.useEffect(() => {
+    if (isOpen && dialog.current && !dialog.current.open) dialog.current.showModal();
+  }, [isOpen]);
   const onOpenRequest = React.useEffectEvent(() => {
-    if (!dialog.current?.open) open();
+    if (!isOpen) open();
   });
   React.useEffect(() => {
     const onOpen = () => onOpenRequest();
@@ -182,12 +188,15 @@ export function FeedbackButton({ organizationName, userName, variant = "floating
         ref={dialog}
         aria-labelledby="feedback-title"
         onPaste={onPaste}
+        onClose={() => setIsOpen(false)}
         onClick={(e) => {
           if (e.target === dialog.current && !pending) close(); // clique fora do cartão fecha
         }}
         className="m-auto max-h-[calc(100dvh-24px)] w-[min(520px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-border bg-surface p-0 text-fg shadow-2xl backdrop:bg-black/40"
         data-testid="feedback-dialog"
       >
+        {isOpen ? (
+        <>
         <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div>
             <h2 id="feedback-title" className="text-base font-semibold">Reportar problema ou sugerir melhoria</h2>
@@ -257,6 +266,7 @@ export function FeedbackButton({ organizationName, userName, variant = "floating
                 <input
                   ref={fileInput}
                   id="feedback-file"
+                  aria-label="Anexo do reporte (opcional)"
                   type="file"
                   accept="image/png,image/jpeg,image/webp,application/pdf"
                   className="sr-only"
@@ -292,6 +302,8 @@ export function FeedbackButton({ organizationName, userName, variant = "floating
             </div>
           </form>
         )}
+        </>
+        ) : null}
       </dialog>
     </>
   );
