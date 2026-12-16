@@ -3,12 +3,21 @@ import { toolList } from "@/server/services/rute-tools.service";
 import type { McpPrincipal } from "@/server/services/mcp-auth.service";
 import { callMetaTool, META_INSTRUCTIONS, META_TOOL_SPECS } from "@/server/agents/gateway/meta-tools";
 import type { GatewaySession } from "@/server/agents/registry/types";
+import { getPrompt, listPrompts, PromptError } from "@/server/agents/gateway/prompts";
+import { gatewayScopes } from "@/server/agents/registry/sector-registry";
+import { GATEWAY_EXCLUDED, TOOL_SECTOR } from "@/server/agents/registry/sectors";
 
 /**
  * "lista": modo original, todas as ferramentas permitidas de uma vez (padrão, mantém as conexões existentes).
  * "setores": MCP Central — só as 3 meta-ferramentas; schemas por setor sob demanda; escrita sempre vira proposta.
  */
 export type McpMode = "lista" | "setores";
+
+/** Ferramentas que o modelo consegue chamar nesta conexão (no modo setores, só leitura/proposta com setor). */
+function availableTools(p: McpPrincipal, mode: McpMode): Set<string> {
+  if (mode === "lista") return new Set(toolList(p.ctx, p.scopes).map((t) => t.name));
+  return new Set(toolList(p.ctx, gatewayScopes(p)).filter((t) => t.scope !== "execute" && !GATEWAY_EXCLUDED.has(t.name) && TOOL_SECTOR[t.name]).map((t) => t.name));
+}
 
 const sessionOf = (p: McpPrincipal): GatewaySession => ({ tenant: p.ctx, channel: "MCP", connection: p.connection, provider: "MCP", principalId: p.id, scopes: p.scopes });
 
@@ -43,7 +52,7 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
     case "initialize": {
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
       const version = (SUPPORTED_VERSIONS as readonly string[]).includes(asked) ? asked : SUPPORTED_VERSIONS[0];
-      return ok(id, { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: mode === "setores" ? `${SERVER_INSTRUCTIONS} ${META_INSTRUCTIONS}` : SERVER_INSTRUCTIONS });
+      return ok(id, { protocolVersion: version, capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: mode === "setores" ? `${SERVER_INSTRUCTIONS} ${META_INSTRUCTIONS}` : SERVER_INSTRUCTIONS });
     }
     case "ping":
       return ok(id, {});
@@ -80,7 +89,14 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
     case "resources/templates/list":
       return ok(id, { resourceTemplates: [] });
     case "prompts/list":
-      return ok(id, { prompts: [] });
+      return ok(id, { prompts: listPrompts(availableTools(p, mode)) });
+    case "prompts/get":
+      try {
+        return ok(id, getPrompt(availableTools(p, mode), mode, params.name, params.arguments));
+      } catch (e) {
+        if (e instanceof PromptError) return err(id, e.code, e.message);
+        throw e;
+      }
     default:
       return err(id, -32601, "Método não suportado.");
   }
