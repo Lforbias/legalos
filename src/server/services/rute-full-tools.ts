@@ -33,7 +33,7 @@ import { FULL_INTERNAL_FIELDS } from "./rute-full-operations";
  * Gravações são sempre propor_* (confirmação humana); as ações diretas equivalentes ficam em rute-action-tools.
  */
 
-function read<S extends z.ZodType<Record<string, unknown>>>(name: string, title: string, permission: PermissionKey, description: string, schema: S, run: (ctx: TenantContext, args: z.output<S>) => Promise<unknown>, subject?: ToolDef["subject"]): ToolDef {
+export function read<S extends z.ZodType<Record<string, unknown>>>(name: string, title: string, permission: PermissionKey, description: string, schema: S, run: (ctx: TenantContext, args: z.output<S>) => Promise<unknown>, subject?: ToolDef["subject"]): ToolDef {
   return { name, title, permission, description, scope: "read", schema,
     input: z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as ToolDef["input"],
     ...(subject ? { subject } : {}),
@@ -176,7 +176,7 @@ function proposalInput(kind: ProposalKind, descriptions: Record<string, string>)
   return schema;
 }
 
-const propose = (name: string, title: string, kind: ProposalKind, permission: PermissionKey, description: string, fields: Record<string, string> = {}): ToolDef => ({
+export const propose = (name: string, title: string, kind: ProposalKind, permission: PermissionKey, description: string, fields: Record<string, string> = {}): ToolDef => ({
   name, title, scope: "propose", permission, proposalKind: kind,
   description: `${description} NÃO executa nada: registra uma proposta que uma pessoa precisa confirmar no cartão da conversa ou em RUTE → Propostas.`,
   input: proposalInput(kind, fields), schema: z.record(z.string(), z.unknown()),

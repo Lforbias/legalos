@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     const dryRun = mode === "simular";
     const report = await withAstreaArchive(bytes, async (dir) => {
       const execute = (transaction?: Tx) => runAstreaImport({
-        organizationId: ctx.organizationId, importerUserId: ctx.userId, timezone: ctx.timezone, dir, dryRun, transaction,
+        organizationId: ctx.organizationId, importerUserId: ctx.userId, timezone: ctx.timezone, dir, dryRun, transaction, provisionTeam: true,
       });
       if (dryRun) return execute();
       return db.$transaction(async (tx) => {
