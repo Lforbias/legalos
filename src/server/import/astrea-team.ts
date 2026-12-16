@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { db } from "@/lib/db/client";
+import { db as defaultDb, type Tx } from "@/lib/db/client";
 import { parseCsv } from "@/lib/import/csv";
 import { hashPassword } from "@/lib/security/password";
 import { normalizeEmail } from "@/lib/validation/email";
@@ -63,7 +63,8 @@ export function readTeam(dir: string, ownerEmails: string[], overrides: Record<s
  * SEM senha utilizável (senha aleatória que ninguém conhece, e-mail não verificado) — servem para os responsáveis aparecerem
  * e para o importador vincular os itens. Idempotente. Com dryRun=true não grava nada.
  */
-export async function seedAstreaTeam(opts: { organizationId: string; dir: string; ownerEmails: string[]; overrides?: Record<string, TeamRoleKey>; dryRun: boolean }): Promise<TeamReport> {
+export async function seedAstreaTeam(opts: { organizationId: string; dir: string; ownerEmails: string[]; overrides?: Record<string, TeamRoleKey>; dryRun: boolean; client?: Tx }): Promise<TeamReport> {
+  const db = opts.client ?? defaultDb;
   const equipe = readTeam(opts.dir, opts.ownerEmails, opts.overrides);
   const roles = await db.role.findMany({ where: { organizationId: opts.organizationId }, select: { id: true, key: true } });
   const roleId = new Map(roles.map((r) => [r.key, r.id]));

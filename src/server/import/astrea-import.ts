@@ -25,6 +25,7 @@ import {
   type Row,
 } from "@/lib/import/astrea-map";
 import { parseNoticeText } from "@/lib/notices/parse";
+import { seedAstreaTeam, type TeamReport } from "@/server/import/astrea-team";
 import { audit } from "@/server/services/audit.service";
 
 export const SOURCE = "astrea";
@@ -38,6 +39,7 @@ export type ImportReport = {
   entidades: Partial<Record<ImportEntity, EntityReport>>;
   naoImportado: string[];
   usuariosSemVinculo: number;
+  equipe?: Pick<TeamReport, "contasCriadas" | "vinculosCriados" | "jaEramMembros">;
 };
 
 export type ImportOptions = {
@@ -49,6 +51,8 @@ export type ImportOptions = {
   timezone?: string;
   log?: (msg: string) => void;
   transaction?: Tx;
+  /** Cadastra no escritório a equipe ativa do Astrea (contas sem senha utilizável) antes de vincular os responsáveis. */
+  provisionTeam?: boolean;
 };
 
 const nfc = (s: string) => s.normalize("NFC");
@@ -100,6 +104,12 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
 
   const member = await client.membership.findFirst({ where: { organizationId, userId: importerUserId, status: "ACTIVE" }, select: { id: true } });
   if (!member) throw new Error("O usuário informado não é membro ativo do escritório.");
+
+  if (opts.provisionTeam && fs.readdirSync(dir).some((f) => nfc(f) === nfc("Usuário.csv"))) {
+    const importer = await client.user.findUnique({ where: { id: importerUserId }, select: { email: true } });
+    const team = await seedAstreaTeam({ organizationId, dir, ownerEmails: importer ? [importer.email] : [], dryRun, client });
+    report.equipe = { contasCriadas: team.contasCriadas, vinculosCriados: team.vinculosCriados, jaEramMembros: team.jaEramMembros };
+  }
 
   // ---- usuários do Astrea → membros do escritório (pelo e-mail de login) ----
   const members = await client.membership.findMany({ where: { organizationId, status: "ACTIVE" }, select: { userId: true, user: { select: { email: true } } } });
