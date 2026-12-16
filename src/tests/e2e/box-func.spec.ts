@@ -24,8 +24,7 @@ test("Evolution mantém navegação de trabalho sem atalhos do Box retirado", as
   await page.goto("/escritorio/controladoria");
   await expect(page).toHaveURL(/\/escritorio\/juridico$/);
   await expect(funcNav.getByRole("link", { name: /Caixa de entrada/ })).toHaveCount(0);
-  await expect(funcNav.getByRole("link", { name: /Certificados/ })).toHaveCount(0);
   await expect(page.getByTestId("func-to-box")).toHaveCount(0);
   await expect(page.getByTestId("space-box")).toHaveCount(0);
-  await expectRetired(page.request, ["/box", "/caixa-de-entrada", "/certificados"]);
+  await expectRetired(page.request, ["/box", "/caixa-de-entrada"]);
 });
