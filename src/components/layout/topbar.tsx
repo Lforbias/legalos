@@ -11,6 +11,7 @@ import { switchOrganizationAction } from "@/modules/organizations/actions";
 import { GlobalSearch } from "./global-search";
 import { ThemeToggle } from "./theme-toggle";
 import { InstallAppButton } from "@/components/pwa/install-app-button";
+import { openFeedback } from "@/modules/feedback/feedback-button";
 
 type Org = { id: string; name: string; roleName: string };
 
@@ -259,6 +260,9 @@ export function Topbar({
             </MenuItem>
             <MenuItem onClick={() => { close(); router.push("/modulos/ajuda"); }}>
               Roadmap e status dos módulos
+            </MenuItem>
+            <MenuItem onClick={() => { close(); openFeedback(); }}>
+              Reportar problema ou sugerir melhoria
             </MenuItem>
           </>
         )}
