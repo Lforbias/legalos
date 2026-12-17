@@ -9,7 +9,9 @@ export type Row = Record<string, string>;
 /** O Astrea exporta "null" como texto em alguns campos. */
 export function clean(v: string | undefined): string {
   const t = (v ?? "").trim();
-  return t.toLowerCase() === "null" ? "" : t;
+  // O Astrea grava "null" e "ttcBlank" (marcador interno de campo vazio) em vez de deixar a célula em branco.
+  const k = t.toLowerCase();
+  return k === "null" || k === "ttcblank" ? "" : t;
 }
 
 export function splitList(v: string | undefined): string[] {
