@@ -63,8 +63,7 @@ test("3.0-F2: tipo com pontuação, etiqueta, anexo, menção e histórico numa 
   await expect(h).toContainText(`Tipo: sem tipo → Audiência ${id}`);
   await expect(h).toContainText("Anexo adicionado: pauta.pdf");
 
-  // lista: etiqueta, tipo e pontos
-  await page.goto("/tarefas");
-  await expect(page.getByText(`Audiência ${id} · 5 pt`)).toBeVisible();
-  await expect(page.getByRole("link", { name: `Preparar audiência ${id}` })).toBeVisible();
+  // a tarefa aparece na Agenda (lista de tarefas a concluir; tipo, pontos e etiquetas ficam na ficha da tarefa)
+  await page.goto("/agenda?visao=lista&tipos=TASK&periodo=todos");
+  await expect(page.getByText(`Preparar audiência ${id}`).first()).toBeVisible();
 });

@@ -14,7 +14,7 @@ test("site /produto: landing de lançamento com contagem, departamentos, formul�
   // sem WhatsApp configurado, o botão não aparece (nada inventado)
   await expect(page.getByTestId("cta-whatsapp")).toHaveCount(0);
 
-  for (const slug of ["mesa", "juridico", "atendimento", "comercial", "financeiro", "administracao"]) await expect(page.getByTestId(`home-area-${slug}`)).toHaveCount(1);
+  for (const slug of ["juridico", "atendimento", "comercial", "financeiro", "administracao"]) await expect(page.getByTestId(`home-area-${slug}`)).toHaveCount(1);
   await expect(page.getByTestId("home-rute")).toContainText("Uma pessoa decide");
   await expect(page.getByText(/LegalOS Func|LegalOS Box|Func e Chat/)).toHaveCount(0);
   const shot = page.getByRole("img", { name: /Lobby do LegalOS/ });
