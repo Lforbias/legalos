@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { formatYmd } from "@/lib/dates/ymd";
+import { CasePicker } from "@/modules/cases/case-picker";
 import { calculateDeadlineAction, createDeadlineAction, updateDeadlineAction } from "./actions";
 import { COUNT_TYPES, COUNT_TYPE_LABEL, DEADLINE_KINDS, deadlineSchema, type DeadlineInput } from "./schemas";
 
@@ -65,7 +66,8 @@ export function DeadlineForm({
     });
   };
 
-  const caseOptions = cases.some((c) => c.id === initial.caseId) || !initial.caseId ? cases : [{ id: initial.caseId, title: "Processo vinculado", number: null }, ...cases];
+  const initialCase = cases.find((c) => c.id === initial.caseId);
+  const [caseLabel, setCaseLabel] = React.useState(initialCase ? `${initialCase.title}${initialCase.number ? ` (${initialCase.number})` : ""}` : initial.caseId ? "Processo vinculado" : "");
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
@@ -81,12 +83,17 @@ export function DeadlineForm({
         <CardBody className="grid gap-4 md:grid-cols-2">
           <div className="md:col-span-2">
             <Field label="Processo" htmlFor="caseId" error={err("caseId")}>
-              <Select id="caseId" disabled={lockCase} aria-invalid={Boolean(err("caseId"))} {...form.register("caseId")}>
-                <option value="">Selecione…</option>
-                {caseOptions.map((c) => (
-                  <option key={c.id} value={c.id}>{c.title}{c.number ? ` — ${c.number}` : ""}</option>
-                ))}
-              </Select>
+              <CasePicker
+                id="caseId"
+                value={form.watch("caseId") ?? ""}
+                label={caseLabel}
+                disabled={lockCase}
+                invalid={Boolean(err("caseId"))}
+                onChange={(id, label) => {
+                  form.setValue("caseId", id, { shouldDirty: true });
+                  setCaseLabel(label);
+                }}
+              />
             </Field>
           </div>
           <Field label="Título" htmlFor="title" error={err("title")}>
