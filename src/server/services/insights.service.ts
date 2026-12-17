@@ -44,6 +44,8 @@ export type Indicators = {
   evolution: { months: { label: string; cases: number; clients: number | null; casesTotal: number }[]; byStatus: { status: string; count: number }[] } | null;
   perClient: { id: string; name: string; cases: number }[] | null;
   mine: { tasksOpen: number | null; tasksOverdue: number | null; deadlinesOpen: number | null; deadlinesOverdue: number | null; deadlinesNext7: number | null; notices: number | null; cases: number | null };
+  /** Mesmos números de `mine`, mas do escritório inteiro (respeitando as permissões e a visibilidade de processos). */
+  office: { tasksOpen: number | null; tasksOverdue: number | null; deadlinesOpen: number | null; deadlinesOverdue: number | null; deadlinesNext7: number | null; notices: number | null; cases: number | null };
 };
 
 export const MOVEMENT_WINDOWS = [7, 30, 60, 90] as const;
@@ -134,7 +136,14 @@ export async function getIndicators(ctx: TenantContext): Promise<Indicators> {
     canInbox ? db.courtNotice.count({ where: { ...s.notices, status: "DISTRIBUTED", assigneeId: me } }) : null,
     canCases ? db.case.count({ where: { AND: [s.caseWhere, { status: "ACTIVE" }, { members: { some: { userId: me } } }] } }) : null,
   ]);
-  return { today: s.today, overdue, movement, evolution, perClient, mine: { tasksOpen: mTk, tasksOverdue: mTkOver, deadlinesOpen: mDl, deadlinesOverdue: mDlOver, deadlinesNext7: mDl7, notices: mNt, cases: mCases } };
+  const [oTk, oDl, oDl7, oNt] = await Promise.all([
+    canTk ? db.task.count({ where: s.tasks }) : null,
+    canDl ? db.deadline.count({ where: s.deadlines }) : null,
+    canDl ? db.deadline.count({ where: { ...s.deadlines, dueDate: { gte: s.todayD, lte: in7 } } }) : null,
+    canInbox ? db.courtNotice.count({ where: { ...s.notices, status: "DISTRIBUTED" } }) : null,
+  ]);
+  const office = { tasksOpen: oTk, tasksOverdue: tk, deadlinesOpen: oDl, deadlinesOverdue: dl, deadlinesNext7: oDl7, notices: oNt, cases: movement?.total ?? null };
+  return { today: s.today, overdue, movement, evolution, perClient, office, mine: { tasksOpen: mTk, tasksOverdue: mTkOver, deadlinesOpen: mDl, deadlinesOverdue: mDlOver, deadlinesNext7: mDl7, notices: mNt, cases: mCases } };
 }
 
 // ───────────────────────── Central de alertas ─────────────────────────

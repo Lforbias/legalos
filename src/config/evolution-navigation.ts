@@ -8,8 +8,6 @@ import {
   Wallet,
   Settings2,
   Home,
-  Monitor,
-  CheckSquare,
   CalendarClock,
   FolderOpen,
   Hourglass,
@@ -26,7 +24,6 @@ import {
   Zap,
   Globe,
   LayoutDashboard,
-  FolderKanban,
   Archive,
   Inbox,
 } from "lucide-react";
@@ -34,7 +31,6 @@ import type { PermissionKey } from "@/lib/permissions/catalog";
 
 export type Department =
   | "lobby"
-  | "mesa"
   | "juridico"
   | "atendimento"
   | "comercial"
@@ -43,8 +39,7 @@ export type Department =
 
 export const DEPARTMENTS: Record<Department, { name: string; color: string; icon: LucideIcon; summary: string }> = {
   lobby: { name: "Meu Escritório", color: "#FF3B4E", icon: Home, summary: "Visão geral do escritório e atalhos rápidos." },
-  mesa: { name: "Minha Mesa", color: "#FF3B4E", icon: Monitor, summary: "Suas tarefas, agenda e atividades pessoais." },
-  juridico: { name: "Jurídico", color: "#6366f1", icon: Scale, summary: "Processos, prazos, tarefas, alertas, documentos e cálculos." },
+  juridico: { name: "Jurídico", color: "#6366f1", icon: Scale, summary: "Seu dia de trabalho: tarefas, prazos, agenda, processos, alertas, documentos e cálculos." },
   atendimento: { name: "WhatsApp", color: "#10b981", icon: HeadphonesIcon, summary: "Conversas, clientes e copiloto de atendimento." },
   comercial: { name: "Comercial", color: "#f59e0b", icon: TrendingUp, summary: "CRM, leads e funil de conversão." },
   financeiro: { name: "Financeiro & Contábil", color: "#8b5cf6", icon: Wallet, summary: "Lançamentos, faturas e fluxo de caixa." },
@@ -62,12 +57,9 @@ export type EvolutionNavItem = {
 };
 
 export const EVOLUTION_NAV: EvolutionNavItem[] = [
-  // Minha Mesa
-  { key: "evo-mesa", department: "mesa", label: "Minha Mesa", href: "/escritorio/mesa", icon: Monitor },
-  { key: "evo-mesa-tarefas", department: "mesa", label: "Tarefas", href: "/tarefas", icon: CheckSquare, permission: "tasks:read" },
-  { key: "evo-mesa-agenda", department: "mesa", label: "Agenda", href: "/agenda", icon: CalendarClock, permission: "deadlines:read" },
-  { key: "evo-mesa-workspace", department: "mesa", label: "Área de Trabalho", href: "/area-de-trabalho", icon: FolderOpen, permission: "clients:read" },
-  { key: "evo-mesa-gestao", department: "mesa", label: "Gestão", href: "/gestao", icon: FolderKanban, permission: "tasks:read" },
+  // Minha Mesa foi fundida ao Jurídico: Agenda e Área de Trabalho ficam nele (o departamento "mesa" deixou de existir).
+  { key: "evo-mesa-agenda", department: "juridico", label: "Agenda", href: "/agenda", icon: CalendarClock, permissionAny: ["deadlines:read", "tasks:read"] },
+  { key: "evo-mesa-workspace", department: "juridico", label: "Área de Trabalho", href: "/area-de-trabalho", icon: FolderOpen, permission: "clients:read" },
 
   // Jurídico
   { key: "evo-juridico", department: "juridico", label: "Jurídico", href: "/escritorio/juridico", icon: Scale },

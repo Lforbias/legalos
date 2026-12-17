@@ -8,6 +8,9 @@ export const KIND_STYLE: Record<ActivityKind, { label: string; plural: string; d
   DEADLINE: { label: "Prazo", plural: "Prazos", dot: "bg-danger", bar: "border-l-danger", text: "text-danger" },
   TASK: { label: "Tarefa", plural: "Tarefas", dot: "bg-warning", bar: "border-l-warning", text: "text-warning" },
 };
+/** Audiência é um compromisso do tipo HEARING: mesmo tom do compromisso, rótulo próprio (como no Astrea). */
+const HEARING_STYLE = { ...KIND_STYLE.EVENT, label: "Audiência", plural: "Audiências" };
+export const styleOf = (i: Activity) => (i.hearing ? HEARING_STYLE : KIND_STYLE[i.kind]);
 
 /** Títulos digitados TODO EM MAIÚSCULAS ficam em caixa normal na tela (o original aparece ao passar o mouse). */
 export function tameCaps(text: string): string {
@@ -36,12 +39,12 @@ function timeLabel(i: Activity): string {
 }
 
 function tooltip(i: Activity): string {
-  return [KIND_STYLE[i.kind].label, i.time, i.title, i.caseTitle, i.assigneeName].filter(Boolean).join(" · ");
+  return [styleOf(i).label, i.time, i.title, i.caseTitle, i.assigneeName].filter(Boolean).join(" · ");
 }
 
 /** Uma linha na grade do mês: bolinha da cor do tipo, hora e título. */
 export function MonthChip({ item, today }: { item: Activity; today: string }) {
-  const s = KIND_STYLE[item.kind];
+  const s = styleOf(item);
   const late = isOverdue(item, today);
   return (
     <Link
@@ -63,7 +66,7 @@ export function MonthChip({ item, today }: { item: Activity; today: string }) {
 
 /** Cartão compacto da semana: faixa colorida à esquerda, hora, título em até 2 linhas, processo e responsável. */
 export function WeekItem({ item, today }: { item: Activity; today: string }) {
-  const s = KIND_STYLE[item.kind];
+  const s = styleOf(item);
   const late = isOverdue(item, today);
   const who = shortName(item.assigneeName);
   return (
@@ -90,7 +93,7 @@ export function WeekItem({ item, today }: { item: Activity; today: string }) {
 
 /** Linha da visão Dia/Lista (e do mês no celular): hora | título + processo + responsável | tipo. */
 export function AgendaRow({ item, today }: { item: Activity; today: string }) {
-  const s = KIND_STYLE[item.kind];
+  const s = styleOf(item);
   const late = isOverdue(item, today);
   return (
     <li>
@@ -123,7 +126,8 @@ export function AgendaRow({ item, today }: { item: Activity; today: string }) {
 
 /** Legenda com a contagem de cada tipo no período (e quantos estão atrasados). */
 export function AgendaSummary({ items, today, truncated }: { items: Activity[]; today: string; truncated: boolean }) {
-  const count = (k: ActivityKind) => items.filter((i) => i.kind === k).length;
+  const count = (k: ActivityKind) => items.filter((i) => i.kind === k && !i.hearing).length;
+  const hearings = items.filter((i) => i.hearing).length;
   const late = items.filter((i) => isOverdue(i, today)).length;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted" aria-label="Resumo do período">
@@ -133,6 +137,10 @@ export function AgendaSummary({ items, today, truncated }: { items: Activity[]; 
           <span className="font-medium text-fg tabular-nums">{count(k)}</span> {KIND_STYLE[k].plural.toLocaleLowerCase("pt-BR")}
         </span>
       ))}
+      <span className="inline-flex items-center gap-1.5">
+        <span className={cn("h-2 w-2 rounded-full", HEARING_STYLE.dot)} aria-hidden />
+        <span className="font-medium text-fg tabular-nums">{hearings}</span> audiências
+      </span>
       {late ? <span className="font-medium text-danger">{late} atrasado(s)</span> : null}
       {truncated ? <span>Mostrando até 300; use os filtros para ver menos.</span> : null}
     </div>

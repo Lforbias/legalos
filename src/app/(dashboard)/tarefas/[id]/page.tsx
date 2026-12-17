@@ -44,7 +44,7 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
 
   return (
     <div className="mx-auto max-w-7xl">
-      <RecordBackLink href="/tarefas">Tarefas</RecordBackLink>
+      <RecordBackLink href="/agenda">Agenda</RecordBackLink>
       <PageHeader
         title={t.title}
         description={`Criada${t.createdByName ? ` por ${t.createdByName}` : ""} em ${formatDate(t.createdAt, tz)}`}

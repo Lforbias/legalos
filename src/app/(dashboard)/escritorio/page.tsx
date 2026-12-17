@@ -64,8 +64,8 @@ export default async function EvolutionLobby() {
           <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.035em] sm:text-[34px]">{greetingFor(hour)}{name ? `, ${name}` : ""}</h1>
           <p className="mt-1 text-sm text-muted">{organization.name} · {date}</p>
         </div>
-        <Link href="/escritorio/mesa" className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-fg transition hover:bg-primary-hover">
-          Abrir Minha Mesa <ArrowRight className="h-4 w-4" aria-hidden />
+        <Link href="/escritorio/juridico" className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-fg transition hover:bg-primary-hover">
+          Abrir meu dia <ArrowRight className="h-4 w-4" aria-hidden />
         </Link>
       </header>
 
@@ -73,7 +73,7 @@ export default async function EvolutionLobby() {
         <h2 id="lobby-today" className="sr-only">Minha Mesa hoje</h2>
         {indErr ? <DataError message="Não foi possível carregar o resumo pessoal" /> : (
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {mine?.tasksOpen != null ? <Stat icon={CheckSquare} label="Minhas tarefas" value={mine.tasksOpen} href="/tarefas" color={DEPARTMENTS.mesa.color} /> : null}
+            {mine?.tasksOpen != null ? <Stat icon={CheckSquare} label="Minhas tarefas" value={mine.tasksOpen} href="/tarefas" color={DEPARTMENTS.juridico.color} /> : null}
             {mine?.deadlinesNext7 != null ? <Stat icon={CalendarClock} label="Prazos em 7 dias" value={mine.deadlinesNext7} href="/prazos" color={DEPARTMENTS.comercial.color} /> : null}
             {mine?.deadlinesOverdue != null ? <Stat icon={Clock} label="Prazos vencidos" value={mine.deadlinesOverdue} href="/prazos?atrasados=1" alert={mine.deadlinesOverdue > 0} color="#ef4444" /> : null}
             {coworkOn ? <Stat icon={MessagesSquare} label="Cowork não lidas" value={unread} href={COWORK_AREA.href} color={COWORK_AREA.color} /> : null}

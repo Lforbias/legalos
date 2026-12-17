@@ -1,6 +1,6 @@
-import type { Metadata } from "next";
-import { TasksWorkspace, type TaskSearchParams } from "@/modules/tasks/tasks-workspace";
-export const metadata: Metadata = { title: "Tarefas" };
-export default function TasksPage({ searchParams }: { searchParams: Promise<TaskSearchParams> }) {
-  return <TasksWorkspace searchParams={searchParams} />;
+import { redirect } from "next/navigation";
+
+/** A lista de tarefas virou a Agenda única (tarefas, prazos, audiências e eventos). Links antigos continuam funcionando. */
+export default function TasksPage() {
+  redirect("/agenda?visao=lista&tipos=TASK");
 }

@@ -4,7 +4,7 @@ import { DEPARTMENTS, departmentItems, type Department } from "@/config/evolutio
  * "Mapa do escritório": a ordem e as cores das áreas usadas no site público e no Lobby.
  * Os nomes, resumos e cores vêm do menu Evolution, para o site nunca mostrar um módulo que não existe.
  */
-export const OFFICE_AREAS: Department[] = ["mesa", "juridico", "atendimento", "comercial", "financeiro", "administracao"];
+export const OFFICE_AREAS: Department[] = ["juridico", "atendimento", "comercial", "financeiro", "administracao"];
 
 export const COWORK_AREA = {
   name: "Cowork",
