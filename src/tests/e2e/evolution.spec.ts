@@ -20,7 +20,7 @@ test("Evolution: cinco departamentos com Jurídico integrado, navegação, Deskt
   // Lobby repaginado: saudação, resumo pessoal, mapa de departamentos e nada da versão antiga.
   const lobby = page.getByRole("main");
   await expect(lobby.getByRole("heading", { level: 1, name: /^(Bom dia|Boa tarde|Boa noite), Pessoa$/ })).toBeVisible();
-  await expect(lobby.getByRole("link", { name: /Abrir Minha Mesa/ })).toHaveAttribute("href", "/escritorio/mesa");
+  await expect(lobby.getByRole("link", { name: /Abrir meu dia/ })).toHaveAttribute("href", "/escritorio/juridico");
   for (const slug of ["juridico", "atendimento", "comercial", "financeiro", "administracao"]) {
     await expect(lobby.getByTestId(`lobby-area-${slug}`)).toHaveAttribute("href", `/escritorio/${slug}`);
   }
@@ -31,7 +31,7 @@ test("Evolution: cinco departamentos com Jurídico integrado, navegação, Deskt
 
   const departments = [
     ["juridico", "Jurídico", "/processos"],
-    ["atendimento", "Atendimento", "/atendimento"],
+    ["atendimento", "WhatsApp", "/atendimento"],
     ["comercial", "Comercial", "/crm"],
     ["financeiro", "Financeiro & Contábil", "/financeiro"],
     ["administracao", "Administração & Gestão", "/integracoes"],
@@ -75,18 +75,14 @@ test("Evolution: cinco departamentos com Jurídico integrado, navegação, Deskt
   await page.getByLabel("Título", { exact: true }).fill(`Conferência Evolution ${id}`);
   await page.getByRole("button", { name: "Criar tarefa", exact: true }).click();
   await expect(page.getByRole("heading", { name: `Conferência Evolution ${id}`, exact: true })).toBeVisible();
-  await page.goto(`/escritorio/juridico?q=${id}`);
-  const desk = page.getByRole("region", { name: "Mesa de controle operacional" });
-  await expect(desk.getByRole("link", { name: `Conferência Evolution ${id}`, exact: true })).toBeVisible();
-  await desk.getByRole("link", { name: "Quadro", exact: true }).click();
-  await expect(page).toHaveURL(url => url.pathname === "/escritorio/juridico" && url.searchParams.get("visao") === "quadro" && url.searchParams.get("q") === id);
-  const saved = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/escritorio/juridico");
-  await desk.getByLabel("Situação da tarefa", { exact: true }).selectOption("IN_PROGRESS");
-  await saved;
-  await expect(desk.getByLabel("Situação da tarefa", { exact: true })).toBeEnabled();
-  await page.reload();
-  await expect(desk.getByLabel("Situação da tarefa", { exact: true })).toHaveValue("IN_PROGRESS");
-  await desk.scrollIntoViewIfNeeded();
+  // Jurídico (já fundido com a Minha Mesa): o cartão conta a tarefa e abre a lista exata na Agenda
+  await page.goto("/escritorio/juridico");
+  const cards = page.getByTestId("juridico-cards");
+  const taskCard = cards.getByRole("link", { name: /Tarefas pendentes: 1/ });
+  await expect(taskCard).toBeVisible();
+  await taskCard.click();
+  await expect(page).toHaveURL(url => url.pathname === "/agenda" && url.searchParams.get("tipos") === "TASK" && url.searchParams.get("periodo") === "todos");
+  await expect(page.getByText(`Conferência Evolution ${id}`).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("juridico-operacao.png") });
 
   const db = new Client({ connectionString: process.env.TEST_DATABASE_URL ?? "postgresql://legalos:legalos_dev@localhost:5432/legalos_test" });

@@ -29,9 +29,11 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
 
   // ---- tarefa: validação, criação, quadro e mudança de situação ----
   const nav = page.getByRole("navigation", { name: "Navegação Evolution" });
-  await nav.getByRole("button", { name: "Minha Mesa", exact: true }).click();
-  await nav.getByRole("link", { name: "Tarefas", exact: true }).click();
-  await expect(page.getByText("Nenhuma tarefa cadastrada ainda.")).toBeVisible();
+  // /processos já abre o Jurídico no menu: só clica no departamento se ele estiver fechado
+  const agendaLink = nav.getByRole("link", { name: "Agenda", exact: true });
+  if (!(await agendaLink.isVisible())) await nav.getByRole("button", { name: "Jurídico", exact: true }).click();
+  await agendaLink.click();
+  await expect(page.getByText("Nenhuma atividade no período.")).toBeVisible();
   await page.getByRole("link", { name: "Nova tarefa" }).first().click();
   await page.getByLabel("Título").fill("ab");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
@@ -45,10 +47,17 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
   await page.getByRole("button", { name: "Comentar" }).click();
   await expect(page.getByText("Falta a cláusula de rescisão.")).toBeVisible();
 
-  await page.goto("/tarefas?visao=quadro");
-  await expect(page.getByRole("region", { name: "A fazer" }).getByText(`Revisar contrato ${id}`)).toBeVisible();
-  await page.getByRole("region", { name: "A fazer" }).getByLabel("Situação da tarefa").selectOption("DONE");
-  await expect(page.getByRole("region", { name: "Concluída" }).getByText(`Revisar contrato ${id}`)).toBeVisible();
+  // a Agenda lista a tarefa a concluir; ao concluir na ficha, ela passa para "Concluídas"
+  const agendaTarefas = (status: string) => `/agenda?visao=lista&tipos=TASK&periodo=todos&status=${status}`;
+  await page.goto(agendaTarefas("open"));
+  await expect(page.getByText(`Revisar contrato ${id}`).first()).toBeVisible();
+  await page.getByText(`Revisar contrato ${id}`).first().click();
+  await page.getByLabel("Situação da tarefa").selectOption("DONE");
+  await expect(page.getByText(/Concluída em/)).toBeVisible();
+  await page.goto(agendaTarefas("open"));
+  await expect(page.getByText(`Revisar contrato ${id}`)).toHaveCount(0);
+  await page.goto(agendaTarefas("done"));
+  await expect(page.getByText(`Revisar contrato ${id}`).first()).toBeVisible();
 
   // ---- prazo: cálculo auxiliar, rascunho e validação humana ----
   await page.goto(`${caseUrl}`);

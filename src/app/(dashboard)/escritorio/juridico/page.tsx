@@ -1,6 +1,6 @@
 import { listDocumentReviews } from "@/server/services/document-review.service";
 import Link from "next/link";
-import { ArrowUpRight, FolderOpen, Hourglass, FileText, Calculator, Bot, Plus, Bell, Newspaper } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, CheckSquare, Clock, FolderOpen, Hourglass, FileText, Calculator, Bot, Plus, Bell, Newspaper } from "lucide-react";
 import { DEPARTMENTS } from "@/config/evolution-navigation";
 import { DepartmentHeader } from "@/components/evolution/department-header";
 import { StatCard } from "@/components/evolution/stat-card";
@@ -10,13 +10,19 @@ import { can } from "@/server/context";
 import { getIndicators } from "@/server/services/insights.service";
 import { listCases } from "@/server/services/case.service";
 import { DataError } from "@/components/evolution/data-error";
-import { TasksWorkspace, type TaskSearchParams } from "@/modules/tasks/tasks-workspace";
+import { addDays, formatYmd } from "@/lib/dates/ymd";
+import { cn } from "@/lib/utils";
 import { alertCounts, availableAlertTabs } from "@/server/services/insights.service";
 
 type CaseListResult = Awaited<ReturnType<typeof listCases>>;
 
-export default async function JuridicoPage({ searchParams }: { searchParams: Promise<TaskSearchParams> }) {
+/** Link para a lista exata que compõe o número de um cartão (Agenda filtrada ou lista de processos). */
+const agendaHref = (p: Record<string, string | undefined>) => `/agenda?${new URLSearchParams(Object.entries({ visao: "lista", status: "open", ...p }).filter((e): e is [string, string] => Boolean(e[1])))}`;
+const casesHref = (p: Record<string, string | undefined>) => `/processos?${new URLSearchParams(Object.entries({ status: "ACTIVE", acervo: "todos", ...p }).filter((e): e is [string, string] => Boolean(e[1])))}`;
+
+export default async function JuridicoPage({ searchParams }: { searchParams: Promise<{ escopo?: string }> }) {
   const { ctx } = await requireTenant();
+  const scope = (await searchParams).escopo === "escritorio" ? "escritorio" : "meus";
   const dept = DEPARTMENTS.juridico;
   const [ind, indErr] = await getIndicators(ctx).then((r) => [r, false] as const).catch(() => [null, true] as const);
   const reviews = can(ctx, "documents:read") ? await listDocumentReviews(ctx, undefined, true).then(items => ({ items, error: false })).catch(() => ({ items: [], error: true })) : null;
@@ -39,32 +45,55 @@ export default async function JuridicoPage({ searchParams }: { searchParams: Pro
     );
   }
 
-  const overdueTasks = ind?.overdue.find((r) => r.key === "tasks");
-  const overdueDeadlines = ind?.overdue.find((r) => r.key === "deadlines");
-  const staleCases = ind?.movement?.windows[0]?.without ?? null;
+  const nums = scope === "meus" ? ind?.mine : ind?.office;
+  const today = ind?.today ?? "";
+  const yesterday = today ? addDays(today, -1) : undefined;
+  const in7 = today ? addDays(today, 7) : "";
+  const who = scope === "meus" ? ctx.userId : undefined; // filtro "responsável" da Agenda e "membro" dos Processos
+  const staleCases = scope === "escritorio" ? ind?.movement?.windows[0]?.without ?? null : null;
+  const staleDays = ind?.movement?.windows[0]?.days ?? 7;
 
   return (
     <>
       <DepartmentHeader icon={dept.icon} color={dept.color} title={dept.name} description={dept.summary} />
 
       {(indErr || casesErr) && <DataError message="Não foi possível carregar alguns indicadores do Jurídico" />}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard icon={FolderOpen} label="Processos ativos" value={casesErr ? "—" : cases.total} color={dept.color} />
-        {overdueDeadlines && <StatCard icon={Hourglass} label="Prazos em atraso" value={overdueDeadlines.count} color="#ef4444" />}
-        {overdueTasks && <StatCard icon={FolderOpen} label="Tarefas em atraso" value={overdueTasks.count} color="#f59e0b" />}
-        {staleCases !== null && staleCases > 0 && <StatCard icon={FolderOpen} label="Processos parados" value={staleCases} detail="sem movimentação recente" color="#64748b" />}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted">{scope === "meus" ? "Números do que está com você. Clique em um cartão para ver a lista exata." : "Números do escritório inteiro (conforme seu perfil). Clique em um cartão para ver a lista exata."}</p>
+        <nav aria-label="Escopo dos números" className="inline-flex rounded-lg border border-border bg-surface p-1 text-sm">
+          {([["meus", "Meus"], ["escritorio", "Escritório"]] as const).map(([k, label]) => (
+            <Link key={k} href={k === "meus" ? "/escritorio/juridico" : "/escritorio/juridico?escopo=escritorio"} aria-current={scope === k ? "page" : undefined} className={cn("rounded-md px-3 py-1.5 transition-colors", scope === k ? "bg-surface-3 font-medium text-fg" : "text-muted hover:text-fg")}>{label}</Link>
+          ))}
+        </nav>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-testid="juridico-cards">
+        {nums?.tasksOpen != null && <StatCard icon={CheckSquare} label="Tarefas pendentes" value={nums.tasksOpen} color="#6366f1"
+          href={agendaHref({ periodo: "todos", tipos: "TASK", responsavel: who })}
+          detail={nums.tasksOverdue ? `${nums.tasksOverdue} em atraso` : undefined}
+          detailHref={agendaHref({ periodo: "todos", ate: yesterday, tipos: "TASK", responsavel: who })} />}
+        {nums?.deadlinesOpen != null && <StatCard icon={Clock} label="Prazos abertos" value={nums.deadlinesOpen} color="#f59e0b"
+          href={agendaHref({ periodo: "todos", tipos: "DEADLINE", responsavel: who })}
+          detail={`${nums.deadlinesNext7 ?? 0} nos próximos 7 dias (${formatYmd(today)} a ${formatYmd(in7)})`}
+          detailHref={agendaHref({ data: today, ate: in7, tipos: "DEADLINE", responsavel: who })} />}
+        {nums?.deadlinesOverdue != null && <StatCard icon={AlertTriangle} label="Prazos vencidos" value={nums.deadlinesOverdue} color="#ef4444"
+          href={agendaHref({ periodo: "todos", ate: yesterday, tipos: "DEADLINE", responsavel: who })}
+          detail={`vencidos até ${formatYmd(yesterday ?? today)}`} />}
+        {hasCases && nums?.cases != null && <StatCard icon={FolderOpen} label="Processos ativos" value={casesErr ? "—" : nums.cases} color={dept.color}
+          href={casesHref({ membro: who })} />}
+        {hasCases && staleCases !== null && staleCases > 0 && <StatCard icon={FolderOpen} label="Processos parados" value={staleCases} detail={`sem movimentação há ${staleDays} dias`} color="#64748b"
+          href={casesHref({ parados: String(staleDays) })} />}
+        {nums?.notices != null && <StatCard icon={Newspaper} label="Publicações distribuídas" value={nums.notices} color="#8b5cf6" href="/escritorio/juridico/publicacoes" />}
       </div>
 
       {attentionTabs.length > 0 && <section className="mt-8" aria-label="Pendências jurídicas e operacionais">
         <div className="mb-3"><h2 className="text-base font-semibold">Pendências jurídicas e operacionais</h2><p className="mt-1 text-sm text-muted">Alertas, prazos e tarefas reunidos na mesma área.</p></div>
         {alertsErr && <DataError message="Não foi possível carregar os alertas" />}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {attentionTabs.map((tab) => <Link key={tab.key} href={`/alertas?aba=${tab.key}`} className="group flex items-center justify-between gap-4 rounded-xl border border-border bg-surface p-4 hover:bg-surface-2"><span className="flex items-center gap-2 text-sm font-medium group-hover:text-primary"><Bell className="h-4 w-4" aria-hidden />{tab.label}</span><span className="text-xl font-semibold tabular-nums">{alertsErr ? "—" : alerts?.[tab.key] ?? 0}</span></Link>)}
+          {attentionTabs.filter((tab) => tab.key !== "prazos").map((tab) => <Link key={tab.key} href={`/alertas?aba=${tab.key}`} className="group flex items-center justify-between gap-4 rounded-xl border border-border bg-surface p-4 hover:bg-surface-2"><span className="flex items-center gap-2 text-sm font-medium group-hover:text-primary"><Bell className="h-4 w-4" aria-hidden />{tab.label}</span><span className="text-xl font-semibold tabular-nums">{alertsErr ? "—" : alerts?.[tab.key] ?? 0}</span></Link>)}
           <Link href="/alertas" className="rounded-xl border border-border bg-surface p-4 text-sm font-medium text-primary hover:bg-surface-2">Abrir central de alertas</Link>
         </div>
       </section>}
 
-      {hasTasks && <section className="mt-8" aria-label="Mesa de controle operacional"><h2 className="mb-3 text-base font-semibold">Operação jurídica · tarefas</h2><TasksWorkspace searchParams={searchParams} basePath="/escritorio/juridico" embedded /></section>}
 
       {hasCases && <section className="mt-8">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-3">

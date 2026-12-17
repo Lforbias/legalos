@@ -382,7 +382,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(page.getByTestId("wa-msg-out").getByText("Resposta enviada pela ficha")).toBeVisible();
 });
 
-test("WhatsApp: o menu mostra Atendimento e quem não tem permissão não entra nas configurações", async ({ page }) => {
+test("WhatsApp: o menu mostra a aba WhatsApp e quem não tem permissão não entra nas configurações", async ({ page }) => {
   const id = uid();
   await page.goto("/register");
   await page.getByLabel("Nome completo").fill(`Dona menu${id}`);
@@ -392,7 +392,7 @@ test("WhatsApp: o menu mostra Atendimento e quem não tem permissão não entra 
   await completeWelcomeOnboarding(page, `Banca menu ${id}`);
   await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "Navegação Evolution" });
-  await nav.getByRole("button", { name: "Atendimento", exact: true }).click();
+  await nav.getByRole("button", { name: "WhatsApp", exact: true }).click();
   await nav.getByRole("link", { name: "Conversas", exact: true }).click();
   await expect(page).toHaveURL(/\/atendimento$/);
   await expect(page.locator("[data-space]").first()).toHaveAttribute("data-space", "evolution");

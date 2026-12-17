@@ -24,7 +24,7 @@ type Chapter = { id: string; n: string; kicker: string; color: string; title: st
 
 const CHAPTERS: Chapter[] = [
   {
-    id: "mesa", n: "02", kicker: "Minha Mesa", color: DEPARTMENTS.mesa.color,
+    id: "mesa", n: "02", kicker: "Minha Mesa", color: DEPARTMENTS.juridico.color,
     title: "O dia de cada pessoa, sem procurar nada.",
     text: "Tarefas, compromissos e prazos de quem está trabalhando, numa agenda só. Da mesa, a pessoa abre a pasta do cliente com processos, conversas e documentos.",
     points: ["Agenda por dia, semana, mês e lista", "Tarefas com checklist, colaboradores e recorrência", "Quadros Kanban de gestão", "Área de trabalho com uma pasta por cliente"],

@@ -24,6 +24,34 @@ describe("Atividades canônicas e colaboração",()=>{
   await setActivityStatus(a.ctx,"EVENT",e.id,"DONE");expect((await db.agendaEvent.findUniqueOrThrow({where:{id:e.id}})).completedAt).toBeTruthy();
   await expect(setActivityStatus(b.ctx,"TASK",t.id,"TODO")).rejects.toThrow();
  });
+ it("Agenda única: filtra por tipo (audiência) e status, e a lista traz atrasados e tarefas sem data",async()=>{
+  const a=await makeOrgWithOwner("agenda-unica");
+  const c=await db.case.create({data:{organizationId:a.org.id,title:"Caso"}});
+  const day=new Date("2026-12-10T00:00:00Z"),old=new Date("2026-10-01T00:00:00Z");
+  const task=await db.task.create({data:{organizationId:a.org.id,title:"Tarefa aberta",dueDate:day}});
+  const late=await db.task.create({data:{organizationId:a.org.id,title:"Tarefa atrasada",dueDate:old}});
+  const undated=await db.task.create({data:{organizationId:a.org.id,title:"Tarefa sem data"}});
+  const done=await db.task.create({data:{organizationId:a.org.id,title:"Tarefa feita",dueDate:day,status:"DONE"}});
+  const canceled=await db.task.create({data:{organizationId:a.org.id,title:"Tarefa cancelada",dueDate:day,status:"CANCELED"}});
+  const hearing=await db.agendaEvent.create({data:{organizationId:a.org.id,title:"Audiência",kind:"HEARING",startsAt:new Date("2026-12-10T15:00:00Z")}});
+  const meeting=await db.agendaEvent.create({data:{organizationId:a.org.id,title:"Reunião",kind:"MEETING",startsAt:new Date("2026-12-10T16:00:00Z")}});
+  const deadline=await db.deadline.create({data:{organizationId:a.org.id,caseId:c.id,title:"Prazo",dueDate:day}});
+  const ids=async(f:Parameters<typeof listActivities>[1])=>(await listActivities(a.ctx,{from:"2026-12-10",to:"2026-12-10",...f})).items.map(x=>x.id).sort();
+  // tipos
+  expect(await ids({types:["HEARING"]})).toEqual([hearing.id]);
+  expect(await ids({types:["EVENT"]})).toEqual([meeting.id]);
+  expect(await ids({types:["TASK","DEADLINE"]})).toEqual([task.id,deadline.id].sort());
+  expect((await listActivities(a.ctx,{from:"2026-12-10",to:"2026-12-10",types:["HEARING"]})).items[0]?.hearing).toBe(true);
+  // status
+  expect(await ids({types:["TASK"],status:"open"})).toEqual([task.id]);
+  expect(await ids({types:["TASK"],status:"done"})).toEqual([done.id]);
+  expect(await ids({types:["TASK"],status:"canceled"})).toEqual([canceled.id]);
+  expect(await ids({types:["TASK"],status:"all"})).toEqual([task.id,done.id,canceled.id].sort());
+  // lista: atrasados e sem data entram só quando "a concluir"
+  const open=await ids({types:["TASK"],status:"open",openEnded:true});
+  expect(open).toEqual([task.id,late.id,undated.id].sort());
+  expect(await ids({types:["TASK"],status:"done",openEnded:true})).toEqual([done.id]);
+ });
  it("checklists não concluem a tarefa, isolam tenants e colaboradores não obtêm acesso ao sigilo",async()=>{
   const a=await makeOrgWithOwner("checklists"),b=await makeOrgWithOwner("checkother");
   const colleague=await addMember(a.org.id,"LAWYER","participant");

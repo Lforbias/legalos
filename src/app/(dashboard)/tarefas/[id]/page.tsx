@@ -44,7 +44,7 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
 
   return (
     <div className="mx-auto max-w-7xl">
-      <RecordBackLink href="/tarefas">Tarefas</RecordBackLink>
+      <RecordBackLink href="/agenda">Agenda</RecordBackLink>
       <PageHeader
         title={t.title}
         description={`Criada${t.createdByName ? ` por ${t.createdByName}` : ""} em ${formatDate(t.createdAt, tz)}`}
@@ -59,6 +59,27 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
           ) : null
         }
       />
+      <div className="mb-4 flex flex-wrap items-start gap-x-8 gap-y-2 rounded-lg border border-border bg-surface px-4 py-3 text-sm" data-testid="task-links">
+        <p className="min-w-0">
+          <span className="text-xs text-muted">Processo</span><br />
+          {t.case ? (
+            <Link className="font-medium hover:underline" href={`/processos/${t.case.id}`}>
+              {t.case.number ?? "Sem número"}
+              <span className="font-normal text-muted"> · {t.case.title}</span>
+            </Link>
+          ) : <span className="text-muted">Sem processo</span>}
+        </p>
+        <p>
+          <span className="text-xs text-muted">Responsável</span><br />
+          {t.assigneeName ?? <span className="text-muted">Sem responsável</span>}
+        </p>
+        {t.client ? (
+          <p>
+            <span className="text-xs text-muted">Cliente</span><br />
+            <Link className="hover:underline" href={`/clientes/${t.client.id}`}>{t.client.name}</Link>
+          </p>
+        ) : null}
+      </div>
       <Card className="mb-5">
         <CardBody className="grid items-start gap-4 sm:grid-cols-[220px_1fr]">
           <div>

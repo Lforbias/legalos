@@ -177,7 +177,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-3 py-2.5 sm:px-5">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface-2"><MessageSquare className="h-5 w-5 text-primary-text" aria-hidden /></span>
-          <div><h1 className="text-base font-semibold tracking-tight">Atendimento</h1><p className="mt-0.5 text-xs text-muted">LegalOS Chat · {multi ? `${numbers.length} números` : account.displayPhone ?? account.label}</p></div>
+          <div><h1 className="text-base font-semibold tracking-tight">WhatsApp</h1><p className="mt-0.5 text-xs text-muted">LegalOS Chat · {multi ? `${numbers.length} números` : account.displayPhone ?? account.label}</p></div>
         </div>
         <div className="flex items-center gap-2">
           <nav aria-label="Canais de atendimento" className="flex items-center rounded-xl bg-surface-2 p-1 text-xs font-medium">

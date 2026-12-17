@@ -65,6 +65,10 @@ export type CaseListFilters = {
   departmentId?: string;
   nature?: (typeof import("@/modules/cases/schemas").CASE_NATURES)[number];
   responsibleId?: string;
+  /** Qualquer vínculo com o processo (responsável, colaborador…): é o que os cartões "meus processos" contam. */
+  memberId?: string;
+  /** Só processos sem nenhuma movimentação nos últimos N dias (cartão "Processos parados"). */
+  idleDays?: number;
   clientId?: string;
   /** 3.0-F1: "only" = só o acervo; padrão = só a carteira ativa (fora do acervo); "all" = tudo. */
   acervo?: "only" | "all";
@@ -83,6 +87,8 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
   if (f.departmentId) and.push({ departmentId: f.departmentId });
   if (f.nature) and.push({ nature: f.nature });
   if (f.responsibleId) and.push({ members: { some: { userId: f.responsibleId, role: "RESPONSIBLE" } } });
+  if (f.memberId) and.push({ members: { some: { userId: f.memberId } } });
+  if (f.idleDays) and.push({ NOT: { events: { some: { occurredAt: { gte: new Date(Date.now() - f.idleDays * 86_400_000) } } } } });
   if (f.clientId) and.push({ parties: { some: { clientId: f.clientId } } });
   if (f.acervo === "only") and.push({ archivedAt: { not: null } });
   else if (f.acervo !== "all") and.push({ archivedAt: null });

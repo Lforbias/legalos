@@ -10,10 +10,10 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
 import { AgendaRow, AgendaSummary, MonthChip, WeekItem } from "@/modules/agenda/calendar";
-import { addDays, formatYmd, isYmd, todayYmd, weekday } from "@/lib/dates/ymd";
+import { addDays, diffDays, formatYmd, isYmd, todayYmd, weekday } from "@/lib/dates/ymd";
 import { cn } from "@/lib/utils";
 import { can } from "@/server/context";
-import { activityFilterSchema, listActivities, type Activity } from "@/server/services/activity.service";
+import { ACTIVITY_STATUS_FILTERS, ACTIVITY_TYPES, activityFilterSchema, listActivities, type Activity, type ActivityStatusFilter, type ActivityType } from "@/server/services/activity.service";
 import { listActiveMembers } from "@/server/services/members";
 import { requireTenant } from "@/server/session";
 
@@ -24,7 +24,9 @@ const WEEK_LONG = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "
 /** Quantas atividades cabem num dia da grade do mês antes do "+N mais". */
 const MONTH_CELL_MAX = 3;
 const VIEWS = [{ value: "dia", label: "Dia" }, { value: "semana", label: "Semana" }, { value: "mes", label: "Mês" }, { value: "lista", label: "Lista" }] as const;
-type SearchParams = { mes?: string; data?: string; visao?: string; tipo?: string; responsavel?: string; closed?: string };
+const TYPE_LABEL: Record<ActivityType, string> = { TASK: "Tarefas", DEADLINE: "Prazos", HEARING: "Audiências", EVENT: "Eventos" };
+const STATUS_LABEL: Record<ActivityStatusFilter, string> = { open: "A concluir", done: "Concluídas", canceled: "Canceladas", all: "Todas" };
+type SearchParams = { mes?: string; data?: string; ate?: string; periodo?: string; visao?: string; tipos?: string | string[]; status?: string; tipo?: string; responsavel?: string; closed?: string };
 
 export default async function AgendaPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { ctx } = await requireTenant();
@@ -32,22 +34,35 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const today = todayYmd(ctx.timezone);
   const selected = sp.data && isYmd(sp.data) ? sp.data : /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.mes ?? "") ? `${sp.mes}-01` : today;
-  const view = VIEWS.some((v) => v.value === sp.visao) ? sp.visao! : "mes";
+  const view = VIEWS.some((v) => v.value === sp.visao) ? sp.visao! : "lista";
   const ym = selected.slice(0, 7);
   const first = `${ym}-01`;
   const from = view === "dia" ? selected : view === "semana" ? addDays(selected, -((weekday(selected) + 6) % 7)) : view === "mes" ? addDays(first, -weekday(first)) : selected;
   const monthDays = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
   // mês: só as semanas que o mês ocupa (4 a 6 linhas), em vez de sempre 6
   const length = view === "dia" ? 1 : view === "semana" ? 7 : view === "mes" ? Math.ceil((weekday(first) + monthDays) / 7) * 7 : 31;
-  const to = addDays(from, length - 1);
-  const filters = activityFilterSchema.safeParse({ from, to, kind: sp.tipo || undefined, assigneeId: sp.responsavel || undefined, includeClosed: sp.closed === "1" });
+  // `periodo=todos` (links dos cartões): sem limite de data, opcionalmente até `ate` (ex.: só o que já venceu).
+  const allDates = view === "lista" && sp.periodo === "todos";
+  const until = sp.ate && isYmd(sp.ate) ? sp.ate : null;
+  const to = allDates ? (until ?? undefined) : view === "lista" && until && until >= from ? until : addDays(from, length - 1);
+  // Filtros: tipos marcados (vazio = todos; `tipo` e `closed` são os parâmetros antigos, ainda aceitos em links salvos).
+  const rawTypes = (Array.isArray(sp.tipos) ? sp.tipos.join(",") : sp.tipos ?? "").split(",").filter((t): t is ActivityType => (ACTIVITY_TYPES as readonly string[]).includes(t));
+  const legacyKind = sp.tipo === "EVENT" ? (["EVENT", "HEARING"] as ActivityType[]) : sp.tipo === "TASK" || sp.tipo === "DEADLINE" ? [sp.tipo as ActivityType] : [];
+  const types = rawTypes.length ? rawTypes : legacyKind;
+  const status: ActivityStatusFilter = (ACTIVITY_STATUS_FILTERS as readonly string[]).includes(sp.status ?? "") ? (sp.status as ActivityStatusFilter) : sp.closed === "1" ? "all" : "open";
+  const filters = activityFilterSchema.safeParse({ ...(allDates ? {} : { from }), to, limit: allDates ? 1000 : 300, types: types.length ? types : undefined, status, openEnded: view === "lista" && !allDates && !until, assigneeId: sp.responsavel || undefined });
   const [data, members] = await Promise.all([
-    listActivities(ctx, filters.success ? filters.data : { from, to }),
+    listActivities(ctx, filters.success ? filters.data : { from, to: to ?? addDays(from, length - 1) }),
     listActiveMembers(ctx),
   ]);
-  const days = Array.from({ length }, (_, i) => addDays(from, i));
+  const dayCount = to && view === "lista" ? Math.max(1, Math.min(366, diffDays(to, from) + 1)) : length;
+  // "Todo o período": os dias exibidos são só os que têm atividade (a partir de hoje); o que já passou vai em "Atrasados".
+  const days = allDates ? [...new Set(data.items.map((i) => i.date).filter((d): d is string => Boolean(d) && d! >= from))].sort() : Array.from({ length: dayCount }, (_, i) => addDays(from, i));
   const byDay = new Map<string, Activity[]>();
-  for (const item of data.items) if (item.date) byDay.set(item.date, [...(byDay.get(item.date) ?? []), item]);
+  for (const item of data.items) if (item.date && item.date >= from) byDay.set(item.date, [...(byDay.get(item.date) ?? []), item]);
+  // Na lista dos "a concluir": o que já passou da data e as tarefas sem data ganham seção própria.
+  const lateItems = view === "lista" ? data.items.filter((i) => i.date && i.date < from) : [];
+  const undatedItems = view === "lista" ? data.items.filter((i) => !i.date) : [];
   // No dia: compromissos com hora primeiro (em ordem), depois os de dia todo, prazos e tarefas.
   const rank = (i: Activity) => (i.kind === "EVENT" ? (i.time ? 0 : 1) : i.kind === "DEADLINE" ? 2 : 3);
   for (const list of byDay.values()) list.sort((a, b) => rank(a) - rank(b) || (a.time ?? "").localeCompare(b.time ?? ""));
@@ -59,38 +74,50 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     : addDays(selected, direction * (view === "dia" ? 1 : view === "semana" ? 7 : 31));
   const href = (date: string, nextView = view) => `/agenda?${new URLSearchParams({
     data: date, visao: nextView,
-    ...(sp.tipo ? { tipo: sp.tipo } : {}),
+    ...(types.length ? { tipos: types.join(",") } : {}),
+    ...(status !== "open" ? { status } : {}),
     ...(sp.responsavel ? { responsavel: sp.responsavel } : {}),
-    ...(sp.closed ? { closed: sp.closed } : {}),
+    ...(allDates ? { periodo: "todos" } : {}),
+    ...(until ? { ate: until } : {}),
   })}`;
   const periodTitle = view === "mes" ? `${MONTHS[Number(ym.slice(5, 7)) - 1]} de ${ym.slice(0, 4)}`
-    : view === "dia" ? formatYmd(selected) : `${formatYmd(from)} a ${formatYmd(to)}`;
-  const hasFilters = Boolean(sp.tipo || sp.responsavel || sp.closed === "1");
+    : view === "dia" ? formatYmd(selected) : `${formatYmd(from)} a ${formatYmd(to ?? addDays(from, length - 1))}`;
+  const hasFilters = Boolean(types.length || sp.responsavel || status !== "open");
   const clearHref = `/agenda?${new URLSearchParams({ data: selected, visao: view })}`;
   const actions = [
-    { href: "/gestao", label: "Ver no quadro de gestão" },
+    { href: "/gestao", label: "Quadro de gestão (Kanban)" },
     ...(can(ctx, "deadlines:read") ? [{ href: "/prazos", label: "Lista de prazos" }] : []),
-    ...(can(ctx, "tasks:write") ? [{ href: "/tarefas/nova", label: "Nova tarefa" }] : []),
   ];
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
-      <PageHeader title="Agenda" description="Organize o dia do escritório: compromissos, tarefas e prazos em um só lugar." actions={
+      <PageHeader title="Agenda" description="Tarefas, prazos, audiências e eventos do escritório em um só lugar." actions={
         <>
           <PageActionsMenu items={actions} label="Mais ações da agenda" />
+          {can(ctx, "tasks:write") ? <Link href="/tarefas/nova" className={buttonVariants({ variant: "secondary" })}><Plus className="h-4 w-4" aria-hidden /> Nova tarefa</Link> : null}
           {can(ctx, "deadlines:write") || can(ctx, "tasks:write") ? (
             <Link href={`/agenda/novo?data=${selected}`} className={buttonVariants({})}><Plus className="h-4 w-4" aria-hidden /> Novo compromisso</Link>
           ) : null}
         </>
       } />
 
-      <FilterPanel label="Filtros da agenda" activeCount={[sp.tipo, sp.responsavel, sp.closed === "1"].filter(Boolean).length}>
-      <form method="get" className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[170px_1fr_1fr_auto_auto]" role="search" aria-label="Filtrar agenda">
+      <FilterPanel label="Filtros da agenda" activeCount={[types.length ? "t" : "", sp.responsavel, status !== "open" ? "s" : ""].filter(Boolean).length}>
+      <form method="get" className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[170px_1fr_1fr_1fr_auto]" role="search" aria-label="Filtrar agenda">
         <input type="hidden" name="visao" value={view} />
         <Field label="Data de referência" htmlFor="ad"><Input id="ad" name="data" type="date" defaultValue={selected} /></Field>
-        <Field label="Tipo" htmlFor="ak"><Select id="ak" name="tipo" defaultValue={sp.tipo ?? ""}><option value="">Todas as atividades</option><option value="TASK">Tarefas</option><option value="EVENT">Compromissos</option><option value="DEADLINE">Prazos</option></Select></Field>
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium">Exibir</legend>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+            {ACTIVITY_TYPES.map((t) => <label key={t} className="flex items-center gap-2 text-sm"><input type="checkbox" name="tipos" value={t} defaultChecked={!types.length || types.includes(t)} className="h-4 w-4 accent-primary" />{TYPE_LABEL[t]}</label>)}
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium">Status</legend>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+            {ACTIVITY_STATUS_FILTERS.map((st) => <label key={st} className="flex items-center gap-2 text-sm"><input type="radio" name="status" value={st} defaultChecked={status === st} className="h-4 w-4 accent-primary" />{STATUS_LABEL[st]}</label>)}
+          </div>
+        </fieldset>
         <Field label="Responsável" htmlFor="ar"><Select id="ar" name="responsavel" defaultValue={sp.responsavel ?? ""}><option value="">Todos os responsáveis</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></Field>
-        <label className="flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-sm text-muted"><input name="closed" type="checkbox" value="1" defaultChecked={sp.closed === "1"} className="h-4 w-4 accent-primary" />Incluir concluídos/cancelados</label>
         <button type="submit" className={buttonVariants({ variant: "secondary" })}>Aplicar filtros</button>
         {hasFilters ? <Link href={clearHref} className="text-xs text-muted underline underline-offset-4 sm:col-span-2 xl:col-span-full">Limpar filtros</Link> : null}
       </form>
@@ -161,6 +188,12 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
           </div>
         ) : null}
 
+        {lateItems.length ? (
+          <section aria-label="Atrasados" className="overflow-hidden rounded-xl border border-danger/40 bg-surface" data-testid="agenda-late">
+            <h3 className="flex items-center justify-between border-b border-border bg-danger-bg px-3 py-2 text-sm font-medium text-danger">Atrasados<span className="text-xs font-normal">{lateItems.length} atividade(s)</span></h3>
+            <ul className="divide-y divide-border">{lateItems.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
+          </section>
+        ) : null}
         <div className={cn("space-y-3", grid && "md:hidden")} data-testid="agenda-list">
           {listDays.map((day) => {
             const items = byDay.get(day) ?? [];
@@ -184,6 +217,12 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
             );
           })}
         </div>
+        {undatedItems.length ? (
+          <section aria-label="Sem data" className="overflow-hidden rounded-xl border border-border bg-surface" data-testid="agenda-undated">
+            <h3 className="flex items-center justify-between border-b border-border bg-surface-2/60 px-3 py-2 text-sm font-medium">Sem data<span className="text-xs font-normal text-muted">{undatedItems.length} atividade(s)</span></h3>
+            <ul className="divide-y divide-border">{undatedItems.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
+          </section>
+        ) : null}
         {!data.total && view !== "dia" ? <Card className="px-6 py-8 text-center"><p className="text-sm font-medium">Nenhuma atividade no período.</p><p className="mt-1 text-xs text-muted">Escolha outra data{hasFilters ? " ou limpe os filtros" : " para consultar a agenda"}.</p>{hasFilters ? <Link href={clearHref} className="mt-3 inline-block text-sm underline underline-offset-4">Limpar filtros</Link> : null}</Card> : null}
       </section>
     </div>

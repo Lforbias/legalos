@@ -22,7 +22,7 @@ import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Processos e casos" };
 
-type SP = { q?: string; natureza?: string; departamento?: string; status?: string; area?: string; responsavel?: string; visao?: string; acervo?: string; pagina?: string };
+type SP = { q?: string; natureza?: string; departamento?: string; status?: string; area?: string; responsavel?: string; membro?: string; parados?: string; visao?: string; acervo?: string; pagina?: string };
 
 const TONE = { ACTIVE: "success", SUSPENDED: "warning", ARCHIVED: "neutral", CLOSED: "neutral" } as const;
 
@@ -37,15 +37,17 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
   const nature = CASE_NATURES.find(n => n === sp.natureza);
   const departmentId = /^[0-9a-f-]{36}$/i.test(sp.departamento ?? "") ? sp.departamento : undefined;
   const page = Math.max(1, Number.parseInt(sp.pagina ?? "1", 10) || 1);
-  const acervo = sp.acervo === "1" ? "only" : undefined;
+  const acervo = sp.acervo === "1" ? "only" : sp.acervo === "todos" ? "all" : undefined;
+  const memberId = /^[0-9a-f-]{36}$/i.test(sp.membro ?? "") ? sp.membro : undefined;
+  const idleDays = Math.min(365, Number.parseInt(sp.parados ?? "", 10) || 0) || undefined;
   const [result, members, departments] = await Promise.all([
-    listCases(ctx, { q: sp.q, status, area, nature, departmentId, responsibleId, page, board, acervo }),
+    listCases(ctx, { q: sp.q, status, area, nature, departmentId, responsibleId, memberId, idleDays, page, board, acervo }),
     listAssignableMembers(ctx),
     listCaseDepartments(ctx),
   ]);
   const canWrite = can(ctx, "cases:write");
   const lastMov = board ? new Map<string, Date>() : await lastCourtMovements(ctx, result.items.map((c) => c.id));
-  const filtered = Boolean(sp.q || status || area || nature || departmentId || responsibleId || acervo);
+  const filtered = Boolean(sp.q || status || area || nature || departmentId || responsibleId || memberId || idleDays || acervo);
   const viewHref = (v: "tabela" | "quadro", ac: boolean = Boolean(acervo)) => {
     const q = new URLSearchParams();
     for (const [k, val] of Object.entries({ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, acervo: ac ? "1" : undefined })) if (val) q.set(k, val);
@@ -227,7 +229,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
               </table>
             </div>
           </Card>
-          <Pagination basePath="/processos" params={{ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId }} page={result.page} pages={result.pages} total={result.total} />
+          <Pagination basePath="/processos" params={{ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, membro: memberId, parados: idleDays ? String(idleDays) : undefined, acervo: sp.acervo }} page={result.page} pages={result.pages} total={result.total} />
         </>
       )}
     </div>

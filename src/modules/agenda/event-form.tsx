@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { createEventAction, deleteEventAction, updateEventAction } from "./actions";
 import { EVENT_KINDS, EVENT_KIND_LABEL, eventSchema, type EventInput } from "./schemas";
@@ -47,7 +48,8 @@ export function EventForm({
   const err = (n: keyof EventInput) => fieldError(form, n);
   const allDay = form.watch("allDay");
   const clientId = form.watch("clientId");
-  const caseOptions = cases.some((c) => c.id === initial.caseId) || !initial.caseId ? cases : [{ id: initial.caseId, title: "Processo vinculado", number: null }, ...cases];
+  const initialCase = cases.find((c) => c.id === initial.caseId);
+  const [caseLabel, setCaseLabel] = React.useState(initialCase ? `${initialCase.title}${initialCase.number ? ` (${initialCase.number})` : ""}` : initial.caseId ? "Processo vinculado" : "");
 
   return (
     <div className="space-y-4">
@@ -90,12 +92,16 @@ export function EventForm({
               </Field>
             </div>
             <Field label="Processo" htmlFor="caseId" error={err("caseId")}>
-              <Select id="caseId" {...form.register("caseId")}>
-                <option value="">Sem processo</option>
-                {caseOptions.map((c) => (
-                  <option key={c.id} value={c.id}>{c.title}{c.number ? ` — ${c.number}` : ""}</option>
-                ))}
-              </Select>
+              <CasePicker
+                id="caseId"
+                value={form.watch("caseId") ?? ""}
+                label={caseLabel}
+                invalid={Boolean(err("caseId"))}
+                onChange={(id, label) => {
+                  form.setValue("caseId", id, { shouldDirty: true });
+                  setCaseLabel(label);
+                }}
+              />
             </Field>
             <Field label="Cliente" htmlFor="clientId" error={err("clientId")}>
               <ClientPicker

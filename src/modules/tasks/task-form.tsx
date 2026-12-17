@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { createTaskAction, updateTaskAction } from "./actions";
 import { TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, taskSchema, type TaskInput } from "./schemas";
@@ -48,7 +49,8 @@ export function TaskForm({
   });
   const err = (n: keyof TaskInput) => fieldError(form, n);
   const clientId = form.watch("clientId");
-  const caseOptions = cases.some((c) => c.id === initial.caseId) || !initial.caseId ? cases : [{ id: initial.caseId, title: "Processo vinculado", number: null }, ...cases];
+  const initialCase = cases.find((c) => c.id === initial.caseId);
+  const [caseLabel, setCaseLabel] = React.useState(initialCase ? `${initialCase.title}${initialCase.number ? ` (${initialCase.number})` : ""}` : initial.caseId ? "Processo vinculado" : "");
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
@@ -90,13 +92,17 @@ export function TaskForm({
               ))}
             </Select>
           </Field>
-          <Field label="Processo" htmlFor="caseId" error={err("caseId")} hint="Opcional. Lista os 200 processos mais recentes que você pode ver.">
-            <Select id="caseId" {...form.register("caseId")}>
-              <option value="">Sem processo</option>
-              {caseOptions.map((c) => (
-                <option key={c.id} value={c.id}>{c.title}{c.number ? ` — ${c.number}` : ""}</option>
-              ))}
-            </Select>
+          <Field label="Processo" htmlFor="caseId" error={err("caseId")} hint="Opcional. Busque pelo nome ou pelo número do processo.">
+            <CasePicker
+              id="caseId"
+              value={form.watch("caseId") ?? ""}
+              label={caseLabel}
+              invalid={Boolean(err("caseId"))}
+              onChange={(id, label) => {
+                form.setValue("caseId", id, { shouldDirty: true });
+                setCaseLabel(label);
+              }}
+            />
           </Field>
           <Field label="Cliente" htmlFor="clientId" error={err("clientId")} hint="Opcional.">
             <ClientPicker
