@@ -60,6 +60,7 @@ import { consolidatedHistory, getValuation, listAppeals, listCaseFees, listCaseL
 import { indexCoverage } from "@/server/services/monetary-index.service";
 import { listCaseOptions } from "@/server/services/case.service";
 import { LinkedDocumentsCard } from "@/modules/documents/linked-ui";
+import { SignaturesPanel } from "@/modules/signatures/signatures-panel";
 import { listLinkedDocuments } from "@/server/services/linked-document.service";
 import { listPublicDjenNoticesForCase } from "@/server/services/public-judicial.service";
 import { PlainUpdatesPanel } from "@/modules/portal/plus-ui";
@@ -444,6 +445,8 @@ export default async function CaseDetailPage({
           rows={(await listLinkedDocuments(ctx, { caseId: c.id })).map((d) => ({ id: d.id, name: d.name, url: d.url, kind: d.kind, source: d.source, when: formatDateTime(d.originalAt ?? d.createdAt) }))}
         />
       ) : null}
+
+      {tab === "documentos" && canDocs ? <SignaturesPanel ctx={ctx} caseId={c.id} caseLabel={c.number ?? c.title} /> : null}
 
       {tab === "documentos" ? (
         <DocumentsPanel
