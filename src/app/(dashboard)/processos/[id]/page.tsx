@@ -45,7 +45,7 @@ import { MniAutosButton, MniConsultButton } from "@/modules/mni/mni-ui";
 import { connectionForCase } from "@/server/services/mni.service";
 import { DatajudSyncButton } from "@/modules/cases/datajud-button";
 import { datajudStatus } from "@/server/services/datajud.service";
-import { getCase, listAssignableMembers, listCaseEvents } from "@/server/services/case.service";
+import { CASE_EVENTS_MAX, CASE_EVENTS_PAGE, countCaseEvents, getCase, listAssignableMembers, listCaseEvents } from "@/server/services/case.service";
 import { listDocuments } from "@/server/services/document.service";
 import { SendClientCard } from "@/modules/whatsapp/send-client-card";
 import { caseMessageTargets } from "@/server/services/chat-send.service";
@@ -96,7 +96,7 @@ export default async function CaseDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ aba?: string; fonte?: string; conversa?: string }>;
+  searchParams: Promise<{ aba?: string; fonte?: string; conversa?: string; limite?: string }>;
 }) {
   const { ctx, organization } = await requireTenant();
   if (!can(ctx, "cases:read")) return <AccessDenied />;
@@ -436,7 +436,7 @@ export default async function CaseDetailPage({
         />
       ) : null}
 
-      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} source={sp.fonte} canWrite={canWrite} orgName={organization.name} /> : null}
+      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} source={sp.fonte} limit={Number(sp.limite) || CASE_EVENTS_PAGE} canWrite={canWrite} orgName={organization.name} /> : null}
 
       {tab === "documentos" && canDocs ? (
         <LinkedDocumentsCard
@@ -652,9 +652,11 @@ export default async function CaseDetailPage({
   );
 }
 
-async function Timeline({ caseId, ctx, tz, source, canWrite, orgName }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; source?: string; canWrite: boolean; orgName: string }) {
+async function Timeline({ caseId, ctx, tz, source, limit, canWrite, orgName }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; source?: string; limit: number; canWrite: boolean; orgName: string }) {
   const filter = source === "IMPORTED" || source === "INTERNAL" || source === "AUTOMATIC" ? source : undefined;
-  const events = await listCaseEvents(ctx, caseId, filter);
+  const [events, totalEvents] = await Promise.all([listCaseEvents(ctx, caseId, filter, limit), countCaseEvents(ctx, caseId, filter)]);
+  const fonteQs = filter ? `&fonte=${filter}` : "";
+  const nextLimit = Math.min(Math.max(limit, CASE_EVENTS_PAGE) + CASE_EVENTS_PAGE, CASE_EVENTS_MAX);
   const instances = await instancesForEvents(ctx, caseId, events);
   const targets = can(ctx, "whatsapp:read") ? await caseMessageTargets(ctx, caseId, orgName) : [];
   const filters = [
@@ -696,6 +698,15 @@ async function Timeline({ caseId, ctx, tz, source, canWrite, orgName }: { caseId
             canWrite={canWrite}
             clientTargets={targets}
           />
+          {totalEvents > 0 ? (
+            <p className="mt-3 text-xs text-muted" data-testid="timeline-count">
+              Mostrando {events.length.toLocaleString("pt-BR")} de {totalEvents.toLocaleString("pt-BR")} movimentações (as mais recentes primeiro).
+              {events.length < totalEvents && events.length < CASE_EVENTS_MAX ? (
+                <> <Link className="font-medium text-primary-text hover:underline" data-testid="timeline-more" href={`/processos/${caseId}?aba=andamentos${fonteQs}&limite=${nextLimit}`}>Mostrar mais antigas</Link></>
+              ) : null}
+              {events.length < totalEvents && events.length >= CASE_EVENTS_MAX ? <> Este é o máximo exibido de uma vez; filtre por origem para ver as demais.</> : null}
+            </p>
+          ) : null}
         </CardBody>
       </Card>
     </div>

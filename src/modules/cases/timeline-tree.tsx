@@ -85,7 +85,7 @@ export function TimelineTree({ events, timezone, instanceOrder, caseId, canWrite
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(18rem,0.82fr)_minmax(0,1.55fr)]">
-      <div className="space-y-2 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:pr-2">
+      <div className="space-y-2 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
         {events.length === 0 ? <p className="text-sm text-muted">Nenhum evento para este filtro.</p> : null}
         {groups.map((group) => {
           const closed = closedGroups.has(group.label);
