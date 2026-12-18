@@ -22,6 +22,7 @@ const EMPTY: Record<string, string> = {
   prazos: "Nenhum prazo vencido ou nos próximos 7 dias.",
   agenda: "Nenhum compromisso hoje ou nos próximos 2 dias.",
   financeiro: "Nenhum lançamento vencido ou vencendo em até 3 dias.",
+  assinaturas: "Nenhum documento esperando assinatura além do prazo de cobrança.",
   integracao: "Todas as integrações estão em ordem.",
   aniversarios: "Nenhum cliente faz aniversário hoje ou nos próximos 7 dias (ou ainda não há datas de nascimento cadastradas).",
 };
@@ -33,6 +34,7 @@ const DESC: Record<string, string> = {
   prazos: "Prazos não cumpridos já vencidos ou que vencem em até 7 dias.",
   agenda: "Compromissos de hoje até depois de amanhã.",
   financeiro: "Lançamentos em aberto vencidos ou que vencem em até 3 dias.",
+  assinaturas: "Procurações, contratos e outros documentos enviados para assinar que ainda não voltaram assinados, depois do prazo de cobrança.",
   integracao: "Capturas do DJEN, certificados digitais e WhatsApp.",
   aniversarios: "Clientes pessoa física que fazem aniversário hoje ou nos próximos 7 dias. Você pode enviar os parabéns pelo WhatsApp, revisando a mensagem antes.",
 };

@@ -143,6 +143,7 @@ model LegalMailPilot {
 }
 
 model Organization {
+  signatureRequests SignatureRequest[]
   feedbackReports         FeedbackReport[]
   welcomeOnboarding       WelcomeOnboarding?
   giftRedemptions         GiftCodeRedemption[]
@@ -521,6 +522,7 @@ enum EventSource {
 }
 
 model Client {
+  signatureRequests SignatureRequest[]
   id                String       @id @default(uuid()) @db.Uuid
   organizationId    String       @map("organization_id") @db.Uuid
   type              ClientType
@@ -602,6 +604,7 @@ model CaseDepartment {
 }
 
 model Case {
+  signatureRequests SignatureRequest[]
   pjeDiscoveries PjeDiscovery[]
   id             String          @id @default(uuid()) @db.Uuid
   organizationId String          @map("organization_id") @db.Uuid
@@ -5336,4 +5339,49 @@ model FeedbackReport {
   @@index([status, createdAt(sort: Desc)])
   @@index([organizationId, createdAt(sort: Desc)])
   @@map("feedback_reports")
+}
+
+/// Estado de um pedido de assinatura (procuração, contrato…). "Atrasada" não é estado: é PENDING há mais tempo que o prazo de cobrança.
+enum SignatureStatus {
+  PENDING
+  SIGNED
+  REFUSED
+  CANCELED
+}
+
+/// Documento enviado para assinatura. provider MANUAL = o escritório marca o resultado; outros provedores (ex.: ASSINA_AI) preenchem externalId/status pela API.
+model SignatureRequest {
+  id               String          @id @default(uuid()) @db.Uuid
+  organizationId   String          @map("organization_id") @db.Uuid
+  clientId         String?         @map("client_id") @db.Uuid
+  caseId           String?         @map("case_id") @db.Uuid
+  title            String
+  kind             String          @default("PROCURACAO")
+  provider         String          @default("MANUAL")
+  externalId       String?         @map("external_id")
+  documentUrl      String?         @map("document_url")
+  signedUrl        String?         @map("signed_url")
+  signerName       String          @map("signer_name")
+  signerEmail      String?         @map("signer_email")
+  signerPhone      String?         @map("signer_phone")
+  status           SignatureStatus @default(PENDING)
+  sentAt           DateTime        @default(now()) @map("sent_at") @db.Timestamptz(3)
+  remindAfterHours Int             @default(72) @map("remind_after_hours")
+  lastReminderAt   DateTime?       @map("last_reminder_at") @db.Timestamptz(3)
+  remindersCount   Int             @default(0) @map("reminders_count")
+  resolvedAt       DateTime?       @map("resolved_at") @db.Timestamptz(3)
+  notes            String?
+  createdById      String?         @map("created_by_id") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?       @map("deleted_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  case         Case?        @relation(fields: [caseId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, sentAt])
+  @@index([organizationId, clientId])
+  @@index([organizationId, caseId])
+  @@map("signature_requests")
 }
