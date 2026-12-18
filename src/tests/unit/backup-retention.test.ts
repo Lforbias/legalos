@@ -13,7 +13,7 @@ function makeDir(stamps: string[]) {
   return dir;
 }
 const run = (dir: string, today: string, args: string[] = [], env: Record<string, string> = {}) =>
-  execFileSync("bash", [SCRIPT, ...args, dir], { env: { PATH: process.env.PATH ?? "", BACKUP_TODAY: today, ...env }, encoding: "utf8" });
+  execFileSync("bash", [SCRIPT, ...args, dir], { env: { PATH: process.env.PATH ?? "", BACKUP_TODAY: today, ...env } as unknown as NodeJS.ProcessEnv, encoding: "utf8" });
 const stampsLeft = (dir: string) => [...new Set(fs.readdirSync(dir).filter((f) => f.startsWith("legalos-")).map((f) => f.slice(8, 23)))].sort();
 
 const ALL = ["20261218-100000", "20261218-090000", "20261217-200000", "20261217-100000", "20261215-120000", "20261215-080000", "20261210-230000", "20261210-100000", "20261209-100000", "20261204-010834", "20261130-120000", "20261128-120000", "20261101-120000", "20261020-120000"];
