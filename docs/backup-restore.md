@@ -7,6 +7,7 @@ O LegalOS guarda dados em dois lugares: **PostgreSQL** (tudo estruturado) e **ST
 | Script | O que faz |
 |---|---|
 | `scripts/backup.sh` | `pg_dump` (formato custom) + `tar.gz` dos documentos + manifesto `sha256`; criptografia opcional com `BACKUP_PASSPHRASE` (AES-256, `.enc`); apaga backups mais velhos que `BACKUP_KEEP_DAYS` (padrão 14). |
+| `scripts/server/backup-docker.sh` + `backup-retention.sh` | Backup do servidor (Docker), chamado a cada publicação. **Retenção por quantidade**: todos os backups dos últimos 3 dias, depois o último de cada dia até 14 dias e o último de cada semana até 8 semanas (`BACKUP_KEEP_RECENT_DAYS`, `BACKUP_KEEP_DAYS`, `BACKUP_KEEP_WEEKS`); o mais recente nunca é apagado. Antes de começar confere o espaço livre (~2,2x o último backup) e, se faltar, aplica a retenção e para com mensagem clara em vez de falhar no meio. Simulação: `scripts/server/backup-retention.sh --dry-run`. |
 | `scripts/verify-backup.sh <prefixo>` | **Prova que o backup restaura**: confere o checksum, restaura num banco temporário, confere tabelas/migrações/linhas e apaga o temporário. Não toca no banco de produção. |
 | `scripts/restore.sh <prefixo> --yes` | Restaura no banco de `DATABASE_URL` (**destrutivo**) e os documentos em `STORAGE_DIR`. Recusa backup com checksum errado. |
 

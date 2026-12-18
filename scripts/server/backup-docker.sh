@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Backup do LegalOS rodando em Docker: banco (pg_dump) + documentos (volume do app), criptografado, com checksum e retenção.
 # Uso (como root, no servidor):  /opt/legalos/scripts/server/backup-docker.sh
-# Lê do .env.production: BACKUP_PASSPHRASE (OBRIGATÓRIA), BACKUP_DIR (padrão /var/backups/legalos), BACKUP_KEEP_DAYS (14),
+# Lê do .env.production: BACKUP_PASSPHRASE (OBRIGATÓRIA), BACKUP_DIR (padrão /var/backups/legalos), BACKUP_KEEP_DAYS (14 dias, 1 por dia),
+# BACKUP_KEEP_RECENT_DAYS (3: guarda todos) e BACKUP_KEEP_WEEKS (8: 1 por semana) — veja backup-retention.sh,
 # BACKUP_OFFSITE (opcional, destino rsync por SSH, ex.: usuario@outro-servidor:/backups/legalos).
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -15,6 +16,21 @@ mkdir -p "$DIR"
 # Impede dois dumps simultâneos e só publica o manifesto quando o conjunto está completo.
 exec 9>"$DIR/.backup.lock"
 flock -n 9 || die "outro backup está em execução"
+RETENTION="$(dirname "$0")/backup-retention.sh"
+export BACKUP_KEEP_DAYS="$KEEP" BACKUP_KEEP_RECENT_DAYS="$(env_get BACKUP_KEEP_RECENT_DAYS)" BACKUP_KEEP_WEEKS="$(env_get BACKUP_KEEP_WEEKS)"
+[ -n "$BACKUP_KEEP_RECENT_DAYS" ] || unset BACKUP_KEEP_RECENT_DAYS; [ -n "$BACKUP_KEEP_WEEKS" ] || unset BACKUP_KEEP_WEEKS
+
+# Espaço em disco: o backup grava os arquivos em texto puro e os criptografados na pasta temporária (~2,2x o tamanho do último conjunto, mínimo 1,5 GB).
+# Se faltar, aplica a retenção (só remove o que já passou da regra) e confere de novo; se ainda faltar, para ANTES de mexer em qualquer coisa.
+last_kb() { local l; l="$(ls -1 "$DIR"/legalos-*.dump.enc 2>/dev/null | sort | tail -1 || true)"; [ -n "$l" ] || { echo 0; return; }; du -ck "${l%.dump.enc}".* | tail -1 | cut -f1; }
+avail_kb() { df -Pk "$DIR" | awk 'NR==2 {print $4}'; }
+NEED_KB=$(( $(last_kb) * 22 / 10 )); [ "$NEED_KB" -ge 1572864 ] || NEED_KB=1572864
+if [ "$(avail_kb)" -lt "$NEED_KB" ]; then
+  log "pouco espaço em $DIR ($(( $(avail_kb) / 1024 )) MB livres; preciso de ~$(( NEED_KB / 1024 )) MB): aplicando a retenção antes do backup"
+  "$RETENTION" "$DIR" | tail -1 | while read -r l; do log "$l"; done
+  [ "$(avail_kb)" -ge "$NEED_KB" ] || die "disco cheio: $(( $(avail_kb) / 1024 )) MB livres em $DIR e o backup precisa de ~$(( NEED_KB / 1024 )) MB. Libere espaço (ex.: docker system prune, backups antigos) e publique de novo; nada foi alterado."
+fi
+
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 [ ! -e "$DIR/legalos-$STAMP.sha256" ] || die "já existe backup com este horário; aguarde um segundo"
 TMP="$(mktemp -d "$DIR/.backup-XXXXXX")"; OUT="$TMP/legalos-$STAMP"
@@ -45,5 +61,4 @@ if [ -n "$OFFSITE" ]; then
 else
   log "AVISO: BACKUP_OFFSITE não definido; o backup só existe neste servidor."
 fi
-find "$DIR" -maxdepth 1 -name 'legalos-*' -type f -mtime "+$KEEP" -delete
-log "retenção aplicada: ${KEEP} dias"
+"$RETENTION" "$DIR" | tail -1 | while read -r l; do log "$l"; done
