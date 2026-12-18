@@ -60,6 +60,7 @@ test("Assinaturas: registra o envio, conta o tempo, alerta quando passa do prazo
 
   // cobrei de novo: reinicia o prazo e sai do alerta; marcar assinada encerra
   await row.getByRole("button", { name: "Cobrei de novo" }).click();
+  await expect(page.getByTestId("signature-row")).toHaveCount(0); // sai da lista de atrasadas: espera a ação terminar antes de sair da página
   await page.goto("/alertas?aba=assinaturas");
   await expect(page.getByText("Nenhum documento esperando assinatura além do prazo de cobrança.")).toBeVisible();
   await page.goto("/assinaturas");

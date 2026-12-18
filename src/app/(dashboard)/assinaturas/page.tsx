@@ -4,8 +4,10 @@ import { PageHeader } from "@/components/layout/page-header";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { SignatureForm, SignatureList } from "@/modules/signatures/signature-ui";
-import { toSignatureViews } from "@/modules/signatures/view";
+import { AssinaAiConnect, AssinaAiSendForm } from "@/modules/signatures/assinaai-ui";
+import { toAssinaAiStatusView, toSignatureViews } from "@/modules/signatures/view";
 import { can } from "@/server/context";
+import { assinaAiStatus } from "@/server/services/assinaai.service";
 import { listSignatures, signatureCounts } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -25,7 +27,7 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
   if (!can(ctx, "documents:read")) return <AccessDenied />;
   const sp = await searchParams;
   const current = FILTERS.find((f) => f.key === sp.status) ?? FILTERS[0]!;
-  const [rows, counts] = await Promise.all([listSignatures(ctx, { status: current.status }), signatureCounts(ctx)]);
+  const [rows, counts, assina] = await Promise.all([listSignatures(ctx, { status: current.status }), signatureCounts(ctx), assinaAiStatus(ctx)]);
   const canWrite = can(ctx, "documents:write");
   return (
     <div className="mx-auto max-w-4xl" data-testid="signatures-page">
@@ -48,12 +50,22 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
           <SignatureList rows={toSignatureViews(rows, ctx.timezone)} canWrite={canWrite} empty="Nenhum pedido nesta situação." />
         </CardBody>
       </Card>
+      {canWrite && assina.connected ? (
+        <Card className="mt-4">
+          <CardHeader title="Enviar PDF pelo Assina AI" description="O signatário recebe o link por e-mail ou WhatsApp; quando assinar, o LegalOS atualiza sozinho." />
+          <CardBody><AssinaAiSendForm /></CardBody>
+        </Card>
+      ) : null}
       {canWrite ? (
         <Card className="mt-4">
-          <CardHeader title="Registrar envio para assinatura" description="Use depois de mandar o documento ao cliente. O prazo de cobrança começa agora." />
+          <CardHeader title="Registrar envio para assinatura (feito por fora)" description="Use depois de mandar o documento ao cliente. O prazo de cobrança começa agora." />
           <CardBody><SignatureForm /></CardBody>
         </Card>
       ) : null}
+      <Card className="mt-4">
+        <CardHeader title="Assina AI" description="Conecte a conta do escritório para enviar e acompanhar as assinaturas sem sair do LegalOS." />
+        <CardBody><AssinaAiConnect status={toAssinaAiStatusView(assina, ctx.timezone)} canManage={can(ctx, "integrations:manage")} /></CardBody>
+      </Card>
     </div>
   );
 }

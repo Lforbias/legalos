@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
+import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, syncSignatureNow } from "@/server/services/assinaai.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -35,6 +36,42 @@ export async function remindSignatureAction(id: string): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await registerReminder(ctx, parse(uuidSchema, id));
+    refresh();
+    return undefined;
+  });
+}
+
+export async function connectAssinaAiAction(apiKey: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await connectAssinaAi(ctx, apiKey);
+    refresh();
+    return undefined;
+  });
+}
+
+export async function disconnectAssinaAiAction(): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await disconnectAssinaAi(ctx);
+    refresh();
+    return undefined;
+  });
+}
+
+export async function syncSignatureAction(id: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await syncSignatureNow(ctx, parse(uuidSchema, id));
+    refresh();
+    return undefined;
+  });
+}
+
+export async function resendSignatureAction(id: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await resendViaAssinaAi(ctx, parse(uuidSchema, id));
     refresh();
     return undefined;
   });

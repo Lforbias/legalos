@@ -6,6 +6,7 @@ import { assertCan, type TenantContext } from "@/server/context";
 import { createSignatureSchema, resolveSignatureSchema, type CreateSignatureInput } from "@/modules/signatures/schemas";
 import { audit } from "./audit.service";
 import { assertCaseVisible, logCaseEvent } from "./case.service";
+import { cancelProviderEnvelope } from "./assinaai.service";
 import { parseHttpsUrl } from "./linked-document.service";
 
 const LIST_SELECT = {
@@ -87,7 +88,7 @@ export async function createSignature(ctx: TenantContext, raw: unknown) {
 }
 
 async function mustFind(ctx: TenantContext, id: string) {
-  const r = await db.signatureRequest.findFirst({ where: { id, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, title: true, status: true, caseId: true, clientId: true } });
+  const r = await db.signatureRequest.findFirst({ where: { id, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, title: true, status: true, caseId: true, clientId: true, provider: true, externalId: true } });
   if (!r) throw new NotFoundError("Pedido de assinatura não encontrado.");
   await assertOwners(ctx, { caseId: r.caseId ?? undefined });
   return r;
@@ -109,6 +110,8 @@ export async function resolveSignature(ctx: TenantContext, id: string, raw: unkn
     }
     await audit({ action: `signature.${parsed.data.outcome.toLowerCase()}`, organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "signature_request", resourceId: id, meta: ctx.meta }, tx);
   });
+  // pedido enviado pelo Assina AI e encerrado aqui sem ter sido assinado: recolhe o envelope lá também
+  if (r.provider === "ASSINA_AI" && parsed.data.outcome !== "SIGNED") await cancelProviderEnvelope(ctx.organizationId, r.externalId);
 }
 
 /** Registra que o escritório cobrou de novo: reinicia a contagem do prazo de cobrança e mantém a data original de envio. */
