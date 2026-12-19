@@ -24,9 +24,9 @@ type Chapter = { id: string; n: string; kicker: string; color: string; title: st
 
 const CHAPTERS: Chapter[] = [
   {
-    id: "mesa", n: "02", kicker: "Minha Mesa", color: DEPARTMENTS.juridico.color,
+    id: "agenda", n: "02", kicker: "Agenda e Área de Trabalho", color: DEPARTMENTS.juridico.color,
     title: "O dia de cada pessoa, sem procurar nada.",
-    text: "Tarefas, compromissos e prazos de quem está trabalhando, numa agenda só. Da mesa, a pessoa abre a pasta do cliente com processos, conversas e documentos.",
+    text: "Tarefas, compromissos e prazos de quem está trabalhando, numa agenda só. Da área de trabalho, a pessoa abre a pasta do cliente com processos, conversas e documentos.",
     points: ["Agenda por dia, semana, mês e lista", "Tarefas com checklist, colaboradores e recorrência", "Quadros Kanban de gestão", "Área de trabalho com uma pasta por cliente"],
     image: "/apresentacao/agenda.webp", alt: "Agenda do LegalOS com tarefas e compromissos do mês",
   },
@@ -79,22 +79,22 @@ const SPECIAL = [
 const FUNNEL = ["Identificado", "Qualificado", "Contato", "Demonstração", "Proposta", "Ganho"];
 
 const NOTES = [
-  { when: "08:02 · Minha Mesa", text: "Você tem 3 prazos nesta semana. O de quinta ainda não foi conferido." },
+  { when: "08:02 · Agenda", text: "Você tem 3 prazos nesta semana. O de quinta ainda não foi conferido." },
   { when: "10:30 · Atendimento", text: "A cliente perguntou do processo. O último andamento foi ontem." },
   { when: "16:45 · Cowork", text: "Reunião da equipe às 17h, na sala do processo." },
 ];
 
-const AVAILABLE = ["Seis departamentos e a Minha Mesa", "Processos, prazos, documentos e cálculos", "WhatsApp e e-mail da equipe", "CRM, funil e portal do cliente", "Financeiro com Pix e boleto", "Indicadores, relatórios e metas", "Cowork da equipe", "Google Drive integrado", "RUTE com aprovação humana", "Aplicativo no celular (PWA)"];
+const AVAILABLE = ["Cinco departamentos, com Agenda e Área de Trabalho no Jurídico", "Processos, prazos, documentos e cálculos", "WhatsApp e e-mail da equipe", "CRM, funil e portal do cliente", "Financeiro com Pix e boleto", "Indicadores, relatórios e metas", "Cowork da equipe", "Google Drive integrado", "RUTE com aprovação humana", "Aplicativo no celular (PWA)"];
 
 export default function Apresentacao() {
   const features = PRICING_FEATURES.reduce((n, g) => n + g.features.length, 0);
   const c = contact();
   const STATS = [
-    { n: "6", label: "departamentos, cada um com seu menu" },
+    { n: "5", label: "departamentos, cada um com seu menu" },
     { n: String(features), label: "recursos e operações no catálogo" },
     { n: String(ALL_PERMISSIONS.length), label: "permissões para montar os perfis" },
   ];
-  const toc = [["01", "Visão geral", "#visao"], ["02", "Departamentos", "#mesa"], ["04", "Protocolo", "#protocolo"], ["10", "Especiais", "#especiais"], ["11", "RUTE", "#rute"], ["13", "O que vem", "#roadmap"]];
+  const toc = [["01", "Visão geral", "#visao"], ["02", "Departamentos", "#agenda"], ["04", "Protocolo", "#protocolo"], ["10", "Especiais", "#especiais"], ["11", "RUTE", "#rute"], ["13", "O que vem", "#roadmap"]];
 
   return (
     <div className={l.page}>
@@ -104,7 +104,7 @@ export default function Apresentacao() {
       <header className={a.hero}>
         <nav className={l.nav} aria-label="Principal">
           <div className={l.navLeft}>
-            <a className={`${l.mono} ${l.navLink}`} href="#mesa">Departamentos</a>
+            <a className={`${l.mono} ${l.navLink}`} href="#agenda">Departamentos</a>
             <a className={`${l.mono} ${l.navLink}`} href="#roadmap">O que vem</a>
             <a className={`${l.mono} ${l.navLink}`} href="#seguranca">Segurança</a>
           </div>

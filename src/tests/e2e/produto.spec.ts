@@ -91,7 +91,7 @@ test("apresentação pública: capítulos com telas reais, roadmap, sem preços 
   expect(res?.status()).toBe(200);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("O escritório inteiro");
   await expect(page.getByText(/Lançamento em 05\.01\.2027/)).toBeVisible();
-  for (const id of ["mesa", "juridico", "atendimento", "financeiro", "gestao", "cowork"]) {
+  for (const id of ["agenda", "juridico", "atendimento", "financeiro", "gestao", "cowork"]) {
     const ch = page.getByTestId(`apres-${id}`);
     await expect(ch).toHaveCount(1);
     const img = ch.getByRole("img");
