@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 const LETTERS = ["L", "E", "G", "A", "L", "O", "S"];
 
 const NOTES = [
-  { when: "08:02 · Minha Mesa", text: "Você tem 3 prazos nesta semana. O de quinta ainda não foi conferido." },
+  { when: "08:02 · Agenda", text: "Você tem 3 prazos nesta semana. O de quinta ainda não foi conferido." },
   { when: "10:30 · Atendimento", text: "A cliente perguntou do processo. O último andamento foi ontem." },
   { when: "16:45 · Cowork", text: "Reunião da equipe às 17h, na sala do processo." },
 ];
