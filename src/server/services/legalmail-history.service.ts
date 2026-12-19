@@ -40,7 +40,14 @@ async function getLegalMailList(path: "all" | "case-files", key: string, params:
   return body as unknown[];
 }
 
-export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, fetcher: typeof fetch = fetch, selectedId?: number) {
+type Candidate = { id: number; className: string | null; total: number | null; latest: string | null };
+export type LegalMailHistoryResult = {
+  found: boolean; total: number; imported: number;
+  candidates?: Candidate[];
+  diagnostic?: { rawCount: number; types: string[]; rejected: number; rejectedFields: string[] };
+};
+
+export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, fetcher: typeof fetch = fetch, selectedId?: number): Promise<LegalMailHistoryResult> {
   assertCan(ctx, "cases:write");
   if (!(await canSyncLegalMailHistory(ctx))) throw new ConflictError("A importação de histórico pelo LegalMail não está liberada para este escritório.");
   const local = await assertCaseVisible(ctx, caseId);
@@ -74,12 +81,23 @@ export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, f
     if (results.length < PAGE_SIZE) break;
     if (page === MAX_PAGES - 1) throw new ConflictError("Não foi possível verificar todo o acervo do LegalMail nesta consulta.");
   }
+  let diagnostic: { rawCount: number; types: string[]; rejected: number; rejectedFields: string[] } | undefined;
   async function readMovements(processId: number) {
     const raw = await getLegalMailList("case-files", key, { idprocessos: String(processId) }, signal, fetcher);
-    return raw
-      .map((item) => movementSchema.safeParse(item))
+    const parsed = raw.map((item) => movementSchema.safeParse(item));
+    const movements = parsed
       .flatMap((item) => item.success && item.data.fk_processo === processId ? [item.data] : [])
       .sort((a, b) => b.data_movimentacao.localeCompare(a.data_movimentacao) || b.idmovimentacoes - a.idmovimentacoes);
+    // Só para explicar uma consulta vazia: tipos e nomes de campos (nunca o conteúdo) do que o LegalMail devolveu.
+    const typeOf = (item: unknown) => (item && typeof item === "object" && typeof (item as { tipo?: unknown }).tipo === "string" ? (item as { tipo: string }).tipo : "sem tipo");
+    const firstRejected = raw.find((_, i) => !parsed[i]!.success);
+    diagnostic = {
+      rawCount: raw.length,
+      types: [...new Set(raw.map(typeOf))].slice(0, 8),
+      rejected: parsed.filter((item) => !item.success).length,
+      rejectedFields: firstRejected && typeof firstRejected === "object" ? Object.keys(firstRejected as object).slice(0, 20) : [],
+    };
+    return movements;
   }
 
   if (selectedId !== undefined && !matched.has(selectedId)) {
@@ -113,6 +131,6 @@ export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, f
       skipDuplicates: true,
     });
     await audit({ action: "legalmail.history_synced", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { imported, total: movements.length }, meta: ctx.meta }, tx);
-    return { found: true, total: movements.length, imported };
+    return { found: true, total: movements.length, imported, diagnostic: movements.length === 0 ? diagnostic : undefined };
   });
 }
