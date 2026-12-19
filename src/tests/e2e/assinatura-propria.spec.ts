@@ -286,7 +286,7 @@ test("Assinatura LegalOS no portal do cliente: Para assinar → assinar → Assi
 
       // sem sessão, o download do portal é negado
       const anon = await browser.newContext({ baseURL: origin });
-      try { expect((await anon.request.get(href)).status()).toBe(401); } finally { await anon.close(); }
+      try { const denied = await anon.request.get(href, { maxRedirects: 0 }); expect([302, 303, 307, 308, 401]).toContain(denied.status()); expect(await denied.text()).not.toContain("%PDF-"); } finally { await anon.close(); }
     } finally {
       await cctx.close();
     }
