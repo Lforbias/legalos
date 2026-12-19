@@ -5,6 +5,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, syncSignatureNow } from "@/server/services/assinaai.service";
 import { listDocuments } from "@/server/services/document.service";
+import { decideIdentity, getIdentityReview, purgeIdentityFiles, type DecideResult, type IdentityReview } from "@/server/services/signature-identity.service";
 import { getLegalosTrail, reissueLinks, sealRequestNow, type LegalosTrail } from "@/server/services/signature-legalos.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
@@ -111,5 +112,31 @@ export async function listPdfDocumentsAction(input: { clientId?: string; caseId?
     const { ctx } = await requireTenant();
     const owner = input.caseId ? { caseId: parse(uuidSchema, input.caseId) } : { clientId: parse(uuidSchema, input.clientId) };
     return (await listDocuments(ctx, owner)).filter((d) => d.mimeType === "application/pdf").map((d) => ({ id: d.id, name: d.name }));
+  });
+}
+
+// ---- Verificação de identidade (opcional) da assinatura LegalOS
+export async function identityReviewAction(requestId: string): Promise<ActionState<IdentityReview>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    return getIdentityReview(ctx, parse(uuidSchema, requestId));
+  });
+}
+
+export async function decideIdentityAction(checkId: string, input: unknown): Promise<ActionState<DecideResult>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await decideIdentity(ctx, parse(uuidSchema, checkId), input);
+    refresh();
+    return r;
+  });
+}
+
+export async function purgeIdentityAction(checkId: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await purgeIdentityFiles(ctx, parse(uuidSchema, checkId));
+    refresh();
+    return undefined;
   });
 }

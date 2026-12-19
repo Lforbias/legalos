@@ -1,4 +1,8 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { expect, test } from "@playwright/test";
 import { completeWelcomeOnboarding } from "./support/welcome";
@@ -191,6 +195,160 @@ test("Assinatura LegalOS: criar → abrir o link → código → assinar → PDF
 
     await page.goto("/assinaturas?status=signed");
     await expect(page.getByTestId("sig-count-signed")).toHaveText("1");
+  } finally {
+    await sink.close();
+  }
+});
+
+/** Foto de documento (PNG) renderizada de verdade: o servidor lê o texto com o tesseract. */
+function renderImage(lines: string[]): Promise<Buffer> {
+  return (async () => {
+    const d = await PDFDocument.create();
+    const page = d.addPage([700, 420]);
+    lines.forEach((l, i) => page.drawText(l, { x: 40, y: 340 - i * 60, size: 30 }));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-id-"));
+    try {
+      fs.writeFileSync(path.join(dir, "d.pdf"), await d.save());
+      execFileSync("pdftoppm", ["-r", "150", "-png", "-singlefile", path.join(dir, "d.pdf"), path.join(dir, "out")]);
+      return fs.readFileSync(path.join(dir, "out.png"));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  })();
+}
+const haveOcr = (() => { try { execFileSync("tesseract", ["--version"], { stdio: "ignore" }); execFileSync("pdftoppm", ["-v"], { stdio: "ignore" }); return true; } catch { return false; } })();
+
+test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → assina → advogado confere e aprova → só então conclui e sela", async ({ page, browser }) => {
+  test.skip(!haveOcr, "precisa de tesseract e poppler no PATH");
+  const sink = await startSmtpSink();
+  try {
+    const id = crypto.randomUUID().slice(0, 8);
+    const clientName = `Maria Identidade ${id}`;
+    const email = `maria-id-${id}@example.test`;
+    const CPF = "529.982.247-25";
+    await page.goto("/register");
+    await page.getByLabel("Nome completo").fill("Pessoa Identidade");
+    await page.getByLabel("E-mail").fill(`id-${id}@example.test`);
+    await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
+    await page.getByRole("button", { name: "Criar conta", exact: true }).click();
+    await completeWelcomeOnboarding(page, `Escritório Identidade ${id}`);
+    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await page.goto("/clientes/novo");
+    await page.getByLabel("Nome completo").fill(clientName);
+    await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+    await expect(page.getByRole("heading", { name: clientName })).toBeVisible();
+    const clientUrl = page.url();
+
+    // ---- pedido que exige documento: sem CPF não cria; com CPF, cria
+    await page.goto(`${clientUrl}?aba=documentos`);
+    const panel = page.getByTestId("signatures-panel");
+    await panel.getByTestId("legalos-send").locator("summary").click();
+    const form = panel.getByTestId("legalos-form");
+    await form.getByLabel("Nome do documento para assinar").fill(`Procuração com identidade ${id}`);
+    await form.getByLabel("Enviar PDF novo").check();
+    await form.getByLabel("Arquivo PDF (até 8 MB)").setInputFiles({ name: "procuracao.pdf", mimeType: "application/pdf", buffer: await pdfBuffer() });
+    await form.getByLabel("E-mail", { exact: true }).fill(email);
+    await form.getByTestId("legalos-require-identity").check();
+    await expect(form.getByText(/não há reconhecimento facial automático/i)).toBeVisible();
+    await form.getByTestId("legalos-submit").click();
+    await expect(form.getByText(/informe o CPF/i)).toBeVisible();
+    await form.getByLabel("CPF (obrigatório)").fill(CPF);
+    await form.getByTestId("legalos-submit").click();
+    await expect(form.getByText(/Pedido criado/)).toBeVisible();
+    const row = page.getByTestId("signatures-panel").getByTestId("signature-row");
+    await expect(row.getByTestId("legalos-signer-identity")).toContainText("não enviada");
+
+    const linkMail = await waitMail(sink.mails, email, /\/assinar\//);
+    const signUrl = /(https?:\/\/[^\s]+\/assinar\/[A-Za-z0-9_-]{43})/.exec(linkMail.text)![1]!;
+    const signPath = new URL(signUrl).pathname;
+    const guest = await browser.newContext({ baseURL: new URL(signUrl).origin });
+    try {
+      const g = await guest.newPage();
+      await g.goto(signUrl);
+      await expect(g.getByTestId("identity-step")).toBeVisible();
+      await expect(g.getByTestId("identity-step")).toContainText("OCR");
+      await expect(g.getByTestId("sign-request-code")).toBeDisabled();
+
+      // upload direto com arquivo disfarçado e arquivo grande demais: recusados antes de qualquer leitura
+      const fake = await g.request.post(`${signPath}/identidade`, { multipart: { front: { name: "rg.jpg", mimeType: "image/jpeg", buffer: Buffer.from("<html><script>alert(1)</script></html>") }, selfie: { name: "s.jpg", mimeType: "image/jpeg", buffer: Buffer.from("GIF89a") }, accepted: "true" } });
+      expect(fake.status()).toBe(422);
+      expect((await fake.json()).error).toMatch(/JPEG ou PNG/);
+      const big = await g.request.post(`${signPath}/identidade`, { multipart: { front: { name: "rg.png", mimeType: "image/png", buffer: Buffer.alloc(11 * 1024 * 1024, 1) }, accepted: "true" } });
+      expect(big.status()).toBe(413);
+
+      // sem arquivos: mensagem; com documento e selfie: recebido
+      await g.getByTestId("identity-submit").click();
+      await expect(g.getByText(/Escolha a foto da frente/)).toBeVisible();
+      await g.getByLabel("Frente do RG ou CNH").setInputFiles({ name: "frente.png", mimeType: "image/png", buffer: await renderImage(["NOME", clientName.toUpperCase(), `CPF ${CPF}`]) });
+      await g.getByLabel(/Selfie/).setInputFiles({ name: "selfie.png", mimeType: "image/png", buffer: await renderImage(["SELFIE", "DE TESTE"]) });
+      await g.getByTestId("identity-submit").click();
+      await expect(g.getByText(/Marque que leu o aviso/)).toBeVisible();
+      await g.getByTestId("identity-accept").check();
+      await g.getByTestId("identity-submit").click();
+      await expect(g.getByTestId("identity-done")).toBeVisible({ timeout: 45_000 });
+      await expect(g.locator("body")).not.toContainText("Conferido pelo OCR"); // o signatário não vê o resultado do OCR
+
+      // agora assina
+      await g.getByLabel("Digite seu nome completo para assinar").fill(clientName);
+      await g.getByTestId("sign-accept").check();
+      const before = sink.mails.length;
+      await g.getByTestId("sign-request-code").click();
+      const codeMail = await waitMail(sink.mails, email, /: \d{6}\r?\n/, before);
+      await g.getByLabel("Código de 6 números").fill(/: (\d{6})\r?\n/.exec(codeMail.text)![1]!);
+      await g.getByTestId("sign-submit").click();
+      await expect(g.getByTestId("assinar-done")).toBeVisible();
+      await expect(g.getByTestId("assinar-page")).toHaveAttribute("data-state", "signed"); // ainda não "concluído"
+      await expect(g.getByTestId("assinar-awaiting-review")).toBeVisible();
+    } finally { await guest.close(); }
+
+    // ---- advogado: a assinatura ainda não conta; confere e aprova
+    await page.goto(`${clientUrl}?aba=documentos`);
+    const r1 = page.getByTestId("signatures-panel").getByTestId("signature-row");
+    await expect(r1).toHaveAttribute("data-status", "PENDING");
+    await expect(r1.getByTestId("legalos-sealed-link")).toHaveCount(0);
+    await r1.getByTestId("legalos-identity-toggle").click();
+    const review = r1.getByTestId("legalos-identity-panel");
+    await expect(review).toContainText("não confirma que o documento é verdadeiro");
+    await expect(review.getByTestId("identity-ocr-label")).toHaveText("Conferido pelo OCR");
+    await expect(review.getByTestId("legalos-identity-check")).toHaveAttribute("data-decision", "PENDING");
+    await review.getByTestId("identity-open-images").click();
+    const imgs = review.locator("img");
+    await expect(imgs).toHaveCount(2);
+    await expect.poll(() => imgs.first().evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(400);
+    const imgSrc = (await imgs.first().getAttribute("src"))!;
+    // sem sessão, a imagem não abre
+    const anon = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      const denied = await anon.request.get(imgSrc, { maxRedirects: 0 }); // sem sessão: o proxy manda para o login (ou a rota devolve 401); nunca a imagem
+      expect([301, 302, 303, 307, 308, 401]).toContain(denied.status());
+      expect(denied.headers()["content-type"] ?? "").not.toMatch(/^image\//);
+    } finally { await anon.close(); }
+    const imgRes = await page.request.get(imgSrc);
+    expect(imgRes.status()).toBe(200);
+    expect(imgRes.headers()["cache-control"]).toContain("no-store");
+    expect(imgRes.headers()["content-type"]).toBe("image/jpeg");
+
+    await review.getByTestId("identity-approve").click(); // sem marcar "conferi"
+    await expect(review.getByText(/Confirme que conferiu/)).toBeVisible();
+    await review.getByTestId("identity-confirm").check();
+    await review.getByTestId("identity-approve").click();
+    await expect(review.getByTestId("identity-decision")).toHaveText("Aprovada");
+    await page.goto(`${clientUrl}?aba=documentos`);
+    const r2 = page.getByTestId("signatures-panel").getByTestId("signature-row");
+    await expect(r2).toHaveAttribute("data-status", "SIGNED");
+    const sealedLink = r2.getByTestId("legalos-sealed-link");
+    await expect(sealedLink).toBeVisible();
+    const sealed = await (await page.request.get(`/api/documents/${(await sealedLink.getAttribute("href"))!.split("/").pop()}`)).body();
+    expect(sealed.subarray(0, 5).toString()).toBe("%PDF-");
+    expect((await PDFDocument.load(sealed)).getPageCount()).toBeGreaterThanOrEqual(2);
+    await r2.getByTestId("legalos-trail-toggle").click();
+    await expect(r2.getByTestId("legalos-trail")).toContainText("Identidade aprovada pelo escritório");
+    await expect(r2.getByTestId("legalos-trail")).toContainText("Cadeia de hashes íntegra");
+
+    // apagar as imagens a pedido: o resultado e a decisão continuam
+    await r2.getByTestId("legalos-identity-toggle").click();
+    page.once("dialog", (d) => void d.accept());
+    await r2.getByTestId("identity-purge").click();
+    await expect(r2.getByTestId("legalos-identity-panel")).toContainText("Imagens apagadas");
+    expect((await page.request.get(imgSrc)).status()).toBe(409);
   } finally {
     await sink.close();
   }

@@ -11,7 +11,10 @@ import {
   codeMatches, consentTextHash, eventHash, hashCode, hashToken, maskCpf, maskEmail, maskPhone, newCode, newSalt, newToken, normalizeCpf, sha256Hex, typedNameMatches,
   verifyChain, type SignatureEventType,
 } from "@/lib/signatures/legalos";
+import { IDENTITY_KIND_LABEL, OCR_LABEL, identityNotice, identityNoticeHash, identityRetentionDays, type IdentityKind } from "@/lib/signatures/identity";
 import { inspectPdf, sealPdf, type CertSigner } from "@/lib/signatures/seal";
+import { certKey } from "@/lib/security/pfx";
+import { ocrTools } from "@/lib/ocr/extract";
 import { getObjectStream } from "@/lib/storage/local-storage";
 import { normalizeWaId } from "@/lib/whatsapp/phone";
 import { assertCan, type RequestMeta, type TenantContext } from "@/server/context";
@@ -26,7 +29,7 @@ import { getTransport } from "./whatsapp-transport";
 const DAY = 86_400_000;
 const sealKey = (requestId: string) => `legalos-signed:${requestId}`;
 const CATEGORY: Record<string, string> = { PROCURACAO: "PROCURACAO", CONTRATO: "CONTRATO" };
-const GENERIC_LINK_ERROR = "Este link não é mais válido. Peça um novo ao escritório.";
+export const GENERIC_LINK_ERROR = "Este link não é mais válido. Peça um novo ao escritório.";
 
 // ------------------------------------------------------------------ utilidades
 
@@ -44,7 +47,7 @@ async function readAll(stream: ReadableStream<Uint8Array>, max: number): Promise
   return Buffer.concat(chunks);
 }
 
-async function lockRequest(tx: Tx, requestId: string) {
+export async function lockRequest(tx: Tx, requestId: string) {
   await tx.$queryRaw`SELECT id FROM signature_requests WHERE id = ${requestId}::uuid FOR UPDATE`;
 }
 
@@ -65,7 +68,7 @@ export async function appendEvent(tx: Tx, e: EventInput, now = new Date()): Prom
   });
 }
 
-const channelLabel = (s: { channel: string; email: string | null; phone: string | null }) => (s.channel === "WHATSAPP" ? `WhatsApp ${maskPhone(s.phone) ?? ""}` : `e-mail ${maskEmail(s.email) ?? ""}`).trim();
+export const channelLabel = (s: { channel: string; email: string | null; phone: string | null }) => (s.channel === "WHATSAPP" ? `WhatsApp ${maskPhone(s.phone) ?? ""}` : `e-mail ${maskEmail(s.email) ?? ""}`).trim();
 
 // ------------------------------------------------------------------ envio (e-mail / WhatsApp)
 
@@ -83,7 +86,7 @@ async function deliver(s: { channel: string; email: string | null; phone: string
   return r.delivered;
 }
 
-async function orgName(organizationId: string): Promise<string> {
+export async function orgName(organizationId: string): Promise<string> {
   return (await db.organization.findUnique({ where: { id: organizationId }, select: { name: true } }))?.name ?? "LegalOS";
 }
 
@@ -110,7 +113,13 @@ function parseCreate(raw: unknown) {
     const nested = parsed.error.issues.find((i) => i.path[0] === "signers");
     throw new ValidationError(nested?.message ?? Object.values(fields).flat()[0] ?? "Dados inválidos.", fields);
   }
-  return parsed.data;
+  const data = parsed.data;
+  if (data.requireIdentity) {
+    const noCpf = data.signers.find((s) => !s.cpf);
+    if (noCpf) throw new ValidationError(`Para exigir documento, informe o CPF de ${noCpf.name || "cada signatário"}: o OCR compara com ele.`, { signers: ["Informe o CPF de todos os signatários."] });
+    if (!certKey()) throw new ValidationError("Para exigir documento é preciso configurar a chave do cofre (CERT_ENCRYPTION_KEY) no servidor: as imagens ficam cifradas com ela.");
+  }
+  return data;
 }
 
 /** Cria o pedido de assinatura própria a partir de um PDF já em Documentos (`documentId`) ou enviado agora (`file`, guardado antes em Documentos). */
@@ -175,7 +184,7 @@ export async function createLegalosRequest(ctx: TenantContext, raw: unknown, fil
       data: {
         id: requestId, organizationId: ctx.organizationId, clientId, caseId, title: v.title, kind: v.kind, provider: LEGALOS_PROVIDER, signerName: first.name,
         signerEmail: first.email ?? null, signerPhone: first.phone ?? null, remindAfterHours: v.remindAfterHours, createdById: ctx.userId, sentAt: now,
-        documentId: docId, documentSha256: sha, sequential: v.sequential, expiresAt,
+        documentId: docId, documentSha256: sha, sequential: v.sequential, requireIdentity: v.requireIdentity, expiresAt,
         notes: `Assinatura LegalOS (${v.signers.length} signatário${v.signers.length > 1 ? "s" : ""}${v.sequential ? ", em ordem" : ""}).`,
       },
     });
@@ -187,9 +196,9 @@ export async function createLegalosRequest(ctx: TenantContext, raw: unknown, fil
         },
       });
     }
-    await appendEvent(tx, { organizationId: ctx.organizationId, requestId, type: "CREATED", actorUserId: ctx.userId, ip: ctx.meta.ipAddress, userAgent: ctx.meta.userAgent, data: { documentSha256: sha, signers: v.signers.length, sequential: v.sequential } }, now);
+    await appendEvent(tx, { organizationId: ctx.organizationId, requestId, type: "CREATED", actorUserId: ctx.userId, ip: ctx.meta.ipAddress, userAgent: ctx.meta.userAgent, data: { documentSha256: sha, signers: v.signers.length, sequential: v.sequential, requireIdentity: v.requireIdentity } }, now);
     if (caseId) await tx.caseEvent.create({ data: { organizationId: ctx.organizationId, caseId, source: "AUTOMATIC", kind: "SIGNATURE_SENT", title: `Enviado para assinatura (LegalOS): ${v.title.slice(0, 100)}`, occurredAt: now, createdById: ctx.userId } });
-    await audit({ action: "signature.create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "signature_request", resourceId: requestId, metadata: { provider: LEGALOS_PROVIDER, signers: v.signers.length, sha256: sha }, meta: ctx.meta }, tx);
+    await audit({ action: "signature.create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "signature_request", resourceId: requestId, metadata: { provider: LEGALOS_PROVIDER, signers: v.signers.length, sha256: sha, requireIdentity: v.requireIdentity }, meta: ctx.meta }, tx);
   });
 
   const links: CreatedLegalos["links"] = [];
@@ -282,7 +291,7 @@ export async function getLegalosTrail(ctx: TenantContext, requestId: string): Pr
 
 /** Pedidos pendentes cujo prazo acabou: viram CANCELED + `expiredAt`, links revogados, evento EXPIRED. Idempotente. */
 export async function expireDueRequests(now = new Date(), requestId?: string): Promise<number> {
-  const due = await db.signatureRequest.findMany({ where: { provider: LEGALOS_PROVIDER, status: "PENDING", deletedAt: null, expiresAt: { lte: now }, ...(requestId ? { id: requestId } : {}) }, select: { id: true, organizationId: true, caseId: true, title: true }, take: 200 });
+  const due = await db.signatureRequest.findMany({ where: { provider: LEGALOS_PROVIDER, status: "PENDING", deletedAt: null, expiresAt: { lte: now }, signers: { some: { status: "PENDING" } }, ...(requestId ? { id: requestId } : {}) }, select: { id: true, organizationId: true, caseId: true, title: true }, take: 200 });
   let n = 0;
   for (const r of due) {
     const done = await db.$transaction(async (tx) => {
@@ -314,18 +323,22 @@ export type PublicView = {
   codeSent?: boolean;
   documentSha256?: string;
   verifyId?: string;
+  /** Só quando o pedido exige documento com foto e selfie. */
+  identity?: { required: true; submitted: boolean; notice: string; noticeVersion: string; retentionDays: number };
+  /** Assinou, mas o escritório ainda não conferiu a identidade. */
+  awaitingReview?: boolean;
 };
 
-function findByToken(token: string) {
+export function findByToken(token: string) {
   if (!TOKEN_RE.test(token)) return Promise.resolve(null);
   return db.signatureSigner.findUnique({
     where: { tokenHash: hashToken(token) },
-    include: { request: { select: { id: true, organizationId: true, title: true, status: true, deletedAt: true, provider: true, sequential: true, expiresAt: true, expiredAt: true, documentSha256: true, documentId: true, caseId: true, createdById: true, resolvedAt: true, createdAt: true, clientId: true, kind: true } } },
+    include: { request: { select: { id: true, organizationId: true, title: true, status: true, deletedAt: true, provider: true, sequential: true, expiresAt: true, expiredAt: true, documentSha256: true, documentId: true, caseId: true, createdById: true, resolvedAt: true, createdAt: true, clientId: true, kind: true, requireIdentity: true } } },
   });
 }
-type Found = NonNullable<Awaited<ReturnType<typeof findByToken>>>;
+export type Found = NonNullable<Awaited<ReturnType<typeof findByToken>>>;
 
-async function stateOf(f: Found, now: Date): Promise<PublicState> {
+export async function stateOf(f: Found, now: Date): Promise<PublicState> {
   const r = f.request;
   if (r.deletedAt || r.provider !== LEGALOS_PROVIDER) return "invalid";
   if (f.status === "SIGNED") return r.status === "SIGNED" ? "completed" : "signed";
@@ -351,6 +364,7 @@ export async function openPublicLink(token: string, meta: RequestMeta, now = new
   if (state === "invalid") return { state };
   const office = await orgName(f.organizationId);
   const base: PublicView = { state, title: f.request.title, office, signerName: f.name, verifyId: state === "completed" || state === "signed" ? f.request.id : undefined };
+  if (state === "signed" && f.request.requireIdentity) base.awaitingReview = (await db.signatureIdentityCheck.count({ where: { signerId: f.id, decision: "APPROVED" } })) === 0;
   if (state !== "ready" && state !== "waiting_turn") return base;
   if (state === "ready" && (!f.lastOpenedAt || now.getTime() - f.lastOpenedAt.getTime() > DAY)) {
     await db.$transaction(async (tx) => {
@@ -359,8 +373,14 @@ export async function openPublicLink(token: string, meta: RequestMeta, now = new
     });
   }
   const others = await db.signatureSigner.findMany({ where: { requestId: f.requestId }, orderBy: { position: "asc" }, select: { name: true, status: true } });
+  let identity: PublicView["identity"];
+  if (f.request.requireIdentity && state === "ready") {
+    const done = await db.signatureIdentityCheck.count({ where: { signerId: f.id, decision: { in: ["PENDING", "APPROVED"] } } });
+    const days = identityRetentionDays();
+    identity = { required: true, submitted: done > 0, notice: identityNotice(office, days), noticeVersion: identityNoticeHash(office, days).slice(0, 12), retentionDays: days };
+  }
   return {
-    ...base, expiresAt: f.request.expiresAt, channelHint: channelLabel(f), others: others.map((o) => ({ name: o.name, signed: o.status === "SIGNED" })),
+    ...base, identity, expiresAt: f.request.expiresAt, channelHint: channelLabel(f), others: others.map((o) => ({ name: o.name, signed: o.status === "SIGNED" })),
     consentText: CONSENT_TEXT, codeSent: Boolean(f.codeHash && f.codeExpiresAt && f.codeExpiresAt > now), documentSha256: f.request.documentSha256 ?? undefined,
   };
 }
@@ -400,6 +420,23 @@ export async function sendPublicCode(token: string, meta: RequestMeta, now = new
   return { channelHint: channelLabel(f), expiresInMinutes: CODE_TTL_MS / 60_000 };
 }
 
+/** Todos os signatários do pedido têm uma conferência de identidade aprovada. */
+export async function allIdentityApproved(tx: Tx, requestId: string): Promise<boolean> {
+  const [signers, approved] = await Promise.all([
+    tx.signatureSigner.findMany({ where: { requestId }, select: { id: true } }),
+    tx.signatureIdentityCheck.findMany({ where: { requestId, decision: "APPROVED" }, select: { signerId: true }, distinct: ["signerId"] }),
+  ]);
+  return signers.length > 0 && signers.length === approved.length;
+}
+
+/** Fecha o pedido (todos assinaram e, quando exigido, todas as identidades foram aprovadas). Chamar dentro da transação, com o pedido travado. */
+export async function markCompleted(tx: Tx, r: { organizationId: string; requestId: string; title: string; caseId: string | null }, now: Date, auditMeta?: RequestMeta | TenantContext["meta"]): Promise<void> {
+  await tx.signatureRequest.update({ where: { id: r.requestId }, data: { status: "SIGNED", resolvedAt: now } });
+  await appendEvent(tx, { organizationId: r.organizationId, requestId: r.requestId, type: "COMPLETED" }, now);
+  if (r.caseId) await tx.caseEvent.create({ data: { organizationId: r.organizationId, caseId: r.caseId, source: "AUTOMATIC", kind: "SIGNATURE_RESULT", title: `Assinado por todos (LegalOS): ${r.title.slice(0, 100)}`, occurredAt: now } });
+  await audit({ action: "signature.signed", organizationId: r.organizationId, userId: null, resourceType: "signature_request", resourceId: r.requestId, metadata: { provider: LEGALOS_PROVIDER }, meta: auditMeta }, tx);
+}
+
 /** Confere o código e assina, tudo em uma transação (trava o pedido). Quando o último assina, sela o PDF. */
 export async function signPublic(token: string, raw: unknown, meta: RequestMeta, now = new Date()): Promise<{ completed: boolean; verifyId: string }> {
   const ipKey = `ip:${meta.ipAddress ?? "?"}`;
@@ -417,9 +454,10 @@ export async function signPublic(token: string, raw: unknown, meta: RequestMeta,
   const out: Outcome = await db.$transaction(async (tx): Promise<Outcome> => {
     await lockRequest(tx, f.requestId);
     const s = await tx.signatureSigner.findUnique({ where: { id: f.id } });
-    const req = await tx.signatureRequest.findUnique({ where: { id: f.requestId }, select: { status: true, sequential: true, title: true, caseId: true, organizationId: true } });
+    const req = await tx.signatureRequest.findUnique({ where: { id: f.requestId }, select: { status: true, sequential: true, title: true, caseId: true, organizationId: true, requireIdentity: true } });
     if (!s || !req || s.status !== "PENDING" || req.status !== "PENDING" || s.tokenUsedAt || s.tokenHash !== hashToken(token)) return { kind: "stale" };
     if (req.sequential && (await tx.signatureSigner.count({ where: { requestId: f.requestId, position: { lt: s.position }, status: { not: "SIGNED" } } })) > 0) return { kind: "stale" };
+    if (req.requireIdentity && (await tx.signatureIdentityCheck.count({ where: { signerId: s.id, decision: { in: ["PENDING", "APPROVED"] } } })) === 0) return { kind: "bad_code", message: "Envie a foto do documento e a selfie antes de assinar." };
     if (!s.codeHash || !s.codeSalt || !s.codeExpiresAt || s.codeExpiresAt <= now) return { kind: "bad_code", message: "Peça um código novo: o anterior expirou ou ainda não foi enviado." };
     if (s.codeAttempts >= CODE_MAX_ATTEMPTS) return { kind: "bad_code", message: "Tentativas esgotadas. Peça um código novo." };
     if (!codeMatches(input.code, s.codeSalt, s.codeHash)) {
@@ -437,11 +475,8 @@ export async function signPublic(token: string, raw: unknown, meta: RequestMeta,
     await appendEvent(tx, { organizationId: s.organizationId, requestId: s.requestId, signerId: s.id, type: "CODE_VERIFIED", ip: meta.ipAddress, userAgent: meta.userAgent, data: { channel: s.channel, codeHash: verifiedHash } }, now);
     await appendEvent(tx, { organizationId: s.organizationId, requestId: s.requestId, signerId: s.id, type: "SIGNED", ip: meta.ipAddress, userAgent: meta.userAgent, data: { typedName: input.typedName, consentTextHash: consentTextHash() } }, now);
     const remaining = await tx.signatureSigner.findMany({ where: { requestId: s.requestId, status: "PENDING" }, orderBy: { position: "asc" }, select: { id: true, position: true } });
-    if (remaining.length === 0) {
-      await tx.signatureRequest.update({ where: { id: s.requestId }, data: { status: "SIGNED", resolvedAt: now } });
-      await appendEvent(tx, { organizationId: s.organizationId, requestId: s.requestId, type: "COMPLETED" }, now);
-      if (req.caseId) await tx.caseEvent.create({ data: { organizationId: s.organizationId, caseId: req.caseId, source: "AUTOMATIC", kind: "SIGNATURE_RESULT", title: `Assinado por todos (LegalOS): ${req.title.slice(0, 100)}`, occurredAt: now } });
-      await audit({ action: "signature.signed", organizationId: s.organizationId, userId: null, resourceType: "signature_request", resourceId: s.requestId, metadata: { provider: LEGALOS_PROVIDER }, meta: { ipAddress: meta.ipAddress, userAgent: meta.userAgent, correlationId: meta.correlationId } }, tx);
+    if (remaining.length === 0 && (!req.requireIdentity || (await allIdentityApproved(tx, s.requestId)))) {
+      await markCompleted(tx, { organizationId: s.organizationId, requestId: s.requestId, title: req.title, caseId: req.caseId }, now, { ipAddress: meta.ipAddress, userAgent: meta.userAgent, correlationId: meta.correlationId });
       return { kind: "ok", completed: true, nextToken: null };
     }
     await audit({ action: "signature.signer_signed", organizationId: s.organizationId, userId: null, resourceType: "signature_request", resourceId: s.requestId, metadata: { signerId: s.id }, meta: { ipAddress: meta.ipAddress, userAgent: meta.userAgent, correlationId: meta.correlationId } }, tx);
@@ -536,9 +571,18 @@ export async function sealRequest(requestId: string, organizationId: string, opt
   if (sha256Hex(original) !== r.documentSha256) throw new ValidationError("O PDF original não confere com o hash registrado no pedido.");
 
   const completedAt = r.resolvedAt ?? new Date();
+  const approved = r.requireIdentity
+    ? await db.signatureIdentityCheck.findMany({ where: { requestId: r.id, organizationId, decision: "APPROVED" }, include: { files: { orderBy: { createdAt: "asc" } } }, orderBy: { attempt: "desc" } })
+    : [];
+  const reviewers = new Map((await db.user.findMany({ where: { id: { in: approved.map((a) => a.decidedById).filter((x): x is string => Boolean(x)) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  const identityOf = (signerId: string): CertSigner["identity"] => {
+    const c = approved.find((a) => a.signerId === signerId);
+    if (!c || !c.decidedAt) return null;
+    return { ocrLabel: OCR_LABEL[c.ocrStatus] ?? c.ocrStatus, approvedAt: c.decidedAt, reviewerName: c.decidedById ? reviewers.get(c.decidedById) ?? null : null, files: c.files.map((f) => ({ label: IDENTITY_KIND_LABEL[f.kind as IdentityKind] ?? f.kind, sha256: f.sha256 })) };
+  };
   const certSigners: CertSigner[] = r.signers.filter((s) => s.status === "SIGNED" && s.signedAt).map((s) => ({
     position: s.position, name: s.name, cpfMasked: maskCpf(s.cpf), channelLabel: channelLabel(s), signedAt: s.signedAt!, ip: s.signedIp, userAgent: s.signedUserAgent,
-    typedName: s.typedName, codeHashShort: s.codeVerifiedHash ? s.codeVerifiedHash.slice(0, 24) : null,
+    typedName: s.typedName, codeHashShort: s.codeVerifiedHash ? s.codeVerifiedHash.slice(0, 24) : null, identity: identityOf(s.id),
   }));
   const org = await orgName(organizationId);
   const sealed = await sealPdf(original, { requestId: r.id, title: r.title, orgName: org, verifyUrl: appUrl(`/verificar/${r.id}`), originalSha256: r.documentSha256, createdAt: r.createdAt, completedAt, consentTextHash: consentTextHash(), signers: certSigners });
@@ -590,12 +634,13 @@ export async function sealRequestNow(ctx: TenantContext, requestId: string): Pro
 }
 
 /** Rotina: expira o que venceu e refaz selagens que falharam (assinados nos últimos 14 dias sem PDF selado). */
-export async function runLegalosMaintenance(now = new Date()): Promise<{ expired: number; sealed: number }> {
+export async function runLegalosMaintenance(now = new Date()): Promise<{ expired: number; sealed: number; identityPurged: number }> {
   const expired = await expireDueRequests(now);
+  const identityPurged = await import("./signature-identity.service").then((m) => m.purgeExpiredIdentity(now)).catch((e) => { logger.warn("signature.identity.purge_failed", { err: e instanceof Error ? e.message : String(e) }); return 0; });
   const rows = await db.signatureRequest.findMany({ where: { provider: LEGALOS_PROVIDER, status: "SIGNED", deletedAt: null, finalDocumentId: null, resolvedAt: { gte: new Date(now.getTime() - 14 * DAY) } }, select: { id: true, organizationId: true }, take: 25, orderBy: { resolvedAt: "desc" } });
   let sealed = 0;
   for (const x of rows) if ((await trySealRequest(x.id, x.organizationId))?.status === "sealed") sealed++;
-  return { expired, sealed };
+  return { expired, sealed, identityPurged };
 }
 
 // ------------------------------------------------------------------ verificação pública
@@ -617,13 +662,13 @@ export async function getPublicVerification(id: string, meta: RequestMeta): Prom
     id: r.id, title: r.title, office: await orgName(r.organizationId), status: r.expiredAt ? "EXPIRED" : r.status, originalSha256: r.documentSha256, finalSha256: r.finalSha256, sealed: Boolean(r.finalSha256), chainOk: verifyChain(r.events),
     createdAt: r.createdAt, resolvedAt: r.resolvedAt,
     signers: r.signers.map((s) => ({ position: s.position, name: s.name, status: s.status, cpf: maskCpf(s.cpf), contact: s.channel === "WHATSAPP" ? `WhatsApp ${maskPhone(s.phone) ?? ""}`.trim() : `e-mail ${maskEmail(s.email) ?? ""}`.trim(), signedAt: s.signedAt })),
-    events: r.events.filter((e) => e.type !== "OPENED" && e.type !== "CODE_SENT" && e.type !== "CODE_FAILED").map((e) => ({ type: e.type, label: EVENT_LABEL[e.type as SignatureEventType] ?? e.type, at: e.at })),
+    events: r.events.filter((e) => !["OPENED", "CODE_SENT", "CODE_FAILED", "IDENTITY_SUBMITTED", "IDENTITY_REJECTED", "IDENTITY_PURGED"].includes(e.type)).map((e) => ({ type: e.type, label: EVENT_LABEL[e.type as SignatureEventType] ?? e.type, at: e.at })),
   };
 }
 
 /** O que o escritório consegue usar para entregar link e código: e-mail de verdade (SMTP) e/ou WhatsApp conectado. */
-export async function legalosCapabilities(ctx: TenantContext): Promise<{ mailDelivers: boolean; whatsapp: boolean }> {
+export async function legalosCapabilities(ctx: TenantContext): Promise<{ mailDelivers: boolean; whatsapp: boolean; identityVault: boolean; ocr: boolean; retentionDays: number }> {
   assertCan(ctx, "documents:read");
   const acc = await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true, enabled: true }, select: { id: true } });
-  return { mailDelivers: getMailer().delivers, whatsapp: Boolean(acc) };
+  return { mailDelivers: getMailer().delivers, whatsapp: Boolean(acc), identityVault: Boolean(certKey()), ocr: (await ocrTools()).tesseract, retentionDays: identityRetentionDays() };
 }

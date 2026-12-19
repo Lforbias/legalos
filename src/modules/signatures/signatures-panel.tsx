@@ -25,7 +25,7 @@ export async function SignaturesPanel({ ctx, clientId, caseId, caseLabel }: { ct
         {canWrite ? (
           <details className="mt-4 border-t border-border pt-4" data-testid="legalos-send">
             <summary className="cursor-pointer text-sm font-medium text-primary-text">Assinatura LegalOS: enviar PDF para assinar (link + código)</summary>
-            <div className="mt-3"><LegalosSendForm clientId={clientId} caseId={caseId} caseLabel={caseLabel} clientLabel={client?.name} defaultSigner={client?.name} mailDelivers={caps.mailDelivers} whatsapp={caps.whatsapp} /></div>
+            <div className="mt-3"><LegalosSendForm clientId={clientId} caseId={caseId} caseLabel={caseLabel} clientLabel={client?.name} defaultSigner={client?.name} mailDelivers={caps.mailDelivers} whatsapp={caps.whatsapp} identityVault={caps.identityVault} ocr={caps.ocr} retentionDays={caps.retentionDays} /></div>
           </details>
         ) : null}
         {canWrite && assina.connected ? (

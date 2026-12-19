@@ -89,11 +89,12 @@ export function isValidCpf(raw: string): boolean {
   return dv(9) === Number(d[9]) && dv(10) === Number(d[10]);
 }
 
-export const EVENT_TYPES = ["CREATED", "SENT", "OPENED", "CODE_SENT", "CODE_VERIFIED", "CODE_FAILED", "SIGNED", "REFUSED", "CANCELED", "EXPIRED", "LINK_REISSUED", "COMPLETED", "SEALED"] as const;
+export const EVENT_TYPES = ["CREATED", "SENT", "OPENED", "CODE_SENT", "CODE_VERIFIED", "CODE_FAILED", "SIGNED", "REFUSED", "CANCELED", "EXPIRED", "LINK_REISSUED", "COMPLETED", "SEALED", "IDENTITY_SUBMITTED", "IDENTITY_APPROVED", "IDENTITY_REJECTED", "IDENTITY_PURGED"] as const;
 export type SignatureEventType = (typeof EVENT_TYPES)[number];
 export const EVENT_LABEL: Record<SignatureEventType, string> = {
   CREATED: "Pedido criado", SENT: "Link enviado", OPENED: "Link aberto", CODE_SENT: "Código enviado", CODE_VERIFIED: "Código verificado", CODE_FAILED: "Código incorreto",
   SIGNED: "Assinou", REFUSED: "Recusou", CANCELED: "Pedido cancelado", EXPIRED: "Pedido expirou", LINK_REISSUED: "Link reenviado (o anterior deixou de valer)", COMPLETED: "Todos assinaram", SEALED: "PDF selado e guardado",
+  IDENTITY_SUBMITTED: "Documento e selfie enviados", IDENTITY_APPROVED: "Identidade aprovada pelo escritório", IDENTITY_REJECTED: "Identidade reprovada pelo escritório", IDENTITY_PURGED: "Imagens da identidade apagadas",
 };
 
 /** Hash encadeado do evento: qualquer alteração ou remoção no meio da trilha quebra a cadeia. */

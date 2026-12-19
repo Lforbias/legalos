@@ -66,4 +66,9 @@ export const limiters = {
   signatureCode: new RateLimiter(8 * mult, 15 * 60_000),
   /** Assinatura própria: tentativas de assinar (código) por link e por IP. */
   signatureAttempt: new RateLimiter(15 * mult, 15 * 60_000),
+  /** Assinatura própria: envio de documento e selfie (cada envio roda OCR), por link e por IP. */
+  signatureIdentity: new RateLimiter(8 * mult, 15 * 60_000),
+  signatureIdentityIp: new RateLimiter(30 * mult, 15 * 60_000),
+  /** Escritório abrindo imagens de identidade (por pessoa). */
+  signatureIdentityView: new RateLimiter(120 * mult, 60_000),
 };

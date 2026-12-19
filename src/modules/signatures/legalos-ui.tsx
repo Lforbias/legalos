@@ -7,16 +7,18 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { SIGNATURE_REMIND_OPTIONS } from "@/lib/signatures/elapsed";
-import { SIGNER_STATUS_LABEL } from "@/lib/signatures/legalos-labels";
+import { OCR_LABEL, SIGNER_STATUS_LABEL } from "@/lib/signatures/legalos-labels";
 import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { useRun } from "@/modules/kanban/use-run";
 import type { LegalosTrail } from "@/server/services/signature-legalos.service";
-import { legalosTrailAction, listPdfDocumentsAction, reissueLegalosAction, sealLegalosAction } from "./actions";
+import type { IdentityReview } from "@/server/services/signature-identity.service";
+import { decideIdentityAction, identityReviewAction, legalosTrailAction, listPdfDocumentsAction, purgeIdentityAction, reissueLegalosAction, sealLegalosAction } from "./actions";
 import { SIGNATURE_KINDS, SIGNATURE_KIND_LABEL } from "./schemas";
 
 export type LegalosView = {
-  signers: { id: string; position: number; name: string; status: string; channel: string }[];
+  requireIdentity: boolean;
+  signers: { id: string; position: number; name: string; status: string; channel: string; identity: { decision: string; ocrStatus: string } | null }[];
   sequential: boolean;
   expired: boolean;
   expiresLabel: string | null;
@@ -43,6 +45,7 @@ export function LegalosRowExtras({ id, status, legalos, canWrite }: { id: string
   const [links, setLinks] = React.useState<LinkOut[]>([]);
   const [trail, setTrail] = React.useState<LegalosTrail | null>(null);
   const [trailErr, setTrailErr] = React.useState<string | null>(null);
+  const [reviewing, setReviewing] = React.useState(false);
   const pending = status === "PENDING";
   const loadTrail = async () => {
     const r = await legalosTrailAction(id);
@@ -54,7 +57,7 @@ export function LegalosRowExtras({ id, status, legalos, canWrite }: { id: string
         Assinatura LegalOS{legalos.sequential ? " · em ordem" : ""}{legalos.expiresLabel && pending ? ` · vale até ${legalos.expiresLabel}` : ""}
       </p>
       <ul className="mt-0.5 flex flex-wrap gap-x-3 text-xs" data-testid="legalos-signers">
-        {legalos.signers.map((s) => <li key={s.id} data-status={s.status}>{s.position}. {s.name}: <span className={s.status === "SIGNED" ? "text-success" : "text-muted"}>{SIGNER_STATUS_LABEL[s.status] ?? s.status}</span></li>)}
+        {legalos.signers.map((s) => <li key={s.id} data-status={s.status}>{s.position}. {s.name}: <span className={s.status === "SIGNED" ? "text-success" : "text-muted"}>{SIGNER_STATUS_LABEL[s.status] ?? s.status}</span>{legalos.requireIdentity ? <span className="text-muted" data-testid="legalos-signer-identity"> · identidade: {s.identity ? (s.identity.decision === "APPROVED" ? "aprovada" : `enviada (${OCR_LABEL[s.identity.ocrStatus] ?? s.identity.ocrStatus})`) : "não enviada"}</span> : null}</li>)}
       </ul>
       {status === "SIGNED" ? (
         <p className="mt-0.5 text-xs">
@@ -69,8 +72,10 @@ export function LegalosRowExtras({ id, status, legalos, canWrite }: { id: string
       <LinksAlert links={links} />
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {pending && canWrite ? <Button type="button" size="sm" variant="ghost" loading={run.pending} data-testid="legalos-reissue" onClick={() => run.run(() => reissueLegalosAction(id), "Link reenviado; o anterior deixou de valer.", (d) => setLinks(d?.links ?? []))}>Reenviar link</Button> : null}
+        {legalos.requireIdentity && canWrite ? <Button type="button" size="sm" variant="ghost" data-testid="legalos-identity-toggle" onClick={() => setReviewing((x) => !x)}>{reviewing ? "Ocultar conferência de identidade" : "Conferir identidade"}</Button> : null}
         <Button type="button" size="sm" variant="ghost" data-testid="legalos-trail-toggle" onClick={() => (trail ? setTrail(null) : void loadTrail())}>{trail ? "Ocultar trilha" : "Ver trilha de evidências"}</Button>
       </div>
+      {reviewing ? <IdentityReviewPanel requestId={id} onLinks={setLinks} /> : null}
       {trailErr ? <Alert tone="error">{trailErr}</Alert> : null}
       {trail ? (
         <div className="mt-1 rounded border border-border p-2 text-xs" data-testid="legalos-trail">
@@ -92,13 +97,13 @@ type SignerDraft = { name: string; channel: "EMAIL" | "WHATSAPP"; email: string;
 const emptySigner = (name = ""): SignerDraft => ({ name, channel: "EMAIL", email: "", phone: "", cpf: "" });
 
 /** Pedido de Assinatura LegalOS: escolhe o PDF (de Documentos ou novo), os signatários e as regras. */
-export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defaultSigner, mailDelivers, whatsapp }: { clientId?: string; caseId?: string; clientLabel?: string; caseLabel?: string; defaultSigner?: string; mailDelivers: boolean; whatsapp: boolean }) {
+export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defaultSigner, mailDelivers, whatsapp, identityVault = false, ocr = false, retentionDays = 365 }: { clientId?: string; caseId?: string; clientLabel?: string; caseLabel?: string; defaultSigner?: string; mailDelivers: boolean; whatsapp: boolean; identityVault?: boolean; ocr?: boolean; retentionDays?: number }) {
   const router = useRouter();
   const [pending, start] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
   const [links, setLinks] = React.useState<LinkOut[]>([]);
-  const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
+  const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, requireIdentity: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
   const [client, setClient] = React.useState({ id: clientId ?? "", label: clientLabel ?? "" });
   const [kase, setKase] = React.useState({ id: caseId ?? "", label: caseLabel ?? "" });
   const [signers, setSigners] = React.useState<SignerDraft[]>([emptySigner(defaultSigner)]);
@@ -123,7 +128,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
     if (source === "existing" && !docId) return setError("Escolha o PDF.");
     if (source === "upload" && !file) return setError("Selecione o PDF.");
     const data = {
-      ...v, sequential: v.sequential, clientId: client.id || undefined, caseId: kase.id || undefined, documentId: source === "existing" ? docId : undefined,
+      ...v, sequential: v.sequential, requireIdentity: v.requireIdentity, clientId: client.id || undefined, caseId: kase.id || undefined, documentId: source === "existing" ? docId : undefined,
       signers: signers.map((s) => ({ name: s.name, channel: s.channel, email: s.channel === "EMAIL" ? s.email : s.email || undefined, phone: s.channel === "WHATSAPP" ? s.phone : s.phone || undefined, cpf: s.cpf || undefined })),
     };
     const body = new FormData();
@@ -191,13 +196,19 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
             {s.channel === "EMAIL"
               ? <Field label="E-mail" htmlFor={`lg-se-${i}`}><Input id={`lg-se-${i}`} type="email" value={s.email} onChange={(e) => setSigner(i, { email: e.target.value })} maxLength={254} /></Field>
               : <Field label="Celular com DDD" htmlFor={`lg-sp-${i}`}><Input id={`lg-sp-${i}`} value={s.phone} onChange={(e) => setSigner(i, { phone: e.target.value })} maxLength={30} /></Field>}
-            <Field label="CPF (opcional)" htmlFor={`lg-sf-${i}`}><Input id={`lg-sf-${i}`} value={s.cpf} onChange={(e) => setSigner(i, { cpf: e.target.value })} maxLength={20} /></Field>
+            <Field label={v.requireIdentity ? "CPF (obrigatório)" : "CPF (opcional)"} htmlFor={`lg-sf-${i}`}><Input id={`lg-sf-${i}`} value={s.cpf} onChange={(e) => setSigner(i, { cpf: e.target.value })} maxLength={20} /></Field>
             <div className="flex items-end">{signers.length > 1 ? <Button type="button" size="sm" variant="ghost" onClick={() => setSigners((all) => all.filter((_, j) => j !== i))}>Remover</Button> : null}</div>
           </div>
         ))}
         {signers.length < 10 ? <Button type="button" size="sm" variant="secondary" onClick={() => setSigners((all) => [...all, emptySigner()])}>Adicionar signatário</Button> : null}
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.sequential} onChange={(e) => setV({ ...v, sequential: e.target.checked })} />Assinar em ordem (um de cada vez)</label>
+      <div className="sm:col-span-2 text-sm">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={v.requireIdentity} disabled={!identityVault} onChange={(e) => setV({ ...v, requireIdentity: e.target.checked })} data-testid="legalos-require-identity" />Exigir documento com foto e selfie (RG/CNH)</label>
+        <p className="ml-6 text-xs text-muted">{identityVault
+          ? `O signatário envia as fotos; o sistema lê o CPF e o nome do documento por OCR e compara com o cadastro, mas a assinatura só conta depois de você conferir as imagens e aprovar. Não há reconhecimento facial automático e o OCR não detecta documento falso. As imagens ficam cifradas e são apagadas em até ${retentionDays} dias após a aprovação.${ocr ? "" : " Atenção: o leitor de texto (OCR) não está instalado neste servidor; toda conferência ficará como “precisa de revisão”."}`
+          : "Indisponível: falta configurar a chave do cofre (CERT_ENCRYPTION_KEY) no servidor."}</p>
+      </div>
       <Field label="Link vale por" htmlFor="lg-exp">
         <Select id="lg-exp" value={v.expiresInDays} onChange={(e) => setV({ ...v, expiresInDays: e.target.value })}>{[3, 7, 15, 30, 60].map((d) => <option key={d} value={d}>{d} dias</option>)}</Select>
       </Field>
@@ -211,3 +222,85 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
 }
 
 export const LEGALOS_NOTE = "Assinatura eletrônica simples (Lei 14.063/2020): link pessoal + código por e-mail/WhatsApp, com trilha de evidências e PDF selado. Não usa certificado ICP-Brasil.";
+
+
+/** Revisão do advogado: resultado do OCR (CPF e nome), imagens sob demanda, aprovar ou reprovar. A decisão é sempre de uma pessoa. */
+function IdentityReviewPanel({ requestId, onLinks }: { requestId: string; onLinks: (l: LinkOut[]) => void }) {
+  const run = useRun();
+  const [data, setData] = React.useState<IdentityReview | null>(null);
+  const [err, setErr] = React.useState<string | null>(null);
+  const [shown, setShown] = React.useState<Record<string, boolean>>({});
+  const [confirmed, setConfirmed] = React.useState<Record<string, boolean>>({});
+  const [notes, setNotes] = React.useState<Record<string, string>>({});
+  const [info, setInfo] = React.useState<string | null>(null);
+  const load = React.useCallback(async () => {
+    const r = await identityReviewAction(requestId);
+    if (r.ok && r.data) { setData(r.data); setErr(null); } else setErr(r.message ?? "Não foi possível carregar a conferência.");
+  }, [requestId]);
+  React.useEffect(() => {
+    let alive = true;
+    void identityReviewAction(requestId).then((r) => { if (!alive) return; if (r.ok && r.data) setData(r.data); else setErr(r.message ?? "Não foi possível carregar a conferência."); });
+    return () => { alive = false; };
+  }, [requestId]);
+  const decide = (checkId: string, decision: "APPROVED" | "REJECTED") => run.run(
+    () => decideIdentityAction(checkId, { decision, confirmedViewing: confirmed[checkId] === true, note: notes[checkId] ?? "" }),
+    decision === "APPROVED" ? "Identidade aprovada." : undefined,
+    (d) => {
+      onLinks(d?.reissued?.links ?? []);
+      setInfo(decision === "APPROVED" ? null : `Identidade reprovada: a assinatura dessa pessoa foi anulada e o link anterior deixou de valer. ${d?.reissued?.sent ? "Um novo link foi enviado." : d?.reissued?.links.length ? "Envie o novo link abaixo." : "Use “Reenviar link” para mandar um novo."}`);
+      void load();
+    },
+  );
+  return (
+    <div className="mt-1 rounded border border-border p-2 text-xs" data-testid="legalos-identity-panel">
+      <p className="text-muted">O OCR só compara o CPF e o nome do documento com o cadastro. Ele não confirma que o documento é verdadeiro nem que o rosto da selfie é o do documento: quem decide é você, olhando as imagens.</p>
+      {err ? <Alert tone="error">{err}</Alert> : null}
+      {run.error ? <Alert tone="error">{run.error}</Alert> : null}
+      {run.done ? <Alert tone="success">{run.done}</Alert> : null}
+      {info ? <Alert tone="info">{info}</Alert> : null}
+      {data?.signers.map((s) => (
+        <div key={s.signerId} className="mt-2" data-testid="legalos-identity-signer">
+          <p className="font-medium">{s.name}{s.cpfMasked ? ` · CPF cadastrado ${s.cpfMasked}` : ""}</p>
+          {s.checks.length === 0 ? <p className="text-muted">Ainda não enviou documento e selfie.</p> : null}
+          {s.checks.map((c) => (
+            <div key={c.id} className="mt-1 rounded border border-border p-2" data-testid="legalos-identity-check" data-decision={c.decision} data-ocr={c.ocrStatus}>
+              <p>
+                <span className={c.ocrStatus === "MATCH" ? "text-success" : "text-danger"} data-testid="identity-ocr-label">{c.ocrLabel}</span>
+                {" · "}CPF {c.cpfMatch ? "confere" : c.cpfRead ? "lido, mas diferente do cadastro" : "não lido"} · nome {c.nameMatch ? "confere" : `${c.nameScore}% encontrado`}
+                {" · "}envio {c.attempt} em {new Date(c.createdAt).toLocaleString("pt-BR")} · <strong data-testid="identity-decision">{c.decisionLabel}</strong>
+              </p>
+              {c.decisionNote ? <p className="text-muted">Observação: {c.decisionNote}</p> : null}
+              {c.purged ? <p className="text-muted">Imagens apagadas (hashes e resultado ficam registrados).</p> : (
+                <>
+                  {shown[c.id] ? (
+                    <div className="mt-1 flex flex-wrap gap-2">
+                      {c.files.map((f) => (
+                        <figure key={f.id} className="w-40">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <a href={`/api/assinaturas/legalos/identidade/${f.id}`} target="_blank" rel="noopener noreferrer"><img src={`/api/assinaturas/legalos/identidade/${f.id}`} alt={f.label} className="h-28 w-40 rounded border border-border object-cover" /></a>
+                          <figcaption className="text-muted">{f.label}</figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                  ) : <Button type="button" size="sm" variant="secondary" data-testid="identity-open-images" onClick={() => setShown((x) => ({ ...x, [c.id]: true }))}>Abrir imagens</Button>}
+                  <p className="mt-1 text-muted">Guardadas cifradas até {new Date(c.retainUntil).toLocaleDateString("pt-BR")}.</p>
+                  {c.decision === "PENDING" ? (
+                    <div className="mt-1 space-y-1">
+                      <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={confirmed[c.id] === true} onChange={(e) => setConfirmed((x) => ({ ...x, [c.id]: e.target.checked }))} data-testid="identity-confirm" />Conferi que o documento está legível e é o da pessoa, e que o rosto da selfie é o do documento.</label>
+                      <Textarea rows={2} value={notes[c.id] ?? ""} onChange={(e) => setNotes((x) => ({ ...x, [c.id]: e.target.value }))} maxLength={500} placeholder="Observação (obrigatória para reprovar)" aria-label="Observação da conferência" />
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="button" size="sm" loading={run.pending} data-testid="identity-approve" onClick={() => decide(c.id, "APPROVED")}>Aprovar identidade</Button>
+                        <Button type="button" size="sm" variant="secondary" loading={run.pending} data-testid="identity-reject" onClick={() => decide(c.id, "REJECTED")}>Reprovar</Button>
+                      </div>
+                    </div>
+                  ) : null}
+                  <button type="button" className="mt-1 text-primary-text hover:underline" data-testid="identity-purge" onClick={() => { if (window.confirm("Apagar as imagens agora? Isso não pode ser desfeito. O resultado, a decisão e os hashes continuam registrados.")) run.run(() => purgeIdentityAction(c.id), "Imagens apagadas.", () => void load()); }}>Apagar imagens agora</button>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
