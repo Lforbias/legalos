@@ -43,3 +43,9 @@ Token só como hash; nunca em log, auditoria ou evento. Respostas públicas com 
 ## Próximos passos (fora da v1)
 
 Certificado ICP-Brasil (assinatura PAdES do PDF selado), selfie e documento com foto, carimbo do tempo de terceiros (ICP-Brasil/TSA), desenho de rubrica em posição específica da página, lembrete automático agendado (hoje o lembrete é o reenvio manual + alerta de atraso), assinatura de DOCX gerado por modelo (hoje só PDF), 2º fator por WhatsApp separado do canal do link.
+
+## Portal do cliente (assinar e receber)
+
+- **Para assinar** (`/portal`): pedidos LEGALOS pendentes de clientes a que o usuário tem acesso ativo ao portal **e** em que ele é signatário (mesmo e-mail, celular ou CPF do usuário/cadastro do cliente). A lista nunca carrega token: o botão "Assinar" chama `openPortalSignatureAction`, que emite um link novo (o enviado por e-mail/WhatsApp deixa de valer), audita `portal.signature_link`, registra `LINK_REISSUED` (`via: portal`) na trilha e leva a `/assinar/[token]`. Nada é reenviado; o código de 6 dígitos continua indo ao canal cadastrado do signatário (a posse do canal segue sendo a prova). Em pedido em ordem, só abre na vez do cliente.
+- **Assinados**: pedidos concluídos com PDF selado **compartilhado com o portal** (`Document.sharedWithPortal`) e do cliente; download por `/api/portal/documents/[id]` (`Cache-Control: private, no-store`, auditado) e link para `/verificar/[id]`.
+- **Opção no pedido** (`shareWithPortal`, coluna `share_sealed_with_portal`): ao selar, o PDF é compartilhado com o portal e o cliente recebe um único aviso (`sealed_notice_at`) por e-mail, ou WhatsApp se não houver e-mail, com o link do portal (login) e da verificação. Sem anexo: o PDF só sai pelo portal autenticado.

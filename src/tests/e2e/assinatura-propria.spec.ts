@@ -195,3 +195,102 @@ test("Assinatura LegalOS: criar → abrir o link → código → assinar → PDF
     await sink.close();
   }
 });
+
+test("Assinatura LegalOS no portal do cliente: Para assinar → assinar → Assinados (PDF selado, verificação) e aviso ao concluir", async ({ page, browser }) => {
+  const sink = await startSmtpSink();
+  try {
+    const id = crypto.randomUUID().slice(0, 8);
+    const clientName = `Cliente Portal ${id}`;
+    const email = `cliente-portal-${id}@example.test`;
+    await page.goto("/register");
+    await page.getByLabel("Nome completo").fill("Pessoa Portal");
+    await page.getByLabel("E-mail").fill(`pp-${id}@example.test`);
+    await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
+    await page.getByRole("button", { name: "Criar conta", exact: true }).click();
+    await completeWelcomeOnboarding(page, `Escritório Portal ${id}`);
+    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+
+    await page.goto("/clientes/novo");
+    await page.getByLabel("Nome completo").fill(clientName);
+    await page.getByLabel("E-mail").fill(email);
+    await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+    await expect(page.getByRole("heading", { name: clientName })).toBeVisible();
+    const clientUrl = page.url();
+
+    // convite ao portal (o e-mail sai pelo sorvedouro)
+    await page.goto(`${clientUrl}?aba=portal`);
+    await page.getByLabel("Convidar por e-mail").fill(email);
+    await page.getByRole("button", { name: "Enviar convite" }).click();
+    const invite = await waitMail(sink.mails, email, /accept-invite\?token=/);
+    const inviteUrl = /(https?:\/\/[^\s]+\/accept-invite\?token=[A-Za-z0-9_-]+)/.exec(invite.text)![1]!;
+
+    // pedido com a opção de compartilhar o PDF selado com o portal
+    await page.goto(`${clientUrl}?aba=documentos`);
+    const panel = page.getByTestId("signatures-panel");
+    await panel.getByTestId("legalos-send").locator("summary").click();
+    const form = panel.getByTestId("legalos-form");
+    await form.getByLabel("Nome do documento para assinar").fill(`Contrato Portal ${id}`);
+    await form.getByLabel("Enviar PDF novo").check();
+    await form.getByLabel("Arquivo PDF (até 8 MB)").setInputFiles({ name: "contrato.pdf", mimeType: "application/pdf", buffer: await pdfBuffer() });
+    await form.getByLabel("E-mail", { exact: true }).fill(email);
+    await form.getByTestId("legalos-share-portal").check();
+    await form.getByTestId("legalos-submit").click();
+    await expect(form.getByText(/Pedido criado/)).toBeVisible();
+
+    const origin = new URL(inviteUrl).origin;
+    const cctx = await browser.newContext({ baseURL: origin });
+    try {
+      const cp = await cctx.newPage();
+      await cp.goto(inviteUrl);
+      await cp.getByRole("link", { name: "Criar conta para aceitar" }).click();
+      await cp.getByLabel("Nome completo").fill(clientName);
+      await cp.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
+      await cp.getByRole("button", { name: "Criar conta" }).click();
+      await expect(cp.getByRole("heading", { name: "Seus processos e documentos" })).toBeVisible();
+
+      // lista "Para assinar": sem token em nenhum lugar da página
+      const toSign = cp.getByTestId("portal-to-sign");
+      await expect(toSign).toContainText(`Contrato Portal ${id}`);
+      expect(await cp.content()).not.toMatch(/\/assinar\/[A-Za-z0-9_-]{43}/);
+      await expect(cp.getByTestId("portal-signed")).toHaveCount(0);
+
+      // clique leva à página pública de assinatura com link novo
+      const before = sink.mails.length;
+      await toSign.getByTestId("portal-sign-button").click();
+      await expect(cp).toHaveURL(/\/assinar\/[A-Za-z0-9_-]{43}/);
+      await cp.getByLabel("Digite seu nome completo para assinar").fill(clientName);
+      await cp.getByTestId("sign-accept").check();
+      await cp.getByTestId("sign-request-code").click();
+      const codeMail = await waitMail(sink.mails, email, /: \d{6}\r?\n/, before);
+      await cp.getByLabel("Código de 6 números").fill(/: (\d{6})\r?\n/.exec(codeMail.text)![1]!);
+      await cp.getByTestId("sign-submit").click();
+      await expect(cp.getByTestId("assinar-done")).toBeVisible();
+
+      // aviso de conclusão ao cliente: portal + verificação, sem token de assinatura
+      const notice = await waitMail(sink.mails, email, /foi assinado por todos/);
+      expect(notice.text).toContain("/portal");
+      expect(notice.text).not.toMatch(/\/assinar\/[A-Za-z0-9_-]{43}/);
+
+      // lista "Assinados": download do PDF selado (no-store) e link de verificação
+      await cp.goto("/portal");
+      await expect(cp.getByTestId("portal-to-sign")).toHaveCount(0);
+      const signed = cp.getByTestId("portal-signed");
+      await expect(signed).toContainText(`Contrato Portal ${id}`);
+      const href = (await signed.getByRole("link", { name: /Baixar PDF assinado/ }).getAttribute("href"))!;
+      const res = await cp.request.get(href);
+      expect(res.status()).toBe(200);
+      expect(res.headers()["cache-control"]).toContain("no-store");
+      expect(res.headers()["content-disposition"]).toContain("attachment");
+      expect((await PDFDocument.load(await res.body())).getPageCount()).toBe(2);
+      await expect(signed.getByRole("link", { name: "Verificar autenticidade" })).toHaveAttribute("href", /\/verificar\/[0-9a-f-]{36}/);
+
+      // sem sessão, o download do portal é negado
+      const anon = await browser.newContext({ baseURL: origin });
+      try { expect((await anon.request.get(href)).status()).toBe(401); } finally { await anon.close(); }
+    } finally {
+      await cctx.close();
+    }
+  } finally {
+    await sink.close();
+  }
+});

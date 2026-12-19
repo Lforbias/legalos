@@ -28,6 +28,8 @@ export const createLegalosSchema = z.object({
   caseId: uuidSchema.optional().or(z.literal("").transform(() => undefined)),
   documentId: uuidSchema.optional().or(z.literal("").transform(() => undefined)),
   sequential: z.coerce.boolean().default(false),
+  /** Ao concluir: compartilha o PDF selado com o portal do cliente e avisa o cliente. Exige cliente no pedido. */
+  shareWithPortal: z.boolean().default(false),
   expiresInDays: z.coerce.number().int().min(1).max(90).default(15),
   remindAfterHours: z.coerce.number().int().min(1).max(24 * 60).default(72),
   message: optional(500),

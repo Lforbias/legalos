@@ -98,7 +98,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
   const [links, setLinks] = React.useState<LinkOut[]>([]);
-  const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
+  const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, shareWithPortal: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
   const [client, setClient] = React.useState({ id: clientId ?? "", label: clientLabel ?? "" });
   const [kase, setKase] = React.useState({ id: caseId ?? "", label: caseLabel ?? "" });
   const [signers, setSigners] = React.useState<SignerDraft[]>([emptySigner(defaultSigner)]);
@@ -198,6 +198,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
         {signers.length < 10 ? <Button type="button" size="sm" variant="secondary" onClick={() => setSigners((all) => [...all, emptySigner()])}>Adicionar signatário</Button> : null}
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.sequential} onChange={(e) => setV({ ...v, sequential: e.target.checked })} />Assinar em ordem (um de cada vez)</label>
+      <label className="flex items-center gap-2 text-sm" title="Exige cliente no pedido. Ao concluir, o PDF selado vai para o portal do cliente e ele é avisado por e-mail (ou WhatsApp)."><input type="checkbox" data-testid="legalos-share-portal" checked={v.shareWithPortal} onChange={(e) => setV({ ...v, shareWithPortal: e.target.checked })} />Compartilhar o PDF selado com o cliente no portal e avisá-lo ao concluir</label>
       <Field label="Link vale por" htmlFor="lg-exp">
         <Select id="lg-exp" value={v.expiresInDays} onChange={(e) => setV({ ...v, expiresInDays: e.target.value })}>{[3, 7, 15, 30, 60].map((d) => <option key={d} value={d}>{d} dias</option>)}</Select>
       </Field>
