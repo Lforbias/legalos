@@ -17,12 +17,12 @@ import { formatDate } from "@/lib/dates/format";
 import { CourtLinkBadge } from "@/modules/cases/case-court-menu";
 import { lastCourtMovements } from "@/server/services/case-monitoring.service";
 import { can } from "@/server/context";
-import { listAssignableMembers, listCaseDepartments, listCases } from "@/server/services/case.service";
+import { CASE_PAGE_SIZES, listAssignableMembers, listCaseDepartments, listCases } from "@/server/services/case.service";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Processos e casos" };
 
-type SP = { q?: string; natureza?: string; departamento?: string; status?: string; area?: string; responsavel?: string; membro?: string; parados?: string; visao?: string; acervo?: string; pagina?: string };
+type SP = { q?: string; natureza?: string; departamento?: string; status?: string; area?: string; responsavel?: string; membro?: string; parados?: string; visao?: string; acervo?: string; pagina?: string; tamanho?: string };
 
 const TONE = { ACTIVE: "success", SUSPENDED: "warning", ARCHIVED: "neutral", CLOSED: "neutral" } as const;
 
@@ -37,11 +37,12 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
   const nature = CASE_NATURES.find(n => n === sp.natureza);
   const departmentId = /^[0-9a-f-]{36}$/i.test(sp.departamento ?? "") ? sp.departamento : undefined;
   const page = Math.max(1, Number.parseInt(sp.pagina ?? "1", 10) || 1);
+  const pageSize = CASE_PAGE_SIZES.find((n) => String(n) === sp.tamanho);
   const acervo = sp.acervo === "1" ? "only" : sp.acervo === "todos" ? "all" : undefined;
   const memberId = /^[0-9a-f-]{36}$/i.test(sp.membro ?? "") ? sp.membro : undefined;
   const idleDays = Math.min(365, Number.parseInt(sp.parados ?? "", 10) || 0) || undefined;
   const [result, members, departments] = await Promise.all([
-    listCases(ctx, { q: sp.q, status, area, nature, departmentId, responsibleId, memberId, idleDays, page, board, acervo }),
+    listCases(ctx, { q: sp.q, status, area, nature, departmentId, responsibleId, memberId, idleDays, page, pageSize, board, acervo }),
     listAssignableMembers(ctx),
     listCaseDepartments(ctx),
   ]);
@@ -84,6 +85,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
 
       <form method="get" className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3" role="search" aria-label="Filtrar processos">
         {board ? <input type="hidden" name="visao" value="quadro" /> : null}
+        {pageSize ? <input type="hidden" name="tamanho" value={pageSize} /> : null}
         <div className="flex items-center gap-4 text-xs text-muted sm:col-span-2 lg:col-span-full">
           <span>Carteira:</span>
           <Link href={viewHref(board ? "quadro" : "tabela", false)} aria-current={!acervo ? "page" : undefined} className={!acervo ? "font-medium text-fg" : "hover:text-fg"}>Ativa</Link>
@@ -229,7 +231,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
               </table>
             </div>
           </Card>
-          <Pagination basePath="/processos" params={{ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, membro: memberId, parados: idleDays ? String(idleDays) : undefined, acervo: sp.acervo }} page={result.page} pages={result.pages} total={result.total} />
+          <Pagination basePath="/processos" params={{ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, membro: memberId, parados: idleDays ? String(idleDays) : undefined, acervo: sp.acervo, tamanho: pageSize ? String(pageSize) : undefined }} page={result.page} pages={result.pages} total={result.total} pageSize={result.pageSize} pageSizes={CASE_PAGE_SIZES} />
         </>
       )}
     </div>
