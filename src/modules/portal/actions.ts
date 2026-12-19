@@ -5,6 +5,7 @@ import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
+import { openPortalSignatureLink } from "@/server/services/portal-signature.service";
 import { inviteClientToPortal, revokePortalAccess, revokePortalInvitation, setCaseSharing, setDocumentSharing } from "@/server/services/portal.service";
 
 export async function inviteToPortalAction(clientId: string, email: string): Promise<ActionState<{ link: string; emailDelivered: boolean }>> {
@@ -45,5 +46,13 @@ export async function setDocumentSharingAction(documentId: string, shared: boole
     await setDocumentSharing(ctx, parse(uuidSchema, documentId), parse(z.boolean(), shared));
     revalidatePath(`/documentos/${documentId}`);
     return undefined;
+  });
+}
+
+/** Cliente no portal: abre a assinatura de um pedido seu. O link é emitido aqui, sob clique, e nunca aparece na lista. */
+export async function openPortalSignatureAction(requestId: string): Promise<ActionState<{ url: string }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    return openPortalSignatureLink(ctx, parse(uuidSchema, requestId));
   });
 }

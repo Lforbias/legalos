@@ -181,7 +181,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
   const [done, setDone] = React.useState<string | null>(null);
   const [links, setLinks] = React.useState<LinkOut[]>([]);
   const [notes, setNotes] = React.useState<string[]>([]);
-  const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, requireIdentity: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
+  const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, requireIdentity: false, shareWithPortal: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
   const [client, setClient] = React.useState({ id: clientId ?? "", label: clientLabel ?? "" });
   const [kase, setKase] = React.useState({ id: caseId ?? "", label: caseLabel ?? "" });
   const [signers, setSigners] = React.useState<SignerDraft[]>([emptySigner(defaultSigner)]);
@@ -290,6 +290,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
           ? `O signatário envia as fotos; o sistema lê o CPF e o nome do documento por OCR e compara com o cadastro, mas a assinatura só conta depois de você conferir as imagens e aprovar. Não há reconhecimento facial automático e o OCR não detecta documento falso. As imagens ficam cifradas e são apagadas em até ${retentionDays} dias após a aprovação.${ocr ? "" : " Atenção: o leitor de texto (OCR) não está instalado neste servidor; toda conferência ficará como “precisa de revisão”."}`
           : "Indisponível: falta configurar a chave do cofre (CERT_ENCRYPTION_KEY) no servidor."}</p>
       </div>
+      <label className="flex items-center gap-2 text-sm" title="Exige cliente no pedido. Ao concluir, o PDF selado vai para o portal do cliente e ele é avisado por e-mail (ou WhatsApp)."><input type="checkbox" data-testid="legalos-share-portal" checked={v.shareWithPortal} onChange={(e) => setV({ ...v, shareWithPortal: e.target.checked })} />Compartilhar o PDF selado com o cliente no portal e avisá-lo ao concluir</label>
       <Field label="Link vale por" htmlFor="lg-exp">
         <Select id="lg-exp" value={v.expiresInDays} onChange={(e) => setV({ ...v, expiresInDays: e.target.value })}>{[3, 7, 15, 30, 60].map((d) => <option key={d} value={d}>{d} dias</option>)}</Select>
       </Field>

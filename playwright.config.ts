@@ -37,7 +37,7 @@ export default defineConfig({
     // Assina AI: precisa do servidor com chave de cifra (para guardar a chave de API); a plataforma é simulada dentro do próprio teste (porta 3197)
     { name: "assinaai", testMatch: /assinaai\.spec\.ts/, use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${WA_PORT}` } },
     // Assinatura própria (LegalOS): o e-mail sai por SMTP para um servidor-sorvedouro dentro do próprio teste (porta 3196) — nenhuma mensagem real é enviada
-    { name: "assinatura-propria", testMatch: /assinatura-propria\.spec\.ts/, use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${WA_PORT}` } },
+    { name: "assinatura-propria", testMatch: /assinatura-propria(-portal)?\.spec\.ts/, use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${WA_PORT}` } },
   ],
   // Servidores locais com banco de testes: não herdar a restrição de cadastro da instalação real.
   webServer: [

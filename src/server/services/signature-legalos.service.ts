@@ -27,6 +27,7 @@ import { assertCaseVisible } from "./case.service";
 import { classifyFile, loadDocumentChecked, sanitizeFileName, storeNewDocument, uploadDocument } from "./document.service";
 import { resolveTenantContext } from "./tenant.service";
 import { sendSignatureWhatsapp, whatsappSetup, type WhatsappSetup } from "./signature-whatsapp.service";
+import { getTransport } from "./whatsapp-transport";
 
 const DAY = 86_400_000;
 const sealKey = (requestId: string) => `legalos-signed:${requestId}`;
@@ -156,6 +157,7 @@ export async function createLegalosRequest(ctx: TenantContext, raw: unknown, fil
     throw new ValidationError("Escolha um documento PDF do LegalOS ou envie um arquivo.", { documentId: ["Escolha o PDF."] });
   }
   if (!caseId && !clientId) throw new ValidationError("Escolha o cliente ou o processo.", { clientId: ["Escolha o cliente ou o processo."] });
+  if (v.shareWithPortal && !clientId) throw new ValidationError("Para compartilhar com o portal, escolha o cliente.", { clientId: ["Escolha o cliente."] });
   if (caseId) await assertCaseVisible(ctx, caseId);
   if (clientId) {
     assertCan(ctx, "clients:read");
@@ -192,7 +194,7 @@ export async function createLegalosRequest(ctx: TenantContext, raw: unknown, fil
       data: {
         id: requestId, organizationId: ctx.organizationId, clientId, caseId, title: v.title, kind: v.kind, provider: LEGALOS_PROVIDER, signerName: first.name,
         signerEmail: first.email ?? null, signerPhone: first.phone ?? null, remindAfterHours: v.remindAfterHours, createdById: ctx.userId, sentAt: now,
-        documentId: docId, documentSha256: sha, sequential: v.sequential, requireIdentity: v.requireIdentity, expiresAt,
+        documentId: docId, documentSha256: sha, sequential: v.sequential, requireIdentity: v.requireIdentity, expiresAt, shareSealedWithPortal: v.shareWithPortal,
         notes: `Assinatura LegalOS (${v.signers.length} signatário${v.signers.length > 1 ? "s" : ""}${v.sequential ? ", em ordem" : ""}).`,
       },
     });
@@ -570,6 +572,7 @@ export async function sealRequest(requestId: string, organizationId: string, opt
   const existing = await db.document.findUnique({ where: { organizationId_externalKey: { organizationId, externalKey } }, select: { id: true, sha256: true, deletedAt: true } });
   if (existing && !existing.deletedAt) {
     if (r.finalDocumentId !== existing.id) await db.signatureRequest.update({ where: { id: r.id }, data: { finalDocumentId: existing.id, finalSha256: existing.sha256, sealedAt: r.sealedAt ?? new Date() } });
+    await shareSealedWithClient(r.id, organizationId, existing.id);
     return { status: "already", documentId: existing.id, sha256: existing.sha256 };
   }
   if (existing && !opts.force) return { status: "skipped" };
@@ -642,7 +645,53 @@ export async function sealRequest(requestId: string, organizationId: string, opt
     await appendEvent(tx, { organizationId, requestId: r.id, type: "SEALED", data: { documentId: docId, sha256: sha, icp: Boolean(icpDone), timestamped: Boolean(icpDone?.timestampTime) } });
     await audit({ action: "signature.signed_saved", organizationId, userId: opts.actor?.userId ?? null, resourceType: "signature_request", resourceId: r.id, metadata: { documentId: docId, sha256: sha, size: sealed.length }, meta: opts.actor?.meta }, tx);
   });
+  await shareSealedWithClient(r.id, organizationId, docId);
   return { status: "sealed", documentId: docId, sha256: sha };
+}
+
+/**
+ * Opção "compartilhar o PDF selado com o cliente no portal": marca o documento como compartilhado e avisa o cliente (e-mail, senão WhatsApp)
+ * com o link do portal (login) e a página de verificação. Idempotente (`sealedNoticeAt`) e nunca derruba a selagem: falha vai para o log/auditoria.
+ */
+export async function shareSealedWithClient(requestId: string, organizationId: string, documentId: string): Promise<{ shared: boolean; notified: boolean }> {
+  try {
+    const r = await db.signatureRequest.findFirst({ where: { id: requestId, organizationId, provider: LEGALOS_PROVIDER, deletedAt: null }, select: { id: true, title: true, clientId: true, shareSealedWithPortal: true, sealedNoticeAt: true, createdById: true } });
+    if (!r || !r.shareSealedWithPortal || !r.clientId) return { shared: false, notified: false };
+    const doc = await db.document.findFirst({ where: { id: documentId, organizationId, deletedAt: null }, select: { id: true, caseId: true, clientId: true, sharedWithPortal: true } });
+    if (!doc || (doc.clientId !== r.clientId && !doc.caseId)) return { shared: false, notified: false };
+    if (!doc.sharedWithPortal) {
+      await db.$transaction(async (tx) => {
+        await tx.document.updateMany({ where: { id: doc.id, organizationId }, data: { sharedWithPortal: true, sharedAt: new Date() } });
+        await audit({ action: "portal.document_share", organizationId, userId: null, resourceType: "document", resourceId: doc.id, metadata: { via: "signature", requestId }, }, tx);
+      });
+    }
+    if (r.sealedNoticeAt) return { shared: true, notified: false };
+    // reserva o aviso antes de enviar: duas execuções simultâneas não avisam duas vezes
+    const claim = await db.signatureRequest.updateMany({ where: { id: r.id, sealedNoticeAt: null }, data: { sealedNoticeAt: new Date() } });
+    if (claim.count === 0) return { shared: true, notified: false };
+    const client = await db.client.findFirst({ where: { id: r.clientId, organizationId, deletedAt: null }, select: { name: true, email: true, phone: true } });
+    if (!client) return { shared: true, notified: false };
+    const office = await orgName(organizationId);
+    const text = `Olá, ${client.name}.\n\nO documento "${r.title}" foi assinado por todos. O PDF assinado já está disponível, com segurança, no seu portal do cliente em ${office} (entre com seu login): ${appUrl("/portal")}\n\nPara conferir a autenticidade do documento: ${appUrl(`/verificar/${r.id}`)}\n\nSe ainda não tem acesso ao portal, peça ao escritório.`;
+    const channel = client.email ? "EMAIL" : client.phone ? "WHATSAPP" : null;
+    // Aviso em texto simples (não usa os modelos de link/código da Meta, que têm outro significado): e-mail, ou texto no WhatsApp.
+    let delivered = false;
+    if (channel === "EMAIL" && client.email) {
+      delivered = (await sendMailSafe({ to: client.email, subject: `Documento assinado: ${r.title}`.slice(0, 200), text, sensitive: true })).delivered;
+    } else if (channel === "WHATSAPP" && client.phone) {
+      const waId = normalizeWaId(client.phone);
+      if (waId) {
+        try { await (await getTransport(organizationId)).sendText(waId, text); delivered = true; } catch (e) {
+          logger.warn("signature.legalos.client_notice_failed", { requestId, organizationId, err: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+        }
+      }
+    }
+    await audit({ action: "signature.client_notified", organizationId, userId: null, resourceType: "signature_request", resourceId: r.id, result: delivered ? "SUCCESS" : "FAILURE", metadata: { channel, delivered } });
+    return { shared: true, notified: delivered };
+  } catch (e) {
+    logger.warn("signature.legalos.share_failed", { requestId, organizationId, err: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+    return { shared: false, notified: false };
+  }
 }
 
 /** Nunca derruba quem chamou: a falha vai para o log e a rotina tenta de novo. */

@@ -5404,6 +5404,9 @@ model SignatureRequest {
   timestampedAt       DateTime?       @map("timestamped_at") @db.Timestamptz(3)
   tsaHost             String?         @map("tsa_host")
   icpNote             String?         @map("icp_note")
+  /// Ao concluir, o PDF selado é compartilhado com o portal do cliente e o cliente é avisado.
+  shareSealedWithPortal Boolean       @default(false) @map("share_sealed_with_portal")
+  sealedNoticeAt        DateTime?     @map("sealed_notice_at") @db.Timestamptz(3)
 
   organization    Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   client          Client?                  @relation(fields: [clientId], references: [id], onDelete: SetNull)
