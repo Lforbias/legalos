@@ -10,7 +10,7 @@ import { SIGNATURE_REMIND_OPTIONS } from "@/lib/signatures/elapsed";
 import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { useRun } from "@/modules/kanban/use-run";
-import { createSignatureAction, remindSignatureAction, resendSignatureAction, resolveSignatureAction, syncSignatureAction } from "./actions";
+import { createSignatureAction, remindSignatureAction, resendSignatureAction, resolveSignatureAction, saveSignedDocumentAction, syncSignatureAction } from "./actions";
 import { LegalosRowExtras, legalosBadge, type LegalosView } from "./legalos-ui";
 import { SIGNATURE_KINDS, SIGNATURE_KIND_LABEL } from "./schemas";
 
@@ -23,6 +23,7 @@ export type SignatureView = {
   signerPhone: string | null;
   documentUrl: string | null;
   signedUrl: string | null;
+  signedDocumentId: string | null;
   provider: string;
   status: "PENDING" | "SIGNED" | "REFUSED" | "CANCELED";
   sentLabel: string; // "05/12/2026 14:30"
@@ -96,12 +97,22 @@ function Row({ r, canWrite }: { r: SignatureView; canWrite: boolean }) {
           <p className="mt-0.5 text-xs text-muted" data-testid="signature-elapsed">Enviado em {r.sentLabel} ({r.elapsed}){r.remindersCount ? ` · cobrado ${r.remindersCount}x` : ""}{pending && r.dueLabel ? ` · ${r.dueLabel}` : ""}</p>
           {r.signedUrl ? <p className="mt-0.5 text-xs"><a href={r.signedUrl} target="_blank" rel="noopener noreferrer" className="text-primary-text hover:underline">Abrir documento assinado</a></p> : null}
           {r.status === "SIGNED" && r.provider === "ASSINA_AI" ? <p className="mt-0.5 text-xs"><a href={`/api/assinaturas/${r.id}/assinado`} target="_blank" rel="noopener noreferrer" className="text-primary-text hover:underline" data-testid="signed-pdf-link">Abrir PDF assinado (Assina AI)</a></p> : null}
+          {r.status === "SIGNED" && r.provider === "ASSINA_AI" ? (
+            r.signedDocumentId
+              ? <p className="mt-0.5 text-xs text-muted" data-testid="signed-saved">Guardado na pasta do cliente: <Link className="text-primary-text hover:underline" href={`/documentos/${r.signedDocumentId}`}>abrir documento</Link></p>
+              : <p className="mt-0.5 text-xs text-muted" data-testid="signed-not-saved">O PDF assinado ainda não está na pasta do cliente.</p>
+          ) : null}
           {r.provider === "ASSINA_AI" ? <p className="mt-0.5 text-xs text-muted">Enviado pelo Assina AI</p> : null}
           {r.legalos ? <LegalosRowExtras id={r.id} status={r.status} legalos={r.legalos} canWrite={canWrite} /> : null}
         </div>
         <Badge tone={pending && r.tone !== "ok" ? "danger" : STATUS_BADGE[r.status]}>{pending && r.tone !== "ok" ? "Atrasada: cobrar" : legalosBadge(r.legalos, r.status) ?? STATUS_TEXT[r.status]}</Badge>
       </div>
       {run.error ? <div className="mt-2"><Alert tone="error">{run.error}</Alert></div> : null}
+      {r.status === "SIGNED" && r.provider === "ASSINA_AI" && !r.signedDocumentId && canWrite && (r.client || r.case) ? (
+        <div className="mt-2">
+          <Button type="button" size="sm" variant="secondary" loading={run.pending} data-testid="save-signed" onClick={() => run.run(() => saveSignedDocumentAction(r.id), "PDF assinado guardado na pasta do cliente.")}>Salvar na pasta do cliente</Button>
+        </div>
+      ) : null}
       {pending && canWrite ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {r.legalos ? null : <Button type="button" size="sm" variant="secondary" onClick={() => setSigning((s) => !s)}>Marcar como assinada</Button>}
