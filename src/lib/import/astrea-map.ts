@@ -99,7 +99,9 @@ export function mapContact(r: Row): ClientDraft | null {
   const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw) && emailRaw.length <= 254 ? emailRaw : null;
   let phone: string | null = null;
   for (const p of splitList(r["Número dos telefones"])) {
-    const d = onlyDigits(p);
+    let d = onlyDigits(p);
+    // O Astrea grava o número com um zero na frente (ex.: 05511930083376); sem ele são 13 dígitos válidos.
+    if (d.length === 14 && d.startsWith("0")) d = d.slice(1);
     if ([10, 11, 12, 13].includes(d.length)) {
       phone = d;
       break;
