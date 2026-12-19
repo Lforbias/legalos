@@ -32,7 +32,7 @@ import { listPetitions } from "@/server/services/petition.service";
 import { PETITION_STATUS_LABEL, PETITION_STATUS_TONE, type PetitionStatusKey } from "@/modules/petitions/schemas";
 import { NOTICE_KIND_LABEL, NOTICE_STATUS_LABEL } from "@/modules/inbox/schemas";
 import { LegalMailHistoryButton } from "@/modules/legalmail/history-button";
-import { canImportLegalMail, canReadLegalMailInFunc } from "@/server/legalmail-access";
+import { canReadLegalMailInFunc, canSyncLegalMailHistory } from "@/server/legalmail-access";
 import { listCaseNoticesForFunc } from "@/server/services/notice.service";
 import { listTasksForCase } from "@/server/services/task.service";
 import { dateToYmd, formatYmd } from "@/lib/dates/ymd";
@@ -112,7 +112,7 @@ export default async function CaseDetailPage({
   const canDocs = can(ctx, "documents:read");
   const canDeadlines = can(ctx, "deadlines:read");
   const canTasks = can(ctx, "tasks:read");
-  const canSyncLegalMail = canWrite && Boolean(c.number && isValidCnj(c.number)) && await canImportLegalMail(ctx);
+  const canSyncLegalMail = canWrite && Boolean(c.number && isValidCnj(c.number)) && await canSyncLegalMailHistory(ctx);
   const canNotices = can(ctx, "inbox:read") || await canReadLegalMailInFunc(ctx);
   const canPetitions = can(ctx, "petitions:read");
   const tabs = [

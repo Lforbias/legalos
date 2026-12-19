@@ -6,7 +6,7 @@ import { db } from "@/lib/db/client";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/lib/permissions/check";
 import { encryptSecret, mfaKey } from "@/lib/security/totp";
 import { runAction } from "@/server/action-helpers";
-import { canImportLegalMail, legalMailOfficeId } from "@/server/legalmail-access";
+import { canSyncLegalMailHistory, legalMailHistoryOfficeId } from "@/server/legalmail-access";
 import { requirePlatform } from "@/server/platform";
 import { requireTenant } from "@/server/session";
 import { syncLegalMailHistory } from "@/server/services/legalmail-history.service";
@@ -42,7 +42,7 @@ export async function enableLegalMailOffice(officeId: string) {
 export async function saveLegalMailApiKey(input: string) {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    if (!(await canImportLegalMail(ctx))) throw new ForbiddenError();
+    if (!(await canSyncLegalMailHistory(ctx))) throw new ForbiddenError();
     const key = z.string().trim().min(10).max(500).parse(input);
     const vault = mfaKey();
     if (!vault) throw new ConflictError("O cofre de credenciais precisa ser configurado para salvar a chave.");
@@ -65,7 +65,7 @@ export async function saveLegalMailApiKey(input: string) {
     }
 
     await db.$transaction(async (tx) => {
-      if (ctx.organizationId !== await legalMailOfficeId()) throw new ForbiddenError();
+      if (ctx.organizationId !== await legalMailHistoryOfficeId()) throw new ForbiddenError();
       const updated = await tx.$executeRaw`
         INSERT INTO legalmail_pilot (organization_id, api_key_enc)
         VALUES (${ctx.organizationId}::uuid, ${encryptSecret(key, vault)})
