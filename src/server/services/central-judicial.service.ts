@@ -12,7 +12,7 @@ import { audit } from "./audit.service";
  * Caixa de publicações da Central Judicial (no molde do Astrea): placar do dia, alerta de captura, tabela com
  * filtros, ações por linha e em lote. Fontes: DJEN por OAB, intimações dos painéis do PJe/eproc e as importadas do Astrea.
  */
-const CENTRAL_SOURCES: Prisma.CourtNoticeWhereInput = {
+export const CENTRAL_SOURCES: Prisma.CourtNoticeWhereInput = {
   source: "IMPORTED",
   OR: [{ sourceSystem: "djen", originKind: "DJEN_PUBLICATION" }, { sourceSystem: { in: ["pje", "eproc"] }, originKind: "PRIVATE_COMMUNICATION" }, { sourceSystem: "astrea" }],
 };
@@ -22,12 +22,14 @@ const OPEN: Prisma.CourtNoticeWhereInput = { status: { notIn: ["PROCESSED", "DIS
 
 export const CENTRAL_PAGE_SIZE = 50;
 
-export type CentralStatus = "pendente" | "tratada" | "descartada" | "todas";
+export type CentralStatus = "pendente" | "distribuida" | "tratada" | "descartada" | "todas";
 export type CentralQuery = {
   q?: string;
   status?: CentralStatus;
   tipo?: "diario" | "intimacao";
   vinculada?: "sim" | "nao";
+  /** "eu": só as distribuídas para o próprio usuário (o escopo "Meus" do painel Jurídico). */
+  atribuida?: "eu";
   tribunal?: string;
   responsavel?: string;
   de?: string;
@@ -46,9 +48,10 @@ export function parseCentralQuery(sp: Record<string, string | string[] | undefin
   const responsavel = one("responsavel");
   return {
     ...(q ? { q: q.slice(0, 120) } : {}),
-    status: pick("status", ["pendente", "tratada", "descartada", "todas"] as const) ?? "pendente",
+    status: pick("status", ["pendente", "distribuida", "tratada", "descartada", "todas"] as const) ?? "pendente",
     ...(pick("tipo", ["diario", "intimacao"] as const) ? { tipo: pick("tipo", ["diario", "intimacao"] as const) } : {}),
     ...(pick("vinculada", ["sim", "nao"] as const) ? { vinculada: pick("vinculada", ["sim", "nao"] as const) } : {}),
+    ...(pick("atribuida", ["eu"] as const) ? { atribuida: "eu" as const } : {}),
     ...(tribunal && /^[A-Z0-9]{2,8}$/.test(tribunal) ? { tribunal } : {}),
     ...(responsavel && /^[0-9a-f-]{36}$/i.test(responsavel) ? { responsavel } : {}),
     ...(ymd("de") ? { de: ymd("de") } : {}),
@@ -65,6 +68,8 @@ export function centralWhere(ctx: TenantContext, query: CentralQuery): Prisma.Co
   const and: Prisma.CourtNoticeWhereInput[] = [];
   const status = query.status ?? "pendente";
   if (status === "pendente") and.push(OPEN);
+  if (status === "distribuida") and.push({ status: "DISTRIBUTED" });
+  if (query.atribuida === "eu") and.push({ assigneeId: ctx.userId });
   if (status === "tratada") and.push({ status: "PROCESSED" });
   if (status === "descartada") and.push({ status: "DISCARDED" });
   if (query.tipo === "diario") and.push(DIARIO);
