@@ -3,7 +3,7 @@
 # Uso (como root, no servidor):  /opt/legalos/scripts/server/backup-docker.sh
 # Lê do .env.production: BACKUP_PASSPHRASE (OBRIGATÓRIA), BACKUP_DIR (padrão /var/backups/legalos), BACKUP_KEEP_DAYS (14 dias, 1 por dia),
 # BACKUP_KEEP_RECENT_DAYS (3: guarda todos) e BACKUP_KEEP_WEEKS (8: 1 por semana) — veja backup-retention.sh,
-# BACKUP_OFFSITE (opcional, destino rsync por SSH, ex.: usuario@outro-servidor:/backups/legalos).
+# BACKUP_RCLONE_REMOTE (opcional, ex.: gdrive:legalos-backups; veja backup-offsite-rclone.sh), BACKUP_OFFSITE (opcional, destino rsync por SSH, ex.: usuario@outro-servidor:/backups/legalos).
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 umask 077
@@ -61,4 +61,6 @@ if [ -n "$OFFSITE" ]; then
 else
   log "AVISO: BACKUP_OFFSITE não definido; o backup só existe neste servidor."
 fi
+# Cópia para o Drive (rclone): uma por dia; se falhar, só avisa (o backup local está feito e o deploy não pode parar por isso).
+"$(dirname "$0")/backup-offsite-rclone.sh" "$DIR" || log "AVISO: cópia para o Drive falhou; o backup local está preservado."
 "$RETENTION" "$DIR" | tail -1 | while read -r l; do log "$l"; done
