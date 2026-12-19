@@ -11,6 +11,7 @@ import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { useRun } from "@/modules/kanban/use-run";
 import { createSignatureAction, remindSignatureAction, resendSignatureAction, resolveSignatureAction, saveSignedDocumentAction, syncSignatureAction } from "./actions";
+import { LegalosRowExtras, legalosBadge, type LegalosView } from "./legalos-ui";
 import { SIGNATURE_KINDS, SIGNATURE_KIND_LABEL } from "./schemas";
 
 export type SignatureView = {
@@ -30,6 +31,7 @@ export type SignatureView = {
   dueLabel: string | null; // "cobrar em 5 h" / "prazo de cobrança passou há 2 dias"
   tone: "ok" | "late" | "very-late";
   remindersCount: number;
+  legalos: LegalosView | null;
   client: { id: string; name: string } | null;
   case: { id: string; title: string; number: string | null } | null;
 };
@@ -101,8 +103,9 @@ function Row({ r, canWrite }: { r: SignatureView; canWrite: boolean }) {
               : <p className="mt-0.5 text-xs text-muted" data-testid="signed-not-saved">O PDF assinado ainda não está na pasta do cliente.</p>
           ) : null}
           {r.provider === "ASSINA_AI" ? <p className="mt-0.5 text-xs text-muted">Enviado pelo Assina AI</p> : null}
+          {r.legalos ? <LegalosRowExtras id={r.id} status={r.status} legalos={r.legalos} canWrite={canWrite} /> : null}
         </div>
-        <Badge tone={pending && r.tone !== "ok" ? "danger" : STATUS_BADGE[r.status]}>{pending && r.tone !== "ok" ? "Atrasada: cobrar" : STATUS_TEXT[r.status]}</Badge>
+        <Badge tone={pending && r.tone !== "ok" ? "danger" : STATUS_BADGE[r.status]}>{pending && r.tone !== "ok" ? "Atrasada: cobrar" : legalosBadge(r.legalos, r.status) ?? STATUS_TEXT[r.status]}</Badge>
       </div>
       {run.error ? <div className="mt-2"><Alert tone="error">{run.error}</Alert></div> : null}
       {r.status === "SIGNED" && r.provider === "ASSINA_AI" && !r.signedDocumentId && canWrite && (r.client || r.case) ? (
@@ -112,7 +115,7 @@ function Row({ r, canWrite }: { r: SignatureView; canWrite: boolean }) {
       ) : null}
       {pending && canWrite ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="secondary" onClick={() => setSigning((s) => !s)}>Marcar como assinada</Button>
+          {r.legalos ? null : <Button type="button" size="sm" variant="secondary" onClick={() => setSigning((s) => !s)}>Marcar como assinada</Button>}
           {r.provider === "ASSINA_AI" ? (
             <>
               <Button type="button" size="sm" variant="ghost" loading={run.pending} onClick={() => run.run(() => resendSignatureAction(r.id), "Link reenviado ao signatário.")}>Reenviar link</Button>
@@ -120,7 +123,7 @@ function Row({ r, canWrite }: { r: SignatureView; canWrite: boolean }) {
             </>
           ) : null}
           <Button type="button" size="sm" variant="ghost" loading={run.pending} onClick={() => run.run(() => remindSignatureAction(r.id), "Cobrança registrada.")}>Cobrei de novo</Button>
-          <Button type="button" size="sm" variant="ghost" loading={run.pending} onClick={() => run.run(() => resolveSignatureAction(r.id, { outcome: "REFUSED" }))}>Foi recusada</Button>
+          {r.legalos ? null : <Button type="button" size="sm" variant="ghost" loading={run.pending} onClick={() => run.run(() => resolveSignatureAction(r.id, { outcome: "REFUSED" }))}>Foi recusada</Button>}
           <Button type="button" size="sm" variant="ghost" loading={run.pending} onClick={() => run.run(() => resolveSignatureAction(r.id, { outcome: "CANCELED" }))}>Cancelar</Button>
         </div>
       ) : null}

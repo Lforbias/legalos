@@ -5,9 +5,12 @@ import { AccessDenied } from "@/components/layout/access-denied";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { SignatureForm, SignatureList } from "@/modules/signatures/signature-ui";
 import { AssinaAiConnect, AssinaAiSendForm } from "@/modules/signatures/assinaai-ui";
+import { LEGALOS_NOTE, LegalosSendForm } from "@/modules/signatures/legalos-ui";
 import { toAssinaAiStatusView, toSignatureViews } from "@/modules/signatures/view";
 import { can } from "@/server/context";
 import { assinaAiStatus } from "@/server/services/assinaai.service";
+import { SealSettingsForm } from "@/modules/signatures/seal-settings-ui";
+import { getSealSettings, legalosCapabilities } from "@/server/services/signature-legalos.service";
 import { listSignatures, signatureCounts } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -27,8 +30,10 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
   if (!can(ctx, "documents:read")) return <AccessDenied />;
   const sp = await searchParams;
   const current = FILTERS.find((f) => f.key === sp.status) ?? FILTERS[0]!;
-  const [rows, counts, assina] = await Promise.all([listSignatures(ctx, { status: current.status }), signatureCounts(ctx), assinaAiStatus(ctx)]);
+  const [rows, counts, assina, caps] = await Promise.all([listSignatures(ctx, { status: current.status }), signatureCounts(ctx), assinaAiStatus(ctx), legalosCapabilities(ctx)]);
   const canWrite = can(ctx, "documents:write");
+  const canSeal = can(ctx, "certificates:manage") && can(ctx, "certificates:sign");
+  const seal = canSeal ? await getSealSettings(ctx) : null;
   return (
     <div className="mx-auto max-w-4xl" data-testid="signatures-page">
       <PageHeader title="Assinaturas" description="Procurações, contratos e outros documentos enviados para assinar. Cada pedido mostra há quanto tempo está esperando; quando passa do prazo de cobrança, aparece na Central de alertas." />
@@ -50,6 +55,18 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
           <SignatureList rows={toSignatureViews(rows, ctx.timezone)} canWrite={canWrite} empty="Nenhum pedido nesta situação." />
         </CardBody>
       </Card>
+      {canWrite ? (
+        <Card className="mt-4" data-testid="legalos-card">
+          <CardHeader title="Assinatura LegalOS" description={LEGALOS_NOTE} />
+          <CardBody><LegalosSendForm mailDelivers={caps.mailDelivers} whatsapp={caps.whatsapp} /></CardBody>
+        </Card>
+      ) : null}
+      {seal ? (
+        <Card className="mt-4" data-testid="seal-card">
+          <CardHeader title="Selo ICP-Brasil e carimbo do tempo" description="Opcional. O PDF final da Assinatura LegalOS recebe a assinatura digital do escritório com o certificado A1 escolhido e, se configurado, o carimbo do tempo. A assinatura dos signatários continua sendo eletrônica simples." />
+          <CardBody><SealSettingsForm certificateId={seal.certificateId} tsaEnabled={seal.tsaEnabled} tsaUrl={seal.tsaUrl} vault={seal.vault} certificates={seal.certificates.map((c) => ({ id: c.id, label: c.label, subjectCn: c.subjectCn, validUntil: c.notAfter.toISOString().slice(0, 10).split("-").reverse().join("/") }))} /></CardBody>
+        </Card>
+      ) : null}
       {canWrite && assina.connected ? (
         <Card className="mt-4">
           <CardHeader title="Enviar PDF pelo Assina AI" description="O signatário recebe o link por e-mail ou WhatsApp; quando assinar, o LegalOS atualiza sozinho." />

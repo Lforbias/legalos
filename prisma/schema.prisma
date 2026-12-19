@@ -145,6 +145,9 @@ model LegalMailPilot {
 model Organization {
   signatureRequests         SignatureRequest[]
   signatureProviderAccounts SignatureProviderAccount[]
+  signatureSigners          SignatureSigner[]
+  signatureSettings         SignatureSettings?
+  signatureEvents           SignatureEvent[]
   feedbackReports           FeedbackReport[]
   welcomeOnboarding         WelcomeOnboarding?
   giftRedemptions           GiftCodeRedemption[]
@@ -1939,6 +1942,7 @@ model Certificate {
   credentials      CourtCredential[]
   portalAccesses   PortalAccess[]
   portalIdentities PortalIdentity[]
+  signatureSettings SignatureSettings[]
 
   @@unique([organizationId, fingerprintSha256])
   @@index([organizationId, revokedAt])
@@ -5381,10 +5385,27 @@ model SignatureRequest {
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt           DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  // Assinatura própria (provider LEGALOS)
+  documentId          String?         @map("document_id") @db.Uuid
+  documentSha256      String?         @map("document_sha256")
+  sequential          Boolean         @default(false)
+  expiresAt           DateTime?       @map("expires_at") @db.Timestamptz(3)
+  expiredAt           DateTime?       @map("expired_at") @db.Timestamptz(3)
+  finalDocumentId     String?         @map("final_document_id") @db.Uuid
+  finalSha256         String?         @map("final_sha256")
+  sealedAt            DateTime?       @map("sealed_at") @db.Timestamptz(3)
+  icpSubject          String?         @map("icp_subject")
+  icpIssuer           String?         @map("icp_issuer")
+  icpSerial           String?         @map("icp_serial")
+  timestampedAt       DateTime?       @map("timestamped_at") @db.Timestamptz(3)
+  tsaHost             String?         @map("tsa_host")
+  icpNote             String?         @map("icp_note")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client       Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  case         Case?        @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  case         Case?             @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  signers      SignatureSigner[]
+  events       SignatureEvent[]
 
   @@index([organizationId, status, sentAt])
   @@index([organizationId, clientId])
@@ -5416,4 +5437,87 @@ model SignatureProviderAccount {
 
   @@unique([organizationId, provider])
   @@map("signature_provider_accounts")
+}
+
+/// Signatário de um pedido com provider LEGALOS. O token do link nunca é guardado: só o SHA-256. Código de verificação: hash salgado.
+model SignatureSigner {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  requestId        String    @map("request_id") @db.Uuid
+  position         Int       @default(1)
+  name             String
+  email            String?
+  phone            String?
+  cpf              String?
+  channel          String    @default("EMAIL")
+  status           String    @default("PENDING")
+  tokenHash        String?   @unique @map("token_hash")
+  tokenExpiresAt   DateTime? @map("token_expires_at") @db.Timestamptz(3)
+  tokenUsedAt      DateTime? @map("token_used_at") @db.Timestamptz(3)
+  linkSentAt       DateTime? @map("link_sent_at") @db.Timestamptz(3)
+  codeSalt         String?   @map("code_salt")
+  codeHash         String?   @map("code_hash")
+  codeExpiresAt    DateTime? @map("code_expires_at") @db.Timestamptz(3)
+  codeAttempts     Int       @default(0) @map("code_attempts")
+  codeSentCount    Int       @default(0) @map("code_sent_count")
+  codeLastSentAt   DateTime? @map("code_last_sent_at") @db.Timestamptz(3)
+  codeVerifiedAt   DateTime? @map("code_verified_at") @db.Timestamptz(3)
+  codeVerifiedHash String?   @map("code_verified_hash")
+  typedName        String?   @map("typed_name")
+  consentTextHash  String?   @map("consent_text_hash")
+  signedAt         DateTime? @map("signed_at") @db.Timestamptz(3)
+  signedIp         String?   @map("signed_ip")
+  signedUserAgent  String?   @map("signed_user_agent")
+  refusedReason    String?   @map("refused_reason")
+  lastOpenedAt     DateTime? @map("last_opened_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  request      SignatureRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  events       SignatureEvent[]
+
+  @@unique([requestId, position])
+  @@index([organizationId, requestId])
+  @@map("signature_signers")
+}
+
+/// Trilha de evidências da assinatura própria. Append-only (trigger no banco bloqueia UPDATE/DELETE) e encadeada por hash.
+model SignatureEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  requestId      String   @map("request_id") @db.Uuid
+  signerId       String?  @map("signer_id") @db.Uuid
+  type           String
+  at             DateTime @default(now()) @db.Timestamptz(3)
+  ip             String?
+  userAgent      String?  @map("user_agent")
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  data           Json?
+  prevHash       String?  @map("prev_hash")
+  hash           String
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  request      SignatureRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  signer       SignatureSigner? @relation(fields: [signerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, requestId, at])
+  @@map("signature_events")
+}
+
+/// Configuração do selo ICP-Brasil e do carimbo do tempo da Assinatura LegalOS (uma por escritório).
+model SignatureSettings {
+  id                String    @id @default(uuid()) @db.Uuid
+  organizationId    String    @unique @map("organization_id") @db.Uuid
+  sealCertificateId String?   @map("seal_certificate_id") @db.Uuid
+  tsaUrl            String?   @map("tsa_url")
+  tsaEnabled        Boolean   @default(false) @map("tsa_enabled")
+  updatedById       String?   @map("updated_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  certificate  Certificate? @relation(fields: [sealCertificateId], references: [id], onDelete: SetNull)
+
+  @@map("signature_settings")
 }

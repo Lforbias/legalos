@@ -4,6 +4,8 @@ import type { SignatureRow } from "@/server/services/signature.service";
 import type { AssinaAiStatusView } from "./assinaai-ui";
 import type { SignatureView } from "./signature-ui";
 
+const day = (d: Date, tz: string) => new Intl.DateTimeFormat("pt-BR", { timeZone: tz, day: "2-digit", month: "2-digit", year: "numeric" }).format(d);
+
 const when = (d: Date, tz: string) => new Intl.DateTimeFormat("pt-BR", { timeZone: tz, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
 
 function dueLabel(r: SignatureRow, now: Date): string | null {
@@ -20,6 +22,7 @@ export function toSignatureViews(rows: SignatureRow[], tz: string, now: Date = n
     status: r.status, sentLabel: when(r.sentAt, tz), elapsed: elapsedLabel(r.sentAt, now), dueLabel: dueLabel(r, now),
     tone: isSignatureVeryOverdue(r, now) ? "very-late" : isSignatureOverdue(r, now) ? "late" : "ok",
     remindersCount: r.remindersCount, signedDocumentId: r.signedDocumentId ?? null, client: r.client, case: r.case,
+    legalos: r.provider === "LEGALOS" ? { signers: r.signers, sequential: r.sequential, expired: Boolean(r.expiredAt), expiresLabel: r.expiresAt ? day(r.expiresAt, tz) : null, finalDocumentId: r.finalDocumentId } : null,
   }));
 }
 
