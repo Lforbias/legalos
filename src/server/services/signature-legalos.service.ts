@@ -26,7 +26,7 @@ import { appUrl } from "./auth.service";
 import { assertCaseVisible } from "./case.service";
 import { classifyFile, loadDocumentChecked, sanitizeFileName, storeNewDocument, uploadDocument } from "./document.service";
 import { resolveTenantContext } from "./tenant.service";
-import { getTransport } from "./whatsapp-transport";
+import { sendSignatureWhatsapp, whatsappSetup, type WhatsappSetup } from "./signature-whatsapp.service";
 
 const DAY = 86_400_000;
 const sealKey = (requestId: string) => `legalos-signed:${requestId}`;
@@ -74,18 +74,24 @@ export const channelLabel = (s: { channel: string; email: string | null; phone: 
 
 // ------------------------------------------------------------------ envio (e-mail / WhatsApp)
 
-async function deliver(s: { channel: string; email: string | null; phone: string | null; name: string }, organizationId: string, mail: { subject: string; text: string }, wa: string): Promise<boolean> {
-  if (s.channel === "WHATSAPP") {
-    const waId = s.phone ? normalizeWaId(s.phone) : null;
-    if (!waId) return false;
-    try { await (await getTransport(organizationId)).sendText(waId, wa); return true; } catch (e) {
-      logger.warn("signature.legalos.whatsapp_failed", { organizationId, err: e instanceof Error ? e.message : String(e) });
-      return false;
-    }
-  }
-  if (!s.email) return false;
-  const r = await sendMailSafe({ to: s.email, subject: mail.subject, text: mail.text, sensitive: true });
-  return r.delivered;
+type Delivery = { ok: boolean; /** canal que de fato entregou */ via?: "EMAIL" | "WHATSAPP"; /** o WhatsApp falhou e o e-mail assumiu */ fellBack?: boolean; /** motivo da falha do WhatsApp, em português, para o escritório */ reason?: string };
+
+/**
+ * Entrega pelo canal do signatário. WhatsApp: modelo aprovado (Meta) ou texto; se falhar e o signatário tiver e-mail cadastrado
+ * (e o servidor enviar e-mail de verdade), o e-mail assume. O motivo da falha volta em `reason`.
+ */
+async function deliver(s: { channel: string; email: string | null; phone: string | null; name: string }, organizationId: string, mail: { subject: string; text: string }, wa: { kind: "link"; vars: { name: string; title: string; url: string } } | { kind: "code"; vars: { code: string } }, text: string): Promise<Delivery> {
+  const byMail = async (): Promise<boolean> => {
+    if (!s.email) return false;
+    return (await sendMailSafe({ to: s.email, subject: mail.subject, text: mail.text, sensitive: true })).delivered;
+  };
+  if (s.channel !== "WHATSAPP") return { ok: await byMail(), via: "EMAIL" };
+  const waId = s.phone ? normalizeWaId(s.phone) : null;
+  if (!waId) return { ok: false, reason: "O celular informado não é válido." };
+  const r = wa.kind === "link" ? await sendSignatureWhatsapp(organizationId, waId, "link", wa.vars, text) : await sendSignatureWhatsapp(organizationId, waId, "code", wa.vars, text);
+  if (r.ok) return { ok: true, via: "WHATSAPP" };
+  if (r.failure.fallbackToMail && s.email && getMailer().delivers && (await byMail())) return { ok: true, via: "EMAIL", fellBack: true, reason: r.failure.message };
+  return { ok: false, reason: r.failure.message };
 }
 
 export async function orgName(organizationId: string): Promise<string> {
@@ -94,19 +100,19 @@ export async function orgName(organizationId: string): Promise<string> {
 
 const linkUrl = (token: string) => appUrl(`/assinar/${token}`);
 
-async function sendLink(s: { id: string; channel: string; email: string | null; phone: string | null; name: string }, token: string, r: { organizationId: string; title: string; expiresAt: Date | null; message?: string | null }, reissued: boolean): Promise<boolean> {
+async function sendLink(s: { id: string; channel: string; email: string | null; phone: string | null; name: string }, token: string, r: { organizationId: string; title: string; expiresAt: Date | null; message?: string | null }, reissued: boolean): Promise<Delivery> {
   const office = await orgName(r.organizationId);
   const until = r.expiresAt ? ` O link vale até ${r.expiresAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.` : "";
   const intro = reissued ? `Este é o novo link para assinar "${r.title}" (o anterior deixou de valer).` : `${office} enviou o documento "${r.title}" para você assinar eletronicamente.`;
   const note = r.message ? `\n\nMensagem do escritório: ${r.message}` : "";
   const url = linkUrl(token);
   const text = `Olá, ${s.name}.\n\n${intro}${note}\n\nAbra o link, leia o documento e confirme com o código de 6 dígitos que será enviado a você:\n${url}\n\n${until.trim()} Não encaminhe este link: ele é pessoal.`;
-  return deliver(s, r.organizationId, { subject: `Documento para assinar: ${r.title}`.slice(0, 200), text }, text);
+  return deliver(s, r.organizationId, { subject: `Documento para assinar: ${r.title}`.slice(0, 200), text }, { kind: "link", vars: { name: s.name, title: r.title, url } }, text);
 }
 
 // ------------------------------------------------------------------ criação
 
-export type CreatedLegalos = { id: string; caseId: string | null; clientId: string | null; links: { signerId: string; name: string; url: string }[]; sentTo: number };
+export type CreatedLegalos = { id: string; caseId: string | null; clientId: string | null; links: { signerId: string; name: string; url: string }[]; sentTo: number; /** avisos para o escritório (ex.: motivo de o WhatsApp não ter entregue) */ notes: string[] };
 
 function parseCreate(raw: unknown) {
   const parsed = createLegalosSchema.safeParse(raw);
@@ -160,8 +166,8 @@ export async function createLegalosRequest(ctx: TenantContext, raw: unknown, fil
     throw new ValidationError((e as Error).message === "PDF_TOO_MANY_PAGES" ? "O PDF tem páginas demais (máximo 300)." : "Não consegui abrir este PDF (corrompido ou protegido por senha). Gere o arquivo de novo e envie.");
   }
   if (v.signers.some((s) => s.channel === "WHATSAPP")) {
-    const acc = await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true, enabled: true }, select: { id: true } });
-    if (!acc) throw new ValidationError("O WhatsApp do escritório não está conectado. Use e-mail para quem vai assinar.");
+    const setup = await whatsappSetup(ctx.organizationId);
+    if (!setup.connected) throw new ValidationError(setup.state === "qr_disconnected" ? "O WhatsApp do escritório (QR-Code) está desconectado. Reconecte em Atendimento → Configurações ou use e-mail para quem vai assinar." : "O WhatsApp do escritório não está conectado. Use e-mail para quem vai assinar.");
   }
   const sha = sha256Hex(pdf);
   if (!docId) {
@@ -205,16 +211,19 @@ export async function createLegalosRequest(ctx: TenantContext, raw: unknown, fil
 
   const links: CreatedLegalos["links"] = [];
   let sentTo = 0;
+  const notes: string[] = [];
   for (const r of signerRows) {
     if (!r.token) continue;
-    const delivered = await sendLink({ id: r.id, name: r.s.name, channel: r.s.channel, email: r.s.email ?? null, phone: r.s.phone ?? null }, r.token, { organizationId: ctx.organizationId, title: v.title, expiresAt, message: v.message }, false);
+    const d = await sendLink({ id: r.id, name: r.s.name, channel: r.s.channel, email: r.s.email ?? null, phone: r.s.phone ?? null }, r.token, { organizationId: ctx.organizationId, title: v.title, expiresAt, message: v.message }, false);
+    const delivered = d.ok;
+    if (d.reason) notes.push(d.fellBack ? `${r.s.name}: o WhatsApp falhou e o link seguiu por e-mail. ${d.reason}` : `${r.s.name}: ${d.reason}`);
     await db.$transaction(async (tx) => {
       await tx.signatureSigner.update({ where: { id: r.id }, data: { linkSentAt: delivered ? new Date() : null } });
-      await appendEvent(tx, { organizationId: ctx.organizationId, requestId, signerId: r.id, type: "SENT", actorUserId: ctx.userId, data: { channel: r.s.channel, delivered } });
+      await appendEvent(tx, { organizationId: ctx.organizationId, requestId, signerId: r.id, type: "SENT", actorUserId: ctx.userId, data: { channel: r.s.channel, delivered, ...(d.via ? { via: d.via } : {}), ...(d.fellBack ? { fellBack: true } : {}) } });
     });
     if (delivered) sentTo++; else links.push({ signerId: r.id, name: r.s.name, url: linkUrl(r.token) });
   }
-  return { id: requestId, caseId, clientId, links, sentTo };
+  return { id: requestId, caseId, clientId, links, sentTo, notes };
 }
 
 // ------------------------------------------------------------------ ações do escritório
@@ -248,7 +257,7 @@ export async function reissueLinks(ctx: TenantContext, requestId: string, signer
       await tx.signatureSigner.update({ where: { id: s.id }, data: { tokenHash: hashToken(token), tokenExpiresAt: r.expiresAt, tokenUsedAt: null, codeHash: null, codeSalt: null, codeExpiresAt: null, codeAttempts: 0, codeSentCount: 0, codeLastSentAt: null } });
       await appendEvent(tx, { organizationId: ctx.organizationId, requestId, signerId: s.id, type: "LINK_REISSUED", actorUserId: ctx.userId, ip: ctx.meta.ipAddress, userAgent: ctx.meta.userAgent }, now);
     });
-    const delivered = await sendLink(s, token, { organizationId: ctx.organizationId, title: r.title, expiresAt: r.expiresAt }, true);
+    const delivered = (await sendLink(s, token, { organizationId: ctx.organizationId, title: r.title, expiresAt: r.expiresAt }, true)).ok;
     await db.signatureSigner.update({ where: { id: s.id }, data: { linkSentAt: delivered ? new Date() : null } });
     if (delivered) sent++; else out.push({ signerId: s.id, name: s.name, url: linkUrl(token) });
   }
@@ -417,9 +426,9 @@ export async function sendPublicCode(token: string, meta: RequestMeta, now = new
   });
   const office = await orgName(f.organizationId);
   const text = `Seu código para assinar "${f.request.title}" (${office}): ${code}\n\nEle vale por ${CODE_TTL_MS / 60_000} minutos. Não compartilhe com ninguém.`;
-  const ok = await deliver(f, f.organizationId, { subject: "Código de verificação para assinar", text }, text);
-  if (!ok) throw new ValidationError("Não consegui enviar o código agora. Tente de novo em instantes ou peça ao escritório para conferir seu contato.");
-  return { channelHint: channelLabel(f), expiresInMinutes: CODE_TTL_MS / 60_000 };
+  const d = await deliver(f, f.organizationId, { subject: "Código de verificação para assinar", text }, { kind: "code", vars: { code } }, text);
+  if (!d.ok) throw new ValidationError("Não consegui enviar o código agora. Tente de novo em instantes ou peça ao escritório para conferir seu contato.");
+  return { channelHint: d.fellBack ? channelLabel({ channel: "EMAIL", email: f.email, phone: null }) : channelLabel(f), expiresInMinutes: CODE_TTL_MS / 60_000 };
 }
 
 /** Todos os signatários do pedido têm uma conferência de identidade aprovada. */
@@ -500,7 +509,7 @@ export async function signPublic(token: string, raw: unknown, meta: RequestMeta,
   } else if (out.nextToken) {
     const nx = await db.signatureSigner.findUnique({ where: { id: out.nextToken.signerId } });
     if (nx) {
-      const delivered = await sendLink(nx, out.nextToken.token, { organizationId: f.organizationId, title: f.request.title, expiresAt: f.request.expiresAt }, false);
+      const delivered = (await sendLink(nx, out.nextToken.token, { organizationId: f.organizationId, title: f.request.title, expiresAt: f.request.expiresAt }, false)).ok;
       await db.$transaction(async (tx) => {
         await tx.signatureSigner.update({ where: { id: nx.id }, data: { linkSentAt: delivered ? new Date() : null } });
         await appendEvent(tx, { organizationId: f.organizationId, requestId: f.requestId, signerId: nx.id, type: "SENT", data: { channel: nx.channel, delivered, turn: true } });
@@ -686,11 +695,11 @@ export async function getPublicVerification(id: string, meta: RequestMeta): Prom
   };
 }
 
-/** O que o escritório consegue usar para entregar link e código: e-mail de verdade (SMTP) e/ou WhatsApp conectado. */
-export async function legalosCapabilities(ctx: TenantContext): Promise<{ mailDelivers: boolean; whatsapp: boolean; identityVault: boolean; ocr: boolean; retentionDays: number }> {
+/** O que o escritório consegue usar para entregar link e código: e-mail de verdade (SMTP) e/ou WhatsApp conectado (com a situação dos modelos da Meta), mais o necessário para a verificação de identidade. */
+export async function legalosCapabilities(ctx: TenantContext): Promise<{ mailDelivers: boolean; whatsapp: boolean; setup: WhatsappSetup; identityVault: boolean; ocr: boolean; retentionDays: number }> {
   assertCan(ctx, "documents:read");
-  const acc = await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true, enabled: true }, select: { id: true } });
-  return { mailDelivers: getMailer().delivers, whatsapp: Boolean(acc), identityVault: Boolean(certKey()), ocr: (await ocrTools()).tesseract, retentionDays: identityRetentionDays() };
+  const setup = await whatsappSetup(ctx.organizationId);
+  return { mailDelivers: getMailer().delivers, whatsapp: setup.connected, setup, identityVault: Boolean(certKey()), ocr: (await ocrTools()).tesseract, retentionDays: identityRetentionDays() };
 }
 
 // ------------------------------------------------------------------ selo ICP-Brasil e carimbo do tempo

@@ -13,7 +13,8 @@ import { ClientPicker } from "@/modules/clients/client-picker";
 import { useRun } from "@/modules/kanban/use-run";
 import type { LegalosTrail } from "@/server/services/signature-legalos.service";
 import type { IdentityReview } from "@/server/services/signature-identity.service";
-import { decideIdentityAction, identityReviewAction, legalosTrailAction, listPdfDocumentsAction, purgeIdentityAction, reissueLegalosAction, sealLegalosAction } from "./actions";
+import type { WhatsappSetup } from "@/server/services/signature-whatsapp.service";
+import { createSignatureTemplatesAction, decideIdentityAction, identityReviewAction, legalosTrailAction, listPdfDocumentsAction, purgeIdentityAction, reissueLegalosAction, sealLegalosAction, syncSignatureTemplatesAction, testLegalosWhatsappAction } from "./actions";
 import { SIGNATURE_KINDS, SIGNATURE_KIND_LABEL } from "./schemas";
 
 export type LegalosView = {
@@ -93,16 +94,93 @@ export function legalosBadge(legalos: LegalosView | null, status: string): strin
   return status === "PENDING" ? `Aguardando (${legalos.signers.filter((s) => s.status === "SIGNED").length}/${legalos.signers.length})` : null;
 }
 
+const WA_SETTINGS = "/atendimento/configuracoes#chat-conexao";
+const WA_TEMPLATES = "/atendimento/configuracoes#chat-conteudo";
+const TPL_LABEL: Record<string, string> = { approved: "aprovado", pending: "aguardando a Meta", rejected: "recusado pela Meta", missing: "ainda não criado" };
+
+/** Passo a passo para o escritório deixar o WhatsApp pronto para mandar link e código de assinatura, e botão de mensagem de teste. */
+export function WhatsappGuide({ setup, canManageWhatsapp, canWrite = true }: { setup: WhatsappSetup; canManageWhatsapp: boolean; canWrite?: boolean }) {
+  const run = useRun();
+  const cfg = (label: string, href: string) => (canManageWhatsapp ? <Link className="underline" href={href}>{label}</Link> : <span>{label} (peça a quem administra o WhatsApp)</span>);
+  const meta = setup.provider === "META";
+  const tpl = setup.templates;
+  let body: React.ReactNode = null;
+  if (setup.state === "none") {
+    body = (
+      <>
+        <p className="font-medium">O WhatsApp do escritório ainda não está conectado. Para mandar assinaturas por WhatsApp:</p>
+        <ol className="ml-5 list-decimal space-y-0.5" data-testid="wa-guide-steps">
+          <li>Abra {cfg("Atendimento → Configurações → Números e conexão", WA_SETTINGS)}.</li>
+          <li>Escolha <strong>API oficial da Meta</strong> (recomendada: tem modelos aprovados e não corre risco de banimento) ou <strong>QR-Code</strong> (lê o código com o celular; não é oficial).</li>
+          <li>Na API oficial, cole o ID do número, o ID da conta (WABA) e o token da Meta; no QR-Code, leia o código em Aparelhos conectados.</li>
+          <li>Volte aqui: este aviso some e aparece o botão de teste.</li>
+        </ol>
+        <p className="text-xs">Enquanto isso, use <strong>e-mail</strong> como canal dos signatários.</p>
+      </>
+    );
+  } else if (setup.state === "disabled") {
+    body = <p>O WhatsApp do escritório está <strong>desligado</strong>. Ligue em {cfg("Atendimento → Configurações", WA_SETTINGS)} para enviar assinaturas por ele. Até lá, use e-mail.</p>;
+  } else if (setup.state === "qr_disconnected") {
+    body = <p>O WhatsApp por QR-Code está <strong>desconectado</strong> (o celular saiu da sessão). Leia o QR-Code de novo em {cfg("Atendimento → Configurações", WA_SETTINGS)}. Até lá, use e-mail.</p>;
+  } else if (meta && tpl && !setup.templatesReady) {
+    const need = tpl.link === "missing" || tpl.code === "missing";
+    body = (
+      <>
+        <p className="font-medium">WhatsApp conectado, mas falta o modelo de mensagem aprovado pela Meta.</p>
+        <p>A API oficial só deixa o escritório <strong>começar</strong> a conversa com um modelo aprovado; texto livre só funciona se a pessoa escreveu nas últimas 24 horas. Até aprovar, o LegalOS tenta texto e, se falhar, manda por e-mail (quando o signatário tem e-mail).</p>
+        <ol className="ml-5 list-decimal space-y-0.5" data-testid="wa-guide-steps">
+          <li>Modelo do link: <strong>{TPL_LABEL[tpl.link]}</strong> · Modelo do código: <strong>{TPL_LABEL[tpl.code]}</strong>.</li>
+          {canManageWhatsapp && setup.hasWaba && need ? <li>Clique em <em>Criar modelos na Meta</em> (envia os dois para aprovação; costuma levar de alguns minutos a 1 dia).</li> : null}
+          {!setup.hasWaba ? <li>Informe o <strong>ID da conta do WhatsApp Business (WABA)</strong> ao conectar o número, em {cfg("Números e conexão", WA_SETTINGS)}.</li> : null}
+          <li>Depois da aprovação, clique em <em>Sincronizar modelos</em> (ou em {cfg("Configurações → Modelos", WA_TEMPLATES)}).</li>
+        </ol>
+        {canManageWhatsapp ? (
+          <div className="flex flex-wrap gap-2">
+            {setup.hasWaba && need ? <Button type="button" size="sm" variant="secondary" loading={run.pending} data-testid="wa-create-templates" onClick={() => run.run(createSignatureTemplatesAction, "Modelos enviados à Meta. Aguarde a aprovação e sincronize.")}>Criar modelos na Meta</Button> : null}
+            <Button type="button" size="sm" variant="ghost" loading={run.pending} data-testid="wa-sync-templates" onClick={() => run.run(syncSignatureTemplatesAction, "Modelos sincronizados.")}>Sincronizar modelos</Button>
+          </div>
+        ) : null}
+      </>
+    );
+  }
+  const tone = body ? "warning" : "success";
+  return (
+    <div className="space-y-2" data-testid="wa-guide" data-state={body ? setup.state : "ready"}>
+      {body ? <Alert tone={tone}><div className="space-y-1.5">{body}</div></Alert> : <Alert tone="success">WhatsApp do escritório pronto{meta ? " (API oficial, modelos aprovados)" : " (QR-Code)"}. Faça um teste antes do primeiro envio real.</Alert>}
+      {run.error ? <Alert tone="error">{run.error}</Alert> : null}
+      {run.done ? <Alert tone="success">{run.done}</Alert> : null}
+      {setup.connected && canWrite ? <WhatsappTest /> : null}
+    </div>
+  );
+}
+
+function WhatsappTest() {
+  const run = useRun();
+  const [phone, setPhone] = React.useState("");
+  const [sent, setSent] = React.useState<string | null>(null);
+  return (
+    <form className="flex flex-wrap items-end gap-2" data-testid="wa-test" onSubmit={(e) => { e.preventDefault(); setSent(null); run.run(() => testLegalosWhatsappAction(phone), undefined, (d) => setSent(d?.via === "template" ? "Mensagem de teste enviada por modelo aprovado." : "Mensagem de teste enviada.")); }}>
+      <Field label="Seu celular com DDD (recebe a mensagem de teste, sem link real)" htmlFor="wa-test-phone"><Input id="wa-test-phone" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={30} placeholder="11 98765-4321" /></Field>
+      <Button type="submit" size="sm" variant="secondary" loading={run.pending} data-testid="wa-test-send">Enviar mensagem de teste</Button>
+      <div className="basis-full space-y-1">
+        {run.error ? <Alert tone="error" data-testid="wa-test-error">{run.error}</Alert> : null}
+        {sent ? <Alert tone="success" data-testid="wa-test-ok">{sent} Confira o celular.</Alert> : null}
+      </div>
+    </form>
+  );
+}
+
 type SignerDraft = { name: string; channel: "EMAIL" | "WHATSAPP"; email: string; phone: string; cpf: string };
 const emptySigner = (name = ""): SignerDraft => ({ name, channel: "EMAIL", email: "", phone: "", cpf: "" });
 
 /** Pedido de Assinatura LegalOS: escolhe o PDF (de Documentos ou novo), os signatários e as regras. */
-export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defaultSigner, mailDelivers, whatsapp, identityVault = false, ocr = false, retentionDays = 365 }: { clientId?: string; caseId?: string; clientLabel?: string; caseLabel?: string; defaultSigner?: string; mailDelivers: boolean; whatsapp: boolean; identityVault?: boolean; ocr?: boolean; retentionDays?: number }) {
+export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defaultSigner, mailDelivers, whatsapp, setup, canManageWhatsapp = false, identityVault = false, ocr = false, retentionDays = 365 }: { clientId?: string; caseId?: string; clientLabel?: string; caseLabel?: string; defaultSigner?: string; mailDelivers: boolean; whatsapp: boolean; setup?: WhatsappSetup; canManageWhatsapp?: boolean; identityVault?: boolean; ocr?: boolean; retentionDays?: number }) {
   const router = useRouter();
   const [pending, start] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
   const [links, setLinks] = React.useState<LinkOut[]>([]);
+  const [notes, setNotes] = React.useState<string[]>([]);
   const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, requireIdentity: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
   const [client, setClient] = React.useState({ id: clientId ?? "", label: clientLabel ?? "" });
   const [kase, setKase] = React.useState({ id: caseId ?? "", label: caseLabel ?? "" });
@@ -123,7 +201,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
   const setSigner = (i: number, patch: Partial<SignerDraft>) => setSigners((all) => all.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null); setDone(null); setLinks([]);
+    setError(null); setDone(null); setLinks([]); setNotes([]);
     const file = fileRef.current?.files?.[0];
     if (source === "existing" && !docId) return setError("Escolha o PDF.");
     if (source === "upload" && !file) return setError("Selecione o PDF.");
@@ -137,9 +215,10 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
     start(async () => {
       try {
         const res = await fetch("/api/assinaturas/legalos", { method: "POST", body });
-        const json = (await res.json().catch(() => ({}))) as { error?: string; sentTo?: number; links?: LinkOut[] };
+        const json = (await res.json().catch(() => ({}))) as { error?: string; sentTo?: number; links?: LinkOut[]; notes?: string[] };
         if (!res.ok) return setError(json.error ?? "Não foi possível criar o pedido.");
         setLinks(json.links ?? []);
+        setNotes(json.notes ?? []);
         setDone(`Pedido criado. ${json.sentTo ? `Link enviado a ${json.sentTo} pessoa(s).` : ""}`.trim());
         setV((x) => ({ ...x, title: "" }));
         setSigners([emptySigner()]);
@@ -152,10 +231,12 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
   return (
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit} data-testid="legalos-form">
       <div className="sm:col-span-2 space-y-2">
-        {!mailDelivers && !whatsapp ? <Alert tone="warning">O servidor não está configurado para enviar e-mail e o WhatsApp do escritório não está conectado: o código de verificação não chegaria ao signatário. Configure o e-mail (SMTP) ou conecte o WhatsApp antes de usar.</Alert> : null}
+        {!mailDelivers && !whatsapp ? <Alert tone="warning">O servidor não está configurado para enviar e-mail e o WhatsApp do escritório não está conectado: o código de verificação não chegaria ao signatário. Conecte o WhatsApp (passo a passo abaixo) ou configure o e-mail (SMTP, variável MAIL_DRIVER=smtp: veja docs/assinatura-propria-envio.md) antes de usar.</Alert> : null}
+        {setup ? <WhatsappGuide setup={setup} canManageWhatsapp={canManageWhatsapp} /> : null}
         {!mailDelivers && whatsapp ? <Alert tone="info">O envio de e-mail não está ativo neste servidor: use WhatsApp como canal dos signatários.</Alert> : null}
         {error ? <Alert tone="error">{error}</Alert> : null}
         {done ? <Alert tone="success">{done}</Alert> : null}
+        {notes.length ? <Alert tone="warning"><ul className="list-disc space-y-0.5 pl-4" data-testid="legalos-notes">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul></Alert> : null}
         <LinksAlert links={links} />
       </div>
       <Field label="Nome do documento para assinar" htmlFor="lg-title"><Input id="lg-title" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} maxLength={200} placeholder="Ex.: Procuração ad judicia — Maria" /></Field>

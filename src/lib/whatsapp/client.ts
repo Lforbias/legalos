@@ -96,9 +96,16 @@ export async function sendMedia(cfg: WaConfig, a: WaAuth, to: string, m: { kind:
   return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to, type: m.kind, [m.kind]: payload }));
 }
 
-export async function sendTemplate(cfg: WaConfig, a: WaAuth, to: string, t: { name: string; language: string; params: string[] }): Promise<string> {
-  const components = t.params.length ? [{ type: "body", parameters: t.params.map((text) => ({ type: "text", text })) }] : undefined;
-  return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", to, type: "template", template: { name: t.name, language: { code: t.language }, ...(components ? { components } : {}) } }));
+export async function sendTemplate(cfg: WaConfig, a: WaAuth, to: string, t: { name: string; language: string; params: string[]; /** modelo de AUTENTICAÇÃO: o mesmo código também vai no botão "copiar código" */ otp?: string }): Promise<string> {
+  const components: unknown[] = [];
+  if (t.params.length) components.push({ type: "body", parameters: t.params.map((text) => ({ type: "text", text })) });
+  if (t.otp) components.push({ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: t.otp }] });
+  return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", to, type: "template", template: { name: t.name, language: { code: t.language }, ...(components.length ? { components } : {}) } }));
+}
+
+/** Cria um modelo com componentes livres (usado pelos modelos de assinatura, inclusive o de autenticação). Fica PENDENTE até a Meta aprovar. */
+export async function createTemplateRaw(cfg: WaConfig, token: string, wabaId: string, input: { name: string; language: string; category: string; components: unknown[] }) {
+  return call<{ id: string; status?: string; category?: string }>(cfg, token, "POST", `/${encodeURIComponent(wabaId)}/message_templates`, input);
 }
 
 /** Marca como lida no WhatsApp do cliente (os dois tiques azuis). Melhor esforço. */
