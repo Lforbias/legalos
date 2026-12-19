@@ -268,15 +268,23 @@ export type TaskDraft = {
   assigneeCode: string;
 };
 
+/** Título curto para listas: no máximo `max` caracteres, cortando em palavra inteira (o texto completo vai para a descrição). */
+export function shortTitle(text: string, max = 100): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const base = /\s/.test(cut) ? cut.replace(/\s+\S*$/, "") : text.slice(0, max - 3);
+  return `${base.trimEnd()}…`;
+}
+
 export function mapTask(r: Row): TaskDraft | null {
   const externalId = clean(r["Código"]);
   const text = clean(r["Descrição"]);
   if (!externalId || !text) return null;
   const firstLine = text.split(/\r?\n/)[0]!.trim();
-  const title = truncate(firstLine || text, 200);
+  const title = shortTitle(firstLine || text, 100);
   const comment = clean(r["Comentários"]);
   const author = clean(r["Autor comentário"]);
-  const body = [text.length > title.length || text.includes("\n") ? text : "", comment ? `Comentário${author ? ` (usuário ${author})` : ""}: ${comment}` : ""].filter(Boolean).join("\n\n");
+  const body = [title !== text || text.includes("\n") ? text : "", comment ? `Comentário${author ? ` (usuário ${author})` : ""}: ${comment}` : ""].filter(Boolean).join("\n\n");
   const p = clean(r["Prioridade"]);
   return {
     externalId,
