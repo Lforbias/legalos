@@ -71,7 +71,7 @@ test("clientes e processos: validação, cadastro, linha do tempo, documento e i
 
   // linha do tempo: anotação interna e mudança de situação (automática)
   await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Histórico", exact: true }).first().click();
-  await page.getByRole("link", { name: "Linha do tempo" }).click();
+  await page.getByRole("link", { name: "Movimentações do tribunal" }).click();
   await page.getByLabel("Anotação", { exact: true }).fill("Cliente enviou os documentos pelo WhatsApp.");
   await page.getByRole("button", { name: "Registrar anotação" }).click();
   await expect(page.getByText("Cliente enviou os documentos pelo WhatsApp.")).toBeVisible();
@@ -80,7 +80,7 @@ test("clientes e processos: validação, cadastro, linha do tempo, documento e i
   await page.goto(`${caseUrl}`);
   await page.getByLabel("Situação do processo").selectOption("SUSPENDED");
   await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Histórico", exact: true }).first().click();
-  await page.getByRole("link", { name: "Linha do tempo" }).click();
+  await page.getByRole("link", { name: "Movimentações do tribunal" }).click();
   await expect(page.getByText('Situação alterada para "Suspenso"')).toBeVisible();
   // filtro por origem: nada foi importado de tribunal
   await page.getByRole("link", { name: "Importados do tribunal" }).click();

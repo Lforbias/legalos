@@ -1,22 +1,25 @@
 import Link from "next/link";
-import { Activity, CircleDollarSign, Files, LayoutDashboard, ListChecks } from "lucide-react";
+import { Activity, CircleDollarSign, Files, LayoutDashboard, ListChecks, MoreHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type CaseTab = { key: string; label: string; count?: number };
 
-const GROUPS = [
+// Padrão do Astrea: Atividades = só tarefas e prazos; Histórico = tudo o que aconteceu no processo (a linha do tempo
+// do tribunal é uma visão dele, `hidden`); o que sobra (notas, publicações, intimações, recursos) fica em "Mais".
+const GROUPS: { label: string; icon: typeof Activity; keys: string[]; hidden?: string[] }[] = [
   { label: "Resumo", icon: LayoutDashboard, keys: ["resumo", "partes", "equipe", "portal"] },
-  { label: "Atividades", icon: ListChecks, keys: ["prazos", "tarefas", "publicacoes", "intimacoes", "notas"] },
-  { label: "Histórico", icon: Activity, keys: ["andamentos", "historico", "recursos"] },
+  { label: "Atividades", icon: ListChecks, keys: ["atividades"], hidden: ["prazos", "tarefas"] },
+  { label: "Histórico", icon: Activity, keys: ["historico"], hidden: ["andamentos"] },
   { label: "Documentos", icon: Files, keys: ["documentos", "peticoes"] },
   { label: "Financeiro", icon: CircleDollarSign, keys: ["honorarios", "valores"] },
-] as const;
+  { label: "Mais", icon: MoreHorizontal, keys: ["notas", "publicacoes", "intimacoes", "recursos"] },
+];
 
 export function CaseSectionsNav({ base, current, tabs }: { base: string; current: string; tabs: CaseTab[] }) {
   const available = new Map(tabs.map((tab) => [tab.key, tab]));
   const groups = GROUPS.map((group) => ({ ...group, tabs: group.keys.flatMap((key) => available.has(key) ? [available.get(key)!] : []) }))
     .filter((group) => group.tabs.length > 0);
-  const activeGroup = groups.find((group) => group.tabs.some((tab) => tab.key === current)) ?? groups[0];
+  const activeGroup = groups.find((group) => group.tabs.some((tab) => tab.key === current) || group.hidden?.includes(current)) ?? groups[0];
   if (!activeGroup) return null;
 
   return (
@@ -42,7 +45,7 @@ export function CaseSectionsNav({ base, current, tabs }: { base: string; current
           );
         })}
       </div>
-      <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border pt-3" aria-label={`Seções: ${activeGroup.label}`}>
+      {activeGroup.tabs.length > 1 ? <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border pt-3" aria-label={`Seções: ${activeGroup.label}`}>
         {activeGroup.tabs.map((tab) => {
           const active = tab.key === current;
           return (
@@ -60,7 +63,7 @@ export function CaseSectionsNav({ base, current, tabs }: { base: string; current
             </Link>
           );
         })}
-      </div>
+      </div> : null}
     </nav>
   );
 }
