@@ -5,6 +5,8 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, syncSignatureNow } from "@/server/services/assinaai.service";
 import { listDocuments } from "@/server/services/document.service";
+import { createSignatureTemplates, sendSignatureTest } from "@/server/services/signature-whatsapp.service";
+import { syncTemplates } from "@/server/services/whatsapp-account.service";
 import { getLegalosTrail, reissueLinks, sealRequestNow, type LegalosTrail } from "@/server/services/signature-legalos.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
@@ -111,5 +113,34 @@ export async function listPdfDocumentsAction(input: { clientId?: string; caseId?
     const { ctx } = await requireTenant();
     const owner = input.caseId ? { caseId: parse(uuidSchema, input.caseId) } : { clientId: parse(uuidSchema, input.clientId) };
     return (await listDocuments(ctx, owner)).filter((d) => d.mimeType === "application/pdf").map((d) => ({ id: d.id, name: d.name }));
+  });
+}
+
+// ---- WhatsApp da assinatura: teste e modelos da Meta
+export async function testLegalosWhatsappAction(phone: string): Promise<ActionState<{ via: "template" | "text" }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await sendSignatureTest(ctx, String(phone ?? ""));
+    return { via: r.via };
+  });
+}
+
+export async function createSignatureTemplatesAction(): Promise<ActionState<{ created: string[]; existing: string[] }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await createSignatureTemplates(ctx);
+    refresh();
+    revalidatePath("/atendimento/configuracoes");
+    return r;
+  });
+}
+
+export async function syncSignatureTemplatesAction(): Promise<ActionState<{ total: number; approved: number }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await syncTemplates(ctx);
+    refresh();
+    revalidatePath("/atendimento/configuracoes");
+    return r;
   });
 }

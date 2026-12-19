@@ -55,7 +55,7 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
       {canWrite ? (
         <Card className="mt-4" data-testid="legalos-card">
           <CardHeader title="Assinatura LegalOS" description={LEGALOS_NOTE} />
-          <CardBody><LegalosSendForm mailDelivers={caps.mailDelivers} whatsapp={caps.whatsapp} /></CardBody>
+          <CardBody><LegalosSendForm mailDelivers={caps.mailDelivers} whatsapp={caps.whatsapp} setup={caps.setup} canManageWhatsapp={can(ctx, "whatsapp:manage")} /></CardBody>
         </Card>
       ) : null}
       {canWrite && assina.connected ? (
