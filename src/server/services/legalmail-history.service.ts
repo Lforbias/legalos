@@ -5,7 +5,7 @@ import { ConflictError } from "@/lib/permissions/check";
 import { decryptSecret, mfaKey } from "@/lib/security/totp";
 import { formatCnj, isValidCnj } from "@/lib/validation/br-documents";
 import { assertCan, type TenantContext } from "@/server/context";
-import { canImportLegalMail } from "@/server/legalmail-access";
+import { canSyncLegalMailHistory } from "@/server/legalmail-access";
 import { audit } from "./audit.service";
 import { assertCaseVisible } from "./case.service";
 
@@ -42,7 +42,7 @@ async function getLegalMailList(path: "all" | "case-files", key: string, params:
 
 export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, fetcher: typeof fetch = fetch, selectedId?: number) {
   assertCan(ctx, "cases:write");
-  if (!(await canImportLegalMail(ctx))) throw new ConflictError("A captura judicial pelo LegalMail foi removida do LegalOS.");
+  if (!(await canSyncLegalMailHistory(ctx))) throw new ConflictError("A importação de histórico pelo LegalMail não está liberada para este escritório.");
   const local = await assertCaseVisible(ctx, caseId);
   const cnj = local.number && isValidCnj(local.number) ? formatCnj(local.number) : null;
   if (!cnj) throw new ConflictError("Cadastre um número CNJ válido neste processo.");

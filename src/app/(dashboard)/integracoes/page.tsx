@@ -24,9 +24,8 @@ import { subscriptionLabel, webhookCatalog, WILDCARD_ALL } from "@/lib/webhooks/
 import { WebhookForm, WebhookList } from "@/modules/webhooks/webhooks-ui";
 import { listWebhooks, recentDeliveries, webhooksAvailable, WEBHOOK_EVENTS } from "@/server/services/webhook.service";
 import { db } from "@/lib/db/client";
-import { LegalMailKeyForm, LegalMailWebhookKeyButton } from "@/modules/legalmail/setup";
-import { appUrl } from "@/server/services/auth.service";
-import { canImportLegalMail, isLegalMailOffice } from "@/server/legalmail-access";
+import { LegalMailKeyForm } from "@/modules/legalmail/setup";
+import { canSyncLegalMailHistory, isLegalMailHistoryOffice } from "@/server/legalmail-access";
 import { can } from "@/server/context";
 import { datajudStatus } from "@/server/services/datajud.service";
 import { DriveAutoSyncPanel, DriveSettingsPanel } from "@/modules/google/google-ui";
@@ -80,8 +79,8 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const usableCerts = certs.filter((c) => c.status === "ACTIVE" || c.status === "EXPIRING").map((c) => ({ id: c.id, label: c.label }));
   const apiKeys = await listApiKeys(ctx);
   const scopeLabels = Object.fromEntries(Object.entries(API_SCOPES).map(([k, v]) => [k, v.label]));
-  const legalMailOffice = await isLegalMailOffice(ctx.organizationId);
-  const legalMailAllowed = legalMailOffice && await canImportLegalMail(ctx);
+  const legalMailOffice = await isLegalMailHistoryOffice(ctx.organizationId);
+  const legalMailAllowed = legalMailOffice && await canSyncLegalMailHistory(ctx);
   const [legalMailStatus] = legalMailAllowed ? await db.$queryRaw<{ configured: boolean }[]>`
     SELECT api_key_enc IS NOT NULL AS configured FROM legalmail_pilot
     WHERE singleton AND organization_id = ${ctx.organizationId}::uuid
@@ -164,13 +163,10 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         </> : null}
         <Alert tone="info">Google Agenda, Gmail e envio de e-mail ficam para uma próxima etapa.</Alert>
         {legalMailOffice ? <Card>
-          <CardHeader title="LegalMail → FUNC — intimações e movimentações" action={<Badge tone="info">Entrada somente</Badge>} />
+          <CardHeader title="LegalMail — histórico de movimentações" action={<Badge tone="info">Sob demanda</Badge>} />
           <CardBody className="space-y-3 text-sm">
             {legalMailAllowed ? <LegalMailKeyForm configured={legalMailStatus?.configured ?? false} /> : null}
-            <p className="break-all">URL do webhook: <code>{appUrl("/api/webhooks/legalmail")}</code></p>
-            <p>No painel LegalMail, cadastre a URL acima em <strong>Webhooks</strong> e selecione “Intimações e movimentações”. A chave de API acima valida o acesso à sua conta. A chave do webhook abaixo autentica as entregas ao LegalOS.</p>
-            {legalMailAllowed ? <LegalMailWebhookKeyButton /> : null}
-            <p className="text-xs text-muted">As comunicações em texto aparecem na ficha do processo pelo CNJ. A importação de PDFs ainda está pendente.</p>
+            <p>Com a chave salva, o botão “Importar histórico do LegalMail” aparece em cada processo com número CNJ válido e traz as movimentações já registradas no LegalMail. Cada consulta pode consumir saldo da sua conta LegalMail. Nada chega sozinho: não há webhook.</p>
           </CardBody>
         </Card> : null}
         <Card>
