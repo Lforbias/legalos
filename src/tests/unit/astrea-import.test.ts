@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasLegacyCompletionNote, mapCase, mapContact, mapDeadline, mapEvent, mapHearing, mapPublication, mapTask, parseDate, parseDateTime } from "@/lib/import/astrea-map";
+import { hasLegacyCompletionNote, mapCase, shortTitle, mapContact, mapDeadline, mapEvent, mapHearing, mapPublication, mapTask, parseDate, parseDateTime } from "@/lib/import/astrea-map";
 import { parseCsv } from "@/lib/import/csv";
 
 describe("CSV", () => {
@@ -81,6 +81,14 @@ describe("mapeamentos", () => {
     expect(t.title.length).toBeLessThanOrEqual(200);
     expect(t.description).toBeTruthy();
     expect(t).toMatchObject({ done: true, priority: "HIGH", completedAt: "2024-10-21" });
+    // título curto (corta em palavra inteira) e o texto completo vai para a descrição
+    const longText = "VERIFICAR PROCESSO " + "decisão ".repeat(30);
+    const lt = mapTask({ Código: "t3", Descrição: longText, Realizada: "Não", Prioridade: "Baixa" })!;
+    expect(lt.title.length).toBeLessThanOrEqual(101);
+    expect(lt.title.endsWith("…")).toBe(true);
+    expect(lt.description).toContain(longText.trim());
+    expect(shortTitle("curto")).toBe("curto");
+    expect(shortTitle("https://" + "a".repeat(200)).length).toBe(98);
     expect(mapTask({ Código: "t2", Descrição: "Ligar", Realizada: "Não", Prioridade: "Baixa" })).toMatchObject({ done: false, priority: "LOW" });
   });
 
