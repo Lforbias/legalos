@@ -26,7 +26,7 @@ test("Assinaturas: registra o envio, conta o tempo, alerta quando passa do prazo
   await page.goto(`${clientUrl}?aba=documentos`);
   const panel = page.getByTestId("signatures-panel");
   await expect(panel).toBeVisible();
-  await panel.locator("summary").click();
+  await panel.locator("summary", { hasText: "Registrar envio para assinatura" }).click();
   await panel.getByLabel("Documento", { exact: true }).fill(`Procuração ad judicia ${id}`);
   await panel.getByLabel("Cobrar se não assinar em").selectOption("24");
   await panel.getByRole("button", { name: "Registrar envio para assinatura" }).click();

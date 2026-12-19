@@ -7,11 +7,14 @@ import { createSignatureSchema, resolveSignatureSchema, type CreateSignatureInpu
 import { audit } from "./audit.service";
 import { assertCaseVisible, logCaseEvent } from "./case.service";
 import { cancelProviderEnvelope } from "./assinaai.service";
+import { cancelLegalosRequest } from "./signature-legalos.service";
 import { parseHttpsUrl } from "./linked-document.service";
 
 const LIST_SELECT = {
   id: true, title: true, kind: true, provider: true, documentUrl: true, signedUrl: true, signerName: true, signerEmail: true, signerPhone: true,
   status: true, sentAt: true, remindAfterHours: true, lastReminderAt: true, remindersCount: true, resolvedAt: true, notes: true, clientId: true, caseId: true,
+  expiresAt: true, expiredAt: true, sequential: true, finalDocumentId: true, sealedAt: true,
+  signers: { select: { id: true, position: true, name: true, status: true, channel: true }, orderBy: { position: "asc" } },
   client: { select: { id: true, name: true } },
   case: { select: { id: true, title: true, number: true } },
 } satisfies Prisma.SignatureRequestSelect;
@@ -101,6 +104,12 @@ export async function resolveSignature(ctx: TenantContext, id: string, raw: unkn
   if (!parsed.success) throw new ValidationError("Resultado inválido.");
   const r = await mustFind(ctx, id);
   if (r.status !== "PENDING") throw new ValidationError("Este pedido já foi encerrado.");
+  if (r.provider === "LEGALOS") {
+    // Assinatura LegalOS: "assinada" só vem do próprio fluxo (link + código). O escritório pode cancelar ou registrar recusa.
+    if (parsed.data.outcome === "SIGNED") throw new ValidationError("Na Assinatura LegalOS o documento fica assinado quando o signatário assina pelo link.");
+    await cancelLegalosRequest(ctx, id, parsed.data.outcome);
+    return;
+  }
   const signedUrl = parsed.data.outcome === "SIGNED" && parsed.data.signedUrl ? parseHttpsUrl(parsed.data.signedUrl).url : null;
   await db.$transaction(async (tx) => {
     await tx.signatureRequest.update({ where: { id }, data: { status: parsed.data.outcome, resolvedAt: new Date(), signedUrl } });

@@ -1,7 +1,8 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { logger } from "@/lib/logging/logger";
 
-export type MailMessage = { to: string; subject: string; text: string; html?: string };
+/** `sensitive`: o corpo tem link/código de uso pessoal — nem o driver de console o registra em log. */
+export type MailMessage = { to: string; subject: string; text: string; html?: string; sensitive?: boolean };
 
 export interface Mailer {
   readonly name: string;
@@ -19,7 +20,7 @@ class ConsoleMailer implements Mailer {
   readonly name = "console";
   readonly delivers = false;
   async send(message: MailMessage) {
-    const includeBody = process.env.NODE_ENV !== "production";
+    const includeBody = process.env.NODE_ENV !== "production" && !message.sensitive;
     logger.info("mail.not_delivered_console_driver", { to: message.to, subject: message.subject, ...(includeBody ? { body: message.text } : {}) });
   }
 }

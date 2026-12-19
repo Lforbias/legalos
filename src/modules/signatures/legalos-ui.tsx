@@ -1,0 +1,213 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import * as React from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { SIGNATURE_REMIND_OPTIONS } from "@/lib/signatures/elapsed";
+import { SIGNER_STATUS_LABEL } from "@/lib/signatures/legalos-labels";
+import { CasePicker } from "@/modules/cases/case-picker";
+import { ClientPicker } from "@/modules/clients/client-picker";
+import { useRun } from "@/modules/kanban/use-run";
+import type { LegalosTrail } from "@/server/services/signature-legalos.service";
+import { legalosTrailAction, listPdfDocumentsAction, reissueLegalosAction, sealLegalosAction } from "./actions";
+import { SIGNATURE_KINDS, SIGNATURE_KIND_LABEL } from "./schemas";
+
+export type LegalosView = {
+  signers: { id: string; position: number; name: string; status: string; channel: string }[];
+  sequential: boolean;
+  expired: boolean;
+  expiresLabel: string | null;
+  finalDocumentId: string | null;
+};
+
+type LinkOut = { signerId: string; name: string; url: string };
+
+function LinksAlert({ links }: { links: LinkOut[] }) {
+  if (links.length === 0) return null;
+  return (
+    <Alert tone="warning">
+      <p className="text-sm">Não consegui entregar por e-mail/WhatsApp. Envie você mesmo, só para a própria pessoa (o código de verificação segue pelo canal cadastrado dela):</p>
+      <ul className="mt-1 space-y-1" data-testid="legalos-links">
+        {links.map((l) => <li key={l.signerId} className="text-xs"><strong>{l.name}:</strong> <input readOnly className="w-full rounded border border-border bg-bg px-1 py-0.5 font-mono" value={l.url} onFocus={(e) => e.currentTarget.select()} aria-label={`Link de ${l.name}`} data-testid="legalos-link" /></li>)}
+      </ul>
+    </Alert>
+  );
+}
+
+/** Complementos da linha de um pedido com provider LEGALOS: signatários, validade, PDF selado, reenvio e trilha de evidências. */
+export function LegalosRowExtras({ id, status, legalos, canWrite }: { id: string; status: string; legalos: LegalosView; canWrite: boolean }) {
+  const run = useRun();
+  const [links, setLinks] = React.useState<LinkOut[]>([]);
+  const [trail, setTrail] = React.useState<LegalosTrail | null>(null);
+  const [trailErr, setTrailErr] = React.useState<string | null>(null);
+  const pending = status === "PENDING";
+  const loadTrail = async () => {
+    const r = await legalosTrailAction(id);
+    if (r.ok && r.data) { setTrail(r.data); setTrailErr(null); } else setTrailErr(r.message ?? "Não foi possível carregar a trilha.");
+  };
+  return (
+    <div className="mt-1" data-testid="legalos-extras">
+      <p className="text-xs text-muted">
+        Assinatura LegalOS{legalos.sequential ? " · em ordem" : ""}{legalos.expiresLabel && pending ? ` · vale até ${legalos.expiresLabel}` : ""}
+      </p>
+      <ul className="mt-0.5 flex flex-wrap gap-x-3 text-xs" data-testid="legalos-signers">
+        {legalos.signers.map((s) => <li key={s.id} data-status={s.status}>{s.position}. {s.name}: <span className={s.status === "SIGNED" ? "text-success" : "text-muted"}>{SIGNER_STATUS_LABEL[s.status] ?? s.status}</span></li>)}
+      </ul>
+      {status === "SIGNED" ? (
+        <p className="mt-0.5 text-xs">
+          {legalos.finalDocumentId
+            ? <><Link className="text-primary-text hover:underline" href={`/documentos/${legalos.finalDocumentId}`} data-testid="legalos-sealed-link">Abrir PDF selado (em Documentos)</Link> · </>
+            : canWrite ? <><button type="button" className="text-primary-text hover:underline" data-testid="legalos-seal" onClick={() => run.run(() => sealLegalosAction(id), "PDF selado guardado em Documentos.")}>Gerar PDF selado</button> · </> : null}
+          <a className="text-primary-text hover:underline" href={`/verificar/${id}`} target="_blank" rel="noopener noreferrer">Página de verificação</a>
+        </p>
+      ) : null}
+      {run.error ? <div className="mt-1"><Alert tone="error">{run.error}</Alert></div> : null}
+      {run.done ? <div className="mt-1"><Alert tone="success">{run.done}</Alert></div> : null}
+      <LinksAlert links={links} />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {pending && canWrite ? <Button type="button" size="sm" variant="ghost" loading={run.pending} data-testid="legalos-reissue" onClick={() => run.run(() => reissueLegalosAction(id), "Link reenviado; o anterior deixou de valer.", (d) => setLinks(d?.links ?? []))}>Reenviar link</Button> : null}
+        <Button type="button" size="sm" variant="ghost" data-testid="legalos-trail-toggle" onClick={() => (trail ? setTrail(null) : void loadTrail())}>{trail ? "Ocultar trilha" : "Ver trilha de evidências"}</Button>
+      </div>
+      {trailErr ? <Alert tone="error">{trailErr}</Alert> : null}
+      {trail ? (
+        <div className="mt-1 rounded border border-border p-2 text-xs" data-testid="legalos-trail">
+          <p className={trail.chainOk ? "text-success" : "text-danger"}>{trail.chainOk ? "Cadeia de hashes íntegra." : "ATENÇÃO: a cadeia de hashes não confere."}</p>
+          <ol className="mt-1 space-y-0.5">{trail.events.map((e) => <li key={e.id}>{new Date(e.at).toLocaleString("pt-BR")} · {e.label}{e.signerName ? ` (${e.signerName})` : ""}{e.ip ? ` · IP ${e.ip}` : ""}</li>)}</ol>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function legalosBadge(legalos: LegalosView | null, status: string): string | null {
+  if (!legalos) return null;
+  if (legalos.expired) return "Expirada";
+  return status === "PENDING" ? `Aguardando (${legalos.signers.filter((s) => s.status === "SIGNED").length}/${legalos.signers.length})` : null;
+}
+
+type SignerDraft = { name: string; channel: "EMAIL" | "WHATSAPP"; email: string; phone: string; cpf: string };
+const emptySigner = (name = ""): SignerDraft => ({ name, channel: "EMAIL", email: "", phone: "", cpf: "" });
+
+/** Pedido de Assinatura LegalOS: escolhe o PDF (de Documentos ou novo), os signatários e as regras. */
+export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defaultSigner, mailDelivers, whatsapp }: { clientId?: string; caseId?: string; clientLabel?: string; caseLabel?: string; defaultSigner?: string; mailDelivers: boolean; whatsapp: boolean }) {
+  const router = useRouter();
+  const [pending, start] = React.useTransition();
+  const [error, setError] = React.useState<string | null>(null);
+  const [done, setDone] = React.useState<string | null>(null);
+  const [links, setLinks] = React.useState<LinkOut[]>([]);
+  const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
+  const [client, setClient] = React.useState({ id: clientId ?? "", label: clientLabel ?? "" });
+  const [kase, setKase] = React.useState({ id: caseId ?? "", label: caseLabel ?? "" });
+  const [signers, setSigners] = React.useState<SignerDraft[]>([emptySigner(defaultSigner)]);
+  const [source, setSource] = React.useState<"existing" | "upload">("existing");
+  const [docs, setDocs] = React.useState<{ id: string; name: string }[]>([]);
+  const [docId, setDocId] = React.useState("");
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const fixed = Boolean(clientId || caseId);
+
+  React.useEffect(() => {
+    if (!client.id && !kase.id) return;
+    let alive = true;
+    void listPdfDocumentsAction(kase.id ? { caseId: kase.id } : { clientId: client.id }).then((r) => { if (alive) { setDocs(r.ok && r.data ? r.data : []); setDocId(""); } });
+    return () => { alive = false; };
+  }, [client.id, kase.id]);
+
+  const setSigner = (i: number, patch: Partial<SignerDraft>) => setSigners((all) => all.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null); setDone(null); setLinks([]);
+    const file = fileRef.current?.files?.[0];
+    if (source === "existing" && !docId) return setError("Escolha o PDF.");
+    if (source === "upload" && !file) return setError("Selecione o PDF.");
+    const data = {
+      ...v, sequential: v.sequential, clientId: client.id || undefined, caseId: kase.id || undefined, documentId: source === "existing" ? docId : undefined,
+      signers: signers.map((s) => ({ name: s.name, channel: s.channel, email: s.channel === "EMAIL" ? s.email : s.email || undefined, phone: s.channel === "WHATSAPP" ? s.phone : s.phone || undefined, cpf: s.cpf || undefined })),
+    };
+    const body = new FormData();
+    body.set("data", JSON.stringify(data));
+    if (source === "upload" && file) body.set("file", file);
+    start(async () => {
+      try {
+        const res = await fetch("/api/assinaturas/legalos", { method: "POST", body });
+        const json = (await res.json().catch(() => ({}))) as { error?: string; sentTo?: number; links?: LinkOut[] };
+        if (!res.ok) return setError(json.error ?? "Não foi possível criar o pedido.");
+        setLinks(json.links ?? []);
+        setDone(`Pedido criado. ${json.sentTo ? `Link enviado a ${json.sentTo} pessoa(s).` : ""}`.trim());
+        setV((x) => ({ ...x, title: "" }));
+        setSigners([emptySigner()]);
+        if (fileRef.current) fileRef.current.value = "";
+        router.refresh();
+      } catch { setError("Falha de conexão. Tente de novo."); }
+    });
+  };
+
+  return (
+    <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit} data-testid="legalos-form">
+      <div className="sm:col-span-2 space-y-2">
+        {!mailDelivers && !whatsapp ? <Alert tone="warning">O servidor não está configurado para enviar e-mail e o WhatsApp do escritório não está conectado: o código de verificação não chegaria ao signatário. Configure o e-mail (SMTP) ou conecte o WhatsApp antes de usar.</Alert> : null}
+        {!mailDelivers && whatsapp ? <Alert tone="info">O envio de e-mail não está ativo neste servidor: use WhatsApp como canal dos signatários.</Alert> : null}
+        {error ? <Alert tone="error">{error}</Alert> : null}
+        {done ? <Alert tone="success">{done}</Alert> : null}
+        <LinksAlert links={links} />
+      </div>
+      <Field label="Nome do documento para assinar" htmlFor="lg-title"><Input id="lg-title" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} maxLength={200} placeholder="Ex.: Procuração ad judicia — Maria" /></Field>
+      <Field label="Tipo" htmlFor="lg-kind">
+        <Select id="lg-kind" value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value })}>{SIGNATURE_KINDS.map((k) => <option key={k} value={k}>{SIGNATURE_KIND_LABEL[k]}</option>)}</Select>
+      </Field>
+      {!fixed ? (
+        <>
+          <Field label="Cliente" htmlFor="lg-client"><ClientPicker id="lg-client" value={client.id} label={client.label} onChange={(id, label) => setClient({ id, label })} /></Field>
+          <Field label="Processo (opcional)" htmlFor="lg-case"><CasePicker id="lg-case" value={kase.id} label={kase.label} clientId={client.id || null} onChange={(id, label) => setKase({ id, label })} /></Field>
+        </>
+      ) : null}
+      <fieldset className="sm:col-span-2 rounded border border-border p-3">
+        <legend className="px-1 text-xs text-muted">PDF a assinar</legend>
+        <div className="flex gap-4 text-sm">
+          <label className="flex items-center gap-1"><input type="radio" name="lg-source" checked={source === "existing"} onChange={() => setSource("existing")} />Já está em Documentos</label>
+          <label className="flex items-center gap-1"><input type="radio" name="lg-source" checked={source === "upload"} onChange={() => setSource("upload")} />Enviar PDF novo</label>
+        </div>
+        {source === "existing" ? (
+          <div className="mt-2"><Field label="PDF" htmlFor="lg-doc">
+            <Select id="lg-doc" value={docId} onChange={(e) => setDocId(e.target.value)}>
+              <option value="">{(client.id || kase.id) && docs.length ? "Escolha o PDF…" : "Escolha cliente/processo com PDFs guardados"}</option>
+              {(client.id || kase.id ? docs : []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </Select>
+          </Field></div>
+        ) : <div className="mt-2"><Field label="Arquivo PDF (até 8 MB)" htmlFor="lg-file"><input id="lg-file" ref={fileRef} type="file" accept="application/pdf" className="text-sm" /></Field></div>}
+      </fieldset>
+      <div className="sm:col-span-2 space-y-2">
+        <p className="text-xs text-muted">Quem vai assinar (o código de verificação vai para o e-mail ou WhatsApp informado — confira que é da própria pessoa)</p>
+        {signers.map((s, i) => (
+          <div key={i} className="grid gap-2 rounded border border-border p-2 sm:grid-cols-5" data-testid="legalos-signer">
+            <Field label={`Nome completo ${i + 1}`} htmlFor={`lg-sn-${i}`}><Input id={`lg-sn-${i}`} value={s.name} onChange={(e) => setSigner(i, { name: e.target.value })} maxLength={200} /></Field>
+            <Field label="Canal" htmlFor={`lg-sc-${i}`}>
+              <Select id={`lg-sc-${i}`} value={s.channel} onChange={(e) => setSigner(i, { channel: e.target.value as SignerDraft["channel"] })}>
+                <option value="EMAIL">E-mail</option>{whatsapp ? <option value="WHATSAPP">WhatsApp</option> : null}
+              </Select>
+            </Field>
+            {s.channel === "EMAIL"
+              ? <Field label="E-mail" htmlFor={`lg-se-${i}`}><Input id={`lg-se-${i}`} type="email" value={s.email} onChange={(e) => setSigner(i, { email: e.target.value })} maxLength={254} /></Field>
+              : <Field label="Celular com DDD" htmlFor={`lg-sp-${i}`}><Input id={`lg-sp-${i}`} value={s.phone} onChange={(e) => setSigner(i, { phone: e.target.value })} maxLength={30} /></Field>}
+            <Field label="CPF (opcional)" htmlFor={`lg-sf-${i}`}><Input id={`lg-sf-${i}`} value={s.cpf} onChange={(e) => setSigner(i, { cpf: e.target.value })} maxLength={20} /></Field>
+            <div className="flex items-end">{signers.length > 1 ? <Button type="button" size="sm" variant="ghost" onClick={() => setSigners((all) => all.filter((_, j) => j !== i))}>Remover</Button> : null}</div>
+          </div>
+        ))}
+        {signers.length < 10 ? <Button type="button" size="sm" variant="secondary" onClick={() => setSigners((all) => [...all, emptySigner()])}>Adicionar signatário</Button> : null}
+      </div>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.sequential} onChange={(e) => setV({ ...v, sequential: e.target.checked })} />Assinar em ordem (um de cada vez)</label>
+      <Field label="Link vale por" htmlFor="lg-exp">
+        <Select id="lg-exp" value={v.expiresInDays} onChange={(e) => setV({ ...v, expiresInDays: e.target.value })}>{[3, 7, 15, 30, 60].map((d) => <option key={d} value={d}>{d} dias</option>)}</Select>
+      </Field>
+      <Field label="Lembrar de cobrar após" htmlFor="lg-remind">
+        <Select id="lg-remind" value={v.remindAfterHours} onChange={(e) => setV({ ...v, remindAfterHours: e.target.value })}>{SIGNATURE_REMIND_OPTIONS.map((o) => <option key={o.hours} value={o.hours}>{o.label}</option>)}</Select>
+      </Field>
+      <div className="sm:col-span-2"><Field label="Mensagem junto ao link (opcional)" htmlFor="lg-msg"><Textarea id="lg-msg" rows={2} value={v.message} onChange={(e) => setV({ ...v, message: e.target.value })} maxLength={500} /></Field></div>
+      <div className="sm:col-span-2"><Button type="submit" loading={pending} data-testid="legalos-submit">Enviar para assinatura LegalOS</Button></div>
+    </form>
+  );
+}
+
+export const LEGALOS_NOTE = "Assinatura eletrônica simples (Lei 14.063/2020): link pessoal + código por e-mail/WhatsApp, com trilha de evidências e PDF selado. Não usa certificado ICP-Brasil.";

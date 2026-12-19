@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, syncSignatureNow } from "@/server/services/assinaai.service";
+import { listDocuments } from "@/server/services/document.service";
+import { getLegalosTrail, reissueLinks, sealRequestNow, type LegalosTrail } from "@/server/services/signature-legalos.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -74,5 +76,40 @@ export async function resendSignatureAction(id: string): Promise<ActionState> {
     await resendViaAssinaAi(ctx, parse(uuidSchema, id));
     refresh();
     return undefined;
+  });
+}
+
+// ---- Assinatura LegalOS (provider próprio)
+export async function reissueLegalosAction(id: string, signerId?: string): Promise<ActionState<{ sent: number; links: { signerId: string; name: string; url: string }[] }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await reissueLinks(ctx, parse(uuidSchema, id), signerId ? parse(uuidSchema, signerId) : undefined);
+    refresh();
+    return r;
+  });
+}
+
+export async function sealLegalosAction(id: string): Promise<ActionState<{ status: string }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await sealRequestNow(ctx, parse(uuidSchema, id));
+    refresh();
+    return { status: r.status };
+  });
+}
+
+export async function legalosTrailAction(id: string): Promise<ActionState<LegalosTrail>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    return getLegalosTrail(ctx, parse(uuidSchema, id));
+  });
+}
+
+/** PDFs já guardados em Documentos de um cliente ou processo (para escolher o que enviar à assinatura). */
+export async function listPdfDocumentsAction(input: { clientId?: string; caseId?: string }): Promise<ActionState<{ id: string; name: string }[]>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const owner = input.caseId ? { caseId: parse(uuidSchema, input.caseId) } : { clientId: parse(uuidSchema, input.clientId) };
+    return (await listDocuments(ctx, owner)).filter((d) => d.mimeType === "application/pdf").map((d) => ({ id: d.id, name: d.name }));
   });
 }

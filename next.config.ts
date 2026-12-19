@@ -33,6 +33,13 @@ const nextConfig: NextConfig = {
       })),
       // Só o endpoint autenticado e limitado a PDF/PNG/JPEG pode ser embutido pelo próprio app.
       { source: "/api/documents/:id", has: [{ type: "query", key: "inline", value: "1" }], headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
+      // Assinatura própria: páginas públicas com link pessoal — nunca em cache, fora de buscadores e sem vazar o endereço por Referer.
+      ...["/assinar/:path*", "/verificar/:path*"].map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }],
+      })),
+      // O PDF do pedido só é embutido pela própria página de assinatura.
+      { source: "/assinar/:token/documento", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
       // O service worker nunca pode ficar preso em cache: atualizações precisam chegar na próxima abertura.
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Service-Worker-Allowed", value: "/" }] },
     ];

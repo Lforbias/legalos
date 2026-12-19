@@ -5,9 +5,11 @@ import { AccessDenied } from "@/components/layout/access-denied";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { SignatureForm, SignatureList } from "@/modules/signatures/signature-ui";
 import { AssinaAiConnect, AssinaAiSendForm } from "@/modules/signatures/assinaai-ui";
+import { LEGALOS_NOTE, LegalosSendForm } from "@/modules/signatures/legalos-ui";
 import { toAssinaAiStatusView, toSignatureViews } from "@/modules/signatures/view";
 import { can } from "@/server/context";
 import { assinaAiStatus } from "@/server/services/assinaai.service";
+import { legalosCapabilities } from "@/server/services/signature-legalos.service";
 import { listSignatures, signatureCounts } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -27,7 +29,7 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
   if (!can(ctx, "documents:read")) return <AccessDenied />;
   const sp = await searchParams;
   const current = FILTERS.find((f) => f.key === sp.status) ?? FILTERS[0]!;
-  const [rows, counts, assina] = await Promise.all([listSignatures(ctx, { status: current.status }), signatureCounts(ctx), assinaAiStatus(ctx)]);
+  const [rows, counts, assina, caps] = await Promise.all([listSignatures(ctx, { status: current.status }), signatureCounts(ctx), assinaAiStatus(ctx), legalosCapabilities(ctx)]);
   const canWrite = can(ctx, "documents:write");
   return (
     <div className="mx-auto max-w-4xl" data-testid="signatures-page">
@@ -50,6 +52,12 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
           <SignatureList rows={toSignatureViews(rows, ctx.timezone)} canWrite={canWrite} empty="Nenhum pedido nesta situação." />
         </CardBody>
       </Card>
+      {canWrite ? (
+        <Card className="mt-4" data-testid="legalos-card">
+          <CardHeader title="Assinatura LegalOS" description={LEGALOS_NOTE} />
+          <CardBody><LegalosSendForm mailDelivers={caps.mailDelivers} whatsapp={caps.whatsapp} /></CardBody>
+        </Card>
+      ) : null}
       {canWrite && assina.connected ? (
         <Card className="mt-4">
           <CardHeader title="Enviar PDF pelo Assina AI" description="O signatário recebe o link por e-mail ou WhatsApp; quando assinar, o LegalOS atualiza sozinho." />
