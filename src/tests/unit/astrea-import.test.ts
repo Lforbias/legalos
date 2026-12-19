@@ -48,6 +48,12 @@ describe("mapeamentos", () => {
     expect(c.notes).not.toContain("CNH");
     expect(c.notes).toContain("RG: 12.345");
   });
+  it("telefone do Astrea com zero na frente (14 dígitos) vira número válido", () => {
+    expect(mapContact({ ...contact, "Número dos telefones": "05511930083376" })!.phone).toBe("5511930083376");
+    expect(mapContact({ ...contact, "Número dos telefones": "11930083376" })!.phone).toBe("11930083376");
+    expect(mapContact({ ...contact, "Número dos telefones": "930083376" })!.phone).toBeNull();
+  });
+
   it("CPF inválido não é gravado como documento, mas fica nas observações", () => {
     const c = mapContact({ ...contact, CPF: "111.111.111-11" })!;
     expect(c.document).toBeNull();
