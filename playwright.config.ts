@@ -27,7 +27,7 @@ export default defineConfig({
     launchOptions: fs.existsSync(sandboxChromium) ? { executablePath: sandboxChromium, args: ["--no-sandbox"] } : {},
   },
   projects: [
-    { name: "chromium", testIgnore: /(whatsapp|cowork-video|assinaai|assinatura-propria)\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
+    { name: "chromium", testIgnore: /(whatsapp|cowork-video|assinaai|assinatura-propria(-portal)?)\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
     {
       name: "video",
       testMatch: /cowork-video\.spec\.ts/,
