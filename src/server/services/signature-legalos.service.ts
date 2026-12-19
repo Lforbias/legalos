@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { db, type Tx } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
@@ -11,7 +12,9 @@ import {
   codeMatches, consentTextHash, eventHash, hashCode, hashToken, maskCpf, maskEmail, maskPhone, newCode, newSalt, newToken, normalizeCpf, sha256Hex, typedNameMatches,
   verifyChain, type SignatureEventType,
 } from "@/lib/signatures/legalos";
-import { inspectPdf, sealPdf, type CertSigner } from "@/lib/signatures/seal";
+import { signPdfPades } from "@/lib/signatures/pades";
+import { inspectPdf, sealPdf, type CertData, type CertSigner } from "@/lib/signatures/seal";
+import { certKey, openBytes } from "@/lib/security/pfx";
 import { getObjectStream } from "@/lib/storage/local-storage";
 import { normalizeWaId } from "@/lib/whatsapp/phone";
 import { assertCan, type RequestMeta, type TenantContext } from "@/server/context";
@@ -514,7 +517,7 @@ export type SealResult = { status: "sealed" | "already" | "skipped"; documentId?
  * Gera o PDF selado (original + certificado) e guarda em Documentos (cliente + processo do pedido).
  * Idempotente: `externalKey` por pedido + conferência de SHA-256; repetir não duplica. `force` refaz mesmo se alguém excluiu o documento.
  */
-export async function sealRequest(requestId: string, organizationId: string, opts: { actor?: TenantContext; force?: boolean } = {}): Promise<SealResult> {
+export async function sealRequest(requestId: string, organizationId: string, opts: { actor?: TenantContext; force?: boolean; allowWithoutIcp?: boolean } = {}): Promise<SealResult> {
   const r = await db.signatureRequest.findFirst({
     where: { id: requestId, organizationId, provider: LEGALOS_PROVIDER, deletedAt: null },
     include: { signers: { orderBy: { position: "asc" } } },
@@ -541,7 +544,25 @@ export async function sealRequest(requestId: string, organizationId: string, opt
     typedName: s.typedName, codeHashShort: s.codeVerifiedHash ? s.codeVerifiedHash.slice(0, 24) : null,
   }));
   const org = await orgName(organizationId);
-  const sealed = await sealPdf(original, { requestId: r.id, title: r.title, orgName: org, verifyUrl: appUrl(`/verificar/${r.id}`), originalSha256: r.documentSha256, createdAt: r.createdAt, completedAt, consentTextHash: consentTextHash(), signers: certSigners });
+  const certData: CertData = { requestId: r.id, title: r.title, orgName: org, verifyUrl: appUrl(`/verificar/${r.id}`), originalSha256: r.documentSha256, createdAt: r.createdAt, completedAt, consentTextHash: consentTextHash(), signers: certSigners };
+  const icp = await loadIcpSetup(organizationId, r.id);
+  let sealed: Buffer;
+  let icpDone: { subject: string; issuer: string | null; serial: string; timestampTime: Date | null; tsaHost: string | null } | null = null;
+  let icpNote: string | null = icp.kind === "off" ? null : icp.kind === "unavailable" ? icp.reason : null;
+  if (icp.kind === "ready") {
+    try {
+      const planned = await sealPdf(original, { ...certData, icp: { subject: icp.subject, issuer: icp.issuer, serial: icp.serial, tsaHost: icp.tsaHost } });
+      const signed = await signPdfPades(planned, { pfx: icp.pfx, passphrase: icp.passphrase, reason: "Selo do escritório sobre documento assinado eletronicamente (LegalOS)", name: icp.subject, signingTime: completedAt > new Date() ? new Date() : new Date(), tsa: icp.tsaUrl ? { url: icp.tsaUrl, allowLocal: process.env.SIGNATURE_TSA_ALLOW_LOCAL === "1" } : null });
+      sealed = signed.pdf;
+      icpDone = { subject: signed.subject, issuer: signed.issuer, serial: signed.serial, timestampTime: signed.timestampTime ?? (signed.timestamped ? new Date() : null), tsaHost: icp.tsaHost };
+    } catch (e) {
+      const why = (e instanceof Error ? e.message : String(e)).slice(0, 240);
+      // automático: falha de selo/carimbo vira nova tentativa da rotina (o escritório configurou o selo e espera por ele); manual: entrega sem o selo e registra
+      if (!opts.allowWithoutIcp) throw new ValidationError(`Não consegui aplicar o selo ICP-Brasil ou o carimbo do tempo: ${why}`);
+      icpNote = `Selo ICP-Brasil não aplicado: ${why}`;
+      sealed = await sealPdf(original, certData);
+    }
+  } else sealed = await sealPdf(original, certData);
   const sha = createHash("sha256").update(sealed).digest("hex");
 
   const sameFile = await db.document.findFirst({ where: { organizationId, sha256: sha, deletedAt: null, OR: [...(r.caseId ? [{ caseId: r.caseId }] : []), ...(r.clientId ? [{ clientId: r.clientId }] : [])] }, select: { id: true } });
@@ -565,8 +586,8 @@ export async function sealRequest(requestId: string, organizationId: string, opt
     }
   }
   await db.$transaction(async (tx) => {
-    await tx.signatureRequest.update({ where: { id: r.id }, data: { finalDocumentId: docId, finalSha256: sha, sealedAt: new Date() } });
-    await appendEvent(tx, { organizationId, requestId: r.id, type: "SEALED", data: { documentId: docId, sha256: sha } });
+    await tx.signatureRequest.update({ where: { id: r.id }, data: { finalDocumentId: docId, finalSha256: sha, sealedAt: new Date(), icpSubject: icpDone?.subject ?? null, icpIssuer: icpDone?.issuer ?? null, icpSerial: icpDone?.serial ?? null, timestampedAt: icpDone?.timestampTime ?? null, tsaHost: icpDone?.timestampTime ? icpDone.tsaHost : null, icpNote } });
+    await appendEvent(tx, { organizationId, requestId: r.id, type: "SEALED", data: { documentId: docId, sha256: sha, icp: Boolean(icpDone), timestamped: Boolean(icpDone?.timestampTime) } });
     await audit({ action: "signature.signed_saved", organizationId, userId: opts.actor?.userId ?? null, resourceType: "signature_request", resourceId: r.id, metadata: { documentId: docId, sha256: sha, size: sealed.length }, meta: opts.actor?.meta }, tx);
   });
   return { status: "sealed", documentId: docId, sha256: sha };
@@ -586,7 +607,7 @@ export async function trySealRequest(requestId: string, organizationId: string):
 export async function sealRequestNow(ctx: TenantContext, requestId: string): Promise<SealResult> {
   assertCan(ctx, "documents:write");
   await mustFindOwn(ctx, requestId);
-  return sealRequest(requestId, ctx.organizationId, { actor: ctx, force: true });
+  return sealRequest(requestId, ctx.organizationId, { actor: ctx, force: true, allowWithoutIcp: true });
 }
 
 /** Rotina: expira o que venceu e refaz selagens que falharam (assinados nos últimos 14 dias sem PDF selado). */
@@ -602,7 +623,7 @@ export async function runLegalosMaintenance(now = new Date()): Promise<{ expired
 
 export type PublicVerification = {
   id: string; title: string; office: string; status: "PENDING" | "SIGNED" | "REFUSED" | "CANCELED" | "EXPIRED";
-  originalSha256: string | null; finalSha256: string | null; sealed: boolean; chainOk: boolean; createdAt: Date; resolvedAt: Date | null;
+  originalSha256: string | null; finalSha256: string | null; sealed: boolean; icp: { subject: string; issuer: string | null; serial: string; timestampedAt: Date | null; tsaHost: string | null } | null; chainOk: boolean; createdAt: Date; resolvedAt: Date | null;
   signers: { position: number; name: string; status: string; cpf: string | null; contact: string; signedAt: Date | null }[];
   events: { type: string; label: string; at: Date }[];
 };
@@ -614,7 +635,7 @@ export async function getPublicVerification(id: string, meta: RequestMeta): Prom
   const r = await db.signatureRequest.findFirst({ where: { id, provider: LEGALOS_PROVIDER, deletedAt: null }, include: { signers: { orderBy: { position: "asc" } }, events: { orderBy: { at: "asc" } } } });
   if (!r) return null;
   return {
-    id: r.id, title: r.title, office: await orgName(r.organizationId), status: r.expiredAt ? "EXPIRED" : r.status, originalSha256: r.documentSha256, finalSha256: r.finalSha256, sealed: Boolean(r.finalSha256), chainOk: verifyChain(r.events),
+    id: r.id, title: r.title, office: await orgName(r.organizationId), status: r.expiredAt ? "EXPIRED" : r.status, originalSha256: r.documentSha256, finalSha256: r.finalSha256, sealed: Boolean(r.finalSha256), icp: r.icpSubject ? { subject: r.icpSubject, issuer: r.icpIssuer, serial: r.icpSerial ?? "", timestampedAt: r.timestampedAt, tsaHost: r.tsaHost } : null, chainOk: verifyChain(r.events),
     createdAt: r.createdAt, resolvedAt: r.resolvedAt,
     signers: r.signers.map((s) => ({ position: s.position, name: s.name, status: s.status, cpf: maskCpf(s.cpf), contact: s.channel === "WHATSAPP" ? `WhatsApp ${maskPhone(s.phone) ?? ""}`.trim() : `e-mail ${maskEmail(s.email) ?? ""}`.trim(), signedAt: s.signedAt })),
     events: r.events.filter((e) => e.type !== "OPENED" && e.type !== "CODE_SENT" && e.type !== "CODE_FAILED").map((e) => ({ type: e.type, label: EVENT_LABEL[e.type as SignatureEventType] ?? e.type, at: e.at })),
@@ -626,4 +647,98 @@ export async function legalosCapabilities(ctx: TenantContext): Promise<{ mailDel
   assertCan(ctx, "documents:read");
   const acc = await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true, enabled: true }, select: { id: true } });
   return { mailDelivers: getMailer().delivers, whatsapp: Boolean(acc) };
+}
+
+// ------------------------------------------------------------------ selo ICP-Brasil e carimbo do tempo
+
+type IcpSetup =
+  | { kind: "off" }
+  | { kind: "unavailable"; reason: string }
+  | { kind: "ready"; pfx: Buffer; passphrase: string; subject: string; issuer: string | null; serial: string; tsaUrl: string | null; tsaHost: string | null };
+
+/** Abre o A1 escolhido para este escritório SOMENTE em memória e registra o uso do certificado. */
+async function loadIcpSetup(organizationId: string, requestId: string): Promise<IcpSetup> {
+  const st = await db.signatureSettings.findUnique({ where: { organizationId } });
+  if (!st?.sealCertificateId) return { kind: "off" };
+  const key = certKey();
+  if (!key) return { kind: "unavailable", reason: "O cofre de certificados não está configurado (falta CERT_ENCRYPTION_KEY)." };
+  const c = await db.certificate.findFirst({ where: { id: st.sealCertificateId, organizationId } });
+  if (!c || c.revokedAt) return { kind: "unavailable", reason: "O certificado escolhido para o selo foi revogado ou removido." };
+  if (c.notAfter <= new Date()) return { kind: "unavailable", reason: "O certificado escolhido para o selo está vencido." };
+  await db.$transaction([
+    db.certificateUsage.create({ data: { organizationId, certificateId: c.id, userId: st.updatedById ?? c.ownerUserId, purpose: "Selo ICP-Brasil em documento assinado (LegalOS)", caseId: null } }),
+    db.certificate.update({ where: { id: c.id }, data: { lastUsedAt: new Date() } }),
+  ]);
+  await audit({ action: "certificate.use", organizationId, userId: null, resourceType: "certificate", resourceId: c.id, metadata: { purpose: "signature_seal", requestId } });
+  const tsaUrl = st.tsaEnabled && st.tsaUrl ? st.tsaUrl : null;
+  return { kind: "ready", pfx: openBytes(c.pfxEnc, key), passphrase: openBytes(c.passEnc, key).toString("utf8"), subject: c.subjectCn, issuer: c.issuerCn, serial: c.serialNumber, tsaUrl, tsaHost: tsaUrl ? new URL(tsaUrl).host : null };
+}
+
+const sealSettingsSchema = z.object({
+  certificateId: z.string().uuid().nullable(),
+  tsaEnabled: z.boolean(),
+  tsaUrl: z.string().trim().max(500).nullable().optional(),
+});
+export type SealSettingsView = { certificateId: string | null; tsaEnabled: boolean; tsaUrl: string | null; certificates: { id: string; label: string; subjectCn: string; notAfter: Date }[]; vault: boolean };
+
+function assertSealAdmin(ctx: TenantContext) {
+  assertCan(ctx, "certificates:manage");
+  assertCan(ctx, "certificates:sign");
+}
+function cleanTsaUrl(raw: string): string {
+  let u: URL;
+  try { u = new URL(raw.trim()); } catch { throw new ValidationError("Endereço do carimbo do tempo inválido.", { tsaUrl: ["Endereço inválido."] }); }
+  const allowLocal = process.env.SIGNATURE_TSA_ALLOW_LOCAL === "1";
+  if (u.username || u.password) throw new ValidationError("O endereço não pode ter usuário e senha.");
+  if (!allowLocal && u.protocol !== "https:") throw new ValidationError("O endereço do carimbo do tempo deve começar com https://", { tsaUrl: ["Use https://"] });
+  if (!allowLocal && /^(localhost|127\.|\[?::1\]?$|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u.hostname)) throw new ValidationError("O endereço do carimbo do tempo não pode apontar para rede interna.", { tsaUrl: ["Rede interna não permitida."] });
+  return u.toString().slice(0, 500);
+}
+
+export async function getSealSettings(ctx: TenantContext): Promise<SealSettingsView> {
+  assertSealAdmin(ctx);
+  const [st, certs] = await Promise.all([
+    db.signatureSettings.findUnique({ where: { organizationId: ctx.organizationId } }),
+    db.certificate.findMany({ where: { organizationId: ctx.organizationId, revokedAt: null, notAfter: { gt: new Date() } }, orderBy: { label: "asc" }, select: { id: true, label: true, subjectCn: true, notAfter: true } }),
+  ]);
+  return { certificateId: st?.sealCertificateId ?? null, tsaEnabled: st?.tsaEnabled ?? false, tsaUrl: st?.tsaUrl ?? null, certificates: certs, vault: certKey() !== null };
+}
+
+/** Escolher o certificado aqui AUTORIZA o sistema a usá-lo (só para este selo, em segundo plano). Por isso exige poder de gerenciar e de assinar com certificados. */
+export async function saveSealSettings(ctx: TenantContext, raw: unknown) {
+  assertSealAdmin(ctx);
+  const parsed = sealSettingsSchema.safeParse(raw);
+  if (!parsed.success) throw new ValidationError("Dados inválidos.");
+  const v = parsed.data;
+  if (v.certificateId) {
+    if (!certKey()) throw new ValidationError("O cofre de certificados não está configurado neste servidor (CERT_ENCRYPTION_KEY).");
+    const c = await db.certificate.findFirst({ where: { id: v.certificateId, organizationId: ctx.organizationId, revokedAt: null, notAfter: { gt: new Date() } }, select: { id: true } });
+    if (!c) throw new NotFoundError("Certificado não encontrado, revogado ou vencido.");
+  }
+  const tsaUrl = v.tsaEnabled ? (v.tsaUrl ? cleanTsaUrl(v.tsaUrl) : (() => { throw new ValidationError("Informe o endereço do servidor de carimbo do tempo.", { tsaUrl: ["Informe o endereço."] }); })()) : v.tsaUrl ? cleanTsaUrl(v.tsaUrl) : null;
+  if (v.tsaEnabled && !v.certificateId) throw new ValidationError("O carimbo do tempo acompanha o selo ICP-Brasil: escolha o certificado.");
+  await db.signatureSettings.upsert({
+    where: { organizationId: ctx.organizationId },
+    create: { organizationId: ctx.organizationId, sealCertificateId: v.certificateId, tsaEnabled: v.tsaEnabled, tsaUrl, updatedById: ctx.userId },
+    update: { sealCertificateId: v.certificateId, tsaEnabled: v.tsaEnabled, tsaUrl, updatedById: ctx.userId },
+  });
+  await audit({ action: "signature.seal_settings", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "signature_settings", resourceId: ctx.organizationId, metadata: { certificateId: v.certificateId, tsaEnabled: v.tsaEnabled, tsaHost: tsaUrl ? new URL(tsaUrl).host : null }, meta: ctx.meta });
+}
+
+/** "Testar": assina um PDF de exemplo com o certificado e o carimbo configurados, sem guardar nada. */
+export async function testSealSettings(ctx: TenantContext): Promise<{ subject: string; issuer: string | null; timestamped: boolean; timestampTime: Date | null }> {
+  assertSealAdmin(ctx);
+  const icp = await loadIcpSetup(ctx.organizationId, "teste");
+  if (icp.kind === "off") throw new ValidationError("Escolha o certificado e salve antes de testar.");
+  if (icp.kind === "unavailable") throw new ValidationError(icp.reason);
+  const { PDFDocument } = await import("pdf-lib");
+  const d = await PDFDocument.create();
+  d.addPage([300, 200]).drawText("Teste de selo LegalOS");
+  try {
+    const r = await signPdfPades(Buffer.from(await d.save({ useObjectStreams: false })), { pfx: icp.pfx, passphrase: icp.passphrase, reason: "Teste", name: icp.subject, signingTime: new Date(), tsa: icp.tsaUrl ? { url: icp.tsaUrl, allowLocal: process.env.SIGNATURE_TSA_ALLOW_LOCAL === "1" } : null });
+    await audit({ action: "signature.seal_test", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "signature_settings", resourceId: ctx.organizationId, metadata: { timestamped: r.timestamped }, meta: ctx.meta });
+    return { subject: r.subject, issuer: r.issuer, timestamped: r.timestamped, timestampTime: r.timestampTime };
+  } catch (e) {
+    throw new ValidationError(`O teste falhou: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
+  }
 }

@@ -5,7 +5,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, syncSignatureNow } from "@/server/services/assinaai.service";
 import { listDocuments } from "@/server/services/document.service";
-import { getLegalosTrail, reissueLinks, sealRequestNow, type LegalosTrail } from "@/server/services/signature-legalos.service";
+import { getLegalosTrail, reissueLinks, saveSealSettings, sealRequestNow, testSealSettings, type LegalosTrail } from "@/server/services/signature-legalos.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -111,5 +111,22 @@ export async function listPdfDocumentsAction(input: { clientId?: string; caseId?
     const { ctx } = await requireTenant();
     const owner = input.caseId ? { caseId: parse(uuidSchema, input.caseId) } : { clientId: parse(uuidSchema, input.clientId) };
     return (await listDocuments(ctx, owner)).filter((d) => d.mimeType === "application/pdf").map((d) => ({ id: d.id, name: d.name }));
+  });
+}
+
+export async function saveSealSettingsAction(input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await saveSealSettings(ctx, input);
+    revalidatePath("/assinaturas");
+    return undefined;
+  });
+}
+
+export async function testSealSettingsAction(): Promise<ActionState<{ subject: string; issuer: string | null; timestamped: boolean }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await testSealSettings(ctx);
+    return { subject: r.subject, issuer: r.issuer, timestamped: r.timestamped };
   });
 }
