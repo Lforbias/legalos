@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import * as React from "react";
 import { EvolutionSidebar } from "@/components/evolution/evolution-sidebar";
 import { FeedbackButton } from "@/modules/feedback/feedback-button";
+import { OfficeActivityPanel } from "@/modules/office-activity/office-activity-panel";
 import { Topbar } from "./topbar";
 
 export function AppShell(props: {
@@ -18,6 +19,7 @@ export function AppShell(props: {
   canCreateClient: boolean;
   canCreateCase: boolean;
   canCreateTask: boolean;
+  canSeeActivity?: boolean;
   notifications: { unread: number; items: { id: string; title: string; body: string | null; link: string | null; read: boolean }[] };
   banner?: React.ReactNode;
   children: React.ReactNode;
@@ -51,6 +53,7 @@ export function AppShell(props: {
           {props.children}
         </main>
       </div>
+      {props.canSeeActivity && !fullBleed ? <OfficeActivityPanel /> : null}
       <FeedbackButton organizationName={props.organizations.find((o) => o.id === props.activeOrganizationId)?.name ?? ""} userName={props.user.name} />
     </div>
   );
