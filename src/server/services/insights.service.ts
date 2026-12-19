@@ -8,6 +8,7 @@ import { addDays, dateToYmd, todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { can, type TenantContext } from "@/server/context";
 import { birthdaysWithin } from "@/lib/birthdays";
 import { caseVisibility } from "./case.service";
+import { CENTRAL_SOURCES } from "./central-judicial.service";
 
 /**
  * 2.0-F2: indicadores e central de alertas. Tudo é CALCULADO na hora a partir dos dados reais do escritório (sem tabela nova).
@@ -136,14 +137,14 @@ export async function getIndicators(ctx: TenantContext): Promise<Indicators> {
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me } }) : null,
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me, dueDate: { lt: s.todayD } } }) : null,
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me, dueDate: { gte: s.todayD, lte: in7 } } }) : null,
-    canInbox ? db.courtNotice.count({ where: { ...s.notices, status: "DISTRIBUTED", assigneeId: me } }) : null,
+    canInbox ? db.courtNotice.count({ where: { ...s.notices, AND: [CENTRAL_SOURCES], status: "DISTRIBUTED", assigneeId: me } }) : null,
     canCases ? db.case.count({ where: { AND: [s.caseWhere, { status: "ACTIVE" }, { members: { some: { userId: me } } }] } }) : null,
   ]);
   const [oTk, oDl, oDl7, oNt] = await Promise.all([
     canTk ? db.task.count({ where: s.tasks }) : null,
     canDl ? db.deadline.count({ where: s.deadlines }) : null,
     canDl ? db.deadline.count({ where: { ...s.deadlines, dueDate: { gte: s.todayD, lte: in7 } } }) : null,
-    canInbox ? db.courtNotice.count({ where: { ...s.notices, status: "DISTRIBUTED" } }) : null,
+    canInbox ? db.courtNotice.count({ where: { ...s.notices, AND: [CENTRAL_SOURCES], status: "DISTRIBUTED" } }) : null,
   ]);
   const office = { tasksOpen: oTk, tasksOverdue: tk, deadlinesOpen: oDl, deadlinesOverdue: dl, deadlinesNext7: oDl7, notices: oNt, cases: movement?.total ?? null };
   return { today: s.today, overdue, movement, evolution, perClient, office, mine: { tasksOpen: mTk, tasksOverdue: mTkOver, deadlinesOpen: mDl, deadlinesOverdue: mDlOver, deadlinesNext7: mDl7, notices: mNt, cases: mCases } };
