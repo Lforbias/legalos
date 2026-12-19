@@ -137,7 +137,7 @@ test("equipe e produtividade: carga por responsável e registro de horas", async
   await expect(row).toBeVisible();
 
   await page.getByLabel("Duração").fill("abc");
-  await page.getByLabel("Atividade").fill("Revisão de minuta");
+  await page.getByLabel("Atividade", { exact: true }).fill("Revisão de minuta");
   await page.getByRole("button", { name: "Registrar horas" }).click();
   await expect(page.getByText(/Duração inválida/)).toBeVisible();
   await page.getByLabel("Duração").fill("1:30");
