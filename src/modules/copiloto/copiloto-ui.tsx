@@ -1,5 +1,6 @@
 "use client";
 
+import { CaseSearchField } from "@/modules/cases/case-search-field";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -9,10 +10,11 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
 import { analyzeSessionAction, approveSessionAction, createSessionAction, deleteSessionAction } from "./actions";
 
-export function NewSessionForm({ cases, clients }: { cases: { id: string; label: string }[]; clients: { id: string; label: string }[] }) {
+export function NewSessionForm({ clients }: { cases?: { id: string; label: string }[]; clients: { id: string; label: string }[] }) {
   const router = useRouter();
   const { run, pending, error } = useRun();
   const [text, setText] = React.useState("");
+  const [caseId, setCaseId] = React.useState("");
   const [audioMsg, setAudioMsg] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   async function sendAudio(f: File | undefined) {
@@ -44,7 +46,7 @@ export function NewSessionForm({ cases, clients }: { cases: { id: string; label:
       <Field label="Título do atendimento" htmlFor="cp-t"><Input id="cp-t" name="title" required maxLength={160} /></Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Cliente (opcional)" htmlFor="cp-c"><Select id="cp-c" name="clientId" defaultValue=""><option value="">—</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</Select></Field>
-        <Field label="Processo (opcional)" htmlFor="cp-p"><Select id="cp-p" name="caseId" defaultValue=""><option value="">—</option>{cases.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</Select></Field>
+        <Field label="Processo (opcional)" htmlFor="cp-p"><CaseSearchField id="cp-p" name="caseId" value={caseId} initialLabel="" onChange={setCaseId} /></Field>
       </div>
       <Field label="Transcrição" htmlFor="cp-x" hint="Cole o texto do Plaud, Meet ou outro. Ou envie o áudio abaixo para transcrever (usa Gemini; só envia quando você escolhe o arquivo).">
         <Textarea id="cp-x" rows={10} value={text} onChange={(e) => setText(e.target.value)} required />

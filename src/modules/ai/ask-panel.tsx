@@ -1,19 +1,20 @@
 "use client";
 
+import { CaseSearchField, caseLabelOf } from "@/modules/cases/case-search-field";
 import Link from "next/link";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
-import { Field, Select, Textarea } from "@/components/ui/form";
+import { Field, Textarea } from "@/components/ui/form";
 import type { AiAnswer } from "@/server/services/ai.service";
 import { askCaseAction } from "./actions";
 
 type CaseOpt = { id: string; label: string };
 
 export function AskPanel({ cases, initialCaseId, disabledReason }: { cases: CaseOpt[]; initialCaseId: string; disabledReason: string | null }) {
-  const [caseId, setCaseId] = React.useState(initialCaseId || cases[0]?.id || "");
+  const [caseId, setCaseId] = React.useState(initialCaseId || "");
   const [question, setQuestion] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [answer, setAnswer] = React.useState<AiAnswer | null>(null);
@@ -40,14 +41,12 @@ export function AskPanel({ cases, initialCaseId, disabledReason }: { cases: Case
       >
         {error ? <Alert tone="error">{error}</Alert> : null}
         <Field label="Processo" htmlFor="ai-case">
-          <Select id="ai-case" value={caseId} onChange={(e) => setCaseId(e.target.value)}>
-            {cases.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-          </Select>
+          <CaseSearchField id="ai-case" value={caseId} initialLabel={caseLabelOf(cases, caseId)} onChange={setCaseId} />
         </Field>
         <Field label="Pergunta" htmlFor="ai-question" hint="Exemplos: “Qual o último andamento?”, “Há prazo em aberto?”, “Resuma a situação do processo.”">
           <Textarea id="ai-question" rows={3} maxLength={2000} value={question} onChange={(e) => setQuestion(e.target.value)} />
         </Field>
-        <Button type="submit" loading={pending}>Perguntar</Button>
+        <Button type="submit" loading={pending} disabled={!caseId}>Perguntar</Button>
       </form>
       {answer ? (
         <Card>
