@@ -1,5 +1,6 @@
 "use client";
 
+import { CaseSearchField, caseLabelOf } from "@/modules/cases/case-search-field";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
@@ -72,13 +73,8 @@ export function GenerateForm({
             </Select>
           </Field>
           {target === "case" ? (
-            <Field label="Processo" htmlFor="gen-case" error={err("caseId")} hint="Lista os 200 processos mais recentes que você pode ver.">
-              <Select id="gen-case" aria-invalid={Boolean(err("caseId"))} {...form.register("caseId")}>
-                <option value="">Escolha o processo…</option>
-                {cases.map((c) => (
-                  <option key={c.id} value={c.id}>{c.title}{c.number ? ` — ${c.number}` : ""}</option>
-                ))}
-              </Select>
+            <Field label="Processo" htmlFor="gen-case" error={err("caseId")} hint="Busque pelo nome ou pelo número do processo.">
+              <CaseSearchField id="gen-case" value={form.watch("caseId") ?? ""} initialLabel={caseLabelOf(cases, form.getValues("caseId") ?? "")} invalid={Boolean(err("caseId"))} onChange={(v) => form.setValue("caseId", v, { shouldDirty: true })} />
             </Field>
           ) : (
             <Field label="Cliente" htmlFor="gen-client" error={err("clientId")}>
