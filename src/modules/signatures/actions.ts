@@ -5,6 +5,9 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, saveSignedDocumentNow, syncSignatureNow } from "@/server/services/assinaai.service";
 import { listDocuments } from "@/server/services/document.service";
+import { decideIdentity, getIdentityReview, purgeIdentityFiles, type DecideResult, type IdentityReview } from "@/server/services/signature-identity.service";
+import { createSignatureTemplates, sendSignatureTest } from "@/server/services/signature-whatsapp.service";
+import { syncTemplates } from "@/server/services/whatsapp-account.service";
 import { getLegalosTrail, reissueLinks, saveSealSettings, sealRequestNow, testSealSettings, type LegalosTrail } from "@/server/services/signature-legalos.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
@@ -114,6 +117,51 @@ export async function listPdfDocumentsAction(input: { clientId?: string; caseId?
   });
 }
 
+// ---- Verificação de identidade (opcional) da assinatura LegalOS
+export async function identityReviewAction(requestId: string): Promise<ActionState<IdentityReview>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    return getIdentityReview(ctx, parse(uuidSchema, requestId));
+  });
+}
+
+export async function decideIdentityAction(checkId: string, input: unknown): Promise<ActionState<DecideResult>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await decideIdentity(ctx, parse(uuidSchema, checkId), input);
+    refresh();
+    return r;
+  });
+}
+
+// ---- WhatsApp da assinatura: teste e modelos da Meta
+export async function testLegalosWhatsappAction(phone: string): Promise<ActionState<{ via: "template" | "text" }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await sendSignatureTest(ctx, String(phone ?? ""));
+    return { via: r.via };
+  });
+}
+
+export async function createSignatureTemplatesAction(): Promise<ActionState<{ created: string[]; existing: string[] }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await createSignatureTemplates(ctx);
+    refresh();
+    revalidatePath("/atendimento/configuracoes");
+    return r;
+  });
+}
+
+export async function purgeIdentityAction(checkId: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await purgeIdentityFiles(ctx, parse(uuidSchema, checkId));
+    refresh();
+    return undefined;
+  });
+}
+
 export async function saveSealSettingsAction(input: unknown): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
@@ -137,5 +185,15 @@ export async function saveSignedDocumentAction(id: string): Promise<ActionState>
     await saveSignedDocumentNow(ctx, parse(uuidSchema, id));
     refresh();
     return undefined;
+  });
+}
+
+export async function syncSignatureTemplatesAction(): Promise<ActionState<{ total: number; approved: number }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await syncTemplates(ctx);
+    refresh();
+    revalidatePath("/atendimento/configuracoes");
+    return r;
   });
 }

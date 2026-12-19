@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
     revalidatePath("/alertas");
     if (created.caseId) revalidatePath(`/processos/${created.caseId}`);
     if (created.clientId) revalidatePath(`/clientes/${created.clientId}`);
-    return NextResponse.json({ id: created.id, sentTo: created.sentTo, links: created.links }, { status: 201, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ id: created.id, sentTo: created.sentTo, links: created.links, notes: created.notes }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return errorResponse(err);
   }

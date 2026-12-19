@@ -148,6 +148,8 @@ model Organization {
   signatureSigners          SignatureSigner[]
   signatureSettings         SignatureSettings?
   signatureEvents           SignatureEvent[]
+  signatureIdentityChecks   SignatureIdentityCheck[]
+  signatureIdentityFiles    SignatureIdentityFile[]
   feedbackReports           FeedbackReport[]
   welcomeOnboarding         WelcomeOnboarding?
   giftRedemptions           GiftCodeRedemption[]
@@ -5394,18 +5396,24 @@ model SignatureRequest {
   finalDocumentId     String?         @map("final_document_id") @db.Uuid
   finalSha256         String?         @map("final_sha256")
   sealedAt            DateTime?       @map("sealed_at") @db.Timestamptz(3)
+  /// Etapa opcional: o signatário envia documento com foto e selfie; uma pessoa do escritório confere antes da assinatura contar.
+  requireIdentity     Boolean         @default(false) @map("require_identity")
   icpSubject          String?         @map("icp_subject")
   icpIssuer           String?         @map("icp_issuer")
   icpSerial           String?         @map("icp_serial")
   timestampedAt       DateTime?       @map("timestamped_at") @db.Timestamptz(3)
   tsaHost             String?         @map("tsa_host")
   icpNote             String?         @map("icp_note")
+  /// Ao concluir, o PDF selado é compartilhado com o portal do cliente e o cliente é avisado.
+  shareSealedWithPortal Boolean       @default(false) @map("share_sealed_with_portal")
+  sealedNoticeAt        DateTime?     @map("sealed_notice_at") @db.Timestamptz(3)
 
-  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client       Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  case         Case?             @relation(fields: [caseId], references: [id], onDelete: SetNull)
-  signers      SignatureSigner[]
-  events       SignatureEvent[]
+  organization    Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client          Client?                  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  case            Case?                    @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  signers         SignatureSigner[]
+  events          SignatureEvent[]
+  identityChecks  SignatureIdentityCheck[]
 
   @@index([organizationId, status, sentAt])
   @@index([organizationId, clientId])
@@ -5473,9 +5481,10 @@ model SignatureSigner {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  request      SignatureRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  events       SignatureEvent[]
+  organization   Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  request        SignatureRequest          @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  events         SignatureEvent[]
+  identityChecks SignatureIdentityCheck[]
 
   @@unique([requestId, position])
   @@index([organizationId, requestId])
@@ -5503,6 +5512,64 @@ model SignatureEvent {
 
   @@index([organizationId, requestId, at])
   @@map("signature_events")
+}
+
+/// Conferência de identidade de um signatário (assinatura própria). O OCR só compara CPF e nome com o cadastro: a decisão é sempre de uma pessoa do escritório.
+/// Não guarda o texto lido do documento, só o resultado da comparação. Os arquivos ficam cifrados (cofre) e são apagados no prazo de retenção.
+model SignatureIdentityCheck {
+  id                 String    @id @default(uuid()) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  requestId          String    @map("request_id") @db.Uuid
+  signerId           String    @map("signer_id") @db.Uuid
+  attempt            Int       @default(1)
+  /// MATCH = CPF e nome conferiram no OCR; REVIEW = precisa de revisão; UNAVAILABLE = OCR indisponível/falhou
+  ocrStatus          String    @map("ocr_status")
+  cpfRead            Boolean   @default(false) @map("cpf_read")
+  cpfMatch           Boolean   @default(false) @map("cpf_match")
+  nameScore          Int       @default(0) @map("name_score")
+  nameMatch          Boolean   @default(false) @map("name_match")
+  ocrMethod          String?   @map("ocr_method")
+  /// PENDING | APPROVED | REJECTED | SUPERSEDED (substituída por um novo envio antes da revisão)
+  decision           String    @default("PENDING")
+  decidedById        String?   @map("decided_by_id") @db.Uuid
+  decidedAt          DateTime? @map("decided_at") @db.Timestamptz(3)
+  decisionNote       String?   @map("decision_note")
+  noticeHash         String    @map("notice_hash")
+  submittedIp        String?   @map("submitted_ip")
+  submittedUserAgent String?   @map("submitted_user_agent")
+  retainUntil        DateTime  @map("retain_until") @db.Timestamptz(3)
+  purgedAt           DateTime? @map("purged_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  request      SignatureRequest        @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  signer       SignatureSigner         @relation(fields: [signerId], references: [id], onDelete: Cascade)
+  files        SignatureIdentityFile[]
+
+  @@unique([signerId, attempt])
+  @@index([organizationId, requestId])
+  @@index([purgedAt, retainUntil])
+  @@map("signature_identity_checks")
+}
+
+/// Arquivo da conferência (frente, verso, selfie). `storageKey` aponta para o conteúdo cifrado (AES-256-GCM); `sha256` é do arquivo original e fica para sempre (o conteúdo não).
+model SignatureIdentityFile {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  checkId        String    @map("check_id") @db.Uuid
+  kind           String
+  mimeType       String    @map("mime_type")
+  sizeBytes      Int       @map("size_bytes")
+  sha256         String
+  storageKey     String    @map("storage_key")
+  purgedAt       DateTime? @map("purged_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  check        SignatureIdentityCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, checkId])
+  @@map("signature_identity_files")
 }
 
 /// Configuração do selo ICP-Brasil e do carimbo do tempo da Assinatura LegalOS (uma por escritório).

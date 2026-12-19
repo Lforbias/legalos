@@ -13,8 +13,8 @@ import { parseHttpsUrl } from "./linked-document.service";
 const LIST_SELECT = {
   id: true, title: true, kind: true, provider: true, documentUrl: true, signedUrl: true, signerName: true, signerEmail: true, signerPhone: true,
   status: true, sentAt: true, remindAfterHours: true, lastReminderAt: true, remindersCount: true, resolvedAt: true, notes: true, clientId: true, caseId: true,
-  expiresAt: true, expiredAt: true, sequential: true, finalDocumentId: true, sealedAt: true,
-  signers: { select: { id: true, position: true, name: true, status: true, channel: true }, orderBy: { position: "asc" } },
+  expiresAt: true, expiredAt: true, sequential: true, finalDocumentId: true, sealedAt: true, requireIdentity: true,
+  signers: { select: { id: true, position: true, name: true, status: true, channel: true, identityChecks: { where: { decision: { in: ["PENDING", "APPROVED"] } }, select: { decision: true, ocrStatus: true }, orderBy: { attempt: "desc" }, take: 1 } }, orderBy: { position: "asc" } },
   client: { select: { id: true, name: true } },
   case: { select: { id: true, title: true, number: true } },
 } satisfies Prisma.SignatureRequestSelect;

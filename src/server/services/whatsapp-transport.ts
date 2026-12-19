@@ -1,7 +1,7 @@
 import { assertChatContactAllowed } from "./chat-contact-control.service";
 import { db } from "@/lib/db/client";
 import { ConflictError } from "@/lib/permissions/check";
-import { sendMedia, sendText, uploadMedia, WhatsappApiError, type OutKind } from "@/lib/whatsapp/client";
+import { sendMedia, sendTemplate, sendText, uploadMedia, WhatsappApiError, type OutKind } from "@/lib/whatsapp/client";
 import { enqueueSend } from "@/lib/whatsapp/qr/live";
 import { loadAuth } from "./whatsapp-auth";
 
@@ -12,6 +12,8 @@ export type Transport = {
   /** Devolve o identificador a gravar em `wa_message_id`. Falhas viram WhatsappApiError (a mensagem fica salva como FALHOU). */
   sendText(waId: string, body: string): Promise<string>;
   sendFile(waId: string, f: OutFile): Promise<string>;
+  /** Só na API oficial: modelo aprovado (único jeito de iniciar conversa fora da janela de 24 h). */
+  sendTemplate?(waId: string, t: { name: string; language: string; params: string[]; otp?: string }): Promise<string>;
 };
 
 export const qrMessageId = (accountId: string, id: string) => `qr:${accountId}:${id}`;
@@ -43,6 +45,7 @@ export async function getTransport(organizationId: string, accountId?: string): 
     provider: "META",
     accountId: a.id,
     sendText: async (waId, body) => { await assertChatContactAllowed(organizationId,a.id,waId); return sendText(cfg, auth, waId, body); },
+    sendTemplate: async (waId, t) => { await assertChatContactAllowed(organizationId,a.id,waId); return sendTemplate(cfg, auth, waId, t); },
     sendFile: async (waId, f) => {
       await assertChatContactAllowed(organizationId,a.id,waId);
       const mediaId = await uploadMedia(cfg, auth, { buffer: f.buffer, mime: f.mime, name: f.name });

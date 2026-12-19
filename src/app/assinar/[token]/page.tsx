@@ -25,11 +25,12 @@ export default async function SignPage({ params }: { params: Promise<{ token: st
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-4 px-4 py-8" data-testid="assinar-page" data-state={view.state}>
       <div className="flex items-center justify-between"><Brand /><span className="text-xs text-muted">Assinatura eletrônica</span></div>
       {view.state === "ready" ? (
-        <SignPanel token={token} title={view.title ?? "Documento"} office={view.office ?? ""} signerName={view.signerName ?? ""} channelHint={view.channelHint ?? ""} consentText={view.consentText ?? ""} codeSent={Boolean(view.codeSent)} others={view.others ?? []} expiresLabel={view.expiresAt ? view.expiresAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : null} />
+        <SignPanel identity={view.identity ? { notice: view.identity.notice, submitted: view.identity.submitted, retentionDays: view.identity.retentionDays } : undefined} token={token} title={view.title ?? "Documento"} office={view.office ?? ""} signerName={view.signerName ?? ""} channelHint={view.channelHint ?? ""} consentText={view.consentText ?? ""} codeSent={Boolean(view.codeSent)} others={view.others ?? []} expiresLabel={view.expiresAt ? view.expiresAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : null} />
       ) : done ? (
         <section className="rounded-lg border border-border bg-card p-6 text-center" data-testid="assinar-done">
           <h1 className="text-xl font-semibold">{view.state === "completed" ? "Documento assinado por todos" : "Sua assinatura foi registrada"}</h1>
           <p className="mt-2 text-sm text-muted">{view.title} — {view.office}</p>
+          {view.awaitingReview ? <p className="mt-3 rounded border border-border p-2 text-sm" data-testid="assinar-awaiting-review">O escritório ainda vai conferir seu documento e sua selfie. A assinatura só vale depois dessa conferência; se for preciso enviar de novo, você receberá um novo link.</p> : null}
           <p className="mt-3 text-sm">{view.state === "completed" ? "Todas as assinaturas foram coletadas. O escritório guarda o PDF com o certificado de conclusão." : "Quando todos assinarem, o escritório guarda o PDF com o certificado de conclusão."}</p>
           {view.verifyId ? <p className="mt-4 text-sm"><a className="text-primary-text underline" href={`/verificar/${view.verifyId}`}>Verificar autenticidade deste documento</a></p> : null}
         </section>
