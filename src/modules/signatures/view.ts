@@ -21,7 +21,7 @@ export function toSignatureViews(rows: SignatureRow[], tz: string, now: Date = n
     id: r.id, title: r.title, kind: r.kind, signerName: r.signerName, signerEmail: r.signerEmail, signerPhone: r.signerPhone, documentUrl: r.documentUrl, signedUrl: r.signedUrl, provider: r.provider,
     status: r.status, sentLabel: when(r.sentAt, tz), elapsed: elapsedLabel(r.sentAt, now), dueLabel: dueLabel(r, now),
     tone: isSignatureVeryOverdue(r, now) ? "very-late" : isSignatureOverdue(r, now) ? "late" : "ok",
-    remindersCount: r.remindersCount, client: r.client, case: r.case,
+    remindersCount: r.remindersCount, signedDocumentId: r.signedDocumentId ?? null, client: r.client, case: r.case,
     legalos: r.provider === "LEGALOS" ? { signers: r.signers, sequential: r.sequential, expired: Boolean(r.expiredAt), expiresLabel: r.expiresAt ? day(r.expiresAt, tz) : null, finalDocumentId: r.finalDocumentId } : null,
   }));
 }

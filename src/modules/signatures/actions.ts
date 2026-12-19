@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
-import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, syncSignatureNow } from "@/server/services/assinaai.service";
+import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, saveSignedDocumentNow, syncSignatureNow } from "@/server/services/assinaai.service";
 import { listDocuments } from "@/server/services/document.service";
 import { getLegalosTrail, reissueLinks, saveSealSettings, sealRequestNow, testSealSettings, type LegalosTrail } from "@/server/services/signature-legalos.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
@@ -128,5 +128,14 @@ export async function testSealSettingsAction(): Promise<ActionState<{ subject: s
     const { ctx } = await requireTenant();
     const r = await testSealSettings(ctx);
     return { subject: r.subject, issuer: r.issuer, timestamped: r.timestamped };
+  });
+}
+
+export async function saveSignedDocumentAction(id: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await saveSignedDocumentNow(ctx, parse(uuidSchema, id));
+    refresh();
+    return undefined;
   });
 }
