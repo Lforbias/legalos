@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { ForbiddenError, ValidationError } from "@/lib/permissions/check";
-import { assinaAiStatus, connectAssinaAi, disconnectAssinaAi, handleAssinaAiWebhook, resendViaAssinaAi, runAssinaAiSync, sendViaAssinaAi, signedPdfLink, syncSignatureNow } from "@/server/services/assinaai.service";
+import { assinaAiStatus, connectAssinaAi, disconnectAssinaAi, handleAssinaAiWebhook, resendViaAssinaAi, runAssinaAiSync, saveSignedDocumentNow, sendViaAssinaAi, signedPdfLink, syncSignatureNow } from "@/server/services/assinaai.service";
 import { resolveSignature } from "@/server/services/signature.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 
@@ -17,6 +17,10 @@ const calls: Req[] = [];
 const envelopes = new Map<string, { status: string; recipientStatus: string }>();
 let webhookUrl = "";
 let seq = 0;
+let fakePort = 0;
+/** Endereço de download que a "API" devolve por envelope (padrão: um host que o LegalOS não aceita). */
+const downloadUrls = new Map<string, string>();
+const FILE_MODES = new Set(["ok", "notpdf", "big", "redir-bad", "redir-ok"]);
 
 const server = http.createServer((req, res) => {
   const chunks: Buffer[] = [];
@@ -27,6 +31,16 @@ const server = http.createServer((req, res) => {
     try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
     const path = (req.url ?? "").replace(/^\/api/, "");
     calls.push({ method: req.method ?? "", path, headers: req.headers, body });
+    const fm = path.match(/^\/files\/([a-z-]+)\/([0-9a-f]{24})\.pdf$/);
+    if (fm && FILE_MODES.has(fm[1]!)) { // link pré-assinado do arquivo: não pede chave
+      const [, mode, id] = fm;
+      if (mode === "notpdf") { res.writeHead(200, { "Content-Type": "application/pdf" }); return res.end("<html>erro</html>"); }
+      if (mode === "big") { res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": String(9 * 1024 * 1024) }); return res.end(Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(9 * 1024 * 1024)])); }
+      if (mode === "redir-bad") { res.writeHead(302, { Location: "http://169.254.169.254/latest/meta-data/" }); return res.end(); }
+      if (mode === "redir-ok") { res.writeHead(302, { Location: `/files/ok/${id}.pdf` }); return res.end(); }
+      res.writeHead(200, { "Content-Type": "application/pdf" });
+      return res.end(Buffer.concat([PDF, Buffer.from(`\n%assinado ${id}`)]));
+    }
     const send = (code: number, data?: unknown) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(data === undefined ? "" : JSON.stringify(data)); };
     if (req.headers.authorization !== `Bearer ${KEY}`) return send(401, { status: 401, code: "INVALID_API_KEY", message: "Chave de API inválida ou revogada." });
     if (req.method === "GET" && path === "/v1/account") return send(200, { planName: "Profissional", documentsAvailable: 18, credits: 0 });
@@ -42,7 +56,7 @@ const server = http.createServer((req, res) => {
     let m = path.match(/^\/v1\/envelopes\/([0-9a-f]{24})$/);
     if (req.method === "GET" && m) { const e = envelopes.get(m[1]!); return e ? send(200, { id: m[1], status: e.status, signatures: [{ recipient: { id: "r1", status: e.recipientStatus } }] }) : send(404, { code: "NOT_FOUND", message: "x" }); }
     m = path.match(/^\/v1\/envelopes\/([0-9a-f]{24})\/download$/);
-    if (req.method === "GET" && m) return send(200, [{ name: "doc.pdf", signed: true, url: `https://arquivos.assinaai.test/${m[1]}/assinado.pdf?sig=abc` }]);
+    if (req.method === "GET" && m) return send(200, [{ name: "doc.pdf", signed: true, url: downloadUrls.get(m[1]!) ?? `https://arquivos.assinaai.test/${m[1]}/assinado.pdf?sig=abc` }]);
     if (req.method === "POST" && path.startsWith("/v1/envelopes/resend-signer-link/")) return send(200);
     m = path.match(/^\/v1\/envelopes\/soft-delete\/([0-9a-f]{24})$/);
     if (req.method === "DELETE" && m) { const e = envelopes.get(m[1]!); if (e) { e.status = "DELETED"; e.recipientStatus = "DELETED"; } return res.writeHead(200, { "Content-Type": "text/plain" }), res.end("Ok"); }
@@ -66,7 +80,8 @@ describe("Assina AI — integração de assinaturas", () => {
 
   beforeAll(async () => {
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    Object.assign(process.env, { ASSINAAI_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`, CERT_ENCRYPTION_KEY: randomBytes(32).toString("base64"), APP_URL: "https://app.teste.legalos" });
+    fakePort = (server.address() as AddressInfo).port;
+    Object.assign(process.env, { ASSINAAI_API_URL: `http://127.0.0.1:${fakePort}/api`, CERT_ENCRYPTION_KEY: randomBytes(32).toString("base64"), APP_URL: "https://app.teste.legalos" });
     A = await makeOrgWithOwner("aa-a");
     B = await makeOrgWithOwner("aa-b");
     await db.role.create({ data: { organizationId: A.org.id, key: "SO_LEITURA_AA", name: "Só leitura", permissions: ["members:read", "clients:read", "cases:read", "documents:read"] } });
@@ -219,6 +234,99 @@ describe("Assina AI — integração de assinaturas", () => {
     await resolveSignature(A.ctx, id, { outcome: "CANCELED" });
     expect(calls.some((c) => c.method === "DELETE" && c.path === `/v1/envelopes/soft-delete/${envId}`)).toBe(true);
     expect(envelopes.get(envId)!.status).toBe("DELETED");
+  });
+
+  describe("PDF assinado → pasta do cliente", () => {
+    const signedPayload = (envId: string) => ({ eventType: "DOCUMENT_COMPLETED", envelopeId: envId, status: "COMPLETED", signatures: [{ recipient: { status: "SIGNED" } }] });
+    const docsOf = (id: string) => db.document.findMany({ where: { organizationId: A.org.id, externalKey: `assinaai-signed:${id}` } });
+    const fileUrl = (mode: string, envId: string) => `http://127.0.0.1:${fakePort}/files/${mode}/${envId}.pdf`;
+    const failures = (id: string) => db.auditLog.count({ where: { action: "signature.signed_save_failed", resourceId: id } });
+
+    it("webhook de assinatura baixa o PDF e guarda no processo e no cliente, uma única vez", async () => {
+      await db.signatureProviderAccount.updateMany({ where: { organizationId: A.org.id }, data: { enabled: true } });
+      if (!(await db.signatureProviderAccount.findFirst({ where: { organizationId: A.org.id } }))) { await connectAssinaAi(A.ctx, KEY); token = (await db.signatureProviderAccount.findFirstOrThrow({ where: { organizationId: A.org.id } })).webhookToken; }
+      const id = await newRequest({ title: "Procuração da Maria" });
+      const envId = (await row(id)).externalId!;
+      downloadUrls.set(envId, fileUrl("ok", envId));
+      expect((await hook(token, signedPayload(envId))).status).toBe(200);
+      expect((await hook(token, signedPayload(envId))).status).toBe(200); // reentrega
+      const docs = await docsOf(id);
+      expect(docs).toHaveLength(1);
+      expect(docs[0]).toMatchObject({ name: "Procuração da Maria — assinado.pdf", mimeType: "application/pdf", category: "PROCURACAO", caseId, clientId });
+      expect(docs[0]!.sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(docs[0]!.description).toMatch(/Assinado eletronicamente/);
+      expect(await db.documentVersion.count({ where: { documentId: docs[0]!.id } })).toBe(1);
+      expect(await db.auditLog.count({ where: { action: "signature.signed_saved", resourceId: id } })).toBe(1);
+      expect(await db.caseEvent.count({ where: { caseId, kind: "DOCUMENT_ADDED", title: { contains: "Procuração da Maria — assinado.pdf" } } })).toBe(1);
+      expect(await failures(id)).toBe(0);
+      // o mesmo conteúdo guardado por outro caminho (botão) não duplica
+      expect(await saveSignedDocumentNow(A.ctx, id)).toMatchObject({ status: "already", documentId: docs[0]!.id });
+      expect(await docsOf(id)).toHaveLength(1);
+    });
+
+    it("só baixa de hosts permitidos; falha de download não derruba o webhook e o botão tenta de novo", async () => {
+      const id = await newRequest({ title: "Contrato bloqueado", kind: "CONTRATO" });
+      const envId = (await row(id)).externalId!; // sem URL registrada: a "API" devolve um host que não é da Assina AI
+      expect((await hook(token, signedPayload(envId))).status).toBe(200);
+      expect((await row(id)).status).toBe("SIGNED");
+      expect(await docsOf(id)).toHaveLength(0);
+      expect(await failures(id)).toBe(1);
+      await expect(saveSignedDocumentNow(A.ctx, id)).rejects.toThrow(/não permitido/);
+      expect(await docsOf(id)).toHaveLength(0);
+
+      downloadUrls.set(envId, fileUrl("notpdf", envId));
+      await expect(saveSignedDocumentNow(A.ctx, id)).rejects.toThrow(/não é um PDF/);
+      downloadUrls.set(envId, fileUrl("big", envId));
+      await expect(saveSignedDocumentNow(A.ctx, id)).rejects.toThrow(/maior do que 8 MB/);
+      downloadUrls.set(envId, fileUrl("redir-bad", envId)); // redirecionamento para fora da lista (SSRF)
+      await expect(saveSignedDocumentNow(A.ctx, id)).rejects.toThrow(/não permitido/);
+      expect(await docsOf(id)).toHaveLength(0);
+
+      downloadUrls.set(envId, fileUrl("redir-ok", envId));
+      await expect(saveSignedDocumentNow(reader.ctx, id)).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(saveSignedDocumentNow(B.ctx, id)).rejects.toThrow(/não encontrado/i);
+      expect(await saveSignedDocumentNow(A.ctx, id)).toMatchObject({ status: "saved" });
+      const [doc] = await docsOf(id);
+      expect(doc).toMatchObject({ name: "Contrato bloqueado — assinado.pdf", category: "CONTRATO", caseId, clientId });
+      expect(await db.auditLog.count({ where: { action: "signature.signed_saved", resourceId: id, userId: A.ctx.userId } })).toBe(1);
+    });
+
+    it("pedido ainda pendente não guarda nada; a rotina periódica repassa o que falhou", async () => {
+      const pend = await newRequest({ title: "Ainda não assinado" });
+      await expect(saveSignedDocumentNow(A.ctx, pend)).rejects.toThrow(/ainda não foi assinado/);
+
+      const id = await newRequest({ title: "Perdido no download" });
+      const envId = (await row(id)).externalId!;
+      expect((await hook(token, signedPayload(envId))).status).toBe(200); // download recusado (host não permitido)
+      expect(await docsOf(id)).toHaveLength(0);
+      downloadUrls.set(envId, fileUrl("ok", envId));
+      const r = await runAssinaAiSync();
+      expect(r.documentsSaved).toBeGreaterThanOrEqual(1);
+      expect(await docsOf(id)).toHaveLength(1);
+    });
+
+    it("documento excluído de propósito não ressuscita com a reentrega; o botão refaz", async () => {
+      const id = await newRequest({ title: "Excluído depois" });
+      const envId = (await row(id)).externalId!;
+      downloadUrls.set(envId, fileUrl("ok", envId));
+      await hook(token, signedPayload(envId));
+      const [doc] = await docsOf(id);
+      await db.document.update({ where: { id: doc!.id }, data: { deletedAt: new Date() } });
+      await hook(token, signedPayload(envId));
+      await runAssinaAiSync();
+      expect((await docsOf(id)).filter((d) => !d.deletedAt)).toHaveLength(0);
+      expect(await saveSignedDocumentNow(A.ctx, id)).toMatchObject({ status: "saved" });
+      expect((await db.document.findMany({ where: { organizationId: A.org.id, name: "Excluído depois — assinado.pdf", deletedAt: null } }))).toHaveLength(1);
+    });
+
+    it("pedido só do cliente (sem processo) guarda na pasta do cliente", async () => {
+      const id = await newRequest({ title: "Declaração só cliente", kind: "DECLARACAO", caseId: undefined });
+      const envId = (await row(id)).externalId!;
+      downloadUrls.set(envId, fileUrl("ok", envId));
+      await hook(token, signedPayload(envId));
+      const [doc] = await docsOf(id);
+      expect(doc).toMatchObject({ caseId: null, clientId, category: "OUTROS" });
+    });
   });
 
   it("chave revogada: a rotina marca a conta com problema; desconectar apaga a conta", async () => {
