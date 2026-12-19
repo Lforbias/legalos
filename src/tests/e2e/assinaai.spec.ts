@@ -97,6 +97,15 @@ test("Assina AI: conectar, enviar o PDF, receber o aviso de assinatura e abrir o
 
     await page.goto("/assinaturas?status=signed");
     await expect(page.getByTestId("sig-count-signed")).toHaveText("1");
+
+    // o webhook baixou o PDF assinado e guardou na pasta do cliente (Documentos), sem duplicar na reentrega
+    const again = await request.post(webhookUrl.replace(/^https?:\/\/[^/]+/, ""), { data: payload, headers: { "Content-Type": "application/json", "X-Webhook-Signature": createHmac("sha256", SECRET).update(payload).digest("base64") } });
+    expect(again.status()).toBe(200);
+    expect(seen.filter((s) => s.path === "/arquivo/assinado.pdf").length).toBeGreaterThanOrEqual(1);
+    await page.goto(`${clientUrl}?aba=documentos`);
+    await expect(panel.getByTestId("signed-saved")).toBeVisible();
+    await expect(panel.getByTestId("save-signed")).toHaveCount(0);
+    await expect(page.getByText(`Procuração AA ${id} — assinado.pdf`)).toHaveCount(1);
   } finally {
     await new Promise((r) => fake.close(r));
   }

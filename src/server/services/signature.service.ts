@@ -16,7 +16,8 @@ const LIST_SELECT = {
   case: { select: { id: true, title: true, number: true } },
 } satisfies Prisma.SignatureRequestSelect;
 
-export type SignatureRow = Prisma.SignatureRequestGetPayload<{ select: typeof LIST_SELECT }>;
+/** `signedDocumentId`: documento do PDF assinado já guardado na pasta do cliente (só pedidos do Assina AI já assinados). */
+export type SignatureRow = Prisma.SignatureRequestGetPayload<{ select: typeof LIST_SELECT }> & { signedDocumentId?: string | null };
 export type SignatureFilters = { status?: SignatureStatus | "overdue"; clientId?: string; caseId?: string; take?: number };
 
 async function assertOwners(ctx: TenantContext, owner: { clientId?: string; caseId?: string }) {
@@ -39,8 +40,14 @@ export async function listSignatures(ctx: TenantContext, f: SignatureFilters = {
     ...(f.status === "overdue" ? { status: "PENDING" } : {}),
   };
   const rows = await db.signatureRequest.findMany({ where, orderBy: [{ status: "asc" }, { sentAt: "asc" }], take: Math.min(f.take ?? 200, 500), select: LIST_SELECT });
+  const signed = rows.filter((r) => r.status === "SIGNED" && r.provider === "ASSINA_AI");
+  const saved = signed.length
+    ? await db.document.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, externalKey: { in: signed.map((r) => `assinaai-signed:${r.id}`) } }, select: { id: true, externalKey: true } })
+    : [];
+  const byKey = new Map(saved.map((d) => [d.externalKey, d.id]));
+  const withDoc: SignatureRow[] = rows.map((r) => ({ ...r, signedDocumentId: byKey.get(`assinaai-signed:${r.id}`) ?? null }));
   // "overdue" depende do prazo de cada pedido (coluna), então filtra aqui
-  return f.status === "overdue" ? rows.filter((r) => isSignatureOverdue(r)) : rows;
+  return f.status === "overdue" ? withDoc.filter((r) => isSignatureOverdue(r)) : withDoc;
 }
 
 export async function signatureCounts(ctx: TenantContext) {

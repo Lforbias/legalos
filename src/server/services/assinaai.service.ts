@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
@@ -6,13 +6,16 @@ import { NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { certKey } from "@/lib/security/pfx";
 import { decryptSecret, encryptSecret } from "@/lib/security/totp";
 import {
-  ASSINAAI_PROVIDER, AssinaAiError, cancelEnvelope, createEnvelope, deleteWebhook, getAccount, getEnvelope, getSignedPdfUrl, isAssinaAiKey, keyHint,
+  ASSINAAI_PROVIDER, AssinaAiError, cancelEnvelope, createEnvelope, deleteWebhook, downloadSignedPdf, getAccount, getEnvelope, getSignedPdfUrl, isAssinaAiKey, keyHint,
   outcomeFromEnvelope, registerWebhook, resendLink, verifyWebhookSignature,
 } from "@/lib/signatures/assinaai";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { appUrl } from "./auth.service";
 import { assertCaseVisible } from "./case.service";
+import { classifyFile, sanitizeFileName, storeNewDocument } from "./document.service";
+import { resolveTenantContext } from "./tenant.service";
+import { OWNER_ROLE_KEY } from "@/lib/permissions/roles";
 import { SIGNATURE_KINDS } from "@/modules/signatures/schemas";
 import { z } from "zod";
 import { uuidSchema } from "@/lib/validation/common";
@@ -176,8 +179,125 @@ async function syncOne(apiKey: string, r: Pending & { externalId: string | null 
   if (!r.externalId) return null;
   const env = await getEnvelope(apiKey, r.externalId);
   const outcome = outcomeFromEnvelope(env.status, env.recipients.map((x) => x.status));
-  if (outcome) await applyOutcome(r, outcome);
+  if (outcome) {
+    await applyOutcome(r, outcome);
+    if (outcome === "SIGNED") await trySaveSignedDocument(r.id, r.organizationId);
+  }
   return outcome;
+}
+
+// ---------------- PDF assinado → pasta do cliente ----------------
+
+const signedKey = (requestId: string) => `assinaai-signed:${requestId}`;
+const SIGNED_CATEGORY: Record<string, string> = { PROCURACAO: "PROCURACAO", CONTRATO: "CONTRATO" };
+
+/** Quem "assina" a gravação automática: quem enviou o pedido; se não puder mais, um sócio do escritório. */
+async function systemContext(organizationId: string, preferUserId: string | null) {
+  if (preferUserId) {
+    const c = await resolveTenantContext(preferUserId, organizationId, { userAgent: "assinaai", correlationId: "assinaai" });
+    if (c?.permissions.has("documents:write")) return c;
+  }
+  const owner = await db.membership.findFirst({ where: { organizationId, status: "ACTIVE", role: { key: OWNER_ROLE_KEY }, user: { disabledAt: null } }, select: { userId: true }, orderBy: { createdAt: "asc" } });
+  const c = owner ? await resolveTenantContext(owner.userId, organizationId, { userAgent: "assinaai", correlationId: "assinaai" }) : null;
+  if (!c) throw new ValidationError("Não há usuário ativo no escritório para guardar o documento.");
+  return c;
+}
+
+export type SaveSignedResult = { status: "saved" | "already" | "skipped"; documentId?: string };
+
+/**
+ * Baixa o PDF assinado e guarda em Documentos (processo + cliente do pedido); o envio ao Drive segue o padrão dos demais documentos
+ * (pasta do cliente/processo, automático). Idempotente: `externalKey` por pedido + conferência de SHA-256. Lança erro se falhar.
+ * `force`: refaz mesmo que alguém tenha excluído o documento antes (botão manual).
+ */
+export async function saveSignedDocument(requestId: string, organizationId: string, opts: { actor?: TenantContext; force?: boolean } = {}): Promise<SaveSignedResult> {
+  const r = await db.signatureRequest.findFirst({
+    where: { id: requestId, organizationId, provider: ASSINAAI_PROVIDER, deletedAt: null },
+    select: { id: true, title: true, kind: true, status: true, externalId: true, clientId: true, caseId: true, signerName: true, resolvedAt: true, createdById: true },
+  });
+  if (!r || r.status !== "SIGNED" || !r.externalId || (!r.clientId && !r.caseId)) return { status: "skipped" };
+  const externalKey = signedKey(r.id);
+  const existing = await db.document.findUnique({ where: { organizationId_externalKey: { organizationId, externalKey } }, select: { id: true, deletedAt: true } });
+  if (existing && !existing.deletedAt) return { status: "already", documentId: existing.id };
+  if (existing && !opts.force) return { status: "skipped" }; // excluído de propósito: não ressuscita sozinho
+
+  const ctx = opts.actor ?? (await systemContext(organizationId, r.createdById));
+  if (opts.actor) {
+    assertCan(ctx, "documents:write");
+    if (r.caseId) await assertCaseVisible(ctx, r.caseId);
+  }
+  const { apiKey } = await usableKey(organizationId);
+  let buffer: Buffer;
+  try {
+    const url = await getSignedPdfUrl(apiKey, r.externalId);
+    if (!url) throw new ValidationError("O Assina AI ainda não liberou o PDF assinado. Tente de novo em instantes.");
+    buffer = await downloadSignedPdf(url);
+  } catch (e) { wrap(e); }
+
+  const sha = createHash("sha256").update(buffer).digest("hex");
+  const sameFile = await db.document.findFirst({ where: { organizationId, sha256: sha, deletedAt: null, OR: [...(r.caseId ? [{ caseId: r.caseId }] : []), ...(r.clientId ? [{ clientId: r.clientId }] : [])] }, select: { id: true } });
+  if (sameFile) return { status: "already", documentId: sameFile.id };
+
+  const { name, mime } = classifyFile(sanitizeFileName(`${r.title} — assinado.pdf`), buffer);
+  const when = (r.resolvedAt ?? new Date()).toLocaleDateString("pt-BR", { timeZone: ctx.timezone });
+  if (existing) await db.document.update({ where: { id: existing.id }, data: { externalKey: null } }); // o anterior foi excluído: libera a chave
+  let doc;
+  try {
+    doc = await storeNewDocument(ctx, { caseId: r.caseId, clientId: r.clientId }, { name, mime, buffer }, {
+      category: SIGNED_CATEGORY[r.kind] ?? "OUTROS", description: `Assinado eletronicamente pelo Assina AI em ${when} (${r.signerName}).`, source: "UPLOAD", templateId: null, externalKey,
+    });
+  } catch (e) {
+    if ((e as { code?: string })?.code === "P2002") { // outra entrega do mesmo aviso gravou primeiro
+      const again = await db.document.findUnique({ where: { organizationId_externalKey: { organizationId, externalKey } }, select: { id: true } });
+      if (again) return { status: "already", documentId: again.id };
+    }
+    throw e;
+  }
+  await audit({ action: "signature.signed_saved", organizationId, userId: opts.actor?.userId ?? null, resourceType: "signature_request", resourceId: r.id, metadata: { documentId: doc.id, sha256: sha, size: buffer.length }, meta: opts.actor?.meta });
+  return { status: "saved", documentId: doc.id };
+}
+
+/** Versão que nunca derruba quem chamou (webhook, rotina): registra a falha em log e na auditoria para permitir nova tentativa. */
+export async function trySaveSignedDocument(requestId: string, organizationId: string): Promise<SaveSignedResult | null> {
+  try {
+    return await saveSignedDocument(requestId, organizationId);
+  } catch (e) {
+    const message = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+    logger.warn("assinaai: não consegui guardar o PDF assinado", { requestId, organizationId, err: message });
+    await audit({ action: "signature.signed_save_failed", organizationId, userId: null, resourceType: "signature_request", resourceId: requestId, result: "FAILURE", metadata: { error: message } }).catch(() => undefined);
+    return null;
+  }
+}
+
+/** Botão "Salvar na pasta do cliente": tenta de novo (ou pela primeira vez) e devolve o erro em português se não der. */
+export async function saveSignedDocumentNow(ctx: TenantContext, id: string): Promise<SaveSignedResult> {
+  assertCan(ctx, "documents:write");
+  const r = await db.signatureRequest.findFirst({ where: { id, organizationId: ctx.organizationId, deletedAt: null, provider: ASSINAAI_PROVIDER }, select: { status: true, clientId: true, caseId: true } });
+  if (!r) throw new NotFoundError("Pedido de assinatura não encontrado.");
+  if (r.status !== "SIGNED") throw new ValidationError("Este documento ainda não foi assinado.");
+  if (!r.clientId && !r.caseId) throw new ValidationError("Este pedido não está ligado a um cliente nem a um processo.");
+  try {
+    return await saveSignedDocument(id, ctx.organizationId, { actor: ctx, force: true });
+  } catch (e) {
+    await audit({ action: "signature.signed_save_failed", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "signature_request", resourceId: id, result: "FAILURE", metadata: { error: (e instanceof Error ? e.message : String(e)).slice(0, 300) }, meta: ctx.meta }).catch(() => undefined);
+    throw e;
+  }
+}
+
+/** Rede de segurança: assinados nos últimos 14 dias que ainda não têm o PDF guardado (download que falhou). */
+async function retryMissingSignedDocuments(limit = 10): Promise<number> {
+  const since = new Date(Date.now() - 14 * 86_400_000);
+  const rows = await db.signatureRequest.findMany({ where: { provider: ASSINAAI_PROVIDER, status: "SIGNED", deletedAt: null, externalId: { not: null }, resolvedAt: { gte: since }, OR: [{ clientId: { not: null } }, { caseId: { not: null } }] }, orderBy: { resolvedAt: "desc" }, take: 200, select: { id: true, organizationId: true } });
+  if (!rows.length) return 0;
+  const have = new Set((await db.document.findMany({ where: { externalKey: { in: rows.map((x) => signedKey(x.id)) } }, select: { externalKey: true } })).map((d) => d.externalKey));
+  let saved = 0, tried = 0;
+  for (const x of rows) {
+    if (have.has(signedKey(x.id))) continue;
+    if (tried++ >= limit) break;
+    const res = await trySaveSignedDocument(x.id, x.organizationId);
+    if (res?.status === "saved") saved++;
+  }
+  return saved;
 }
 
 /** Botão "Conferir agora": pergunta ao Assina AI o estado deste pedido. */
@@ -245,12 +365,16 @@ export async function handleAssinaAiWebhook(token: string, rawBody: Buffer, sign
   const outcome = outcomeFromEnvelope(payload.status, (payload.signatures ?? []).map((s) => s.recipient?.status ?? null));
   const r = await db.signatureRequest.findFirst({ where: { organizationId: acc.organizationId, provider: ASSINAAI_PROVIDER, externalId: payload.envelopeId, deletedAt: null }, select: { id: true, organizationId: true, caseId: true, title: true, status: true } });
   await db.signatureProviderAccount.update({ where: { id: acc.id }, data: { lastEventAt: new Date(), lastStatus: "OK" } });
-  if (r && outcome) await applyOutcome(r, outcome);
+  if (r && outcome) {
+    await applyOutcome(r, outcome);
+    // também na reentrega: se o download falhou da primeira vez, o aviso repetido tenta de novo (idempotente)
+    if (outcome === "SIGNED") await trySaveSignedDocument(r.id, r.organizationId);
+  }
   return { status: 200 };
 }
 
 /** Rotina periódica: confere no Assina AI os pedidos ainda pendentes (rede de segurança para webhook que falhou). */
-export async function runAssinaAiSync(limitPerAccount = 40): Promise<{ accounts: number; checked: number; updated: number; failed: number }> {
+export async function runAssinaAiSync(limitPerAccount = 40): Promise<{ accounts: number; checked: number; updated: number; failed: number; documentsSaved: number }> {
   const accounts = await db.signatureProviderAccount.findMany({ where: { provider: ASSINAAI_PROVIDER, enabled: true } });
   let checked = 0, updated = 0, failed = 0;
   for (const acc of accounts) {
@@ -273,5 +397,7 @@ export async function runAssinaAiSync(limitPerAccount = 40): Promise<{ accounts:
     }
     await db.signatureProviderAccount.update({ where: { id: acc.id }, data: { lastCheckAt: new Date() } });
   }
-  return { accounts: accounts.length, checked, updated, failed };
+  let documentsSaved = 0;
+  try { documentsSaved = await retryMissingSignedDocuments(); } catch (e) { logger.warn("assinaai: repasse dos PDFs assinados falhou", { err: e instanceof Error ? e.message : String(e) }); }
+  return { accounts: accounts.length, checked, updated, failed, documentsSaved };
 }

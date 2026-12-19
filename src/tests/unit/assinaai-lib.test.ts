@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { brPhone, buildEnvelopeBody, isAssinaAiKey, keyHint, outcomeFromEnvelope, verifyWebhookSignature } from "@/lib/signatures/assinaai";
+import { isAllowedSignedPdfUrl, brPhone, buildEnvelopeBody, isAssinaAiKey, keyHint, outcomeFromEnvelope, verifyWebhookSignature } from "@/lib/signatures/assinaai";
 
 describe("Assina AI — funções puras", () => {
   it("valida o formato da chave e esconde o miolo", () => {
@@ -47,5 +47,35 @@ describe("Assina AI — funções puras", () => {
     expect(wa.fileName).toBe("a.PDF");
     expect(wa.envelope.signatures[0]!.recipient).toMatchObject({ senderType: "WHATSAPP", phone: "11987654321" });
     expect(wa.envelope.signatures[0]!.recipient.email).toBeUndefined();
+  });
+});
+
+describe("Assina AI — hosts permitidos para baixar o PDF assinado", () => {
+  const saved = { api: process.env.ASSINAAI_API_URL, hosts: process.env.ASSINAAI_DOWNLOAD_HOSTS };
+  const restore = () => { for (const [k, v] of [["ASSINAAI_API_URL", saved.api], ["ASSINAAI_DOWNLOAD_HOSTS", saved.hosts]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
+
+  it("aceita só https em hosts conhecidos", () => {
+    delete process.env.ASSINAAI_API_URL;
+    delete process.env.ASSINAAI_DOWNLOAD_HOSTS;
+    try {
+      for (const u of ["https://api.assinaai.com/x.pdf", "https://arquivos.assinaai.com/a?sig=1", "https://meu-bucket.s3.sa-east-1.amazonaws.com/a.pdf", "https://d111.cloudfront.net/a.pdf"]) expect(isAllowedSignedPdfUrl(u), u).toBe(true);
+      for (const u of [
+        "http://api.assinaai.com/x.pdf", "https://assinaai.com.evil.test/x.pdf", "https://evil-assinaai.com/x.pdf", "https://user:pw@api.assinaai.com/x", "https://api.assinaai.com:8443/x",
+        "https://169.254.169.254/latest/meta-data/", "http://localhost:3000/x", "https://127.0.0.1/x", "ftp://api.assinaai.com/x", "file:///etc/passwd", "isso-nao-e-url", "https://amazonaws.com.evil.test/x",
+      ]) expect(isAllowedSignedPdfUrl(u), u).toBe(false);
+      process.env.ASSINAAI_DOWNLOAD_HOSTS = "arquivos.parceiro.com.br, outro.exemplo.com";
+      expect(isAllowedSignedPdfUrl("https://arquivos.parceiro.com.br/a.pdf")).toBe(true);
+      expect(isAllowedSignedPdfUrl("https://parceiro.com.br/a.pdf")).toBe(false);
+    } finally { restore(); }
+  });
+
+  it("com a API em http (desenvolvimento), vale só o mesmo host e porta dela", () => {
+    process.env.ASSINAAI_API_URL = "http://127.0.0.1:3197/api";
+    try {
+      expect(isAllowedSignedPdfUrl("http://127.0.0.1:3197/arquivo/a.pdf")).toBe(true);
+      expect(isAllowedSignedPdfUrl("http://127.0.0.1:3198/arquivo/a.pdf")).toBe(false);
+      expect(isAllowedSignedPdfUrl("http://localhost:3197/arquivo/a.pdf")).toBe(false);
+      expect(isAllowedSignedPdfUrl("http://169.254.169.254/")).toBe(false);
+    } finally { restore(); }
   });
 });

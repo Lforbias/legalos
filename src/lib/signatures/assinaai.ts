@@ -109,6 +109,71 @@ export async function getSignedPdfUrl(apiKey: string, id: string): Promise<strin
   return hit?.url ?? null;
 }
 
+/**
+ * Hosts de onde o PDF assinado pode ser baixado. O link vem da resposta da API (não do usuário), mas mesmo assim só aceitamos
+ * https em hosts conhecidos (a própria API, o domínio da Assina AI e armazenamentos públicos de nuvem) para evitar SSRF.
+ * `ASSINAAI_DOWNLOAD_HOSTS` (lista separada por vírgula) acrescenta hosts exatos. Em desenvolvimento/testes, se a API estiver
+ * em http (ASSINAAI_API_URL), o mesmo host e porta dela também vale.
+ */
+const CLOUD_STORAGE_SUFFIXES = [".amazonaws.com", ".cloudfront.net", ".storage.googleapis.com", ".r2.cloudflarestorage.com", ".blob.core.windows.net"];
+export function isAllowedSignedPdfUrl(raw: string): boolean {
+  let u: URL;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  const api = new URL(assinaaiBase());
+  if (u.protocol === "http:") return api.protocol === "http:" && u.host === api.host;
+  if (u.protocol !== "https:" || (u.port && u.port !== "443")) return false;
+  if (host === api.hostname.toLowerCase() || host === "assinaai.com" || host.endsWith(".assinaai.com")) return true;
+  if (CLOUD_STORAGE_SUFFIXES.some((s) => host.endsWith(s) || host === s.slice(1))) return true;
+  return (process.env.ASSINAAI_DOWNLOAD_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean).includes(host);
+}
+
+export const MAX_SIGNED_PDF_BYTES = 8 * 1024 * 1024;
+
+/** Baixa o PDF assinado: só de hosts permitidos, sem enviar a chave de API, sem seguir redirecionamento para fora da lista, com limite de tamanho. */
+export async function downloadSignedPdf(url: string): Promise<Buffer> {
+  let current = url;
+  for (let hop = 0; hop < 4; hop++) {
+    if (!isAllowedSignedPdfUrl(current)) throw new AssinaAiError("O Assina AI indicou um endereço de download não permitido.", 0, "DOWNLOAD_HOST_NOT_ALLOWED");
+    let res: Response;
+    try {
+      res = await fetch(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(30_000), cache: "no-store", headers: { Accept: "application/pdf" } });
+    } catch {
+      throw new AssinaAiError("Não foi possível baixar o PDF assinado agora.", 0, "DOWNLOAD_FAILED");
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) throw new AssinaAiError("Resposta de download inválida.", res.status, "DOWNLOAD_FAILED");
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    if (!res.ok) throw new AssinaAiError(`O download do PDF assinado falhou (HTTP ${res.status}).`, res.status, "DOWNLOAD_FAILED");
+    const declared = Number(res.headers.get("content-length") ?? 0);
+    if (declared > MAX_SIGNED_PDF_BYTES) throw new AssinaAiError("O PDF assinado é maior do que 8 MB.", 413, "DOWNLOAD_TOO_LARGE");
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = res.body?.getReader();
+    if (!reader) throw new AssinaAiError("Resposta de download vazia.", 502, "DOWNLOAD_FAILED");
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > MAX_SIGNED_PDF_BYTES) { await reader.cancel().catch(() => undefined); throw new AssinaAiError("O PDF assinado é maior do que 8 MB.", 413, "DOWNLOAD_TOO_LARGE"); }
+        chunks.push(value);
+      }
+    } catch (e) {
+      if (e instanceof AssinaAiError) throw e;
+      throw new AssinaAiError("O download do PDF assinado foi interrompido.", 0, "DOWNLOAD_FAILED");
+    }
+    const buf = Buffer.concat(chunks);
+    if (buf.length === 0 || buf.subarray(0, 5).toString("latin1") !== "%PDF-") throw new AssinaAiError("O arquivo baixado não é um PDF.", 502, "DOWNLOAD_NOT_PDF");
+    return buf;
+  }
+  throw new AssinaAiError("Redirecionamentos demais ao baixar o PDF assinado.", 502, "DOWNLOAD_FAILED");
+}
+
 export async function resendLink(apiKey: string, envelopeId: string, recipientId: string, c: { channel: "EMAIL" | "WHATSAPP"; email?: string | null; phone?: string | null }) {
   const json: Body = { senderType: c.channel, ...(c.channel === "EMAIL" ? { email: c.email } : { phone: brPhone(c.phone ?? "") }) };
   await call<unknown>(apiKey, "POST", `/v1/envelopes/resend-signer-link/${encodeURIComponent(envelopeId)}/${encodeURIComponent(recipientId)}`, { json });
