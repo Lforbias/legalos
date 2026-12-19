@@ -21,7 +21,8 @@ import { getTransport } from "./whatsapp-transport";
 import { assertStorageAvailable } from "./plan.service";
 import { sanitizeFileName } from "./document.service";
 
-export type ConversationFilter = "mine" | "unassigned" | "open" | "closed" | "waiting";
+export type ConversationFilter = "all" | "mine" | "unassigned" | "open" | "closed" | "waiting";
+export const CONVERSATIONS_PAGE = 200;
 
 const listSelect = {
   id: true, serviceStatus:true, botPaused: true, waId: true, contactName: true, status: true, lastMessageAt: true, lastInboundAt: true, lastPreview: true, unreadCount: true, accountId: true, account: { select: { label: true, isPrimary: true, provider: true } },
@@ -32,13 +33,13 @@ const listSelect = {
 /** Recorte vindo do Painel do Chat: mesma conta do painel (situação do atendimento + responsável + fila), sem exigir conversa "aberta". */
 export type ConversationDrill = { serviceStatuses?: string[]; assignedToId?: string | null; noQueue?: boolean };
 
-export async function listConversations(ctx: TenantContext, filter: ConversationFilter = "open", search?: string, queueId?: string, labelId?: string, accountId?: string,serviceStatus?:string, drill?: ConversationDrill) {
+export async function listConversations(ctx: TenantContext, filter: ConversationFilter = "open", search?: string, queueId?: string, labelId?: string, accountId?: string,serviceStatus?:string, drill?: ConversationDrill, limit = CONVERSATIONS_PAGE) {
   assertCan(ctx, "whatsapp:read");
   const where: Prisma.WhatsappConversationWhereInput = { organizationId: ctx.organizationId };
   if(serviceStatus)where.serviceStatus=serviceStatus;
   if (drill?.serviceStatuses?.length) where.serviceStatus = { in: drill.serviceStatuses };
   if (filter === "closed") where.status = "CLOSED";
-  else if (!drill?.serviceStatuses?.length) where.status = "OPEN";
+  else if (filter !== "all" && !drill?.serviceStatuses?.length) where.status = "OPEN";
   if (filter === "mine") where.assignedToId = ctx.userId;
   if (filter === "unassigned") where.assignedToId = null;
   if (drill && drill.assignedToId !== undefined) where.assignedToId = drill.assignedToId;
@@ -69,7 +70,7 @@ export async function listConversations(ctx: TenantContext, filter: Conversation
     const digits = q.replace(/\D/g, "");
     where.OR = [{ contactName: { contains: q, mode: "insensitive" } }, { client: { name: { contains: q, mode: "insensitive" } } }, ...(digits.length >= 4 ? [{ waId: { contains: digits } }] : []), { fieldValues: { some: { value: { contains: q, mode: "insensitive" } } } }];
   }
-  const items = await db.whatsappConversation.findMany({ where, orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }], take: 200, select: listSelect });
+  const items = await db.whatsappConversation.findMany({ where, orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }], take: Math.min(Math.max(limit, 1), 2000), select: listSelect });
   return items.map(item => ({ ...item, lastPreview: safeChatPreview(item.lastPreview), waitingMinutes: null }));
 }
 
