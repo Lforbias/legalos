@@ -33,5 +33,5 @@ Requisitos: `pg_dump`, `pg_restore`, `psql`, `openssl`, `tar` e `sha256sum`/`sha
 
 - Backup lógico completo (não incremental): bom para o porte inicial; para bases grandes ou RPO de minutos, use backup contínuo/PITR do PostgreSQL gerenciado do provedor *além* destes scripts.
 - A criptografia protege o arquivo em repouso; quem tiver a passphrase lê tudo. Não há rotação automática de passphrase.
-- Os scripts não enviam o backup para fora do servidor — isso depende do seu provedor (rclone, rsync, S3…).
+- Cópia externa: com `BACKUP_OFFSITE` (rsync por SSH) ou `BACKUP_RCLONE_REMOTE` (rclone, ex.: Google Drive) o backup já criptografado é enviado e conferido (`backup-offsite-rclone.sh`: um envio a cada 20 h, guarda 45 dias no Drive). Guarde a `BACKUP_PASSPHRASE` também fora do servidor: sem ela as cópias não abrem.
 - Arquivos de documentos excluídos no sistema permanecem em disco (limite conhecido da Fase 5) e, portanto, também nos backups; a política de expurgo/LGPD ainda é pendência.
