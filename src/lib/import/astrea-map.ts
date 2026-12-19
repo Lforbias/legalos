@@ -70,6 +70,10 @@ export type ClientDraft = {
   email: string | null;
   phone: string | null;
   birthDate: string | null;
+  rg: string | null;
+  maritalStatus: string | null;
+  nationality: string | null;
+  profession: string | null;
   notes: string | null;
   addressZip: string | null;
   addressStreet: string | null;
@@ -118,11 +122,7 @@ export function mapContact(r: Row): ClientDraft | null {
     const t = clean(v);
     if (t) extra.push(`${label}: ${t}`);
   };
-  add("RG", r["RG"]);
-  add("Estado civil", r["Estado civil"]);
-  add("Nacionalidade", r["Nacionalidade"]);
   add("Naturalidade", r["Naturalidade"]);
-  add("Profissão", r["Ocupação"]);
   add("Mãe", r["Nome da mãe"]);
   add("Pai", r["Nome do pai"]);
   add("Título de eleitor", r["Título de eleitor"] || r["Titulo"]);
@@ -140,6 +140,11 @@ export function mapContact(r: Row): ClientDraft | null {
     email,
     phone,
     birthDate,
+    // Só pessoa física: RG, estado civil, nacionalidade e profissão vão para os campos próprios (não mais para as observações).
+    rg: type === "PERSON" && clean(r["RG"]) ? truncate(clean(r["RG"]), 30) : null,
+    maritalStatus: type === "PERSON" && clean(r["Estado civil"]) ? truncate(clean(r["Estado civil"]), 40) : null,
+    nationality: type === "PERSON" && clean(r["Nacionalidade"]) ? truncate(clean(r["Nacionalidade"]), 60) : null,
+    profession: type === "PERSON" && clean(r["Ocupação"]) ? truncate(clean(r["Ocupação"]), 100) : null,
     notes: notes ? truncate(notes, 4000) : null,
     addressZip: zip.length === 8 ? zip : null,
     addressStreet: first(r["Ruas"]) ? truncate(first(r["Ruas"]), 200) : null,

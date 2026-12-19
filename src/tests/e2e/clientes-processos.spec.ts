@@ -37,9 +37,17 @@ test("clientes e processos: validação, cadastro, linha do tempo, documento e i
   await expect(page.getByText("CPF inválido.")).toBeVisible();
   await page.getByLabel("CPF", { exact: true }).fill("529.982.247-25");
   await page.getByLabel("Etiquetas").fill("vip, trabalhista");
+  await page.getByLabel("RG", { exact: true }).fill("12.345.678-9");
+  await page.getByLabel("Estado civil").fill("casado(a)");
+  await page.getByLabel("Nacionalidade").fill("brasileira");
+  await page.getByLabel("Profissão").fill("motorista");
   await page.getByRole("button", { name: "Cadastrar cliente" }).click();
   await expect(page.getByRole("heading", { name: clientName })).toBeVisible();
   await expect(page.getByText("529.982.247-25").first()).toBeVisible();
+  await expect(page.getByText("12.345.678-9")).toBeVisible();
+  await expect(page.getByText("casado(a)")).toBeVisible();
+  await expect(page.getByText("brasileira")).toBeVisible();
+  await expect(page.getByText("motorista")).toBeVisible();
 
   // CPF duplicado é recusado
   await page.goto("/clientes/novo");

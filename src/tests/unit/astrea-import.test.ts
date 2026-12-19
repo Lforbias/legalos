@@ -39,14 +39,22 @@ describe("mapeamentos", () => {
   it("contato → cliente: documento válido, e-mail em minúsculas, telefone só dígitos, UF e CEP", () => {
     const c = mapContact(contact)!;
     expect(c).toMatchObject({ externalId: "10", type: "PERSON", document: "52998224725", email: "maria@exemplo.com", phone: "11912345678", addressState: "SP", addressZip: "01001000", birthDate: "1974-05-03", addressCity: null });
-    expect(c.notes).toContain("RG: 12.345");
+    expect(c.rg).toBe("12.345");
+    expect(c.notes ?? "").not.toContain("RG:");
+  });
+  it("RG, estado civil, nacionalidade e profissão vão para os campos próprios (só pessoa física)", () => {
+    const full = { ...contact, "Estado civil": "casado(a)", Nacionalidade: "brasileira", Ocupação: "motorista" };
+    expect(mapContact(full)!).toMatchObject({ rg: "12.345", maritalStatus: "casado(a)", nationality: "brasileira", profession: "motorista" });
+    const company = mapContact({ ...full, "Tipo do contato": "Pessoa Jurídica" })!;
+    expect(company).toMatchObject({ rg: null, maritalStatus: null, nationality: null, profession: null });
+    expect(mapContact({ ...contact, RG: "ttcBlank" })!.rg).toBeNull();
   });
   it("o marcador de campo vazio do Astrea (ttcBlank) não vira dado nas observações", () => {
     const c = mapContact({ ...contact, "Título de eleitor": "ttcBlank", CNH: "TTCBLANK", PIS: "null" })!;
-    expect(c.notes).not.toMatch(/ttcblank/i);
-    expect(c.notes).not.toContain("Título de eleitor");
-    expect(c.notes).not.toContain("CNH");
-    expect(c.notes).toContain("RG: 12.345");
+    expect(c.notes ?? "").not.toMatch(/ttcblank/i);
+    expect(c.notes ?? "").not.toContain("Título de eleitor");
+    expect(c.notes ?? "").not.toContain("CNH");
+    expect(c.rg).toBe("12.345");
   });
   it("telefone do Astrea com zero na frente (14 dígitos) vira número válido", () => {
     expect(mapContact({ ...contact, "Número dos telefones": "05511930083376" })!.phone).toBe("5511930083376");
