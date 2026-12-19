@@ -78,3 +78,23 @@ Prova (somada à posse do canal e ao código): que quem usou o link enviou fotos
 ### Limitações conhecidas
 
 OCR de foto de celular pode falhar (resultado vira "precisa de revisão", nunca aprovação); só JPEG/PNG (HEIC precisa ser convertido; o navegador do celular costuma converter quando o campo só aceita JPEG/PNG); em assinatura em ordem, o próximo signatário recebe o link ao assinar o anterior, antes da aprovação dele (se reprovado, só a assinatura dele é anulada); com várias instâncias do servidor o limite de envios (em memória) e o `STORAGE_DIR` local precisam ser compartilhados (mesma limitação do restante do sistema).
+
+Certificado ICP-Brasil (assinatura PAdES do PDF selado), selfie e documento com foto, carimbo do tempo de terceiros (ICP-Brasil/TSA), desenho de rubrica em posição específica da página, lembrete automático agendado (hoje o lembrete é o reenvio manual + alerta de atraso), assinatura de DOCX gerado por modelo (hoje só PDF), 2º fator por WhatsApp separado do canal do link.
+
+
+## Selo ICP-Brasil e carimbo do tempo (v1.1)
+
+**O que faz.** Opcional por escritório (tela Assinaturas > "Selo ICP-Brasil e carimbo do tempo"). Ao concluir o pedido, o PDF selado do LegalOS (páginas de certificado + QR) recebe uma **assinatura digital PAdES** (`adbe.pkcs7.detached`, SHA-256, cadeia do certificado embutida) feita com o **certificado A1 do cofre** escolhido. Se houver servidor de carimbo do tempo configurado, o token **RFC 3161** é embutido na assinatura (PAdES-T), depois de conferir imprint e nonce. O leitor de PDF (Adobe etc.) mostra o painel de assinaturas; a página `/verificar/[id]` mostra titular, emissor, série e horário do carimbo.
+
+**Segurança.**
+- Escolher o certificado exige `certificates:manage` **e** `certificates:sign`, equivale a autorizar o uso automático só para este selo, e cada uso gera `certificate_usages` + auditoria. O certificado é aberto só em memória (`CERT_ENCRYPTION_KEY`); vencido/revogado nunca é usado.
+- URL do carimbo: https obrigatório, sem usuário/senha, sem rede interna (SSRF), sem redirecionamento, timeout de 10 s e resposta limitada a 256 KB.
+- Falha do selo/carimbo: a rotina automática **não entrega o PDF sem o selo** (tenta de novo); o botão manual do advogado entrega o selo simples do LegalOS e grava o aviso em `icp_note`.
+
+**O que isto NÃO é.**
+- Só o **escritório** assina com ICP-Brasil. A assinatura dos clientes continua eletrônica simples/avançada leve (Lei 14.063/2020), não ICP.
+- O verificador oficial do ITI (validar.iti.gov.br) só tratará a cadeia como ICP-Brasil se o A1 for de uma AC credenciada; a conformidade total com as políticas AD-RB/AD-RT (atributos de política, validação de revogação) não é garantida nesta versão: confira no verificador antes de depender disso em juízo.
+- Carimbo do tempo **com valor ICP-Brasil exige contratar uma Autoridade de Carimbo do Tempo credenciada** e informar o endereço dela; um servidor gratuito dá prova extra, mas sem o selo oficial.
+- Não há ainda "o signatário assina com o próprio certificado" (A3/nuvem exigem fluxo interativo de cada fornecedor); fica para uma próxima etapa.
+
+**Banco.** Migração `20270224000000_signature_icp`: tabela `signature_settings` e colunas `icp_*`, `timestamped_at`, `tsa_host`, `icp_note` em `signature_requests`. A variável `SIGNATURE_TSA_ALLOW_LOCAL=1` existe só para testes (permite TSA local).

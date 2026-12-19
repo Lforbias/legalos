@@ -146,6 +146,7 @@ model Organization {
   signatureRequests         SignatureRequest[]
   signatureProviderAccounts SignatureProviderAccount[]
   signatureSigners          SignatureSigner[]
+  signatureSettings         SignatureSettings?
   signatureEvents           SignatureEvent[]
   signatureIdentityChecks   SignatureIdentityCheck[]
   signatureIdentityFiles    SignatureIdentityFile[]
@@ -1943,6 +1944,7 @@ model Certificate {
   credentials      CourtCredential[]
   portalAccesses   PortalAccess[]
   portalIdentities PortalIdentity[]
+  signatureSettings SignatureSettings[]
 
   @@unique([organizationId, fingerprintSha256])
   @@index([organizationId, revokedAt])
@@ -5396,6 +5398,12 @@ model SignatureRequest {
   sealedAt            DateTime?       @map("sealed_at") @db.Timestamptz(3)
   /// Etapa opcional: o signatário envia documento com foto e selfie; uma pessoa do escritório confere antes da assinatura contar.
   requireIdentity     Boolean         @default(false) @map("require_identity")
+  icpSubject          String?         @map("icp_subject")
+  icpIssuer           String?         @map("icp_issuer")
+  icpSerial           String?         @map("icp_serial")
+  timestampedAt       DateTime?       @map("timestamped_at") @db.Timestamptz(3)
+  tsaHost             String?         @map("tsa_host")
+  icpNote             String?         @map("icp_note")
 
   organization    Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   client          Client?                  @relation(fields: [clientId], references: [id], onDelete: SetNull)
@@ -5559,4 +5567,21 @@ model SignatureIdentityFile {
 
   @@index([organizationId, checkId])
   @@map("signature_identity_files")
+}
+
+/// Configuração do selo ICP-Brasil e do carimbo do tempo da Assinatura LegalOS (uma por escritório).
+model SignatureSettings {
+  id                String    @id @default(uuid()) @db.Uuid
+  organizationId    String    @unique @map("organization_id") @db.Uuid
+  sealCertificateId String?   @map("seal_certificate_id") @db.Uuid
+  tsaUrl            String?   @map("tsa_url")
+  tsaEnabled        Boolean   @default(false) @map("tsa_enabled")
+  updatedById       String?   @map("updated_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  certificate  Certificate? @relation(fields: [sealCertificateId], references: [id], onDelete: SetNull)
+
+  @@map("signature_settings")
 }

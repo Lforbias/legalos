@@ -25,6 +25,8 @@ export type CertData = {
   completedAt: Date;
   consentTextHash: string;
   signers: CertSigner[];
+  /** Selo ICP-Brasil do escritório que será aplicado ao arquivo (assinatura digital do PDF). */
+  icp?: { subject: string; issuer: string | null; serial: string; tsaHost: string | null };
 };
 
 /** Abre o PDF para conferir que é válido, não está cifrado e cabe no limite de páginas. Devolve o nº de páginas. */
@@ -151,6 +153,11 @@ export async function sealPdf(original: Buffer, cert: CertData): Promise<Buffer>
   write("Assinatura eletrônica (Lei 14.063/2020 e MP 2.200-2/2001, art. 10, § 2º): cada signatário recebeu um link pessoal e de uso único, leu o documento, digitou o nome, aceitou o termo de ciência e confirmou o código de 6 dígitos enviado ao e-mail ou WhatsApp cadastrado. Data e hora, IP e navegador foram registrados em trilha de eventos encadeada por hash. Não é assinatura com certificado ICP-Brasil.", { size: 9 });
   write(`Termo de ciência aceito (hash SHA-256): ${cert.consentTextHash}`, { f: mono, size: 8, gap: 4 });
 
+  if (cert.icp) {
+    write("Assinatura digital ICP-Brasil do escritório", { f: bold, size: 11, gap: 2 });
+    write(`Este arquivo recebe a assinatura digital do escritório com certificado ICP-Brasil: ${cert.icp.subject}${cert.icp.issuer ? ` (emissor: ${cert.icp.issuer})` : ""}, série ${cert.icp.serial}. Confira o painel de assinaturas do leitor de PDF. Esta assinatura vale para o escritório; as assinaturas dos signatários acima são eletrônicas simples.`, { size: 9 });
+    if (cert.icp.tsaHost) write(`Carimbo do tempo (RFC 3161) solicitado a ${cert.icp.tsaHost}.`, { size: 9 });
+  }
   const all = doc.getPages();
   const certPages = all.slice(originalPages);
   certPages.forEach((p, i) => p.drawText(`Certificado ${i + 1}/${certPages.length} · pedido ${cert.requestId} · LegalOS`, { x: M, y: 28, size: 7.5, font, color: rgb(0.45, 0.47, 0.5) }));

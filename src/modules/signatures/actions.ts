@@ -6,7 +6,7 @@ import { parse, runAction } from "@/server/action-helpers";
 import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, syncSignatureNow } from "@/server/services/assinaai.service";
 import { listDocuments } from "@/server/services/document.service";
 import { decideIdentity, getIdentityReview, purgeIdentityFiles, type DecideResult, type IdentityReview } from "@/server/services/signature-identity.service";
-import { getLegalosTrail, reissueLinks, sealRequestNow, type LegalosTrail } from "@/server/services/signature-legalos.service";
+import { getLegalosTrail, reissueLinks, saveSealSettings, sealRequestNow, testSealSettings, type LegalosTrail } from "@/server/services/signature-legalos.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -138,5 +138,22 @@ export async function purgeIdentityAction(checkId: string): Promise<ActionState>
     await purgeIdentityFiles(ctx, parse(uuidSchema, checkId));
     refresh();
     return undefined;
+  });
+}
+
+export async function saveSealSettingsAction(input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await saveSealSettings(ctx, input);
+    revalidatePath("/assinaturas");
+    return undefined;
+  });
+}
+
+export async function testSealSettingsAction(): Promise<ActionState<{ subject: string; issuer: string | null; timestamped: boolean }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await testSealSettings(ctx);
+    return { subject: r.subject, issuer: r.issuer, timestamped: r.timestamped };
   });
 }
