@@ -100,6 +100,10 @@ export default async function ClientDetailPage({ params, searchParams }: { param
                 <Item label={client.type === "PERSON" ? "Nome social" : "Nome fantasia"}>{client.tradeName}</Item>
                 <Item label={client.type === "PERSON" ? "CPF" : "CNPJ"}>{client.document ? formatDocument(client.type, client.document) : null}</Item>
                 {client.type === "PERSON" ? <Item label="Data de nascimento">{client.birthDate ? formatDate(client.birthDate, "UTC") : null}</Item> : null}
+                {client.type === "PERSON" ? <Item label="RG">{client.rg}</Item> : null}
+                {client.type === "PERSON" ? <Item label="Estado civil">{client.maritalStatus}</Item> : null}
+                {client.type === "PERSON" ? <Item label="Nacionalidade">{client.nationality}</Item> : null}
+                {client.type === "PERSON" ? <Item label="Profissão">{client.profession}</Item> : null}
                 <Item label="E-mail">{client.email ? <a href={`mailto:${client.email}`} className="break-all hover:underline">{client.email}</a> : null}</Item>
                 <Item label="Telefone">{client.phone ? <a href={`tel:${client.phone}`} className="hover:underline">{formatPhone(client.phone)}</a> : null}</Item>
                 <div className="sm:col-span-2">

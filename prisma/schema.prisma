@@ -534,6 +534,10 @@ model Client {
   email             String?
   phone             String?
   birthDate         DateTime?          @map("birth_date") @db.Date
+  rg                String?
+  maritalStatus     String?            @map("marital_status")
+  nationality       String?
+  profession        String?
   tags              String[]
   notes             String?
   addressZip        String?            @map("address_zip")

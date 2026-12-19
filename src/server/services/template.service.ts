@@ -137,6 +137,10 @@ async function collectValues(ctx: TenantContext, owner: { caseId?: string | null
     if (!cl) throw new NotFoundError("Cliente não encontrado.");
     values["cliente.nome"] = cl.name;
     values["cliente.documento"] = cl.document ? formatDocument(cl.type, cl.document) : null;
+    values["cliente.rg"] = cl.rg;
+    values["cliente.estado_civil"] = cl.maritalStatus;
+    values["cliente.nacionalidade"] = cl.nationality;
+    values["cliente.profissao"] = cl.profession;
     values["cliente.email"] = cl.email;
     values["cliente.telefone"] = cl.phone ? formatPhone(cl.phone) : null;
     const street = [cl.addressStreet, cl.addressNumber].filter(Boolean).join(", ");
