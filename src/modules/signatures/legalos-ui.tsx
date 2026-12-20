@@ -20,7 +20,7 @@ import { SIGNATURE_KINDS, SIGNATURE_KIND_LABEL } from "./schemas";
 
 export type LegalosView = {
   requireIdentity: boolean;
-  signers: { id: string; position: number; name: string; status: string; channel: string; identity: { decision: string; ocrStatus: string } | null }[];
+  signers: { id: string; position: number; name: string; status: string; channel: string; hasPhone: boolean; identity: { decision: string; ocrStatus: string } | null }[];
   sequential: boolean;
   expired: boolean;
   expiresLabel: string | null;
@@ -73,6 +73,13 @@ export function LegalosRowExtras({ id, status, legalos, canWrite }: { id: string
       {run.done ? <div className="mt-1"><Alert tone="success">{run.done}</Alert></div> : null}
       <LinksAlert links={links} />
       <div className="mt-1 flex flex-wrap items-center gap-2">
+        {pending && canWrite ? legalos.signers.filter((s) => s.status === "PENDING").map((s) => (
+          <Button key={s.id} type="button" size="sm" variant="ghost" loading={run.pending} disabled={!s.hasPhone} data-testid="legalos-reissue-whatsapp"
+            title={s.hasPhone ? "Gera um link novo (o anterior deixa de valer) e manda pelo WhatsApp do escritório." : "Este signatário não tem celular cadastrado."}
+            onClick={() => run.run(() => reissueLegalosAction(id, s.id, "WHATSAPP"), `Link novo enviado por WhatsApp a ${s.name}; o anterior deixou de valer.`, (d) => setLinks(d?.links ?? []))}>
+            Enviar por WhatsApp{legalos.signers.length > 1 ? ` (${s.name.split(" ")[0]})` : ""}
+          </Button>
+        )) : null}
         {pending && canWrite ? <Button type="button" size="sm" variant="ghost" loading={run.pending} data-testid="legalos-reissue" onClick={() => run.run(() => reissueLegalosAction(id), "Link reenviado; o anterior deixou de valer.", (d) => setLinks(d?.links ?? []))}>Reenviar link</Button> : null}
         {legalos.requireIdentity && canWrite ? <Button type="button" size="sm" variant="ghost" data-testid="legalos-identity-toggle" onClick={() => setReviewing((x) => !x)}>{reviewing ? "Ocultar conferência de identidade" : "Conferir identidade"}</Button> : null}
         <Button type="button" size="sm" variant="ghost" data-testid="legalos-trail-toggle" onClick={() => (trail ? setTrail(null) : void loadTrail())}>{trail ? "Ocultar trilha" : "Ver trilha de evidências"}</Button>
@@ -270,11 +277,21 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
         {signers.map((s, i) => (
           <div key={i} className="grid gap-2 rounded border border-border p-2 sm:grid-cols-5" data-testid="legalos-signer">
             <Field label={`Nome completo ${i + 1}`} htmlFor={`lg-sn-${i}`}><Input id={`lg-sn-${i}`} value={s.name} onChange={(e) => setSigner(i, { name: e.target.value })} maxLength={200} /></Field>
-            <Field label="Canal" htmlFor={`lg-sc-${i}`}>
-              <Select id={`lg-sc-${i}`} value={s.channel} onChange={(e) => setSigner(i, { channel: e.target.value as SignerDraft["channel"] })}>
-                <option value="EMAIL">E-mail</option>{whatsapp ? <option value="WHATSAPP">WhatsApp</option> : null}
-              </Select>
-            </Field>
+            <div role="radiogroup" aria-label={`Canal do signatário ${i + 1}`} className="flex flex-col gap-1" data-testid="legalos-channel">
+              <span className="text-sm font-medium">Enviar por</span>
+              <div className="flex gap-1">
+                {(["EMAIL", "WHATSAPP"] as const).map((ch) => {
+                  const off = ch === "WHATSAPP" && !whatsapp;
+                  const on = s.channel === ch;
+                  return (
+                    <button key={ch} type="button" role="radio" aria-checked={on} disabled={off} data-testid={`legalos-channel-${ch.toLowerCase()}`}
+                      title={off ? "O WhatsApp do escritório não está conectado (veja o passo a passo acima)." : undefined}
+                      className={`rounded-md border px-3 py-1.5 text-sm ${on ? "border-primary bg-primary text-white" : "border-border bg-card"} ${off ? "cursor-not-allowed opacity-50" : ""}`}
+                      onClick={() => setSigner(i, { channel: ch })}>{ch === "EMAIL" ? "E-mail" : "WhatsApp"}</button>
+                  );
+                })}
+              </div>
+            </div>
             {s.channel === "EMAIL"
               ? <Field label="E-mail" htmlFor={`lg-se-${i}`}><Input id={`lg-se-${i}`} type="email" value={s.email} onChange={(e) => setSigner(i, { email: e.target.value })} maxLength={254} /></Field>
               : <Field label="Celular com DDD" htmlFor={`lg-sp-${i}`}><Input id={`lg-sp-${i}`} value={s.phone} onChange={(e) => setSigner(i, { phone: e.target.value })} maxLength={30} /></Field>}

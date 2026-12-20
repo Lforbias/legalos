@@ -53,3 +53,9 @@ Com o WhatsApp conectado aparece **Enviar mensagem de teste**: manda uma mensage
 - Token recusado (190): gerar token novo e reconectar.
 
 > Estado honesto: o envio por modelo foi escrito conforme a documentação pública da Cloud API e testado com a Meta **simulada**. Faça o primeiro teste real com a mensagem de teste.
+
+## WhatsApp na tela (criação e reenvio)
+
+- **Criação do pedido**: cada signatário tem os botões **E-mail | WhatsApp** (antes era uma lista). Com o WhatsApp do escritório desconectado, o botão aparece desligado com a explicação, e o passo a passo fica logo acima.
+- **Reenvio por WhatsApp** (linha de cada pedido pendente, em Assinaturas e na aba Documentos): "Enviar por WhatsApp" gera um link novo (o anterior deixa de valer) e manda pelo WhatsApp do escritório, mesmo para quem foi cadastrado só com e-mail, desde que tenha celular válido. O código de verificação continua indo pelo canal cadastrado. Sem celular ou com o WhatsApp desconectado, o botão recusa e explica o motivo. Se a entrega falhar, o link aparece para o escritório repassar.
+- No servidor atual o WhatsApp é por **QR-Code** (texto livre, sem modelos da Meta); as regras de modelo aprovado só valem para a API oficial.

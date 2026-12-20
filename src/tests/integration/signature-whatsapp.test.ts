@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db/client";
 import { WhatsappApiError } from "@/lib/whatsapp/client";
 import { uploadDocument } from "@/server/services/document.service";
-import { createLegalosRequest, legalosCapabilities, sendPublicCode } from "@/server/services/signature-legalos.service";
+import { createLegalosRequest, legalosCapabilities, reissueLinks, sendPublicCode } from "@/server/services/signature-legalos.service";
 import { sendSignatureTest, whatsappSetup } from "@/server/services/signature-whatsapp.service";
 import { makeOrgWithOwner } from "./helpers";
 
@@ -124,6 +124,28 @@ describe("Assinatura LegalOS — WhatsApp guiado, modelos e alternativa por e-ma
     expect(c.links).toHaveLength(1);
     expect(c.notes[0]).toMatch(/não recebe mensagens pelo WhatsApp/);
     expect(sent.some((m) => m.channel === "EMAIL")).toBe(false);
+  });
+
+  it("reenviar por WhatsApp: signatário de e-mail com celular recebe o link novo pelo WhatsApp (o anterior deixa de valer); sem celular ou sem WhatsApp conectado, recusa com o motivo", async () => {
+    await setAccount({});
+    const withPhone = await mk({ channel: "EMAIL", email: "maria.wa@example.test", phone: "11987654321" });
+    const noPhone = await mk({ channel: "EMAIL", email: "sem.celular@example.test" });
+    sent.length = 0;
+    const out = await reissueLinks(A.ctx, withPhone.id, undefined, new Date(), "WHATSAPP");
+    expect(out.sent).toBe(1);
+    expect(sent.filter((m) => m.channel === "EMAIL")).toHaveLength(0);
+    const wa = sent.filter((m) => m.channel === "WHATSAPP");
+    expect(wa).toHaveLength(1);
+    expect(wa[0]!.to).toBe("5511987654321");
+    expect(wa[0]!.text + (wa[0]!.params ?? []).join(" ")).toMatch(/\/assinar\/[A-Za-z0-9_-]{43}/);
+
+    await expect(reissueLinks(A.ctx, noPhone.id, undefined, new Date(), "WHATSAPP")).rejects.toThrow(/celular válido/);
+    await setAccount({ enabled: false });
+    await expect(reissueLinks(A.ctx, withPhone.id, undefined, new Date(), "WHATSAPP")).rejects.toThrow(/não está conectado/);
+    // sem escolher WhatsApp, o reenvio continua indo pelo canal cadastrado (e-mail)
+    sent.length = 0;
+    await reissueLinks(A.ctx, withPhone.id);
+    expect(sent.map((m) => m.channel)).toEqual(["EMAIL"]);
   });
 
   it("mensagem de teste: vai ao celular informado, sem link real, e traduz recusas", async () => {

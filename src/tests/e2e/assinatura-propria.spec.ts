@@ -99,6 +99,9 @@ test("Assinatura LegalOS: criar → abrir o link → código → assinar → PDF
     const panel = page.getByTestId("signatures-panel");
     await panel.getByTestId("legalos-send").locator("summary").click();
     const form = panel.getByTestId("legalos-form");
+    // canal visível: E-mail marcado; WhatsApp aparece, mas desligado e explicado enquanto o WhatsApp do escritório não está conectado
+    await expect(form.getByTestId("legalos-channel-email")).toHaveAttribute("aria-checked", "true");
+    await expect(form.getByTestId("legalos-channel-whatsapp")).toBeDisabled();
     await form.getByLabel("Nome do documento para assinar").fill(`Procuração LegalOS ${id}`);
     await form.getByLabel("Enviar PDF novo").check();
     await form.getByLabel("Arquivo PDF (até 8 MB)").setInputFiles({ name: "procuracao.pdf", mimeType: "application/pdf", buffer: await pdfBuffer() });
@@ -109,6 +112,7 @@ test("Assinatura LegalOS: criar → abrir o link → código → assinar → PDF
     await expect(row).toHaveCount(1);
     await expect(row).toHaveAttribute("data-status", "PENDING");
     await expect(row.getByTestId("legalos-extras")).toContainText("Assinatura LegalOS");
+    await expect(row.getByTestId("legalos-reissue-whatsapp")).toBeDisabled(); // signatário só com e-mail: sem celular para o WhatsApp
 
     // ---- o link chegou por e-mail (sorvedouro); o signatário abre sem login
     const linkMail = await waitMail(sink.mails, email, /\/assinar\//);

@@ -84,10 +84,10 @@ export async function resendSignatureAction(id: string): Promise<ActionState> {
 }
 
 // ---- Assinatura LegalOS (provider próprio)
-export async function reissueLegalosAction(id: string, signerId?: string): Promise<ActionState<{ sent: number; links: { signerId: string; name: string; url: string }[] }>> {
+export async function reissueLegalosAction(id: string, signerId?: string, via?: "WHATSAPP"): Promise<ActionState<{ sent: number; links: { signerId: string; name: string; url: string }[] }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const r = await reissueLinks(ctx, parse(uuidSchema, id), signerId ? parse(uuidSchema, signerId) : undefined);
+    const r = await reissueLinks(ctx, parse(uuidSchema, id), signerId ? parse(uuidSchema, signerId) : undefined, new Date(), via === "WHATSAPP" ? "WHATSAPP" : undefined);
     refresh();
     return r;
   });
