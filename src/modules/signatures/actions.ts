@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { ValidationError } from "@/lib/permissions/check";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { connectAssinaAi, disconnectAssinaAi, resendViaAssinaAi, saveSignedDocumentNow, syncSignatureNow } from "@/server/services/assinaai.service";
@@ -8,7 +9,7 @@ import { listDocuments } from "@/server/services/document.service";
 import { decideIdentity, getIdentityReview, purgeIdentityFiles, type DecideResult, type IdentityReview } from "@/server/services/signature-identity.service";
 import { createSignatureTemplates, sendSignatureTest } from "@/server/services/signature-whatsapp.service";
 import { syncTemplates } from "@/server/services/whatsapp-account.service";
-import { getLegalosTrail, reissueLinks, saveSealSettings, sealRequestNow, testSealSettings, type LegalosTrail } from "@/server/services/signature-legalos.service";
+import { getLegalosTrail, reissueLinks, removeSealCertificate, saveSealSettings, uploadSealCertificate, sealRequestNow, testSealSettings, type LegalosTrail } from "@/server/services/signature-legalos.service";
 import { createSignature, registerReminder, resolveSignature } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -166,6 +167,29 @@ export async function saveSealSettingsAction(input: unknown): Promise<ActionStat
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await saveSealSettings(ctx, input);
+    revalidatePath("/assinaturas");
+    return undefined;
+  });
+}
+
+export async function uploadSealCertificateAction(formData: FormData): Promise<ActionState<{ id: string }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const file = formData.get("file");
+    const password = formData.get("password");
+    const label = formData.get("label");
+    if (!(file instanceof File) || typeof password !== "string" || typeof label !== "string") throw new ValidationError("Confira o arquivo, a senha e o nome do certificado.");
+    if (!file.size || file.size > 100 * 1024) throw new ValidationError("O arquivo deve ter até 100 KB (certificado A1 em .pfx ou .p12).");
+    const c = await uploadSealCertificate(ctx, { file: Buffer.from(await file.arrayBuffer()), password, label });
+    revalidatePath("/assinaturas");
+    return { id: c.id };
+  });
+}
+
+export async function removeSealCertificateAction(id: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await removeSealCertificate(ctx, parse(uuidSchema, id));
     revalidatePath("/assinaturas");
     return undefined;
   });

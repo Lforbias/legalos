@@ -10,7 +10,7 @@ import { toAssinaAiStatusView, toSignatureViews } from "@/modules/signatures/vie
 import { can } from "@/server/context";
 import { assinaAiStatus } from "@/server/services/assinaai.service";
 import { SealSettingsForm } from "@/modules/signatures/seal-settings-ui";
-import { getSealSettings, legalosCapabilities } from "@/server/services/signature-legalos.service";
+import { canAdminSeal, getSealSettings, legalosCapabilities } from "@/server/services/signature-legalos.service";
 import { listSignatures, signatureCounts } from "@/server/services/signature.service";
 import { requireTenant } from "@/server/session";
 
@@ -32,7 +32,7 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
   const current = FILTERS.find((f) => f.key === sp.status) ?? FILTERS[0]!;
   const [rows, counts, assina, caps] = await Promise.all([listSignatures(ctx, { status: current.status }), signatureCounts(ctx), assinaAiStatus(ctx), legalosCapabilities(ctx)]);
   const canWrite = can(ctx, "documents:write");
-  const canSeal = can(ctx, "certificates:manage") && can(ctx, "certificates:sign");
+  const canSeal = canAdminSeal(ctx);
   const seal = canSeal ? await getSealSettings(ctx) : null;
   return (
     <div className="mx-auto max-w-4xl" data-testid="signatures-page">
