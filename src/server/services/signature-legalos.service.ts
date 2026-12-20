@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { db, type Tx } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { getMailer, sendMailSafe } from "@/lib/mail/mailer";
-import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { OWNER_ROLE_KEY } from "@/lib/permissions/roles";
 import { limiters } from "@/lib/security/rate-limit";
 import {
@@ -16,7 +16,7 @@ import { FACE_LIVENESS_LABEL, type FaceLiveness } from "@/lib/signatures/face";
 import { IDENTITY_KIND_LABEL, OCR_LABEL, identityNotice, identityNoticeHash, identityRetentionDays, type IdentityKind } from "@/lib/signatures/identity";
 import { signPdfPades } from "@/lib/signatures/pades";
 import { inspectPdf, sealPdf, type CertData, type CertSigner } from "@/lib/signatures/seal";
-import { certKey, openBytes } from "@/lib/security/pfx";
+import { certKey, openBytes, parsePfx, sealBytes } from "@/lib/security/pfx";
 import { ocrTools } from "@/lib/ocr/extract";
 import { getObjectStream } from "@/lib/storage/local-storage";
 import { normalizeWaId } from "@/lib/whatsapp/phone";
@@ -784,9 +784,13 @@ const sealSettingsSchema = z.object({
 });
 export type SealSettingsView = { certificateId: string | null; tsaEnabled: boolean; tsaUrl: string | null; certificates: { id: string; label: string; subjectCn: string; notAfter: Date }[]; vault: boolean };
 
+/**
+ * Quem administra o selo ICP. Confere as permissões direto no perfil (`ctx.permissions`), sem o filtro `can()`: com o módulo judicial retirado,
+ * `can()` nega toda permissão `certificates:*`, e o selo é um uso próprio do cofre, separado do judicial.
+ */
+export const canAdminSeal = (ctx: TenantContext): boolean => ctx.permissions.has("certificates:manage") && ctx.permissions.has("certificates:sign");
 function assertSealAdmin(ctx: TenantContext) {
-  assertCan(ctx, "certificates:manage");
-  assertCan(ctx, "certificates:sign");
+  if (!canAdminSeal(ctx)) throw new ForbiddenError();
 }
 function cleanTsaUrl(raw: string): string {
   let u: URL;
@@ -826,6 +830,56 @@ export async function saveSealSettings(ctx: TenantContext, raw: unknown) {
     update: { sealCertificateId: v.certificateId, tsaEnabled: v.tsaEnabled, tsaUrl, updatedById: ctx.userId },
   });
   await audit({ action: "signature.seal_settings", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "signature_settings", resourceId: ctx.organizationId, metadata: { certificateId: v.certificateId, tsaEnabled: v.tsaEnabled, tsaHost: tsaUrl ? new URL(tsaUrl).host : null }, meta: ctx.meta });
+}
+
+const MAX_PFX_BYTES = 100 * 1024;
+
+/**
+ * Envio do certificado A1 do escritório para o selo ICP-Brasil (o módulo judicial de certificados foi removido; este é o único caminho).
+ * Mesmo cuidado do cofre: cifrado com CERT_ENCRYPTION_KEY, exige verificação em duas etapas, poder de gerenciar e de assinar com certificados, e fica na auditoria.
+ * Entra como "somente consulta" (não serve para nenhum outro uso além do selo, que é autorizado ao escolhê-lo nas configurações).
+ */
+export async function uploadSealCertificate(ctx: TenantContext, input: { file: Buffer; password: string; label: string }): Promise<{ id: string; label: string }> {
+  assertSealAdmin(ctx);
+  const key = certKey();
+  if (!key) throw new ConflictError("O cofre de certificados não está configurado neste servidor (falta CERT_ENCRYPTION_KEY).");
+  const mfa = await db.userMfa.findUnique({ where: { userId: ctx.userId }, select: { enabledAt: true } });
+  if (!mfa?.enabledAt) throw new ConflictError("Ative a verificação em duas etapas em Minha conta para enviar um certificado digital.");
+  if (!limiters.signatureSettings.check(`cert:${ctx.userId}`)) throw new ValidationError("Muitas tentativas. Aguarde alguns minutos e tente de novo.");
+  const label = input.label.trim();
+  if (!label || label.length > 120) throw new ValidationError("Informe um nome de até 120 caracteres.", { label: ["Nome obrigatório (até 120 caracteres)."] });
+  if (!input.password) throw new ValidationError("Informe a senha do certificado.", { password: ["Senha obrigatória."] });
+  if (input.file.length === 0 || input.file.length > MAX_PFX_BYTES) throw new ValidationError("Arquivo inválido (máximo de 100 KB). Use o certificado A1 em .pfx ou .p12.", { file: ["Arquivo inválido."] });
+  let info: ReturnType<typeof parsePfx>;
+  try { info = parsePfx(input.file, input.password); } catch { throw new ValidationError("Não consegui abrir o certificado. Confira a senha e se é um A1 em .pfx ou .p12.", { password: ["Senha incorreta ou arquivo inválido."] }); }
+  const now = new Date();
+  if (info.notAfter <= now) throw new ValidationError("Este certificado já está vencido.", { file: ["Certificado vencido."] });
+  if (info.notBefore > now) throw new ValidationError("Este certificado ainda não é válido (data de início no futuro).", { file: ["Certificado ainda não vigente."] });
+  try {
+    const c = await db.certificate.create({
+      data: {
+        organizationId: ctx.organizationId, consultationOnly: true, ownerUserId: ctx.userId, label, subjectCn: info.subjectCn, documentHint: info.documentHint, issuerCn: info.issuerCn, serialNumber: info.serialNumber,
+        fingerprintSha256: info.fingerprintSha256, notBefore: info.notBefore, notAfter: info.notAfter, pfxEnc: sealBytes(input.file, key), passEnc: sealBytes(Buffer.from(input.password, "utf8"), key), createdById: ctx.userId,
+      },
+      select: { id: true },
+    });
+    await audit({ action: "certificate.upload", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "certificate", resourceId: c.id, metadata: { purpose: "signature_seal", fingerprint: info.fingerprintSha256.slice(0, 16) }, meta: ctx.meta });
+    return { id: c.id, label };
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw new ConflictError("Este certificado já está cadastrado neste escritório.");
+    throw err;
+  }
+}
+
+/** Remove um certificado enviado: apaga o arquivo e a senha cifrados (irreversível) e, se ele era o do selo, desliga o selo. */
+export async function removeSealCertificate(ctx: TenantContext, id: string): Promise<void> {
+  assertSealAdmin(ctx);
+  const mfa = await db.userMfa.findUnique({ where: { userId: ctx.userId }, select: { enabledAt: true } });
+  if (!mfa?.enabledAt) throw new ConflictError("Ative a verificação em duas etapas em Minha conta para remover um certificado digital.");
+  const res = await db.certificate.updateMany({ where: { id, organizationId: ctx.organizationId, revokedAt: null }, data: { revokedAt: new Date(), revokedById: ctx.userId, pfxEnc: "", passEnc: "" } });
+  if (res.count !== 1) throw new NotFoundError("Certificado não encontrado ou já removido.");
+  await db.signatureSettings.updateMany({ where: { organizationId: ctx.organizationId, sealCertificateId: id }, data: { sealCertificateId: null, tsaEnabled: false, updatedById: ctx.userId } });
+  await audit({ action: "certificate.revoke", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "certificate", resourceId: id, metadata: { purpose: "signature_seal" }, meta: ctx.meta });
 }
 
 /** "Testar": assina um PDF de exemplo com o certificado e o carimbo configurados, sem guardar nada. */

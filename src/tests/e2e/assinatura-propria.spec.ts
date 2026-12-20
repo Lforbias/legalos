@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { expect, test } from "@playwright/test";
+import { makeTestPfx } from "../fixtures/make-pfx";
 import { completeWelcomeOnboarding } from "./support/welcome";
 
 const SMTP_PORT = 3196;
@@ -367,4 +368,24 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
   } finally {
     await sink.close();
   }
+});
+
+test("Selo ICP-Brasil: o titular vê o card em Assinaturas, abre o envio do certificado A1 e, sem verificação em duas etapas, recebe o aviso do que falta", async ({ page }) => {
+  const id = crypto.randomUUID().slice(0, 8);
+  await page.goto("/register");
+  await page.getByLabel("Nome completo").fill("Pessoa Selo");
+  await page.getByLabel("E-mail").fill(`selo-${id}@example.test`);
+  await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
+  await page.getByRole("button", { name: "Criar conta", exact: true }).click();
+  await completeWelcomeOnboarding(page, `Escritório Selo ${id}`);
+  await page.goto("/assinaturas");
+  const card = page.getByTestId("seal-card");
+  await expect(card).toBeVisible(); // com o módulo judicial retirado, o filtro geral de permissões escondia este card
+  await expect(card.getByTestId("seal-no-cert")).toContainText("Envie o certificado do escritório abaixo");
+  const up = card.getByTestId("seal-upload");
+  await expect(up).toBeVisible();
+  await up.getByLabel("Arquivo do certificado (.pfx ou .p12)").setInputFiles({ name: "a1.pfx", mimeType: "application/x-pkcs12", buffer: makeTestPfx({ password: "senha-a1", cn: "ESCRITORIO TESTE:12345678000199" }) });
+  await up.getByLabel("Senha do certificado").fill("senha-a1");
+  await up.getByTestId("seal-upload-submit").click();
+  await expect(up).toContainText(/verificação em duas etapas/i);
 });
