@@ -242,7 +242,8 @@ async function mustFindOwn(ctx: TenantContext, id: string) {
 }
 
 /** Reenvia o link (token novo; o anterior para de valer). Conta como cobrança. Sem `signerId`, reenvia a todos que podem assinar agora. */
-export async function reissueLinks(ctx: TenantContext, requestId: string, signerId?: string, now = new Date()): Promise<{ sent: number; links: { signerId: string; name: string; url: string }[] }> {
+/** `via: "WHATSAPP"` manda o link novo pelo WhatsApp do escritório mesmo para quem foi cadastrado com e-mail (precisa de celular válido). O código de verificação segue o canal cadastrado. */
+export async function reissueLinks(ctx: TenantContext, requestId: string, signerId?: string, now = new Date(), via?: "WHATSAPP"): Promise<{ sent: number; links: { signerId: string; name: string; url: string }[] }> {
   assertCan(ctx, "documents:write");
   const r = await mustFindOwn(ctx, requestId);
   if (r.status !== "PENDING") throw new ConflictError("Este pedido já foi encerrado.");
@@ -252,6 +253,11 @@ export async function reissueLinks(ctx: TenantContext, requestId: string, signer
   const firstPending = (await db.signatureSigner.findFirst({ where: { requestId, organizationId: ctx.organizationId, status: "PENDING" }, orderBy: { position: "asc" }, select: { position: true } }))?.position;
   const eligible = signers.filter((s) => !r.sequential || s.position === firstPending);
   if (eligible.length === 0) throw new ConflictError("Ainda não é a vez deste signatário.");
+  if (via === "WHATSAPP") {
+    const bad = eligible.find((s) => !s.phone || !normalizeWaId(s.phone));
+    if (bad) throw new ValidationError(`${bad.name} não tem um celular válido cadastrado para receber por WhatsApp.`);
+    if (!(await whatsappSetup(ctx.organizationId)).connected) throw new ConflictError("O WhatsApp do escritório não está conectado. Veja o passo a passo em Assinaturas.");
+  }
   const out: { signerId: string; name: string; url: string }[] = [];
   let sent = 0;
   for (const s of eligible) {
@@ -260,7 +266,7 @@ export async function reissueLinks(ctx: TenantContext, requestId: string, signer
       await tx.signatureSigner.update({ where: { id: s.id }, data: { tokenHash: hashToken(token), tokenExpiresAt: r.expiresAt, tokenUsedAt: null, codeHash: null, codeSalt: null, codeExpiresAt: null, codeAttempts: 0, codeSentCount: 0, codeLastSentAt: null } });
       await appendEvent(tx, { organizationId: ctx.organizationId, requestId, signerId: s.id, type: "LINK_REISSUED", actorUserId: ctx.userId, ip: ctx.meta.ipAddress, userAgent: ctx.meta.userAgent }, now);
     });
-    const delivered = (await sendLink(s, token, { organizationId: ctx.organizationId, title: r.title, expiresAt: r.expiresAt }, true)).ok;
+    const delivered = (await sendLink(via === "WHATSAPP" ? { ...s, channel: "WHATSAPP" } : s, token, { organizationId: ctx.organizationId, title: r.title, expiresAt: r.expiresAt }, true)).ok;
     await db.signatureSigner.update({ where: { id: s.id }, data: { linkSentAt: delivered ? new Date() : null } });
     if (delivered) sent++; else out.push({ signerId: s.id, name: s.name, url: linkUrl(token) });
   }
