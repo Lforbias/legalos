@@ -6,6 +6,7 @@ import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { FACE_BAND_LABEL, FACE_LIVENESS_LABEL, faceMatchBand, type FaceLiveness } from "@/lib/signatures/face";
 import { SIGNATURE_REMIND_OPTIONS } from "@/lib/signatures/elapsed";
 import { OCR_LABEL, SIGNER_STATUS_LABEL } from "@/lib/signatures/legalos-labels";
 import { CasePicker } from "@/modules/cases/case-picker";
@@ -287,7 +288,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
       <div className="sm:col-span-2 text-sm">
         <label className="flex items-center gap-2"><input type="checkbox" checked={v.requireIdentity} disabled={!identityVault} onChange={(e) => setV({ ...v, requireIdentity: e.target.checked })} data-testid="legalos-require-identity" />Exigir documento com foto e selfie (RG/CNH)</label>
         <p className="ml-6 text-xs text-muted">{identityVault
-          ? `O signatário envia as fotos; o sistema lê o CPF e o nome do documento por OCR e compara com o cadastro, mas a assinatura só conta depois de você conferir as imagens e aprovar. Não há reconhecimento facial automático e o OCR não detecta documento falso. As imagens ficam cifradas e são apagadas em até ${retentionDays} dias após a aprovação.${ocr ? "" : " Atenção: o leitor de texto (OCR) não está instalado neste servidor; toda conferência ficará como “precisa de revisão”."}`
+          ? `O signatário envia as fotos; o sistema lê o CPF e o nome do documento por OCR e compara com o cadastro, mas a assinatura só conta depois de você conferir as imagens e aprovar. Se o signatário usar a selfie ao vivo, o aparelho dele mede prova de vida e semelhança com o rosto do documento, só como indício; o OCR e a máquina não detectam documento falso. As imagens ficam cifradas e são apagadas em até ${retentionDays} dias após a aprovação.${ocr ? "" : " Atenção: o leitor de texto (OCR) não está instalado neste servidor; toda conferência ficará como “precisa de revisão”."}`
           : "Indisponível: falta configurar a chave do cofre (CERT_ENCRYPTION_KEY) no servidor."}</p>
       </div>
       <label className="flex items-center gap-2 text-sm" title="Exige cliente no pedido. Ao concluir, o PDF selado vai para o portal do cliente e ele é avisado por e-mail (ou WhatsApp)."><input type="checkbox" data-testid="legalos-share-portal" checked={v.shareWithPortal} onChange={(e) => setV({ ...v, shareWithPortal: e.target.checked })} />Compartilhar o PDF selado com o cliente no portal e avisá-lo ao concluir</label>
@@ -350,6 +351,10 @@ function IdentityReviewPanel({ requestId, onLinks }: { requestId: string; onLink
                 <span className={c.ocrStatus === "MATCH" ? "text-success" : "text-danger"} data-testid="identity-ocr-label">{c.ocrLabel}</span>
                 {" · "}CPF {c.cpfMatch ? "confere" : c.cpfRead ? "lido, mas diferente do cadastro" : "não lido"} · nome {c.nameMatch ? "confere" : `${c.nameScore}% encontrado`}
                 {" · "}envio {c.attempt} em {new Date(c.createdAt).toLocaleString("pt-BR")} · <strong data-testid="identity-decision">{c.decisionLabel}</strong>
+              </p>
+              <p className="text-muted" data-testid="identity-face" data-liveness={c.face.liveness} data-match={c.face.matchScore ?? ""}>
+                Sugestão da máquina (só indício, quem decide é você): {FACE_LIVENESS_LABEL[c.face.liveness as FaceLiveness] ?? c.face.liveness}
+                {c.face.liveness === "SKIPPED" ? "" : ` · ${FACE_BAND_LABEL[faceMatchBand(c.face.matchScore)]}${c.face.matchScore != null ? ` (${c.face.matchScore}/100)` : ""}`}
               </p>
               {c.decisionNote ? <p className="text-muted">Observação: {c.decisionNote}</p> : null}
               {c.purged ? <p className="text-muted">Imagens apagadas (hashes e resultado ficam registrados).</p> : (

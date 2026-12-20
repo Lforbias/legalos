@@ -182,7 +182,7 @@ describe("Assinatura LegalOS — verificação de identidade (documento + selfie
         const text = (await run("pdftotext", ["-layout", path.join(dir, "s.pdf"), "-"])).stdout.replace(/\s+/g, " ");
         for (const f of check.files) expect(text.replace(/ /g, "")).toContain(f.sha256);
         expect(text).toContain("Conferido pelo OCR");
-        expect(text).toMatch(/Sem reconhecimento facial automático/);
+        expect(text).toMatch(/decisão final foram de pessoa do escritório/);
       } finally { await rm(dir, { recursive: true, force: true }); }
     }
 
@@ -305,6 +305,26 @@ describe("Assinatura LegalOS — verificação de identidade (documento + selfie
     await expect(decideIdentity(A.ctx, first.id, { decision: "APPROVED", confirmedViewing: true })).rejects.toBeInstanceOf(ConflictError);
   });
 
+  it("selfie guiada: o relatório facial (prova de vida e semelhança) é guardado como indício, aparece na revisão e na trilha, e não decide nada", async () => {
+    const email = "maria.face@example.test";
+    const created = await mk({ signers: [{ name: "Maria da Silva", channel: "EMAIL", email, cpf: CPF_MARIA }] });
+    const token = linkOf(email);
+    const face = { engine: "human-3.3.6", liveness: "PASSED" as const, challenges: ["TURN", "BLINK"] as ("TURN" | "BLINK")[], realScore: 88, liveScore: 74, matchScore: 41 };
+    await submitIdentity(token, { accepted: true, files: imgs(), face }, meta());
+    const check = await db.signatureIdentityCheck.findFirstOrThrow({ where: { requestId: created.id } });
+    expect(check).toMatchObject({ faceLiveness: "PASSED", faceChallenges: "TURN,BLINK", faceRealScore: 88, faceLiveScore: 74, faceMatchScore: 41, faceEngine: "human-3.3.6", decision: "PENDING" });
+    const review = await getIdentityReview(A.ctx, created.id);
+    expect(review.signers[0]!.checks[0]!.face).toEqual({ liveness: "PASSED", challenges: ["TURN", "BLINK"], realScore: 88, liveScore: 74, matchScore: 41, engine: "human-3.3.6" });
+    const ev = await db.signatureEvent.findFirstOrThrow({ where: { requestId: created.id, type: "IDENTITY_SUBMITTED" } });
+    expect((ev.data as { face: { matchScore: number; source: string } }).face).toMatchObject({ matchScore: 41, source: "browser" });
+    // semelhança baixa não reprova sozinha: continua aguardando a pessoa do escritório
+    expect(check.decision).toBe("PENDING");
+
+    // reenvio sem relatório (foto da galeria): sem câmera guiada
+    await submitIdentity(token, { accepted: true, files: imgs() }, meta());
+    const second = await getIdentityReview(A.ctx, created.id);
+    expect(second.signers[0]!.checks[0]!.face).toMatchObject({ liveness: "SKIPPED", matchScore: null, challenges: [] });
+  });
   it("limite de envios por link (antiabuso do OCR)", async () => {
     const email = "maria.rate@example.test";
     await mk({ signers: [{ name: "Maria da Silva", channel: "EMAIL", email, cpf: CPF_MARIA }] });

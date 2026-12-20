@@ -5529,6 +5529,14 @@ model SignatureIdentityCheck {
   nameScore          Int       @default(0) @map("name_score")
   nameMatch          Boolean   @default(false) @map("name_match")
   ocrMethod          String?   @map("ocr_method")
+  /// Selfie guiada (calculada no aparelho do signatário, sem enviar imagem a terceiros): é indício para quem confere, nunca decide. PASSED | WEAK | SKIPPED
+  faceLiveness       String?   @map("face_liveness")
+  faceChallenges     String?   @map("face_challenges")
+  faceRealScore      Int?      @map("face_real_score")
+  faceLiveScore      Int?      @map("face_live_score")
+  /// Semelhança do rosto da selfie com o do documento, 0–100 (null = não comparou)
+  faceMatchScore     Int?      @map("face_match_score")
+  faceEngine         String?   @map("face_engine")
   /// PENDING | APPROVED | REJECTED | SUPERSEDED (substituída por um novo envio antes da revisão)
   decision           String    @default("PENDING")
   decidedById        String?   @map("decided_by_id") @db.Uuid

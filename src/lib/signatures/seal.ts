@@ -13,7 +13,7 @@ export type CertSigner = {
   typedName: string | null;
   codeHashShort: string | null;
   /** Só quando o pedido exigiu documento: o que foi conferido e por quem. */
-  identity?: { ocrLabel: string; approvedAt: Date; reviewerName: string | null; files: { label: string; sha256: string }[] } | null;
+  identity?: { ocrLabel: string; approvedAt: Date; reviewerName: string | null; files: { label: string; sha256: string }[]; face?: { livenessLabel: string; matchScore: number | null } | null } | null;
 };
 export type CertData = {
   requestId: string;
@@ -130,7 +130,7 @@ export async function sealPdf(original: Buffer, cert: CertData): Promise<Buffer>
 
   write("Assinaturas", { f: bold, size: 11, gap: 3 });
   for (const s of cert.signers) {
-    ensure(s.identity ? 210 : 110);
+    ensure(s.identity ? 230 : 110);
     page.drawLine({ start: { x: M, y: y - 2 }, end: { x: W - M, y: y - 2 }, thickness: 0.5, color: rgb(0.75, 0.78, 0.82) });
     y -= 6;
     write(`${s.position}. ${s.name}${s.cpfMasked ? `  ·  CPF ${s.cpfMasked}` : ""}`, { f: bold, size: 10.5, gap: 1 });
@@ -143,7 +143,8 @@ export async function sealPdf(original: Buffer, cert: CertData): Promise<Buffer>
     if (s.identity) {
       write(`Identidade: documento com foto e selfie enviados; leitura automática (OCR): ${s.identity.ocrLabel}. Aprovada por ${s.identity.reviewerName ?? "pessoa do escritório"} em ${utc(s.identity.approvedAt)} após conferir as imagens.`, { size: 9 });
       for (const f of s.identity.files) write(`SHA-256 · ${f.label}: ${f.sha256}`, { f: mono, size: 7.5, gap: 1 });
-      write("Sem reconhecimento facial automático: a comparação do rosto foi feita por pessoa.", { size: 8.5 });
+      if (s.identity.face) write(`Selfie guiada: ${s.identity.face.livenessLabel}${s.identity.face.matchScore != null ? `; semelhança com a foto do documento: ${s.identity.face.matchScore}/100` : ""} (indício calculado no aparelho do signatário, sem envio a terceiros).`, { size: 8.5 });
+      write("A conferência do rosto e a decisão final foram de pessoa do escritório; o resultado automático é só indício e não vale como perícia.", { size: 8.5 });
     }
     y -= 4;
   }

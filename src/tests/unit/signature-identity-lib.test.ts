@@ -73,11 +73,12 @@ describe("identidade — retenção e aviso (LGPD)", () => {
     expect(retainUntilFor("REJECTED", t, 365).toISOString()).toBe("2027-03-31T00:00:00.000Z");
     expect(retainUntilFor("PENDING", t, 365).toISOString()).toBe("2027-05-30T00:00:00.000Z");
   });
-  it("o aviso diz base legal, OCR local, ausência de reconhecimento facial, prazo e direito à exclusão; o hash muda com o texto", () => {
+  it("o aviso diz base legal, OCR local, selfie analisada no aparelho sem terceiros, prazo e direito à exclusão; o hash muda com o texto", () => {
     const n = identityNotice("Escritório Teste", 180);
     expect(n).toMatch(/art\. 7º, V e VI/);
     expect(n).toMatch(/OCR/);
-    expect(n).toMatch(/não há reconhecimento facial automático/);
+    expect(n).toMatch(/sem enviar imagem a serviços de terceiros/);
+    expect(n).toMatch(/só um indício/);
     expect(n).toMatch(/180 dias/);
     expect(n).toMatch(/exclusão/);
     expect(identityNoticeHash("Escritório Teste", 180)).toBe(identityNoticeHash("Escritório Teste", 180));
