@@ -5,6 +5,8 @@ import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/form";
+import type { FaceReport } from "@/lib/signatures/face";
+import { FaceCapture, type FaceResult } from "./face-capture";
 import { refuseAsSignerAction, sendSignatureCodeAction, signAsSignerAction } from "./public-actions";
 
 export type IdentityProps = { notice: string; submitted: boolean; retentionDays: number };
@@ -115,14 +117,17 @@ function IdentityStep({ token, notice, done, onDone }: { token: string; notice: 
   const back = React.useRef<HTMLInputElement>(null);
   const selfie = React.useRef<HTMLInputElement>(null);
   const [replace, setReplace] = React.useState(false);
+  const [docFile, setDocFile] = React.useState<File | null>(null);
+  const [face, setFace] = React.useState<FaceResult | null>(null);
+  const [gallery, setGallery] = React.useState(false);
 
   const upload = async () => {
     setErr(null);
     const f = front.current?.files?.[0];
-    const s = selfie.current?.files?.[0];
+    const s = face?.selfie ?? selfie.current?.files?.[0];
     const b = back.current?.files?.[0];
     if (!f) return setErr("Escolha a foto da frente do documento.");
-    if (!s) return setErr("Escolha a selfie.");
+    if (!s) return setErr("Faça a selfie ao vivo ou escolha uma foto.");
     if (!accepted) return setErr("Marque que leu o aviso para enviar.");
     setBusy(true);
     try {
@@ -130,6 +135,7 @@ function IdentityStep({ token, notice, done, onDone }: { token: string; notice: 
       body.set("front", await shrink(f));
       if (b) body.set("back", await shrink(b));
       body.set("selfie", await shrink(s));
+      if (face) body.set("face", JSON.stringify(face.report satisfies FaceReport));
       body.set("accepted", "true");
       const res = await fetch(`/assinar/${token}/identidade`, { method: "POST", body });
       const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -152,9 +158,23 @@ function IdentityStep({ token, notice, done, onDone }: { token: string; notice: 
       <h2 className="text-base font-semibold">Confirme sua identidade</h2>
       <p className="text-xs text-muted">Passo pedido pelo escritório antes da assinatura. Fotos em JPEG ou PNG, com boa luz, sem reflexo e com o texto legível.</p>
       {err ? <Alert tone="error">{err}</Alert> : null}
-      <Field label="Frente do RG ou CNH" htmlFor="id-front"><input id="id-front" ref={front} type="file" accept="image/jpeg,image/png" capture="environment" className="text-sm" /></Field>
+      <Field label="Frente do RG ou CNH" htmlFor="id-front"><input id="id-front" ref={front} type="file" accept="image/jpeg,image/png" capture="environment" className="text-sm" onChange={(e) => { setDocFile(e.target.files?.[0] ?? null); setFace(null); }} /></Field>
       <Field label="Verso do documento (se tiver)" htmlFor="id-back"><input id="id-back" ref={back} type="file" accept="image/jpeg,image/png" capture="environment" className="text-sm" /></Field>
-      <Field label="Selfie (seu rosto, sem óculos escuros ou boné)" htmlFor="id-selfie"><input id="id-selfie" ref={selfie} type="file" accept="image/jpeg,image/png" capture="user" className="text-sm" /></Field>
+      <div className="flex flex-col gap-2" data-testid="identity-selfie">
+        <span className="text-sm font-medium">Selfie (seu rosto, sem óculos escuros ou boné)</span>
+        {!gallery ? (
+          docFile ? (
+            <>
+              <FaceCapture documentFile={docFile} onResult={setFace} onUnavailable={() => setGallery(true)} />
+              <button type="button" className="self-start text-xs text-muted underline" onClick={() => { setGallery(true); setFace(null); }} data-testid="identity-use-gallery">Prefiro enviar uma foto da galeria</button>
+            </>
+          ) : <p className="text-xs text-muted">Escolha primeiro a foto da frente do documento: a selfie ao vivo é comparada com ela.</p>
+        ) : null}
+        <div className={gallery ? "flex flex-col gap-1" : "hidden"}>
+          <Field label="Foto do seu rosto" htmlFor="id-selfie"><input id="id-selfie" ref={selfie} type="file" accept="image/jpeg,image/png" capture="user" className="text-sm" /></Field>
+          <button type="button" className="self-start text-xs text-muted underline" onClick={() => setGallery(false)}>Voltar para a selfie ao vivo</button>
+        </div>
+      </div>
       <label className="flex items-start gap-2 text-xs"><input type="checkbox" className="mt-0.5" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} data-testid="identity-accept" /><span>{notice}</span></label>
       <div><Button type="button" onClick={upload} loading={busy} data-testid="identity-submit">Enviar documento e selfie</Button></div>
     </section>

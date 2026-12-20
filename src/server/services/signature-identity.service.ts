@@ -10,6 +10,7 @@ import {
   DECISION_LABEL, IDENTITY_KINDS, IDENTITY_KIND_LABEL, MAX_IDENTITY_ATTEMPTS, OCR_LABEL, evaluateOcr, identityNoticeHash, identityRetentionDays, imageProblem, retainUntilFor,
   type IdentityKind, type OcrVerdict,
 } from "@/lib/signatures/identity";
+import { FACE_ENGINE, type FaceReport } from "@/lib/signatures/face";
 import { LEGALOS_PROVIDER, hashToken, maskCpf, sha256Hex } from "@/lib/signatures/legalos";
 import { deleteObject, getObjectStream, putObject } from "@/lib/storage/local-storage";
 import { assertCan, type RequestMeta, type TenantContext } from "@/server/context";
@@ -21,7 +22,7 @@ import { GENERIC_LINK_ERROR, allIdentityApproved, appendEvent, findByToken, lock
  * Verificação de identidade (opcional) da assinatura própria.
  * O que prova: quem tinha o link e o código também enviou fotos de um documento cujo texto (lido por OCR no próprio servidor) traz o CPF e o nome cadastrados,
  * e uma pessoa do escritório olhou o documento e a selfie e aprovou. O que NÃO prova: que o documento é autêntico (não detecta falsificação) nem que o rosto
- * da selfie é o do documento (não há reconhecimento facial; é a pessoa quem compara).
+ * da selfie é o do documento: a prova de vida e a semelhança de rosto vêm do aparelho do signatário e são só indício; é a pessoa do escritório quem compara e decide.
  */
 
 const OCR_MAX_CONCURRENT = 2;
@@ -60,7 +61,7 @@ async function readStream(stream: ReadableStream<Uint8Array>, max: number): Prom
 
 // ------------------------------------------------------------------ lado público: envio
 
-export type IdentityUpload = { accepted: boolean; files: { kind: string; buffer: Buffer }[] };
+export type IdentityUpload = { accepted: boolean; files: { kind: string; buffer: Buffer }[]; face?: FaceReport | null };
 
 /** Recebe documento (frente, verso opcional) e selfie, confere tipo/tamanho, lê o documento por OCR, cifra e guarda. Não revela ao signatário o resultado do OCR. */
 export async function submitIdentity(token: string, input: IdentityUpload, meta: RequestMeta, now = new Date()): Promise<{ submitted: true }> {
@@ -110,6 +111,12 @@ export async function submitIdentity(token: string, input: IdentityUpload, meta:
     }
   })();
 
+  // Selfie guiada: leitura feita no aparelho de quem assina (indício). Aqui só validamos o formato e guardamos; quem decide é a pessoa do escritório.
+  const face = input.face ?? null;
+  const faceData = face
+    ? { faceLiveness: face.liveness, faceChallenges: face.challenges.join(",") || null, faceRealScore: face.realScore, faceLiveScore: face.liveScore, faceMatchScore: face.matchScore, faceEngine: (face.engine || FACE_ENGINE).slice(0, 40) }
+    : { faceLiveness: "SKIPPED" as const };
+
   const office = await orgName(f.organizationId);
   const days = identityRetentionDays();
   const noticeHash = identityNoticeHash(office, days);
@@ -136,14 +143,14 @@ export async function submitIdentity(token: string, input: IdentityUpload, meta:
       const check = await tx.signatureIdentityCheck.create({
         data: {
           id: randomUUID(), organizationId: f.organizationId, requestId: f.requestId, signerId: f.id, attempt, ocrStatus: verdict.ocrStatus, cpfRead: verdict.cpfRead, cpfMatch: verdict.cpfMatch,
-          nameScore: verdict.nameScore, nameMatch: verdict.nameMatch, ocrMethod: verdict.method, noticeHash, submittedIp: meta.ipAddress ?? null, submittedUserAgent: meta.userAgent?.slice(0, 300) ?? null,
+          nameScore: verdict.nameScore, nameMatch: verdict.nameMatch, ocrMethod: verdict.method, ...faceData, noticeHash, submittedIp: meta.ipAddress ?? null, submittedUserAgent: meta.userAgent?.slice(0, 300) ?? null,
           retainUntil: retainUntilFor("PENDING", now),
           files: { create: prepared.map((p) => ({ id: p.id, organizationId: f.organizationId, kind: p.kind, mimeType: p.mime, sizeBytes: p.buffer.length, sha256: p.sha256, storageKey: storageKeyOf(f.organizationId, p.id) })) },
         },
       });
       await appendEvent(tx, {
         organizationId: f.organizationId, requestId: f.requestId, signerId: f.id, type: "IDENTITY_SUBMITTED", ip: meta.ipAddress, userAgent: meta.userAgent,
-        data: { checkId: check.id, attempt, ocrStatus: verdict.ocrStatus, cpfMatch: verdict.cpfMatch, nameMatch: verdict.nameMatch, nameScore: verdict.nameScore, noticeHash, files: prepared.map((p) => ({ kind: p.kind, sha256: p.sha256, size: p.buffer.length })) },
+        data: { checkId: check.id, attempt, ocrStatus: verdict.ocrStatus, cpfMatch: verdict.cpfMatch, nameMatch: verdict.nameMatch, nameScore: verdict.nameScore, face: face ? { liveness: face.liveness, challenges: face.challenges, matchScore: face.matchScore, realScore: face.realScore, liveScore: face.liveScore, engine: face.engine, source: "browser" } : null, noticeHash, files: prepared.map((p) => ({ kind: p.kind, sha256: p.sha256, size: p.buffer.length })) },
       }, now);
       await audit({ action: "signature.identity_submitted", organizationId: f.organizationId, userId: null, resourceType: "signature_request", resourceId: f.requestId, metadata: { signerId: f.id, checkId: check.id, attempt, ocrStatus: verdict.ocrStatus }, meta: { ipAddress: meta.ipAddress, userAgent: meta.userAgent, correlationId: meta.correlationId } }, tx);
       return old;
@@ -162,6 +169,7 @@ export type IdentityFileView = { id: string; kind: string; label: string; sizeBy
 export type IdentityCheckView = {
   id: string; attempt: number; ocrStatus: string; ocrLabel: string; cpfRead: boolean; cpfMatch: boolean; nameMatch: boolean; nameScore: number; decision: string; decisionLabel: string;
   decidedAt: Date | null; decisionNote: string | null; createdAt: Date; retainUntil: Date; purged: boolean; files: IdentityFileView[];
+  face: { liveness: string; challenges: string[]; realScore: number | null; liveScore: number | null; matchScore: number | null; engine: string | null };
 };
 export type IdentityReview = { requireIdentity: boolean; signers: { signerId: string; name: string; cpfMasked: string | null; signerStatus: string; checks: IdentityCheckView[] }[] };
 
@@ -187,6 +195,7 @@ export async function getIdentityReview(ctx: TenantContext, requestId: string): 
       signerId: s.id, name: s.name, cpfMasked: maskCpf(s.cpf), signerStatus: s.status,
       checks: s.identityChecks.filter((c) => c.decision !== "SUPERSEDED").map((c) => ({
         id: c.id, attempt: c.attempt, ocrStatus: c.ocrStatus, ocrLabel: OCR_LABEL[c.ocrStatus] ?? c.ocrStatus, cpfRead: c.cpfRead, cpfMatch: c.cpfMatch, nameMatch: c.nameMatch, nameScore: c.nameScore,
+        face: { liveness: c.faceLiveness ?? "SKIPPED", challenges: c.faceChallenges ? c.faceChallenges.split(",") : [], realScore: c.faceRealScore, liveScore: c.faceLiveScore, matchScore: c.faceMatchScore, engine: c.faceEngine },
         decision: c.decision, decisionLabel: DECISION_LABEL[c.decision] ?? c.decision, decidedAt: c.decidedAt, decisionNote: c.decisionNote, createdAt: c.createdAt, retainUntil: c.retainUntil, purged: Boolean(c.purgedAt),
         files: c.files.map((x) => ({ id: x.id, kind: x.kind, label: IDENTITY_KIND_LABEL[x.kind as IdentityKind] ?? x.kind, sizeBytes: x.sizeBytes, sha256: x.sha256, purged: Boolean(x.purgedAt) })),
       })),

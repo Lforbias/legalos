@@ -37,7 +37,12 @@ export default defineConfig({
     // Assina AI: precisa do servidor com chave de cifra (para guardar a chave de API); a plataforma é simulada dentro do próprio teste (porta 3197)
     { name: "assinaai", testMatch: /assinaai\.spec\.ts/, use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${WA_PORT}` } },
     // Assinatura própria (LegalOS): o e-mail sai por SMTP para um servidor-sorvedouro dentro do próprio teste (porta 3196) — nenhuma mensagem real é enviada
-    { name: "assinatura-propria", testMatch: /assinatura-propria(-portal)?\.spec\.ts/, use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${WA_PORT}` } },
+    {
+      name: "assinatura-propria",
+      testMatch: /assinatura-propria(-portal)?\.spec\.ts/,
+      // Câmera de mentira (selfie ao vivo da verificação de identidade): o Chromium entrega um vídeo de teste sem rosto
+      use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${WA_PORT}`, launchOptions: { ...(fs.existsSync(sandboxChromium) ? { executablePath: sandboxChromium } : {}), args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", ...(process.env.PW_FAKE_VIDEO ? [`--use-file-for-fake-video-capture=${process.env.PW_FAKE_VIDEO}`] : []), ...(fs.existsSync(sandboxChromium) ? ["--no-sandbox"] : [])] } },
+    },
   ],
   // Servidores locais com banco de testes: não herdar a restrição de cadastro da instalação real.
   webServer: [

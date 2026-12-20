@@ -2,7 +2,7 @@ import { isValidCpf, sha256Hex } from "./legalos";
 
 /**
  * Verificação de identidade (opcional) da assinatura própria: regras puras, sem banco nem rede.
- * O OCR só compara CPF e nome do documento com o cadastro. Não há reconhecimento facial: quem confere a selfie é uma pessoa do escritório.
+ * O OCR só compara CPF e nome do documento com o cadastro. A selfie guiada (face.ts) traz prova de vida e semelhança com a foto do documento como INDÍCIO; quem confere e decide é uma pessoa do escritório.
  */
 export const IDENTITY_KINDS = ["FRONT", "BACK", "SELFIE"] as const;
 export type IdentityKind = (typeof IDENTITY_KINDS)[number];
@@ -123,6 +123,6 @@ export const retainUntilFor = (decision: "PENDING" | "APPROVED" | "REJECTED", fr
 
 /** Aviso exibido (e aceito) antes do envio das imagens; o hash dele vai para a trilha. Base legal e prazo precisam estar claros para o titular. */
 export function identityNotice(office: string, days = identityRetentionDays()): string {
-  return `Para conferir que é você quem assina, ${office} pede fotos do seu RG ou CNH (frente e, se houver, verso) e uma selfie. Fico ciente de que: (1) as imagens são usadas só para confirmar minha identidade neste documento (LGPD, art. 7º, V e VI: procedimentos ligados ao contrato e exercício regular de direitos); (2) o sistema lê o texto do documento por OCR, no próprio servidor do escritório, para comparar meu CPF e meu nome com o cadastro; não há reconhecimento facial automático, e uma pessoa do escritório confere as fotos; (3) as imagens ficam cifradas, só quem confere no escritório as vê e são apagadas em até ${days} dias após a aprovação (antes disso, se eu pedir); (4) posso pedir ao escritório informações sobre esses dados ou a exclusão deles.`;
+  return `Para conferir que é você quem assina, ${office} pede fotos do seu RG ou CNH (frente e, se houver, verso) e uma selfie. Fico ciente de que: (1) as imagens são usadas só para confirmar minha identidade neste documento (LGPD, art. 7º, V e VI: procedimentos ligados ao contrato e exercício regular de direitos); (2) o sistema lê o texto do documento por OCR, no próprio servidor do escritório, para comparar meu CPF e meu nome com o cadastro; na selfie ao vivo, o meu aparelho analisa o meu rosto (piscar, virar o rosto e semelhança com a foto do documento) com programas do próprio sistema, sem enviar imagem a serviços de terceiros; o resultado é só um indício, e uma pessoa do escritório confere as fotos e decide; (3) as imagens ficam cifradas, só quem confere no escritório as vê e são apagadas em até ${days} dias após a aprovação (antes disso, se eu pedir); (4) posso pedir ao escritório informações sobre esses dados ou a exclusão deles.`;
 }
 export const identityNoticeHash = (office: string, days = identityRetentionDays()): string => sha256Hex(`v1:${identityNotice(office, days)}`);

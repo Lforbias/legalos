@@ -12,6 +12,7 @@ import {
   codeMatches, consentTextHash, eventHash, hashCode, hashToken, maskCpf, maskEmail, maskPhone, newCode, newSalt, newToken, normalizeCpf, sha256Hex, typedNameMatches,
   verifyChain, type SignatureEventType,
 } from "@/lib/signatures/legalos";
+import { FACE_LIVENESS_LABEL, type FaceLiveness } from "@/lib/signatures/face";
 import { IDENTITY_KIND_LABEL, OCR_LABEL, identityNotice, identityNoticeHash, identityRetentionDays, type IdentityKind } from "@/lib/signatures/identity";
 import { signPdfPades } from "@/lib/signatures/pades";
 import { inspectPdf, sealPdf, type CertData, type CertSigner } from "@/lib/signatures/seal";
@@ -592,7 +593,7 @@ export async function sealRequest(requestId: string, organizationId: string, opt
   const identityOf = (signerId: string): CertSigner["identity"] => {
     const c = approved.find((a) => a.signerId === signerId);
     if (!c || !c.decidedAt) return null;
-    return { ocrLabel: OCR_LABEL[c.ocrStatus] ?? c.ocrStatus, approvedAt: c.decidedAt, reviewerName: c.decidedById ? reviewers.get(c.decidedById) ?? null : null, files: c.files.map((f) => ({ label: IDENTITY_KIND_LABEL[f.kind as IdentityKind] ?? f.kind, sha256: f.sha256 })) };
+    return { ocrLabel: OCR_LABEL[c.ocrStatus] ?? c.ocrStatus, face: c.faceLiveness && c.faceLiveness !== "SKIPPED" ? { livenessLabel: FACE_LIVENESS_LABEL[c.faceLiveness as FaceLiveness] ?? c.faceLiveness, matchScore: c.faceMatchScore } : null, approvedAt: c.decidedAt, reviewerName: c.decidedById ? reviewers.get(c.decidedById) ?? null : null, files: c.files.map((f) => ({ label: IDENTITY_KIND_LABEL[f.kind as IdentityKind] ?? f.kind, sha256: f.sha256 })) };
   };
   const certSigners: CertSigner[] = r.signers.filter((s) => s.status === "SIGNED" && s.signedAt).map((s) => ({
     position: s.position, name: s.name, cpfMasked: maskCpf(s.cpf), channelLabel: channelLabel(s), signedAt: s.signedAt!, ip: s.signedIp, userAgent: s.signedUserAgent,

@@ -218,6 +218,7 @@ const haveOcr = (() => { try { execFileSync("tesseract", ["--version"], { stdio:
 
 test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → assina → advogado confere e aprova → só então conclui e sela", async ({ page, browser }) => {
   test.skip(!haveOcr, "precisa de tesseract e poppler no PATH");
+  test.setTimeout(240_000); // inclui carregar os modelos de rosto (WebGL) na selfie ao vivo
   const sink = await startSmtpSink();
   try {
     const id = crypto.randomUUID().slice(0, 8);
@@ -247,7 +248,7 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
     await form.getByLabel("Arquivo PDF (até 8 MB)").setInputFiles({ name: "procuracao.pdf", mimeType: "application/pdf", buffer: await pdfBuffer() });
     await form.getByLabel("E-mail", { exact: true }).fill(email);
     await form.getByTestId("legalos-require-identity").check();
-    await expect(form.getByText(/não há reconhecimento facial automático/i)).toBeVisible();
+    await expect(form.getByText(/só como indício/i)).toBeVisible();
     await form.getByTestId("legalos-submit").click();
     await expect(form.getByText(/informe o CPF/i)).toBeVisible();
     await form.getByLabel("CPF (obrigatório)").fill(CPF);
@@ -259,7 +260,7 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
     const linkMail = await waitMail(sink.mails, email, /\/assinar\//);
     const signUrl = /(https?:\/\/[^\s]+\/assinar\/[A-Za-z0-9_-]{43})/.exec(linkMail.text)![1]!;
     const signPath = new URL(signUrl).pathname;
-    const guest = await browser.newContext({ baseURL: new URL(signUrl).origin });
+    const guest = await browser.newContext({ baseURL: new URL(signUrl).origin, permissions: ["camera"] });
     try {
       const g = await guest.newPage();
       await g.goto(signUrl);
@@ -278,7 +279,19 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
       await g.getByTestId("identity-submit").click();
       await expect(g.getByText(/Escolha a foto da frente/)).toBeVisible();
       await g.getByLabel("Frente do RG ou CNH").setInputFiles({ name: "frente.png", mimeType: "image/png", buffer: await renderImage(["NOME", clientName.toUpperCase(), `CPF ${CPF}`]) });
-      await g.getByLabel(/Selfie/).setInputFiles({ name: "selfie.png", mimeType: "image/png", buffer: await renderImage(["SELFIE", "DE TESTE"]) });
+      // selfie ao vivo: com a câmera de mentira do Chromium (sem rosto) o motor carrega, a câmera abre e a orientação pede o rosto
+      await expect(g.getByTestId("identity-selfie")).toContainText(/selfie ao vivo/i);
+      await g.getByTestId("face-start").click();
+      await expect(g.getByTestId("face-message")).toContainText(/Não encontrei seu rosto/, { timeout: 90_000 });
+      await expect(g.getByTestId("face-capture")).toHaveAttribute("data-phase", "guiding");
+      await g.getByRole("button", { name: "Cancelar" }).click();
+      await expect(g.getByTestId("face-capture")).toHaveAttribute("data-phase", "idle");
+      // sem rosto não há selfie: o envio pede a selfie ao vivo ou uma foto
+      await g.getByTestId("identity-submit").click();
+      await expect(g.getByText(/Faça a selfie ao vivo ou escolha uma foto/)).toBeVisible();
+      // alternativa: foto da galeria (sem prova de vida)
+      await g.getByTestId("identity-use-gallery").click();
+      await g.getByLabel("Foto do seu rosto").setInputFiles({ name: "selfie.png", mimeType: "image/png", buffer: await renderImage(["SELFIE", "DE TESTE"]) });
       await g.getByTestId("identity-submit").click();
       await expect(g.getByText(/Marque que leu o aviso/)).toBeVisible();
       await g.getByTestId("identity-accept").check();
@@ -308,6 +321,8 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
     const review = r1.getByTestId("legalos-identity-panel");
     await expect(review).toContainText("não confirma que o documento é verdadeiro");
     await expect(review.getByTestId("identity-ocr-label")).toHaveText("Conferido pelo OCR");
+    await expect(review.getByTestId("identity-face")).toHaveAttribute("data-liveness", "SKIPPED");
+    await expect(review.getByTestId("identity-face")).toContainText(/só indício/);
     await expect(review.getByTestId("legalos-identity-check")).toHaveAttribute("data-decision", "PENDING");
     await review.getByTestId("identity-open-images").click();
     const imgs = review.locator("img");

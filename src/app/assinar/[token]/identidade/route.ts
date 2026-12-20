@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { IDENTITY_KINDS, MAX_IDENTITY_BODY_BYTES } from "@/lib/signatures/identity";
+import { parseFaceReport } from "@/lib/signatures/face";
 import { logger } from "@/lib/logging/logger";
 import { ValidationError } from "@/lib/permissions/check";
 import { isSameOrigin } from "@/server/http";
@@ -13,7 +14,7 @@ const headers = { "Cache-Control": "no-store, max-age=0", "X-Robots-Tag": "noind
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status, headers });
 
 /**
- * Envio de documento com foto (frente e, se houver, verso) e selfie pelo signatário. multipart: `front`, `back` (opcional), `selfie`, `accepted` ("true").
+ * Envio de documento com foto (frente e, se houver, verso) e selfie pelo signatário. multipart: `front`, `back` (opcional), `selfie`, `accepted` ("true") e `face` (JSON opcional da selfie guiada).
  * Público (o link é a credencial): confere origem, tamanho total e, no serviço, tipo real da imagem, limites de envio e estado do link.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
       const v = form.get(kind.toLowerCase());
       if (v instanceof File && v.size > 0) files.push({ kind, buffer: Buffer.from(await v.arrayBuffer()) });
     }
-    const out = await submitIdentity(token, { accepted: form.get("accepted") === "true", files }, await getRequestMeta());
+    const out = await submitIdentity(token, { accepted: form.get("accepted") === "true", files, face: parseFaceReport(form.get("face")) }, await getRequestMeta());
     return NextResponse.json(out, { status: 201, headers });
   } catch (e) {
     if (e instanceof ValidationError) return fail(e.message, 422);
