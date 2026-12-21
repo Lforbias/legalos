@@ -5403,6 +5403,9 @@ model JournalEntry {
 
   organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   lines        JournalLine[]
+  /// lançamento que este estorna (a chave estrangeira já existe na migração contabil_bpo)
+  reversalOf   JournalEntry? @relation("JournalReversal", fields: [reversalOfId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  reversedBy   JournalEntry? @relation("JournalReversal")
 
   @@index([organizationId, date])
   @@index([organizationId, source, sourceId])
