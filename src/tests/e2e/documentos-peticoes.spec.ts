@@ -42,7 +42,8 @@ test("modelos, geração de .docx e versões com peticionamento retirado", async
   // ---- gerar documento ----
   await page.goto("/documentos/gerar");
   await page.getByLabel("Modelo").selectOption({ label: `Procuração ${id}` });
-  await page.getByLabel("Processo").selectOption({ label: `Caso ${id}` });
+  await page.getByLabel("Processo", { exact: true }).fill(`Caso ${id}`);
+  await page.getByRole("option", { name: new RegExp(`Caso ${id}`) }).click();
   await page.getByRole("button", { name: "Gerar documento (.docx)" }).click();
   await expect(page.getByRole("heading", { name: `Procuração ${id}.docx` })).toBeVisible();
   await expect(page.getByText(/ficaram marcados como/)).toBeVisible();
@@ -136,7 +137,8 @@ test("autotextos no modelo e documentos do processo", async ({ page }) => {
     await page.goto("/documentos/gerar");
     await page.getByLabel("Modelo").selectOption({ label: `Peça ${id}` });
     await page.getByLabel("Título do documento").fill(title);
-    await page.getByLabel("Processo").selectOption({ label: `Caso ${id}` });
+    await page.getByLabel("Processo", { exact: true }).fill(`Caso ${id}`);
+    await page.getByRole("option", { name: new RegExp(`Caso ${id}`) }).click();
     await page.getByRole("button", { name: "Gerar documento (.docx)" }).click();
     await expect(page.getByRole("heading", { name: `${title}.docx` })).toBeVisible();
   }

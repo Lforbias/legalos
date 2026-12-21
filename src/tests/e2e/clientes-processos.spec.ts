@@ -37,9 +37,17 @@ test("clientes e processos: validação, cadastro, linha do tempo, documento e i
   await expect(page.getByText("CPF inválido.")).toBeVisible();
   await page.getByLabel("CPF", { exact: true }).fill("529.982.247-25");
   await page.getByLabel("Etiquetas").fill("vip, trabalhista");
+  await page.getByLabel("RG", { exact: true }).fill("12.345.678-9");
+  await page.getByLabel("Estado civil").fill("casado(a)");
+  await page.getByLabel("Nacionalidade").fill("brasileira");
+  await page.getByLabel("Profissão").fill("motorista");
   await page.getByRole("button", { name: "Cadastrar cliente" }).click();
   await expect(page.getByRole("heading", { name: clientName })).toBeVisible();
   await expect(page.getByText("529.982.247-25").first()).toBeVisible();
+  await expect(page.getByText("12.345.678-9")).toBeVisible();
+  await expect(page.getByText("casado(a)")).toBeVisible();
+  await expect(page.getByText("brasileira")).toBeVisible();
+  await expect(page.getByText("motorista")).toBeVisible();
 
   // CPF duplicado é recusado
   await page.goto("/clientes/novo");
@@ -71,7 +79,7 @@ test("clientes e processos: validação, cadastro, linha do tempo, documento e i
 
   // linha do tempo: anotação interna e mudança de situação (automática)
   await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Histórico", exact: true }).first().click();
-  await page.getByRole("link", { name: "Linha do tempo" }).click();
+  await page.getByRole("link", { name: "Movimentações do tribunal" }).click();
   await page.getByLabel("Anotação", { exact: true }).fill("Cliente enviou os documentos pelo WhatsApp.");
   await page.getByRole("button", { name: "Registrar anotação" }).click();
   await expect(page.getByText("Cliente enviou os documentos pelo WhatsApp.")).toBeVisible();
@@ -80,7 +88,7 @@ test("clientes e processos: validação, cadastro, linha do tempo, documento e i
   await page.goto(`${caseUrl}`);
   await page.getByLabel("Situação do processo").selectOption("SUSPENDED");
   await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Histórico", exact: true }).first().click();
-  await page.getByRole("link", { name: "Linha do tempo" }).click();
+  await page.getByRole("link", { name: "Movimentações do tribunal" }).click();
   await expect(page.getByText('Situação alterada para "Suspenso"')).toBeVisible();
   // filtro por origem: nada foi importado de tribunal
   await page.getByRole("link", { name: "Importados do tribunal" }).click();

@@ -22,6 +22,8 @@ export const JOBS = {
   "itau-statement": { label: "Extrato Itaú automático na conciliação (a cada 6 horas por escritório)", everyMin: 15, manual: false },
   bpo: { label: "Assistente de BPO financeiro (rotina diária, semanal e mensal)", everyMin: 1440, manual: false },
   "judicial-alerts": { label: "Avisos judiciais (intimações, captura e resumo diário)", everyMin: 15, manual: false },
+  assinaai: { label: "Conferência das assinaturas no Assina AI (se o aviso automático falhar)", everyMin: 30, manual: false },
+  "assinatura-propria": { label: "Assinatura LegalOS: expirar pedidos vencidos e refazer PDFs selados que falharam", everyMin: 30, manual: false },
 } as const;
 export type JobKey = keyof typeof JOBS;
 

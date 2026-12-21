@@ -1,5 +1,6 @@
 "use client";
 
+import { CaseSearchField, caseLabelOf } from "@/modules/cases/case-search-field";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Wand2 } from "lucide-react";
@@ -117,12 +118,7 @@ export function NoticeForm({ initial, cases }: { initial: NoticeInput; cases: { 
             <Input id="receivedAt" type="date" aria-invalid={Boolean(err("receivedAt"))} {...form.register("receivedAt")} />
           </Field>
           <Field label="Vincular ao processo" htmlFor="caseId" error={err("caseId")} hint="Opcional; sobrepõe o vínculo automático.">
-            <Select id="caseId" {...form.register("caseId")}>
-              <option value="">Automático / sem processo</option>
-              {cases.map((c) => (
-                <option key={c.id} value={c.id}>{c.title}{c.number ? ` — ${c.number}` : ""}</option>
-              ))}
-            </Select>
+            <CaseSearchField id="caseId" value={form.watch("caseId") ?? ""} initialLabel={caseLabelOf(cases, form.getValues("caseId") ?? "")} invalid={Boolean(err("caseId"))} onChange={(v) => form.setValue("caseId", v, { shouldDirty: true })} />
           </Field>
         </CardBody>
       </Card>

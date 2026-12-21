@@ -26,6 +26,7 @@ test("3.0-F3: timbrado com logo, novas variáveis e prévia em PDF antes de gera
   await page.getByLabel("Título do caso ou processo").fill(`Caso ${id}`);
   await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso ${id}` })).toBeVisible();
+  const caseId = new URL(page.url()).pathname.split("/").pop()!;
 
   // timbrado
   await page.goto("/documentos/timbrados");
@@ -50,7 +51,8 @@ test("3.0-F3: timbrado com logo, novas variáveis e prévia em PDF antes de gera
   // gerar: seletor de timbrado mostra o padrão; prévia abre PDF
   await page.goto("/documentos/gerar");
   await page.getByLabel("Modelo", { exact: true }).selectOption({ label: `Modelo ${id}` });
-  await page.getByLabel("Processo", { exact: true }).selectOption({ label: `Caso ${id}` });
+  await page.getByLabel("Processo", { exact: true }).fill(`Caso ${id}`);
+  await page.getByRole("option", { name: new RegExp(`Caso ${id}`) }).click();
   await expect(page.getByLabel("Timbrado")).toContainText(`Padrão (Oficial ${id})`);
   const previewReq = page.context().waitForEvent("request", { predicate: (r) => r.url().includes("/api/templates/preview"), timeout: 15000 });
   const popupPromise = page.waitForEvent("popup");
@@ -59,7 +61,6 @@ test("3.0-F3: timbrado com logo, novas variáveis e prévia em PDF antes de gera
   expect((await previewReq).url()).toContain("/api/templates/preview");
 
   const tplId = await page.getByLabel("Modelo", { exact: true }).inputValue();
-  const caseId = await page.getByLabel("Processo", { exact: true }).inputValue();
   const res = await page.request.get(`/api/templates/preview?modelo=${tplId}&processo=${caseId}`);
   expect(res.status()).toBe(200);
   expect(res.headers()["content-type"]).toContain("application/pdf");

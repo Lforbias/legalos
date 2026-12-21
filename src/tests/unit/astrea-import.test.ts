@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasLegacyCompletionNote, mapCase, mapContact, mapDeadline, mapEvent, mapHearing, mapPublication, mapTask, parseDate, parseDateTime } from "@/lib/import/astrea-map";
+import { hasLegacyCompletionNote, mapCase, shortTitle, mapContact, mapDeadline, mapEvent, mapHearing, mapPublication, mapTask, parseDate, parseDateTime } from "@/lib/import/astrea-map";
 import { parseCsv } from "@/lib/import/csv";
 
 describe("CSV", () => {
@@ -39,8 +39,29 @@ describe("mapeamentos", () => {
   it("contato → cliente: documento válido, e-mail em minúsculas, telefone só dígitos, UF e CEP", () => {
     const c = mapContact(contact)!;
     expect(c).toMatchObject({ externalId: "10", type: "PERSON", document: "52998224725", email: "maria@exemplo.com", phone: "11912345678", addressState: "SP", addressZip: "01001000", birthDate: "1974-05-03", addressCity: null });
-    expect(c.notes).toContain("RG: 12.345");
+    expect(c.rg).toBe("12.345");
+    expect(c.notes ?? "").not.toContain("RG:");
   });
+  it("RG, estado civil, nacionalidade e profissão vão para os campos próprios (só pessoa física)", () => {
+    const full = { ...contact, "Estado civil": "casado(a)", Nacionalidade: "brasileira", Ocupação: "motorista" };
+    expect(mapContact(full)!).toMatchObject({ rg: "12.345", maritalStatus: "casado(a)", nationality: "brasileira", profession: "motorista" });
+    const company = mapContact({ ...full, "Tipo do contato": "Pessoa Jurídica" })!;
+    expect(company).toMatchObject({ rg: null, maritalStatus: null, nationality: null, profession: null });
+    expect(mapContact({ ...contact, RG: "ttcBlank" })!.rg).toBeNull();
+  });
+  it("o marcador de campo vazio do Astrea (ttcBlank) não vira dado nas observações", () => {
+    const c = mapContact({ ...contact, "Título de eleitor": "ttcBlank", CNH: "TTCBLANK", PIS: "null" })!;
+    expect(c.notes ?? "").not.toMatch(/ttcblank/i);
+    expect(c.notes ?? "").not.toContain("Título de eleitor");
+    expect(c.notes ?? "").not.toContain("CNH");
+    expect(c.rg).toBe("12.345");
+  });
+  it("telefone do Astrea com zero na frente (14 dígitos) vira número válido", () => {
+    expect(mapContact({ ...contact, "Número dos telefones": "05511930083376" })!.phone).toBe("5511930083376");
+    expect(mapContact({ ...contact, "Número dos telefones": "11930083376" })!.phone).toBe("11930083376");
+    expect(mapContact({ ...contact, "Número dos telefones": "930083376" })!.phone).toBeNull();
+  });
+
   it("CPF inválido não é gravado como documento, mas fica nas observações", () => {
     const c = mapContact({ ...contact, CPF: "111.111.111-11" })!;
     expect(c.document).toBeNull();
@@ -74,6 +95,14 @@ describe("mapeamentos", () => {
     expect(t.title.length).toBeLessThanOrEqual(200);
     expect(t.description).toBeTruthy();
     expect(t).toMatchObject({ done: true, priority: "HIGH", completedAt: "2024-10-21" });
+    // título curto (corta em palavra inteira) e o texto completo vai para a descrição
+    const longText = "VERIFICAR PROCESSO " + "decisão ".repeat(30);
+    const lt = mapTask({ Código: "t3", Descrição: longText, Realizada: "Não", Prioridade: "Baixa" })!;
+    expect(lt.title.length).toBeLessThanOrEqual(101);
+    expect(lt.title.endsWith("…")).toBe(true);
+    expect(lt.description).toContain(longText.trim());
+    expect(shortTitle("curto")).toBe("curto");
+    expect(shortTitle("https://" + "a".repeat(200)).length).toBe(98);
     expect(mapTask({ Código: "t2", Descrição: "Ligar", Realizada: "Não", Prioridade: "Baixa" })).toMatchObject({ done: false, priority: "LOW" });
   });
 

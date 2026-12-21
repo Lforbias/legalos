@@ -74,13 +74,19 @@ export type CaseListFilters = {
   acervo?: "only" | "all";
   sort?: "asc" | "desc";
   page?: number;
+  /** Itens por página (só valores de CASE_PAGE_SIZES; outro valor cai no padrão). */
+  pageSize?: number;
   /** Visão em quadro: traz até 200 processos sem paginação. */
   board?: boolean;
 };
 
+/** Tamanhos de página aceitos na lista de processos. */
+export const CASE_PAGE_SIZES = [10, 20, 50, 100] as const;
+
 export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
   assertCan(ctx, "cases:read");
-  const page = Math.max(1, f.page ?? 1);
+  const size = (CASE_PAGE_SIZES as readonly number[]).includes(f.pageSize ?? 0) ? (f.pageSize as number) : PAGE_SIZE;
+  let page = Number.isFinite(f.page) ? Math.min(100_000, Math.max(1, Math.trunc(f.page!))) : 1;
   const and: Prisma.CaseWhereInput[] = [{ organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)];
   if (f.status) and.push({ status: f.status });
   if (f.area) and.push({ area: f.area });
@@ -112,28 +118,30 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
     and.push({ OR: or });
   }
   const where: Prisma.CaseWhereInput = { AND: and };
-  const take = f.board ? 200 : PAGE_SIZE;
-  const [total, rows] = await Promise.all([
-    db.case.count({ where }),
-    db.case.findMany({
-      where,
-      orderBy: f.acervo === "only"
-        ? [{ archivedAt: f.sort ?? "desc" }, { id: "asc" }]
-        : [{ updatedAt: "desc" }, { id: "asc" }],
-      skip: f.board ? 0 : (page - 1) * PAGE_SIZE,
-      take,
-      select: {
-        id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, preStage: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true, courtMonitoring: true,
-        parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
-        members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
-      },
-    }),
-  ]);
+  const take = f.board ? 200 : size;
+  const orderBy: Prisma.CaseOrderByWithRelationInput[] = f.acervo === "only"
+    ? [{ archivedAt: f.sort ?? "desc" }, { id: "asc" }]
+    : [{ updatedAt: "desc" }, { id: "asc" }];
+  const select = {
+    id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, preStage: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true, courtMonitoring: true,
+    parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
+    members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
+  } satisfies Prisma.CaseSelect;
+  const fetchPage = (p: number) => db.case.findMany({ where, orderBy, skip: f.board ? 0 : (p - 1) * size, take, select });
+  // contagem e página em paralelo, com os mesmos filtros; só a página pedida é lida
+  const [total, firstRows] = await Promise.all([db.case.count({ where }), fetchPage(page)]);
+  const pages = f.board ? 1 : Math.max(1, Math.ceil(total / size));
+  let rows = firstRows;
+  if (!f.board && page > pages) {
+    // página fora do intervalo (ex.: filtro encolheu a lista): mostra a última página
+    page = pages;
+    rows = await fetchPage(page);
+  }
   return {
     total,
     page,
     pageSize: take,
-    pages: f.board ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    pages,
     truncated: f.board ? total > rows.length : false,
     items: rows.map((r) => ({ ...r, responsible: r.members[0]?.user ?? null, members: undefined })),
   };
@@ -626,13 +634,23 @@ export async function listAssignableMembers(ctx: TenantContext) {
 
 // ---------- linha do tempo ----------
 
-export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
+/** Total de movimentações do processo (para dizer quantas ainda não estão na tela). */
+export async function countCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
+  assertCan(ctx, "cases:read");
+  await assertCaseVisible(ctx, caseId);
+  return db.caseEvent.count({ where: { caseId, organizationId: ctx.organizationId, ...(source ? { source } : {}) } });
+}
+
+export const CASE_EVENTS_PAGE = 300;
+export const CASE_EVENTS_MAX = 3000;
+
+export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC", limit: number = CASE_EVENTS_PAGE) {
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
   const events = await db.caseEvent.findMany({
     where: { caseId, organizationId: ctx.organizationId, ...(source ? { source } : {}) },
     orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
-    take: 300,
+    take: Math.min(Math.max(Math.floor(limit) || CASE_EVENTS_PAGE, 1), CASE_EVENTS_MAX),
   });
   const ids = [...new Set(events.map((e) => e.createdById).filter((v): v is string => Boolean(v)))];
   const includeDocuments = can(ctx, "documents:read");

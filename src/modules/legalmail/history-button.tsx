@@ -21,11 +21,16 @@ export function LegalMailHistoryButton({ caseId }: { caseId: string }) {
         setResult({ message: response.message ?? "Não foi possível consultar o LegalMail." });
         return;
       }
-      const { found, total, imported, candidates: options } = response.data;
+      const { found, total, imported, candidates: options, diagnostic } = response.data;
       setCandidates(options ?? []);
       if (options?.length) setResult({ message: "Mais de um cadastro tem este CNJ. Escolha o cadastro para importar." });
       else if (!found) setResult({ message: "Processo não encontrado na conta conectada ao LegalMail." });
-      else if (total === 0) setResult({ message: "O LegalMail não retornou andamentos em texto para este cadastro." });
+      else if (total === 0) {
+        const base = "O LegalMail não retornou andamentos em texto para este cadastro.";
+        if (!diagnostic) setResult({ message: base });
+        else if (diagnostic.rawCount === 0) setResult({ message: `${base} A resposta veio vazia: o cadastro não tem andamentos nem arquivos no LegalMail.` });
+        else setResult({ message: `${base} O LegalMail devolveu ${diagnostic.rawCount} item(ns) (tipos: ${diagnostic.types.join(", ")}); ${diagnostic.rejected} não são andamentos legíveis${diagnostic.rejectedFields.length ? ` (campos: ${diagnostic.rejectedFields.join(", ")})` : ""}.` });
+      }
       else setResult({ message: `${imported} novo(s) de ${total} andamento(s) consultado(s).`, showTimeline: true });
     });
   }

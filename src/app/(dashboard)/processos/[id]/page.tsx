@@ -32,7 +32,7 @@ import { listPetitions } from "@/server/services/petition.service";
 import { PETITION_STATUS_LABEL, PETITION_STATUS_TONE, type PetitionStatusKey } from "@/modules/petitions/schemas";
 import { NOTICE_KIND_LABEL, NOTICE_STATUS_LABEL } from "@/modules/inbox/schemas";
 import { LegalMailHistoryButton } from "@/modules/legalmail/history-button";
-import { canImportLegalMail, canReadLegalMailInFunc } from "@/server/legalmail-access";
+import { canReadLegalMailInFunc, canSyncLegalMailHistory } from "@/server/legalmail-access";
 import { listCaseNoticesForFunc } from "@/server/services/notice.service";
 import { listTasksForCase } from "@/server/services/task.service";
 import { dateToYmd, formatYmd } from "@/lib/dates/ymd";
@@ -45,7 +45,7 @@ import { MniAutosButton, MniConsultButton } from "@/modules/mni/mni-ui";
 import { connectionForCase } from "@/server/services/mni.service";
 import { DatajudSyncButton } from "@/modules/cases/datajud-button";
 import { datajudStatus } from "@/server/services/datajud.service";
-import { getCase, listAssignableMembers, listCaseEvents } from "@/server/services/case.service";
+import { CASE_EVENTS_MAX, CASE_EVENTS_PAGE, countCaseEvents, getCase, listAssignableMembers, listCaseEvents } from "@/server/services/case.service";
 import { listDocuments } from "@/server/services/document.service";
 import { SendClientCard } from "@/modules/whatsapp/send-client-card";
 import { caseMessageTargets } from "@/server/services/chat-send.service";
@@ -60,6 +60,7 @@ import { consolidatedHistory, getValuation, listAppeals, listCaseFees, listCaseL
 import { indexCoverage } from "@/server/services/monetary-index.service";
 import { listCaseOptions } from "@/server/services/case.service";
 import { LinkedDocumentsCard } from "@/modules/documents/linked-ui";
+import { SignaturesPanel } from "@/modules/signatures/signatures-panel";
 import { listLinkedDocuments } from "@/server/services/linked-document.service";
 import { listPublicDjenNoticesForCase } from "@/server/services/public-judicial.service";
 import { PlainUpdatesPanel } from "@/modules/portal/plus-ui";
@@ -95,7 +96,7 @@ export default async function CaseDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ aba?: string; fonte?: string; conversa?: string }>;
+  searchParams: Promise<{ aba?: string; fonte?: string; conversa?: string; limite?: string }>;
 }) {
   const { ctx, organization } = await requireTenant();
   if (!can(ctx, "cases:read")) return <AccessDenied />;
@@ -111,17 +112,17 @@ export default async function CaseDetailPage({
   const canDocs = can(ctx, "documents:read");
   const canDeadlines = can(ctx, "deadlines:read");
   const canTasks = can(ctx, "tasks:read");
-  const canSyncLegalMail = canWrite && Boolean(c.number && isValidCnj(c.number)) && await canImportLegalMail(ctx);
+  const canSyncLegalMail = canWrite && Boolean(c.number && isValidCnj(c.number)) && await canSyncLegalMailHistory(ctx);
   const canNotices = can(ctx, "inbox:read") || await canReadLegalMailInFunc(ctx);
   const canPetitions = can(ctx, "petitions:read");
   const tabs = [
     { key: "resumo", label: "Resumo" },
     { key: "partes", label: "Partes", count: c.parties.length },
+    ...(canDeadlines || canTasks ? [{ key: "atividades", label: "Atividades" }] : []),
+    { key: "historico", label: "Histórico" },
+    { key: "andamentos", label: "Movimentações do tribunal" },
     { key: "notas", label: "Notas" },
-    { key: "andamentos", label: "Linha do tempo" },
     { key: "publicacoes", label: "Publicações" },
-    ...(canDeadlines ? [{ key: "prazos", label: "Prazos" }] : []),
-    ...(canTasks ? [{ key: "tarefas", label: "Tarefas" }] : []),
     ...(canNotices ? [{ key: "intimacoes", label: "Intimações" }] : []),
     ...(canDocs ? [{ key: "documentos", label: "Documentos" }] : []),
     ...(canPetitions ? [{ key: "peticoes", label: "Petições" }] : []),
@@ -129,18 +130,19 @@ export default async function CaseDetailPage({
     ...(can(ctx, "cases:write") ? [{ key: "portal", label: "Portal do cliente" }] : []),
     { key: "recursos", label: "Recursos e apensos" },
     { key: "valores", label: "Valores" },
-    { key: "historico", label: "Histórico" },
     { key: "equipe", label: "Equipe", count: c.members.length },
   ];
   const sp = await searchParams;
   const watch = c.number && c.courtMonitoring && c.status !== "CLOSED" ? await caseCoverage(ctx, c.id).catch(() => null) : null;
-  const tab = tabs.some((t) => t.key === sp.aba) ? (sp.aba as string) : "resumo";
+  // links antigos (?aba=prazos / ?aba=tarefas) caem na aba única de Atividades
+  const wanted = sp.aba === "prazos" || sp.aba === "tarefas" ? "atividades" : sp.aba;
+  const tab = tabs.some((t) => t.key === wanted) ? (wanted as string) : "resumo";
   const tz = organization.timezone;
   const cnj = c.number ? parseCnj(c.number) : null;
-  const caseDeadlines = tab === "prazos" && canDeadlines ? await listDeadlinesForCase(ctx, c.id) : null;
+  const caseDeadlines = tab === "atividades" && canDeadlines ? await listDeadlinesForCase(ctx, c.id) : null;
   const caseNotices = tab === "intimacoes" && canNotices ? await listCaseNoticesForFunc(ctx, c.id) : null;
   const publicNotices = tab === "publicacoes" ? await listPublicDjenNoticesForCase(ctx, c.id) : null;
-  const caseTasks = tab === "tarefas" && canTasks ? await listTasksForCase(ctx, c.id) : null;
+  const caseTasks = tab === "atividades" && canTasks ? await listTasksForCase(ctx, c.id) : null;
   const casePetitions = tab === "peticoes" && canPetitions ? await listPetitions(ctx, { caseId: c.id }) : null;
   const caseNotes = tab === "notas" ? await listCaseNotes(ctx, c.id) : null;
   const noteHistory = tab === "notas" ? await listNoteHistory(ctx, c.id) : [];
@@ -300,8 +302,8 @@ export default async function CaseDetailPage({
         />
       ) : null}
 
-      {tab === "prazos" && canDeadlines ? (
-        <Card>
+      {tab === "atividades" && canDeadlines ? (
+        <Card className="mb-4">
           <CardHeader
             title="Prazos do processo"
             description="Prazos em rascunho ainda precisam de validação humana."
@@ -330,7 +332,7 @@ export default async function CaseDetailPage({
         </Card>
       ) : null}
 
-      {tab === "tarefas" && canTasks && can(ctx, "tasks:write") ? (
+      {tab === "atividades" && canTasks && can(ctx, "tasks:write") ? (
         <div className="mb-4">
           <RunPackageCard
             caseId={c.id}
@@ -342,7 +344,7 @@ export default async function CaseDetailPage({
         </div>
       ) : null}
 
-      {tab === "tarefas" && canTasks ? (
+      {tab === "atividades" && canTasks ? (
         <Card>
           <CardHeader
             title="Tarefas do processo"
@@ -435,7 +437,7 @@ export default async function CaseDetailPage({
         />
       ) : null}
 
-      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} source={sp.fonte} canWrite={canWrite} orgName={organization.name} /> : null}
+      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} source={sp.fonte} limit={Number(sp.limite) || CASE_EVENTS_PAGE} canWrite={canWrite} orgName={organization.name} /> : null}
 
       {tab === "documentos" && canDocs ? (
         <LinkedDocumentsCard
@@ -444,6 +446,8 @@ export default async function CaseDetailPage({
           rows={(await listLinkedDocuments(ctx, { caseId: c.id })).map((d) => ({ id: d.id, name: d.name, url: d.url, kind: d.kind, source: d.source, when: formatDateTime(d.originalAt ?? d.createdAt) }))}
         />
       ) : null}
+
+      {tab === "documentos" && canDocs ? <SignaturesPanel ctx={ctx} caseId={c.id} caseLabel={c.number ?? c.title} /> : null}
 
       {tab === "documentos" ? (
         <DocumentsPanel
@@ -627,9 +631,25 @@ export default async function CaseDetailPage({
         </div>
       ) : null}
 
+      {tab === "historico" || tab === "andamentos" ? (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Visão do histórico">
+          {[{ key: "historico", label: "Tudo" }, { key: "andamentos", label: "Movimentações do tribunal" }].map((v) => (
+            <Link key={v.key} href={`/processos/${c.id}?aba=${v.key}`} aria-current={tab === v.key ? "true" : undefined} className={`rounded-full border px-3 py-1 text-sm ${tab === v.key ? "border-primary bg-info-bg text-primary-text" : "border-border text-muted hover:text-fg"}`}>{v.label}</Link>
+          ))}
+        </div>
+      ) : null}
+
       {tab === "historico" && history ? (
         <Card>
-          <CardHeader title="Histórico consolidado" description="Registros do processo à esquerda; documentos abrem no painel fixo à direita. Cada fonte aparece conforme suas permissões." />
+          <CardHeader title="Histórico" description="Tudo o que aconteceu no processo, do mais recente ao mais antigo: andamentos, tarefas, prazos, petições, documentos e anotações. Documentos abrem no painel à direita." />
+          {canWrite ? (
+            <div className="px-4 pb-1 sm:px-5">
+              <details className="rounded-lg border border-border bg-surface-2 px-3 py-2">
+                <summary className="cursor-pointer text-sm font-medium text-primary-text">+ Nova anotação</summary>
+                <div className="pt-3"><NoteForm caseId={c.id} /></div>
+              </details>
+            </div>
+          ) : null}
           <CardBody>
             <ConsolidatedHistoryPanel items={history} timezone={tz} />
           </CardBody>
@@ -649,9 +669,11 @@ export default async function CaseDetailPage({
   );
 }
 
-async function Timeline({ caseId, ctx, tz, source, canWrite, orgName }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; source?: string; canWrite: boolean; orgName: string }) {
+async function Timeline({ caseId, ctx, tz, source, limit, canWrite, orgName }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; source?: string; limit: number; canWrite: boolean; orgName: string }) {
   const filter = source === "IMPORTED" || source === "INTERNAL" || source === "AUTOMATIC" ? source : undefined;
-  const events = await listCaseEvents(ctx, caseId, filter);
+  const [events, totalEvents] = await Promise.all([listCaseEvents(ctx, caseId, filter, limit), countCaseEvents(ctx, caseId, filter)]);
+  const fonteQs = filter ? `&fonte=${filter}` : "";
+  const nextLimit = Math.min(Math.max(limit, CASE_EVENTS_PAGE) + CASE_EVENTS_PAGE, CASE_EVENTS_MAX);
   const instances = await instancesForEvents(ctx, caseId, events);
   const targets = can(ctx, "whatsapp:read") ? await caseMessageTargets(ctx, caseId, orgName) : [];
   const filters = [
@@ -693,6 +715,15 @@ async function Timeline({ caseId, ctx, tz, source, canWrite, orgName }: { caseId
             canWrite={canWrite}
             clientTargets={targets}
           />
+          {totalEvents > 0 ? (
+            <p className="mt-3 text-xs text-muted" data-testid="timeline-count">
+              Mostrando {events.length.toLocaleString("pt-BR")} de {totalEvents.toLocaleString("pt-BR")} movimentações (as mais recentes primeiro).
+              {events.length < totalEvents && events.length < CASE_EVENTS_MAX ? (
+                <> <Link className="font-medium text-primary-text hover:underline" data-testid="timeline-more" href={`/processos/${caseId}?aba=andamentos${fonteQs}&limite=${nextLimit}`}>Mostrar mais antigas</Link></>
+              ) : null}
+              {events.length < totalEvents && events.length >= CASE_EVENTS_MAX ? <> Este é o máximo exibido de uma vez; filtre por origem para ver as demais.</> : null}
+            </p>
+          ) : null}
         </CardBody>
       </Card>
     </div>

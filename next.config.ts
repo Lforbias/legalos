@@ -33,6 +33,17 @@ const nextConfig: NextConfig = {
       })),
       // Só o endpoint autenticado e limitado a PDF/PNG/JPEG pode ser embutido pelo próprio app.
       { source: "/api/documents/:id", has: [{ type: "query", key: "inline", value: "1" }], headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
+      // Assinatura própria: páginas públicas com link pessoal — nunca em cache, fora de buscadores e sem vazar o endereço por Referer.
+      // Selfie ao vivo da verificação de identidade: a câmera só abre na página pública de assinatura (o resto do app mantém camera=()).
+      { source: "/assinar/:token", headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" }] },
+      ...["/assinar/:path*", "/verificar/:path*"].map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }],
+      })),
+      // Modelos de rosto da selfie ao vivo: arquivos fixos (nome = versão), públicos porque o signatário não tem login.
+      { source: "/face-models/:file", headers: [{ key: "Cache-Control", value: "public, max-age=604800, immutable" }] },
+      // O PDF do pedido só é embutido pela própria página de assinatura.
+      { source: "/assinar/:token/documento", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
       // O service worker nunca pode ficar preso em cache: atualizações precisam chegar na próxima abertura.
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Service-Worker-Allowed", value: "/" }] },
     ];

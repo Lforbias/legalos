@@ -58,4 +58,19 @@ export const limiters = {
   coworkStream: new RateLimiter(30 * mult, 60_000),
   /** Landing de lançamento: registro de interesse por IP (o estande pode compartilhar a mesma rede). */
   launchInterest: new RateLimiter(20 * mult, 60 * 60_000),
+  /** Botão "Reportar problema / sugerir melhoria": por pessoa e escritório. */
+  feedbackReport: new RateLimiter(8 * mult, 60 * 60_000),
+  /** Assinatura própria (páginas públicas): qualquer acesso por IP. */
+  signaturePublic: new RateLimiter(120 * mult, 60_000),
+  /** Assinatura própria: pedidos de código por link (antiabuso de envio de e-mail/WhatsApp). */
+  signatureCode: new RateLimiter(8 * mult, 15 * 60_000),
+  /** Assinatura própria: tentativas de assinar (código) por link e por IP. */
+  signatureAttempt: new RateLimiter(15 * mult, 15 * 60_000),
+  /** Assinatura própria: envio de documento e selfie (cada envio roda OCR), por link e por IP. */
+  signatureIdentity: new RateLimiter(8 * mult, 15 * 60_000),
+  /** Envio de certificado A1 para o selo: poucas tentativas por pessoa (senha errada não pode virar força bruta). */
+  signatureSettings: new RateLimiter(10 * mult, 15 * 60_000),
+  signatureIdentityIp: new RateLimiter(30 * mult, 15 * 60_000),
+  /** Escritório abrindo imagens de identidade (por pessoa). */
+  signatureIdentityView: new RateLimiter(120 * mult, 60_000),
 };

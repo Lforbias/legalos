@@ -20,7 +20,7 @@ import { ensureWorkspace, listMyChannels } from "@/server/services/cowork-channe
 import { TYPE_LABEL } from "@/lib/whatsapp/constants";
 import { requireTenant } from "@/server/session";
 import { getAccount, listQuickReplies, listTemplatesLocal } from "@/server/services/whatsapp-account.service";
-import { listConversations, openConversation, teamForAssignment, type ConversationDrill, type ConversationFilter } from "@/server/services/whatsapp.service";
+import { CONVERSATIONS_PAGE, listConversations, openConversation, teamForAssignment, type ConversationDrill, type ConversationFilter } from "@/server/services/whatsapp.service";
 import { listQueues, myAvailability } from "@/server/services/chat-queue.service";
 import { AvailabilityButton } from "@/modules/whatsapp/availability-button";
 import { conversationMeta, listFields, listLabels } from "@/server/services/chat-meta.service";
@@ -41,6 +41,7 @@ export const metadata: Metadata = { title: "LegalOS Chat" };
 export const dynamic = "force-dynamic";
 
 const FILTERS: { key: ConversationFilter; label: string }[] = [
+  { key: "all", label: "Todas" },
   { key: "open", label: "Abertas" },
   { key: "waiting", label: "Sem resposta" },
   { key: "mine", label: "Minhas" },
@@ -57,7 +58,7 @@ function listTime(d: Date | null, tz: string): string {
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export default async function AtendimentoPage({ searchParams }: { searchParams: Promise<{ f?: string; c?: string; q?: string; fila?: string; etq?: string; num?: string; s?:string; resp?: string }> }) {
+export default async function AtendimentoPage({ searchParams }: { searchParams: Promise<{ f?: string; c?: string; q?: string; fila?: string; etq?: string; num?: string; s?:string; resp?: string; n?: string }> }) {
   const { ctx } = await requireTenant();
   if (!can(ctx, "whatsapp:read")) return <AccessDenied />;
   const sp = await searchParams;
@@ -67,7 +68,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   const respParam = sp.resp === "ninguem" || (sp.resp && UUID.test(sp.resp)) ? sp.resp : undefined;
   const noQueue = sp.fila === "nenhuma";
   const sValue = pendingOnly ? "pendentes" : serviceStatus;
-  const filter = serviceStatus&&isClosedService(serviceStatus)?"closed":FILTERS.find((f) => f.key === sp.f)?.key ?? "open";
+  const filter = serviceStatus&&isClosedService(serviceStatus)?"closed":FILTERS.find((f) => f.key === sp.f)?.key ?? "all";
   const account = await getAccount(ctx);
   const manage = can(ctx, "whatsapp:manage");
   if (!account) {
@@ -101,7 +102,8 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   const drill: ConversationDrill | undefined = pendingOnly || respParam || noQueue || (serviceStatus && unresolvedSet.includes(serviceStatus))
     ? { ...(pendingOnly ? { serviceStatuses: unresolvedSet } : serviceStatus && unresolvedSet.includes(serviceStatus) ? { serviceStatuses: [serviceStatus] } : {}), ...(respParam ? { assignedToId: respParam === "ninguem" ? null : respParam } : {}), ...(noQueue ? { noQueue: true } : {}) }
     : undefined;
-  const list = await listConversations(ctx, filter, sp.q, queueId, labelId, numId, drill?.serviceStatuses ? undefined : serviceStatus, drill);
+  const limit = Math.min(Math.max(Number(sp.n) || CONVERSATIONS_PAGE, CONVERSATIONS_PAGE), 2000);
+  const list = await listConversations(ctx, filter, sp.q, queueId, labelId, numId, drill?.serviceStatuses ? undefined : serviceStatus, drill, limit);
   const respName = respParam && respParam !== "ninguem" ? (await db.user.findFirst({ where: { id: respParam, memberships: { some: { organizationId: ctx.organizationId } } }, select: { name: true } }))?.name ?? "Usuário removido" : null;
   const drillParts = [
     pendingOnly ? "Não resolvidas" : serviceStatus ? SERVICE_STATUS_LABEL[serviceStatus] : null,
@@ -260,7 +262,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
               const name = c.client?.name ?? c.contactName ?? formatWaId(c.waId);
               return (
                 <li key={c.id}>
-                  <Link aria-current={c.id === selectedId ? "page" : undefined} href={qs({ f: filter, q: sp.q, fila: queueId, etq: labelId, num: numId, c: c.id })} className={`flex gap-3 rounded-lg border-l-2 px-3 py-3 text-sm transition-colors ${c.id === selectedId ? "border-primary bg-primary/10" : "border-transparent hover:bg-surface-2"}`}>
+                  <Link aria-current={c.id === selectedId ? "page" : undefined} href={qs({ f: filter, q: sp.q, fila: queueId, etq: labelId, num: numId, c: c.id, n: limit > CONVERSATIONS_PAGE ? String(limit) : undefined })} className={`flex gap-3 rounded-lg border-l-2 px-3 py-3 text-sm transition-colors ${c.id === selectedId ? "border-primary bg-primary/10" : "border-transparent hover:bg-surface-2"}`}>
                     <Avatar name={name} size={36} conversationId={c.account.provider === "QR" ? c.id : undefined} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
@@ -283,6 +285,11 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 </li>
               );
             })}
+            {list.length >= limit && limit < 2000 ? (
+              <li className="p-2 text-center">
+                <Link data-testid="wa-more" href={qs({ f: filter, q: sp.q, fila: queueId, etq: labelId, num: numId, c: selectedId ?? undefined, n: String(limit + CONVERSATIONS_PAGE) })} className="inline-block rounded-md border border-border px-3 py-1.5 text-xs font-medium text-primary-text hover:bg-surface-2">Mostrar mais conversas</Link>
+              </li>
+            ) : null}
           </ul>
         </section>
         <section className={`${chat ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1`} aria-label="Conversa">
