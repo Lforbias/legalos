@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db, type Tx } from "@/lib/db/client";
-import { addDays, todayYmd, ymdToDate } from "@/lib/dates/ymd";
+import { addDays, dateToYmd as dateToYmdLocal, todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { addMonthsClamped, fromCents, splitInstallments, toCents } from "@/lib/finance/money";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { parseMoneyBR } from "@/lib/validation/money";
@@ -11,6 +11,8 @@ import { audit } from "./audit.service";
 import { caseVisibility, hiddenCaseIds } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
 import { userNames } from "./members";
+import { assertPeriodOpen } from "./ledger.service";
+import { centsOf } from "@/lib/finance/chart";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const nullIfEmpty = (v: string) => (v.trim() === "" ? null : v.trim());
@@ -144,6 +146,7 @@ export async function createEntry(ctx: TenantContext, raw: unknown) {
   if (total === 0n) throw new ValidationError("O valor deve ser maior que zero.", { amount: ["O valor deve ser maior que zero."] });
   if (total < BigInt(n)) throw new ValidationError("Valor pequeno demais para este número de parcelas.", { installments: ["Valor pequeno demais para este número de parcelas."] });
   await resolveRefs(ctx, v);
+  await assertPeriodOpen(ctx.organizationId, v.issueDate);
   const parts = splitInstallments(total, n);
   const groupId = n > 1 ? randomUUID() : null;
   const ids = await db.$transaction(async (tx) => {
@@ -178,9 +181,15 @@ export async function updateEntry(ctx: TenantContext, id: string, raw: unknown) 
   if (toCents(amount) === 0n) throw new ValidationError("O valor deve ser maior que zero.", { amount: ["O valor deve ser maior que zero."] });
   await resolveRefs(ctx, v);
   await db.$transaction(async (tx) => {
-    const cur = await tx.financeEntry.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { id: true, status: true, kind: true } });
+    const cur = await tx.financeEntry.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { id: true, status: true, kind: true, amount: true, issueDate: true, categoryId: true, clientId: true, caseId: true, costCenterId: true } });
     if (!cur) throw new NotFoundError("Lançamento não encontrado.");
     if (cur.status === "CANCELED") throw new ConflictError("Lançamento cancelado não pode ser editado.");
+    // mês fechado é imutável: o que muda a contabilidade (valor, data, categoria, vínculos) só com o mês reaberto
+    const changesBooks = centsOf(cur.amount) !== toCents(amount) || dateToYmdLocal(cur.issueDate) !== v.issueDate || (cur.categoryId ?? "") !== v.categoryId || (cur.clientId ?? "") !== v.clientId || (cur.caseId ?? "") !== v.caseId || (cur.costCenterId ?? "") !== v.costCenterId;
+    if (changesBooks) {
+      await assertPeriodOpen(ctx.organizationId, dateToYmdLocal(cur.issueDate), tx);
+      await assertPeriodOpen(ctx.organizationId, v.issueDate, tx);
+    }
     const { kind: _kind, ...rest } = entryData(v);
     void _kind;
     const res = await tx.financeEntry.updateMany({ where: { id, organizationId: ctx.organizationId, status: { not: "CANCELED" } }, data: { ...rest, type: v.type, dueDate: ymdToDate(v.dueDate) } });
@@ -227,6 +236,7 @@ export async function registerPayment(ctx: TenantContext, entryId: string, raw: 
   if (toCents(amount) === 0n) throw new ValidationError("O valor deve ser maior que zero.", { amount: ["O valor deve ser maior que zero."] });
   if (v.paidOn > todayYmd(ctx.timezone)) throw new ValidationError("A data do pagamento não pode ser futura.", { paidOn: ["A data do pagamento não pode ser futura."] });
   return db.$transaction(async (tx) => {
+    await assertPeriodOpen(ctx.organizationId, v.paidOn, tx);
     const entry = await tx.financeEntry.findFirst({ where: { id: entryId, organizationId: ctx.organizationId }, select: { id: true, status: true } });
     if (!entry) throw new NotFoundError("Lançamento não encontrado.");
     if (entry.status === "CANCELED") throw new ConflictError("Lançamento cancelado não recebe baixa.");

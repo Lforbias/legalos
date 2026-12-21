@@ -4,6 +4,10 @@ import { reconciliationEnabled } from "@/lib/finance/flags";
 
 const ITEMS = [
   { key: "visao", label: "Visão geral", href: "/financeiro" },
+  { key: "assistente", label: "Assistente BPO", href: "/financeiro/assistente" },
+  { key: "contabil", label: "Contabilidade", href: "/financeiro/contabil" },
+  { key: "fechamento", label: "Fechamento", href: "/financeiro/fechamento" },
+  { key: "terceiros", label: "Dinheiro de terceiros", href: "/financeiro/terceiros" },
   { key: "resultado", label: "Resultado por centro de custo", href: "/financeiro/resultado" },
   { key: "anual", label: "Fluxo anual", href: "/financeiro/anual" },
   { key: "conciliacao", label: "Conciliação", href: "/financeiro/conciliacao" },

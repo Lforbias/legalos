@@ -20,6 +20,7 @@ export const JOBS = {
   "whatsapp-billing": { label: "Lembretes de cobrança no WhatsApp", everyMin: 60, manual: false },
   "pix-itau": { label: "Conferência dos Pix Itaú em aberto (baixa se o webhook falhar)", everyMin: 15, manual: false },
   "itau-statement": { label: "Extrato Itaú automático na conciliação (a cada 6 horas por escritório)", everyMin: 15, manual: false },
+  bpo: { label: "Assistente de BPO financeiro (rotina diária, semanal e mensal)", everyMin: 1440, manual: false },
   "judicial-alerts": { label: "Avisos judiciais (intimações, captura e resumo diário)", everyMin: 15, manual: false },
 } as const;
 export type JobKey = keyof typeof JOBS;
