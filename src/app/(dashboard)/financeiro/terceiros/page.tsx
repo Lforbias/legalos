@@ -1,0 +1,71 @@
+import type { Metadata } from "next";
+import { AccessDenied } from "@/components/layout/access-denied";
+import { PageHeader } from "@/components/layout/page-header";
+import { Alert } from "@/components/ui/alert";
+import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { db } from "@/lib/db/client";
+import { formatYmd, todayYmd } from "@/lib/dates/ymd";
+import { formatMoneyBR } from "@/lib/validation/money";
+import { fromCents } from "@/lib/finance/money";
+import { ThirdPartyForms } from "@/modules/finance/books-ui";
+import { FinanceNav } from "@/modules/finance/finance-nav";
+import { can } from "@/server/context";
+import { listAccounts } from "@/server/services/finance.service";
+import { thirdPartyOverview } from "@/server/services/ledger.service";
+import { requireTenant } from "@/server/session";
+
+export const metadata: Metadata = { title: "Dinheiro de terceiros" };
+
+export default async function ThirdPartyPage() {
+  const { ctx } = await requireTenant();
+  if (!can(ctx, "finance:read")) return <AccessDenied />;
+  const [ov, accounts, clients] = await Promise.all([
+    thirdPartyOverview(ctx),
+    listAccounts(ctx),
+    db.client.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, name: true }, orderBy: { name: "asc" }, take: 500 }),
+  ]);
+  return (
+    <div className="mx-auto max-w-6xl space-y-4">
+      <PageHeader title="Dinheiro de terceiros" description="Alvarás, depósitos e valores que pertencem ao cliente ficam separados do resultado do escritório, com o saldo de cada cliente sempre à vista." />
+      <FinanceNav current="terceiros" />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Card><CardBody><p className="text-xs text-muted">Devido aos clientes</p><p className="mt-1 text-xl font-semibold tabular-nums">{formatMoneyBR(ov.total)}</p></CardBody></Card>
+        <Card><CardBody><p className="text-xs text-muted">Na conta de terceiros (razão)</p><p className="mt-1 text-xl font-semibold tabular-nums">{formatMoneyBR(ov.custodyBank)}</p></CardBody></Card>
+        <Card><CardBody><p className="text-xs text-muted">Conferência</p><p className={`mt-1 text-xl font-semibold ${ov.consistent ? "text-success" : "text-danger"}`}>{ov.consistent ? "Bate" : "Não bate"}</p></CardBody></Card>
+      </div>
+      {!ov.consistent ? <Alert tone="error">O saldo da conta de terceiros não bate com o devido aos clientes. Revise os últimos movimentos.</Alert> : null}
+      {can(ctx, "finance:write") ? (
+        <Card>
+          <CardHeader title="Novo movimento" description="Cada movimento entra no razão com o cliente identificado e na auditoria." />
+          <ThirdPartyForms clients={clients} accounts={accounts.map((a) => ({ id: a.id, name: a.name }))} today={todayYmd(ctx.timezone)} />
+        </Card>
+      ) : null}
+      <Card>
+        <CardHeader title="Saldo por cliente" />
+        {ov.clients.length ? (
+          <ul className="divide-y divide-border">
+            {ov.clients.map((c) => (
+              <li key={c.clientId ?? "x"} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm">
+                <span>{c.name}{c.last ? <span className="ml-2 text-xs text-muted">último movimento {formatYmd(c.last)}</span> : null}</span>
+                <span className="font-medium tabular-nums">{formatMoneyBR(c.balance)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <CardBody><p className="text-sm text-muted">Nenhum cliente com saldo guardado.</p></CardBody>}
+      </Card>
+      <Card>
+        <CardHeader title="Últimos movimentos" />
+        {ov.recent.length ? (
+          <ul className="divide-y divide-border">
+            {ov.recent.map((m) => (
+              <li key={m.id} className="flex items-center justify-between gap-3 px-5 py-2 text-sm">
+                <span>{formatYmd(m.date)} · {m.description}</span>
+                <span className={`tabular-nums ${BigInt(m.amount) < 0n ? "text-danger" : "text-success"}`}>{formatMoneyBR(fromCents(BigInt(m.amount)))}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <CardBody><p className="text-sm text-muted">Sem movimentos.</p></CardBody>}
+      </Card>
+    </div>
+  );
+}

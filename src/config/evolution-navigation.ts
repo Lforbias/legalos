@@ -92,6 +92,10 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
 
   // Financeiro
   { key: "evo-financeiro", department: "financeiro", label: "Financeiro & Contábil", href: "/escritorio/financeiro", icon: Wallet },
+  { key: "evo-financeiro-assistente", department: "financeiro", label: "Assistente BPO", href: "/financeiro/assistente", icon: Bot, permission: "finance:read" },
+  { key: "evo-financeiro-contabil", department: "financeiro", label: "Contabilidade", href: "/financeiro/contabil", icon: Calculator, permission: "finance:read" },
+  { key: "evo-financeiro-fechamento", department: "financeiro", label: "Fechamento do mês", href: "/financeiro/fechamento", icon: Archive, permission: "finance:read" },
+  { key: "evo-financeiro-terceiros", department: "financeiro", label: "Dinheiro de terceiros", href: "/financeiro/terceiros", icon: ShieldCheck, permission: "finance:read" },
   { key: "evo-financeiro-lancamentos", department: "financeiro", label: "Lançamentos", href: "/financeiro", icon: Wallet, permission: "finance:read" },
 
   // Administração

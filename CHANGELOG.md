@@ -1,3 +1,12 @@
+## Financeiro & Contábil — razão contábil, fechamento e assistente de BPO (2026-12-20)
+
+- **Razão de partida dobrada por competência**, derivado do financeiro existente (sem mudar lançamentos nem baixas): plano de contas para advocacia, balancete, DRE, balanço, rentabilidade por cliente e centro de custo, razão por conta e pacote do contador (ZIP de CSVs). Telas em `/financeiro/contabil`.
+- **Fechamento de mês** com conferência (extrato conciliado, fila do assistente, balancete fechando) e trava também no banco: mês fechado não aceita criar, alterar nem apagar lançamentos; correções entram como estorno no mês aberto; reabrir só do mais recente, com motivo e auditoria. Financeiro recusa título/baixa em mês fechado.
+- **Dinheiro de terceiros** (alvarás, depósitos, valores de clientes) em contas segregadas, com saldo por cliente, repasse limitado ao saldo e retenção de honorários. Nunca entra no resultado.
+- **Assistente de BPO** (`/financeiro/assistente`): rotinas diária/semanal/mensal que propõem — extrato a classificar (com aprendizado das suas correções), cobranças em atraso com texto sugerido, lançamentos sem categoria/cliente, NFS-e sem número, duplicidades, risco de caixa e lembrete de fechamento. Nada é lançado, cancelado ou cobrado sem decisão humana. Estimativa de imposto (Simples Anexo IV / Presumido). Cron `POST /api/cron/bpo`.
+- Rute/MCP ganha 7 leituras: `assistente_bpo`, `fila_revisao_bpo`, `balancete`, `dre`, `balanco_patrimonial`, `dinheiro_de_terceiros`, `fechamento_do_mes`.
+- Migração nova: `20270220000000_contabil_bpo`. Detalhes e limites em `docs/financeiro-contabil-bpo.md`.
+
 ## Implantação das três etapas (2026-10-27)
 
 - Etapa 1: backup de servidor com trava contra concorrência, arquivos temporários privados e publicação do manifesto somente após o conjunto criptografado. Cópia externa falha com código de erro e preserva a retenção anterior; verificação valida os nomes do manifesto e consulta `_legalos_migrations`.

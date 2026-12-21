@@ -143,6 +143,12 @@ model LegalMailPilot {
 }
 
 model Organization {
+  ledgerAccounts            LedgerAccount[]
+  journalEntries            JournalEntry[]
+  accountingPeriods         AccountingPeriod[]
+  classificationRules       ClassificationRule[]
+  reviewItems               ReviewItem[]
+  bpoRuns                   BpoRun[]
   signatureRequests         SignatureRequest[]
   signatureProviderAccounts SignatureProviderAccount[]
   signatureSigners          SignatureSigner[]
@@ -1628,14 +1634,16 @@ model FinanceAccount {
 }
 
 model FinanceCategory {
-  id             String    @id @default(uuid()) @db.Uuid
-  organizationId String    @map("organization_id") @db.Uuid
-  name           String
-  color          String?
-  active         Boolean   @default(true)
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(3)
+  id              String    @id @default(uuid()) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  name            String
+  color           String?
+  /// conta contábil em que a categoria é lançada (opcional: sem ela vale a sugestão pelo nome)
+  ledgerAccountId String?   @map("ledger_account_id") @db.Uuid
+  active          Boolean   @default(true)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
@@ -1679,6 +1687,8 @@ model FinanceEntry {
   installmentTotal Int?               @map("installment_total")
   boletoCode       String?            @map("boleto_code")
   boletoUrl        String?            @map("boleto_url")
+  /// número da NFS-e emitida para este recebimento (controle fiscal do BPO)
+  nfseNumber       String?            @map("nfse_number")
   invoiceId        String?            @map("invoice_id") @db.Uuid
   canceledAt       DateTime?          @map("canceled_at") @db.Timestamptz(3)
   canceledReason   String?            @map("canceled_reason")
@@ -1936,14 +1946,14 @@ model Certificate {
   signingEnabledAt   DateTime? @map("signing_enabled_at") @db.Timestamptz(3)
   signingEnabledById String?   @map("signing_enabled_by_id") @db.Uuid
 
-  organization     Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  owner            User                        @relation("CertificateOwner", fields: [ownerUserId], references: [id])
-  usage            CertificateUsage[]
-  connections      CourtConnection[]
-  authorized       CertificateAuthorizedUser[]
-  credentials      CourtCredential[]
-  portalAccesses   PortalAccess[]
-  portalIdentities PortalIdentity[]
+  organization      Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  owner             User                        @relation("CertificateOwner", fields: [ownerUserId], references: [id])
+  usage             CertificateUsage[]
+  connections       CourtConnection[]
+  authorized        CertificateAuthorizedUser[]
+  credentials       CourtCredential[]
+  portalAccesses    PortalAccess[]
+  portalIdentities  PortalIdentity[]
   signatureSettings SignatureSettings[]
 
   @@unique([organizationId, fingerprintSha256])
@@ -5310,6 +5320,201 @@ model WhatsappAgentConfirm {
   @@map("whatsapp_agent_confirms")
 }
 
+// ======================= contabilidade (razão de partida dobrada) e BPO financeiro =======================
+
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum JournalSource {
+  ENTRY
+  PAYMENT
+  OPENING
+  THIRD_PARTY
+  MANUAL
+}
+
+enum PeriodStatus {
+  OPEN
+  CLOSED
+}
+
+enum ReviewKind {
+  CLASSIFY_STATEMENT_LINE
+  OVERDUE_RECEIVABLE
+  MISSING_LINK
+  MISSING_NFSE
+  CASH_RISK
+  DUPLICATE_SUSPECT
+  PERIOD_BLOCKER
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  DISMISSED
+}
+
+/// Plano de contas do escritório. As contas "de sistema" nascem do modelo padrão e não podem ser apagadas.
+model LedgerAccount {
+  id               String            @id @default(uuid()) @db.Uuid
+  organizationId   String            @map("organization_id") @db.Uuid
+  code             String
+  name             String
+  type             LedgerAccountType
+  /// true = conta agrupadora (não recebe lançamento direto)
+  synthetic        Boolean           @default(false)
+  /// dinheiro de clientes (conta de terceiros e a obrigação correspondente): nunca entra no resultado do escritório
+  thirdParty       Boolean           @default(false) @map("third_party")
+  system           Boolean           @default(false)
+  financeAccountId String?           @map("finance_account_id") @db.Uuid
+  active           Boolean           @default(true)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lines        JournalLine[]
+
+  @@unique([organizationId, code])
+  @@unique([organizationId, financeAccountId])
+  @@map("ledger_accounts")
+}
+
+/// Lançamento contábil (diário). Sempre balanceado (débitos = créditos), garantido também no banco.
+model JournalEntry {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  date           DateTime      @db.Date
+  description    String
+  source         JournalSource
+  sourceId       String?       @map("source_id")
+  /// assinatura do que o lançamento deveria conter; mudou = o gerencial mudou e o razão precisa acompanhar
+  fingerprint    String
+  reversalOfId   String?       @unique @map("reversal_of_id") @db.Uuid
+  /// lançado depois do fechamento do mês de origem
+  late           Boolean       @default(false)
+  createdById    String?       @map("created_by_id") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lines        JournalLine[]
+
+  @@index([organizationId, date])
+  @@index([organizationId, source, sourceId])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id              String  @id @default(uuid()) @db.Uuid
+  organizationId  String  @map("organization_id") @db.Uuid
+  entryId         String  @map("entry_id") @db.Uuid
+  ledgerAccountId String  @map("ledger_account_id") @db.Uuid
+  debit           Decimal @default(0) @db.Decimal(14, 2)
+  credit          Decimal @default(0) @db.Decimal(14, 2)
+  clientId        String? @map("client_id") @db.Uuid
+  caseId          String? @map("case_id") @db.Uuid
+  costCenterId    String? @map("cost_center_id") @db.Uuid
+  memo            String?
+
+  entry         JournalEntry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  ledgerAccount LedgerAccount @relation(fields: [ledgerAccountId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, ledgerAccountId])
+  @@index([entryId])
+  @@index([organizationId, clientId])
+  @@map("journal_lines")
+}
+
+/// Mês contábil. Fechado = imutável (o banco recusa alterar lançamentos do mês); correção só por estorno em mês aberto.
+model AccountingPeriod {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  month          String
+  status         PeriodStatus @default(OPEN)
+  closedAt       DateTime?    @map("closed_at") @db.Timestamptz(3)
+  closedById     String?      @map("closed_by_id") @db.Uuid
+  reopenedAt     DateTime?    @map("reopened_at") @db.Timestamptz(3)
+  reopenedById   String?      @map("reopened_by_id") @db.Uuid
+  reopenReason   String?      @map("reopen_reason")
+  /// totais no fechamento (débitos, créditos, receitas, despesas, resultado) para conferência posterior
+  snapshot       Json?
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, month])
+  @@map("accounting_periods")
+}
+
+/// Regras que o assistente aprende com as correções do usuário: "texto do extrato" -> categoria / centro de custo.
+model ClassificationRule {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  kind           FinanceEntryKind
+  pattern        String
+  categoryId     String?          @map("category_id") @db.Uuid
+  costCenterId   String?          @map("cost_center_id") @db.Uuid
+  clientId       String?          @map("client_id") @db.Uuid
+  hits           Int              @default(1)
+  source         String           @default("LEARNED")
+  active         Boolean          @default(true)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, kind, pattern])
+  @@map("classification_rules")
+}
+
+/// Fila de revisão do assistente de BPO: tudo que a IA/rotina propõe ou aponta e um humano precisa decidir.
+model ReviewItem {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  kind           ReviewKind
+  status         ReviewStatus @default(PENDING)
+  subjectType    String       @map("subject_type")
+  subjectId      String       @map("subject_id")
+  /// impede duplicar o mesmo apontamento a cada rotina
+  dedupeKey      String       @map("dedupe_key")
+  title          String
+  detail         String?
+  suggestion     Json?
+  /// 0 a 100
+  confidence     Int?
+  amount         Decimal?     @db.Decimal(14, 2)
+  resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz(3)
+  resolvedById   String?      @map("resolved_by_id") @db.Uuid
+  resolutionNote String?      @map("resolution_note")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, dedupeKey])
+  @@index([organizationId, status, kind])
+  @@map("review_items")
+}
+
+/// Histórico das rotinas do assistente (diária, semanal, mensal) e o que cada uma apontou.
+model BpoRun {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  cadence        String
+  summary        Json
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("bpo_runs")
+}
+
 /// Reportes de problema e sugestões de melhoria enviados pelos usuários dos escritórios (botão flutuante).
 /// Só a equipe da plataforma (/admin/reportes) lê a lista; o escritório só grava.
 enum FeedbackReportKind {
@@ -5362,58 +5567,58 @@ enum SignatureStatus {
 
 /// Documento enviado para assinatura. provider MANUAL = o escritório marca o resultado; outros provedores (ex.: ASSINA_AI) preenchem externalId/status pela API.
 model SignatureRequest {
-  id                  String          @id @default(uuid()) @db.Uuid
-  organizationId      String          @map("organization_id") @db.Uuid
-  clientId            String?         @map("client_id") @db.Uuid
-  caseId              String?         @map("case_id") @db.Uuid
-  title               String
-  kind                String          @default("PROCURACAO")
-  provider            String          @default("MANUAL")
-  externalId          String?         @map("external_id")
-  externalRecipientId String?         @map("external_recipient_id")
-  documentUrl         String?         @map("document_url")
-  signedUrl           String?         @map("signed_url")
-  signerName          String          @map("signer_name")
-  signerEmail         String?         @map("signer_email")
-  signerPhone         String?         @map("signer_phone")
-  status              SignatureStatus @default(PENDING)
-  sentAt              DateTime        @default(now()) @map("sent_at") @db.Timestamptz(3)
-  remindAfterHours    Int             @default(72) @map("remind_after_hours")
-  lastReminderAt      DateTime?       @map("last_reminder_at") @db.Timestamptz(3)
-  remindersCount      Int             @default(0) @map("reminders_count")
-  resolvedAt          DateTime?       @map("resolved_at") @db.Timestamptz(3)
-  notes               String?
-  createdById         String?         @map("created_by_id") @db.Uuid
-  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt           DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  id                    String          @id @default(uuid()) @db.Uuid
+  organizationId        String          @map("organization_id") @db.Uuid
+  clientId              String?         @map("client_id") @db.Uuid
+  caseId                String?         @map("case_id") @db.Uuid
+  title                 String
+  kind                  String          @default("PROCURACAO")
+  provider              String          @default("MANUAL")
+  externalId            String?         @map("external_id")
+  externalRecipientId   String?         @map("external_recipient_id")
+  documentUrl           String?         @map("document_url")
+  signedUrl             String?         @map("signed_url")
+  signerName            String          @map("signer_name")
+  signerEmail           String?         @map("signer_email")
+  signerPhone           String?         @map("signer_phone")
+  status                SignatureStatus @default(PENDING)
+  sentAt                DateTime        @default(now()) @map("sent_at") @db.Timestamptz(3)
+  remindAfterHours      Int             @default(72) @map("remind_after_hours")
+  lastReminderAt        DateTime?       @map("last_reminder_at") @db.Timestamptz(3)
+  remindersCount        Int             @default(0) @map("reminders_count")
+  resolvedAt            DateTime?       @map("resolved_at") @db.Timestamptz(3)
+  notes                 String?
+  createdById           String?         @map("created_by_id") @db.Uuid
+  createdAt             DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt             DateTime?       @map("deleted_at") @db.Timestamptz(3)
   // Assinatura própria (provider LEGALOS)
-  documentId          String?         @map("document_id") @db.Uuid
-  documentSha256      String?         @map("document_sha256")
-  sequential          Boolean         @default(false)
-  expiresAt           DateTime?       @map("expires_at") @db.Timestamptz(3)
-  expiredAt           DateTime?       @map("expired_at") @db.Timestamptz(3)
-  finalDocumentId     String?         @map("final_document_id") @db.Uuid
-  finalSha256         String?         @map("final_sha256")
-  sealedAt            DateTime?       @map("sealed_at") @db.Timestamptz(3)
+  documentId            String?         @map("document_id") @db.Uuid
+  documentSha256        String?         @map("document_sha256")
+  sequential            Boolean         @default(false)
+  expiresAt             DateTime?       @map("expires_at") @db.Timestamptz(3)
+  expiredAt             DateTime?       @map("expired_at") @db.Timestamptz(3)
+  finalDocumentId       String?         @map("final_document_id") @db.Uuid
+  finalSha256           String?         @map("final_sha256")
+  sealedAt              DateTime?       @map("sealed_at") @db.Timestamptz(3)
   /// Etapa opcional: o signatário envia documento com foto e selfie; uma pessoa do escritório confere antes da assinatura contar.
-  requireIdentity     Boolean         @default(false) @map("require_identity")
-  icpSubject          String?         @map("icp_subject")
-  icpIssuer           String?         @map("icp_issuer")
-  icpSerial           String?         @map("icp_serial")
-  timestampedAt       DateTime?       @map("timestamped_at") @db.Timestamptz(3)
-  tsaHost             String?         @map("tsa_host")
-  icpNote             String?         @map("icp_note")
+  requireIdentity       Boolean         @default(false) @map("require_identity")
+  icpSubject            String?         @map("icp_subject")
+  icpIssuer             String?         @map("icp_issuer")
+  icpSerial             String?         @map("icp_serial")
+  timestampedAt         DateTime?       @map("timestamped_at") @db.Timestamptz(3)
+  tsaHost               String?         @map("tsa_host")
+  icpNote               String?         @map("icp_note")
   /// Ao concluir, o PDF selado é compartilhado com o portal do cliente e o cliente é avisado.
-  shareSealedWithPortal Boolean       @default(false) @map("share_sealed_with_portal")
-  sealedNoticeAt        DateTime?     @map("sealed_notice_at") @db.Timestamptz(3)
+  shareSealedWithPortal Boolean         @default(false) @map("share_sealed_with_portal")
+  sealedNoticeAt        DateTime?       @map("sealed_notice_at") @db.Timestamptz(3)
 
-  organization    Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client          Client?                  @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  case            Case?                    @relation(fields: [caseId], references: [id], onDelete: SetNull)
-  signers         SignatureSigner[]
-  events          SignatureEvent[]
-  identityChecks  SignatureIdentityCheck[]
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client         Client?                  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  case           Case?                    @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  signers        SignatureSigner[]
+  events         SignatureEvent[]
+  identityChecks SignatureIdentityCheck[]
 
   @@index([organizationId, status, sentAt])
   @@index([organizationId, clientId])
@@ -5481,8 +5686,8 @@ model SignatureSigner {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organization   Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  request        SignatureRequest          @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  request        SignatureRequest         @relation(fields: [requestId], references: [id], onDelete: Cascade)
   events         SignatureEvent[]
   identityChecks SignatureIdentityCheck[]
 
@@ -5582,14 +5787,14 @@ model SignatureIdentityFile {
 
 /// Configuração do selo ICP-Brasil e do carimbo do tempo da Assinatura LegalOS (uma por escritório).
 model SignatureSettings {
-  id                String    @id @default(uuid()) @db.Uuid
-  organizationId    String    @unique @map("organization_id") @db.Uuid
-  sealCertificateId String?   @map("seal_certificate_id") @db.Uuid
-  tsaUrl            String?   @map("tsa_url")
-  tsaEnabled        Boolean   @default(false) @map("tsa_enabled")
-  updatedById       String?   @map("updated_by_id") @db.Uuid
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @unique @map("organization_id") @db.Uuid
+  sealCertificateId String?  @map("seal_certificate_id") @db.Uuid
+  tsaUrl            String?  @map("tsa_url")
+  tsaEnabled        Boolean  @default(false) @map("tsa_enabled")
+  updatedById       String?  @map("updated_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   certificate  Certificate? @relation(fields: [sealCertificateId], references: [id], onDelete: SetNull)
