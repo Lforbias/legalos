@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import * as React from "react";
+import { createTaskAction } from "@/modules/tasks/actions";
+import { EMPTY_TASK } from "@/modules/tasks/schemas";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -307,12 +309,17 @@ export function MembersPanel({
 
 // ---------- andamentos / anotações ----------
 
-export function NoteForm({ caseId }: { caseId: string }) {
+export function NoteForm({ caseId, taskAssigneeId }: { caseId: string; /** Com ele, a anotação pode virar tarefa pendente. */ taskAssigneeId?: string }) {
   const router = useRouter();
+  const [asTask, setAsTask] = React.useState(false);
   const { form, submit, pending, message } = useServerForm<NoteInput, undefined>({
     schema: noteSchema,
     defaultValues: { title: "", description: "", occurredAt: "" },
-    action: (v) => addNoteAction(caseId, v),
+    action: async (v) => {
+      if (!asTask) return addNoteAction(caseId, v);
+      const res = await createTaskAction({ ...EMPTY_TASK, title: (v.title || v.description).slice(0, 200), description: v.description, dueDate: v.occurredAt, caseId, assigneeId: taskAssigneeId ?? "" });
+      return res.ok ? { ok: true, data: undefined } : { ok: false, message: res.message };
+    },
     onSuccess: (_d, f) => {
       f.reset();
       router.refresh();
@@ -326,15 +333,18 @@ export function NoteForm({ caseId }: { caseId: string }) {
         <Field label="Título (opcional)" htmlFor="note-title" error={err("title")}>
           <Input id="note-title" placeholder="Ex.: Reunião com o cliente" {...form.register("title")} />
         </Field>
-        <Field label="Data do fato (opcional)" htmlFor="note-date" error={err("occurredAt")}>
+        <Field label={asTask ? "Fazer até (opcional)" : "Data do fato (opcional)"} htmlFor="note-date" error={err("occurredAt")}>
           <Input id="note-date" type="date" {...form.register("occurredAt")} />
         </Field>
       </div>
       <Field label="Anotação" htmlFor="note-text" error={err("description")}>
         <Textarea id="note-text" rows={3} {...form.register("description")} />
       </Field>
+      {taskAssigneeId ? (
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={asTask} onChange={(e) => setAsTask(e.target.checked)} /> É uma tarefa a fazer (fica pendente até concluir)</label>
+      ) : null}
       <Button type="submit" size="sm" loading={pending}>
-        Registrar anotação
+        {asTask ? "Criar tarefa" : "Registrar anotação"}
       </Button>
     </form>
   );

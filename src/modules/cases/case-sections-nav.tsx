@@ -1,15 +1,14 @@
 import Link from "next/link";
-import { Activity, CircleDollarSign, Files, LayoutDashboard, ListChecks, MoreHorizontal } from "lucide-react";
+import { Activity, CircleDollarSign, Files, LayoutDashboard, MoreHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type CaseTab = { key: string; label: string; count?: number };
 
-// Padrão do Astrea: Atividades = só tarefas e prazos; Histórico = tudo o que aconteceu no processo (a linha do tempo
-// do tribunal é uma visão dele, `hidden`); o que sobra (notas, publicações, intimações, recursos) fica em "Mais".
+// Atividades e histórico são um bloco só (pendências em cima, o que já aconteceu embaixo); a linha do tempo do
+// tribunal é uma visão dele (`hidden`); o que sobra (notas, publicações, intimações, recursos) fica em "Mais".
 const GROUPS: { label: string; icon: typeof Activity; keys: string[]; hidden?: string[] }[] = [
   { label: "Resumo", icon: LayoutDashboard, keys: ["resumo", "partes", "equipe", "portal"] },
-  { label: "Atividades", icon: ListChecks, keys: ["atividades"], hidden: ["prazos", "tarefas"] },
-  { label: "Histórico", icon: Activity, keys: ["historico"], hidden: ["andamentos"] },
+  { label: "Atividades e histórico", icon: Activity, keys: ["historico"], hidden: ["andamentos"] },
   { label: "Documentos", icon: Files, keys: ["documentos", "peticoes"] },
   { label: "Financeiro", icon: CircleDollarSign, keys: ["honorarios", "valores"] },
   { label: "Mais", icon: MoreHorizontal, keys: ["notas", "publicacoes", "intimacoes", "recursos"] },

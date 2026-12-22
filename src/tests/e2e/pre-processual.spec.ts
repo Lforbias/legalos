@@ -36,7 +36,7 @@ test("lead do CRM vira caso pré-processual, muda de etapa e vira processo judic
   await expect(page.getByRole("heading", { name: caseTitle })).toBeVisible();
   await expect(page.getByText("Pré-processual", { exact: true })).toBeVisible();
   await expect(page.getByText("Entender o problema e decidir se há caso.")).toBeVisible();
-  await expect(page.getByRole("link", { name: leadName })).toBeVisible();
+  await expect(page.locator('a[href^="/crm/"]', { hasText: leadName })).toBeVisible();
 
   // etapa
   await page.getByLabel("Mudar etapa").selectOption("NOTIFICACAO");

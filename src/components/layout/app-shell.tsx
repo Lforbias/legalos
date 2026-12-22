@@ -49,7 +49,7 @@ export function AppShell(props: {
           onOpenMobile={() => setMobileOpen(true)}
         />
         {props.banner}
-        <main id="conteudo" tabIndex={-1} className={fullBleed ? "min-h-0 flex-1 overflow-hidden" : "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-20 md:p-7 md:pb-20 xl:p-8 xl:pb-20"}>
+        <main id="conteudo" tabIndex={-1} className={fullBleed ? "min-h-0 flex-1 overflow-hidden" : "relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-20 md:p-7 md:pb-20 xl:p-8 xl:pb-20"}>
           {props.children}
         </main>
       </div>

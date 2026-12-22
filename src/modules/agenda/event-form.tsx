@@ -21,7 +21,13 @@ export function EventForm({
   cases,
   initialClientLabel = "",
   members = [],
+  kinds = EVENT_KINDS,
+  onClose,
 }: {
+  /** Em janela suspensa: salvar e cancelar fecham a janela, sem sair da página. */
+  onClose?: (saved: boolean) => void;
+  /** Tipos oferecidos; com um só, o campo "Tipo" some (a escolha já foi feita). */
+  kinds?: readonly EventInput["kind"][];
   members?: {id:string;name:string}[];
   eventId?: string;
   initial: EventInput;
@@ -41,6 +47,7 @@ export function EventForm({
       return createEventAction(v);
     },
     onSuccess: () => {
+      if (onClose) return onClose(true);
       router.replace(`/agenda?mes=${form.getValues("date").slice(0, 7)}`);
       router.refresh();
     },
@@ -62,13 +69,15 @@ export function EventForm({
                 <Input id="title" aria-invalid={Boolean(err("title"))} {...form.register("title")} />
               </Field>
             </div>
-            <Field label="Tipo" htmlFor="kind" error={err("kind")}>
-              <Select id="kind" {...form.register("kind")}>
-                {EVENT_KINDS.map((k) => (
-                  <option key={k} value={k}>{EVENT_KIND_LABEL[k]}</option>
-                ))}
-              </Select>
-            </Field>
+            {kinds.length > 1 ? (
+              <Field label="Tipo" htmlFor="kind" error={err("kind")}>
+                <Select id="kind" {...form.register("kind")}>
+                  {kinds.map((k) => (
+                    <option key={k} value={k}>{EVENT_KIND_LABEL[k]}</option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
             <Field label="Responsável" htmlFor="assigneeId" error={err("assigneeId")}><Select id="assigneeId" {...form.register("assigneeId")}><option value="">Sem responsável</option>{members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</Select></Field>
             <Field label="Data" htmlFor="date" error={err("date")}>
               <Input id="date" type="date" aria-invalid={Boolean(err("date"))} {...form.register("date")} />
@@ -91,18 +100,6 @@ export function EventForm({
                 <Input id="location" {...form.register("location")} />
               </Field>
             </div>
-            <Field label="Processo" htmlFor="caseId" error={err("caseId")}>
-              <CasePicker
-                id="caseId"
-                value={form.watch("caseId") ?? ""}
-                label={caseLabel}
-                invalid={Boolean(err("caseId"))}
-                onChange={(id, label) => {
-                  form.setValue("caseId", id, { shouldDirty: true });
-                  setCaseLabel(label);
-                }}
-              />
-            </Field>
             <Field label="Cliente" htmlFor="clientId" error={err("clientId")}>
               <ClientPicker
                 id="clientId"
@@ -111,6 +108,28 @@ export function EventForm({
                 onChange={(id, label) => {
                   form.setValue("clientId", id, { shouldDirty: true });
                   setClientLabel(label);
+                  // trocou o cliente: o processo escolhido pode não ser dele
+                  form.setValue("caseId", "", { shouldDirty: true });
+                  setCaseLabel("");
+                }}
+              />
+            </Field>
+            <Field label="Processo" htmlFor="caseId" error={err("caseId")}>
+              <CasePicker
+                key={clientId}
+                clientId={clientId || null}
+                id="caseId"
+                value={form.watch("caseId") ?? ""}
+                label={caseLabel}
+                invalid={Boolean(err("caseId"))}
+                onChange={(id, label, client) => {
+                  form.setValue("caseId", id, { shouldDirty: true });
+                  setCaseLabel(label);
+                  // o cliente do processo vem junto
+                  if (client) {
+                    form.setValue("clientId", client.id, { shouldDirty: true });
+                    setClientLabel(client.name);
+                  }
                 }}
               />
             </Field>
@@ -123,12 +142,12 @@ export function EventForm({
         </Card>
         <div className="flex gap-2">
           <Button type="submit" loading={pending}>{eventId ? "Salvar alterações" : "Agendar"}</Button>
-          <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+          <Button variant="ghost" onClick={() => (onClose ? onClose(false) : router.back())} disabled={pending}>Cancelar</Button>
         </div>
       </form>
       {eventId ? (
         <ConfirmAction
-          label="Excluir compromisso"
+          label="Excluir evento"
           confirmLabel="Sim, excluir"
           icon={<Trash2 className="h-4 w-4" aria-hidden />}
           action={() => deleteEventAction(eventId)}

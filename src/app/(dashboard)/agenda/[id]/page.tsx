@@ -12,7 +12,7 @@ import { getEvent } from "@/server/services/agenda.service";
 import { listCaseOptions } from "@/server/services/case.service";
 import { requireTenant } from "@/server/session";
 
-export const metadata: Metadata = { title: "Compromisso" };
+export const metadata: Metadata = { title: "Evento" };
 
 export default async function EventPage({ params }: { params: Promise<{ id: string }> }) {
   const { ctx } = await requireTenant();
@@ -26,7 +26,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const cases = can(ctx, "cases:read") ? await listCaseOptions(ctx) : [];
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title={editable?"Editar compromisso":e.title} />
+      <PageHeader title={editable?"Editar evento":e.title} />
       {editable ? <EventForm
         eventId={e.id}
         cases={cases}
