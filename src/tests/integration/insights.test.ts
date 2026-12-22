@@ -101,7 +101,7 @@ describe("2.0-F2 — indicadores e central de alertas", () => {
   });
 
   it("central de alertas: abas por permissão, contadores e itens corretos", async () => {
-    expect(availableAlertTabs(A.ctx).map((t) => t.key)).toEqual(["publicacoes", "andamentos", "processos", "tarefas", "prazos", "agenda", "financeiro", "integracao", "aniversarios"]);
+    expect(availableAlertTabs(A.ctx).map((t) => t.key)).toEqual(["publicacoes", "andamentos", "processos", "tarefas", "prazos", "agenda", "financeiro", "assinaturas", "integracao", "aniversarios"]);
     expect(availableAlertTabs(fin.ctx).map((t) => t.key)).toEqual(["andamentos", "processos", "financeiro", "aniversarios"]);
     const c = await alertCounts(A.ctx);
     expect(c).toMatchObject({ publicacoes: 2, andamentos: 2, processos: 1, tarefas: 2, prazos: 3, agenda: 1, financeiro: 2, integracao: 1 });

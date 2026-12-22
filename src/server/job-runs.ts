@@ -24,6 +24,8 @@ export const JOBS = {
   "judicial-alerts": { label: "Avisos judiciais (intimações, captura e resumo diário)", everyMin: 15, manual: false },
   audience: { label: "Conteúdo público (captura de fontes e campanhas)", everyMin: 60, manual: false },
   "ops-alerts": { label: "Aviso ao dono (rotina parada ou baixa com falha)", everyMin: 5, manual: false },
+  assinaai: { label: "Conferência das assinaturas no Assina AI (se o aviso automático falhar)", everyMin: 30, manual: false },
+  "assinatura-propria": { label: "Assinatura LegalOS: expirar pedidos vencidos e refazer PDFs selados que falharam", everyMin: 30, manual: false },
 } as const;
 export type JobKey = keyof typeof JOBS;
 

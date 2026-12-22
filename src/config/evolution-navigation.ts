@@ -26,6 +26,7 @@ import {
   LayoutDashboard,
   Archive,
   Inbox,
+  FileSignature,
 } from "lucide-react";
 import type { PermissionKey } from "@/lib/permissions/catalog";
 
@@ -66,6 +67,7 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   { key: "evo-juridico-processos", department: "juridico", label: "Processos", href: "/processos", icon: FolderOpen, permission: "cases:read" },
   { key: "evo-juridico-prazos", department: "juridico", label: "Prazos", href: "/prazos", icon: Hourglass, permission: "deadlines:read" },
   { key: "evo-juridico-documentos", department: "juridico", label: "Documentos", href: "/documentos", icon: FileText, permission: "documents:read" },
+  { key: "evo-juridico-assinaturas", department: "juridico", label: "Assinaturas", href: "/assinaturas", icon: FileSignature, permission: "documents:read" },
   { key: "evo-juridico-calculos", department: "juridico", label: "Cálculos", href: "/calculos", icon: Calculator, permission: "cases:read" },
   { key: "evo-juridico-ia", department: "juridico", label: "Inteligência artificial", href: "/ia", icon: Bot, permission: "ai:use" },
 

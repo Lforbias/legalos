@@ -10,6 +10,8 @@ import { formatBytes } from "@/lib/format/phone";
 import { formatCnj } from "@/lib/validation/br-documents";
 import { CASE_STATUS_LABEL } from "@/modules/cases/schemas";
 import { MyMessageForm, MyPendingActions } from "@/modules/portal/plus-ui";
+import { SignNowButton } from "@/modules/portal/signatures-ui";
+import type { listPortalSignatures } from "@/server/services/portal-signature.service";
 import type { approvedUpdatesForPortalCase, listMyMessages, listMyPendings } from "@/server/services/portal-plus.service";
 import type { getPortalCase, listPortalCases, listPortalDocuments } from "@/server/services/portal.service";
 
@@ -22,6 +24,7 @@ type Home = {
   documents: Awaited<ReturnType<typeof listPortalDocuments>>;
   pendings: Awaited<ReturnType<typeof listMyPendings>>;
   messages: Awaited<ReturnType<typeof listMyMessages>>;
+  signatures: Awaited<ReturnType<typeof listPortalSignatures>>;
 };
 
 function DownloadButton({ id, name, previewBase }: { id: string; name: string; previewBase?: string }) {
@@ -32,10 +35,52 @@ function DownloadButton({ id, name, previewBase }: { id: string; name: string; p
     : <a href={`/api/portal/documents/${id}`} className={`${style} hover:bg-surface-3`} aria-label={`Baixar ${name}`}>{content}</a>;
 }
 
-export function PortalHomeView({ cases, documents, pendings, messages, tz, previewBase }: Home & { tz: string; previewBase?: string }) {
+export function PortalHomeView({ cases, documents, pendings, messages, signatures, tz, previewBase }: Home & { tz: string; previewBase?: string }) {
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-semibold tracking-tight">Seus processos e documentos</h1>
+      {signatures.toSign.length > 0 ? (
+        <Card data-testid="portal-to-sign">
+          <CardHeader title="Para assinar" description="Documentos que o escritório enviou para você assinar eletronicamente." />
+          <ul className="divide-y divide-border">
+            {signatures.toSign.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <div>
+                  <p className="text-sm font-medium">{r.title}</p>
+                  <p className="text-xs text-muted">{r.expiresAt ? `Assine até ${formatDate(r.expiresAt, tz)}` : "Sem prazo definido"}{r.others.length ? ` · também assinam: ${r.others.map((o) => `${o.name}${o.signed ? " (assinou)" : ""}`).join(", ")}` : ""}</p>
+                  {!r.canSignNow ? <p className="text-xs text-muted">Ainda não é a sua vez: você será avisado.</p> : null}
+                </div>
+                {previewBase ? <Button size="sm" disabled title="Desativado na prévia">Assinar</Button> : <SignNowButton requestId={r.id} title={r.title} disabled={!r.canSignNow} />}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+      {signatures.signed.length > 0 ? (
+        <Card data-testid="portal-signed">
+          <CardHeader title="Assinados" description="Documentos já assinados, com o PDF selado e a página de verificação." />
+          <ul className="divide-y divide-border">
+            {signatures.signed.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <div>
+                  <p className="text-sm">{r.title}</p>
+                  <p className="text-xs text-muted">{r.resolvedAt ? `Assinado em ${formatDate(r.resolvedAt, tz)} · ` : ""}{formatBytes(r.sizeBytes)}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a href={`/verificar/${r.id}`} target="_blank" rel="noopener noreferrer" className="text-xs text-primary-text hover:underline">Verificar autenticidade</a>
+                  {previewBase ? (
+                    <Button size="sm" variant="secondary" disabled title="Desativado na prévia">Baixar PDF assinado</Button>
+                  ) : (
+                    <a href={`/api/portal/documents/${r.documentId}`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface-2 px-3 text-sm hover:bg-surface-3" aria-label={`Baixar PDF assinado: ${r.title}`}>
+                      <Download className="h-3.5 w-3.5" aria-hidden /> Baixar PDF assinado
+                    </a>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
       {pendings.length > 0 ? (
         <Card>
           <CardHeader title="O que o escritório precisa de você" description="Pendências para o andamento do seu caso." />

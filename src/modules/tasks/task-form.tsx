@@ -25,7 +25,10 @@ export function TaskForm({
   noticeId,
   noticeFromFunc = false,
   labels,
+  onClose,
 }: {
+  /** Em janela suspensa: salvar e cancelar fecham a janela, sem sair da página. */
+  onClose?: (saved: boolean) => void;
   taskId?: string;
   initial: TaskInput;
   members: { id: string; name: string }[];
@@ -55,6 +58,7 @@ export function TaskForm({
       return created;
     },
     onSuccess: (data) => {
+      if (onClose) return onClose(true);
       router.replace(`/tarefas/${data?.id ?? taskId}`);
       router.refresh();
     },
@@ -104,18 +108,6 @@ export function TaskForm({
               ))}
             </Select>
           </Field>
-          <Field label="Processo" htmlFor="caseId" error={err("caseId")} hint="Opcional. Busque pelo nome ou pelo número do processo.">
-            <CasePicker
-              id="caseId"
-              value={form.watch("caseId") ?? ""}
-              label={caseLabel}
-              invalid={Boolean(err("caseId"))}
-              onChange={(id, label) => {
-                form.setValue("caseId", id, { shouldDirty: true });
-                setCaseLabel(label);
-              }}
-            />
-          </Field>
           <Field label="Cliente" htmlFor="clientId" error={err("clientId")} hint="Opcional.">
             <ClientPicker
               id="clientId"
@@ -125,6 +117,28 @@ export function TaskForm({
               onChange={(id, label) => {
                 form.setValue("clientId", id, { shouldDirty: true });
                 setClientLabel(label);
+                // trocou o cliente: o processo escolhido pode não ser dele
+                form.setValue("caseId", "", { shouldDirty: true });
+                setCaseLabel("");
+              }}
+            />
+          </Field>
+          <Field label="Processo" htmlFor="caseId" error={err("caseId")} hint={clientId ? "Só os processos deste cliente." : "Opcional. Escolha o cliente para ver só os processos dele."}>
+            <CasePicker
+              key={clientId}
+              clientId={clientId || null}
+              id="caseId"
+              value={form.watch("caseId") ?? ""}
+              label={caseLabel}
+              invalid={Boolean(err("caseId"))}
+              onChange={(id, label, client) => {
+                form.setValue("caseId", id, { shouldDirty: true });
+                setCaseLabel(label);
+                // o cliente do processo vem junto
+                if (client) {
+                  form.setValue("clientId", client.id, { shouldDirty: true });
+                  setClientLabel(client.name);
+                }
               }}
             />
           </Field>
@@ -147,7 +161,7 @@ export function TaskForm({
       </Card>
       <div className="flex gap-2">
         <Button type="submit" loading={pending}>{taskId ? "Salvar alterações" : "Criar tarefa"}</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => (onClose ? onClose(false) : router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

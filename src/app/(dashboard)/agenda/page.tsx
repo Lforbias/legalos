@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageActionsMenu } from "@/components/layout/page-actions-menu";
 import { PageHeader } from "@/components/layout/page-header";
@@ -9,11 +9,15 @@ import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
+import { activityTypes } from "@/modules/agenda/activity-types";
+import { NewActivityDialog } from "@/modules/agenda/new-activity-dialog";
+import { listTaskLabels } from "@/server/services/task-extras.service";
 import { AgendaRow, AgendaSummary, MonthChip, WeekItem } from "@/modules/agenda/calendar";
 import { addDays, diffDays, formatYmd, isYmd, todayYmd, weekday } from "@/lib/dates/ymd";
 import { cn } from "@/lib/utils";
 import { can } from "@/server/context";
 import { ACTIVITY_STATUS_FILTERS, ACTIVITY_TYPES, activityFilterSchema, listActivities, type Activity, type ActivityStatusFilter, type ActivityType } from "@/server/services/activity.service";
+import { listCaseOptions } from "@/server/services/case.service";
 import { listActiveMembers } from "@/server/services/members";
 import { requireTenant } from "@/server/session";
 
@@ -84,6 +88,8 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     : view === "dia" ? formatYmd(selected) : `${formatYmd(from)} a ${formatYmd(to ?? addDays(from, length - 1))}`;
   const hasFilters = Boolean(types.length || sp.responsavel || status !== "open");
   const clearHref = `/agenda?${new URLSearchParams({ data: selected, visao: view })}`;
+  const newTypes = activityTypes(ctx);
+  const caseOptions = newTypes.length && can(ctx, "cases:read") ? await listCaseOptions(ctx) : [];
   const actions = [
     { href: "/gestao", label: "Quadro de gestão (Kanban)" },
     ...(can(ctx, "deadlines:read") ? [{ href: "/prazos", label: "Lista de prazos" }] : []),
@@ -94,10 +100,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
       <PageHeader title="Agenda" description="Tarefas, prazos, audiências e eventos do escritório em um só lugar." actions={
         <>
           <PageActionsMenu items={actions} label="Mais ações da agenda" />
-          {can(ctx, "tasks:write") ? <Link href="/tarefas/nova" className={buttonVariants({ variant: "secondary" })}><Plus className="h-4 w-4" aria-hidden /> Nova tarefa</Link> : null}
-          {can(ctx, "deadlines:write") || can(ctx, "tasks:write") ? (
-            <Link href={`/agenda/novo?data=${selected}`} className={buttonVariants({})}><Plus className="h-4 w-4" aria-hidden /> Novo compromisso</Link>
-          ) : null}
+          {newTypes.length ? <NewActivityDialog plus types={newTypes} cases={caseOptions} date={selected} members={members.map((m) => ({ id: m.id, name: m.name }))} userId={ctx.userId} today={today} labels={newTypes.includes("tarefa") && can(ctx, "tasks:read") ? await listTaskLabels(ctx) : []} /> : null}
         </>
       } />
 

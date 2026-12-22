@@ -62,6 +62,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       canCreateClient={can(ctx, "clients:write")}
       canCreateCase={can(ctx, "cases:write")}
       canCreateTask={can(ctx, "tasks:write")}
+      canSeeActivity={(["tasks:read", "deadlines:read", "cases:read", "documents:read"] as const).some((p) => can(ctx, p))}
       notifications={{ unread, items: latest.map((n) => ({ id: n.id, title: n.title, body: n.body, link: n.link, read: n.readAt !== null })) }}
       banner={
         planNotice ? (

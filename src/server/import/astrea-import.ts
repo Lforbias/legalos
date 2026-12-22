@@ -178,6 +178,10 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
         email: d.email,
         phone: d.phone,
         birthDate: d.birthDate ? dateOnly(d.birthDate) : null,
+        rg: d.rg,
+        maritalStatus: d.maritalStatus,
+        nationality: d.nationality,
+        profession: d.profession,
         tags: ["astrea"],
         notes,
         addressZip: d.addressZip,
@@ -356,6 +360,21 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
     const rows = readCsv(dir, "Tarefas");
     r.lidos = rows.length;
     const done = await loadMap(client, organizationId, "task");
+    // cliente da tarefa = cliente do processo (se o processo tem um só, ou um só marcado como "nosso cliente")
+    const clientOfCase = new Map<string, string>();
+    {
+      const byCase = new Map<string, { all: Set<string>; ours: Set<string> }>();
+      for (const p of await client.caseParty.findMany({ where: { organizationId, clientId: { not: null } }, select: { caseId: true, clientId: true, isOurClient: true } })) {
+        const e = byCase.get(p.caseId) ?? { all: new Set<string>(), ours: new Set<string>() };
+        e.all.add(p.clientId!);
+        if (p.isOurClient) e.ours.add(p.clientId!);
+        byCase.set(p.caseId, e);
+      }
+      for (const [cid, e] of byCase) {
+        const only = e.all.size === 1 ? e.all : e.ours.size === 1 ? e.ours : null;
+        if (only) clientOfCase.set(cid, [...only][0]!);
+      }
+    }
     const data: Record<string, unknown>[] = [];
     const maps: { organizationId: string; source: string; entity: string; externalId: string; internalId: string }[] = [];
     for (const row of rows) {
@@ -385,6 +404,7 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
         dueDate: d.dueDate ? dateOnly(d.dueDate) : null,
         assigneeId: who(d.assigneeCode),
         caseId: caseId ?? null,
+        clientId: caseId ? (clientOfCase.get(caseId) ?? null) : null,
         createdById: importerUserId,
         completedAt: d.done ? dateAt(d.completedAt ?? d.dueDate ?? d.createdAt ?? new Date().toISOString().slice(0, 10)) : null,
         createdAt: d.createdAt ? dateAt(d.createdAt) : new Date(),

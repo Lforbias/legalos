@@ -4,6 +4,7 @@
 #   a cada 2 min   → envio automático de documentos ao Google Drive
 #   a cada 5 min   → fila de e-mails e SLA de resposta do Chat
 #   a cada 5 min   → aviso por e-mail ao dono (rotina parada, baixa com falha, item preso)
+#   a cada 10 min  → assinatura própria (expira pedidos vencidos, refaz PDF selado) e, a cada 15, conferência da Assina AI
 #   a cada 15 min  → avisos judiciais (intimação nova ao responsável, falha de captura, resumo das 8h)
 #   a cada 30 min  → publicações do DJEN (fonte pública, não é Box)
 #   Box retirado: sem captura judicial, peticionamento, autos ou robôs
@@ -29,6 +30,8 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 4-59/15 * * * * root $S/cron-call.sh pix-itau
 */5 * * * *  root $S/cron-call.sh chat-sla
 * * * * *  root $S/cron-call.sh chat-extras
+*/10 * * * * root $S/cron-call.sh assinatura-propria
+6-59/15 * * * * root $S/cron-call.sh assinaai
 */15 * * * * root $S/cron-call.sh push-due
 3-59/15 * * * * root $S/cron-call.sh judicial-alerts
 */30 * * * * root $S/cron-call.sh djen

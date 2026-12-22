@@ -41,7 +41,7 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
     canWrite ? listCases(ctx, { board: true, acervo: "all" }).then((r) => r.items.map((i) => ({ id: i.id, title: i.title, number: i.number }))) : Promise.resolve([]),
     noticeFollowup(ctx),
   ]);
-  const params: Record<string, string | undefined> = { q: query.q, status: query.status === "pendente" ? undefined : query.status, tipo: query.tipo, vinculada: query.vinculada, tribunal: query.tribunal, responsavel: query.responsavel, de: query.de, ate: query.ate };
+  const params: Record<string, string | undefined> = { q: query.q, status: query.status === "pendente" ? undefined : query.status, tipo: query.tipo, vinculada: query.vinculada, atribuida: query.atribuida, tribunal: query.tribunal, responsavel: query.responsavel, de: query.de, ate: query.ate };
   const href = (over: Record<string, string | undefined>) => {
     const s = new URLSearchParams();
     for (const [k, v] of Object.entries({ ...params, ...over })) if (v) s.set(k, v);
@@ -112,6 +112,7 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
 
       <nav aria-label="Status" className="mb-3 flex flex-wrap gap-2">
         {statusTab("Não tratadas", "pendente", score.pendingTotal)}
+        {statusTab("Distribuídas", "distribuida")}
         {statusTab("Tratadas", "tratada")}
         {statusTab("Descartadas", "descartada")}
         {statusTab("Todas", "todas")}
@@ -119,6 +120,7 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
 
       <form method="get" action={BASE} className="mb-4 grid gap-2 rounded-lg border border-border p-3 md:grid-cols-4 print:hidden">
         {query.status && query.status !== "pendente" ? <input type="hidden" name="status" value={query.status} /> : null}
+        {query.atribuida ? <input type="hidden" name="atribuida" value={query.atribuida} /> : null}
         <label className="md:col-span-2"><span className="sr-only">Buscar</span>
           <span className="relative block"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted" aria-hidden /><input name="q" defaultValue={query.q} placeholder="Buscar por número do processo, cliente, órgão ou texto" className={`${field} w-full pl-9`} /></span>
         </label>

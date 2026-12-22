@@ -147,7 +147,7 @@ export async function setDocumentSharing(ctx: TenantContext, documentId: string,
 // ======================= lado do cliente (portal) =======================
 
 /** Clientes aos quais o usuário tem acesso ativo ao portal neste escritório. Sem conta ativa = sem acesso a nada. */
-async function portalClientIds(ctx: TenantContext): Promise<string[]> {
+export async function portalClientIds(ctx: TenantContext): Promise<string[]> {
   if (!ctx.permissions.has("portal:access")) throw new ForbiddenError();
   const rows = await db.portalAccount.findMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, revokedAt: null }, select: { clientId: true } });
   if (!rows.length) return [];
@@ -159,7 +159,7 @@ export async function hasPortalAccess(ctx: TenantContext) {
   return (await portalClientIds(ctx)).length > 0;
 }
 
-function portalCaseWhere(ctx: TenantContext, clientIds: string[]) {
+export function portalCaseWhere(ctx: TenantContext, clientIds: string[]) {
   return { organizationId: ctx.organizationId, deletedAt: null, sharedWithPortal: true, parties: { some: { clientId: { in: clientIds } } } };
 }
 

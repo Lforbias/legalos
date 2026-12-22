@@ -82,7 +82,7 @@ export default async function JuridicoPage({ searchParams }: { searchParams: Pro
           href={casesHref({ membro: who })} />}
         {hasCases && staleCases !== null && staleCases > 0 && <StatCard icon={FolderOpen} label="Processos parados" value={staleCases} detail={`sem movimentação há ${staleDays} dias`} color="#64748b"
           href={casesHref({ parados: String(staleDays) })} />}
-        {nums?.notices != null && <StatCard icon={Newspaper} label="Publicações distribuídas" value={nums.notices} color="#8b5cf6" href="/escritorio/juridico/publicacoes" />}
+        {nums?.notices != null && <StatCard icon={Newspaper} label="Publicações distribuídas" value={nums.notices} color="#8b5cf6" href={`/escritorio/juridico/publicacoes?status=distribuida${scope === "meus" ? "&atribuida=eu" : ""}`} />}
       </div>
 
       {attentionTabs.length > 0 && <section className="mt-8" aria-label="Pendências jurídicas e operacionais">

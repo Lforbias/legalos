@@ -12,7 +12,7 @@ import { createClientAction, updateClientAction } from "./actions";
 import { CLIENT_STATUS_LABEL, CLIENT_TYPE_LABEL, clientSchema, type ClientInput } from "./schemas";
 
 export const EMPTY_CLIENT: ClientInput = {
-  type: "PERSON", status: "ACTIVE", name: "", tradeName: "", document: "", email: "", phone: "", birthDate: "", tags: "", notes: "",
+  type: "PERSON", status: "ACTIVE", name: "", tradeName: "", document: "", email: "", phone: "", birthDate: "", rg: "", maritalStatus: "", nationality: "", profession: "", tags: "", notes: "",
   addressZip: "", addressStreet: "", addressNumber: "", addressComplement: "", addressDistrict: "", addressCity: "", addressState: "",
 };
 
@@ -75,6 +75,22 @@ export function ClientForm({ clientId, initial }: { clientId?: string; initial: 
             <Field label="Data de nascimento" htmlFor="birthDate" error={err("birthDate")}>
               <Input id="birthDate" type="date" {...form.register("birthDate")} />
             </Field>
+          ) : null}
+          {isPerson ? (
+            <>
+              <Field label="RG" htmlFor="rg" error={err("rg")}>
+                <Input id="rg" autoComplete="off" {...form.register("rg")} />
+              </Field>
+              <Field label="Estado civil" htmlFor="maritalStatus" error={err("maritalStatus")} hint="Ex.: solteiro(a), casado(a), divorciado(a), viúvo(a), união estável.">
+                <Input id="maritalStatus" autoComplete="off" {...form.register("maritalStatus")} />
+              </Field>
+              <Field label="Nacionalidade" htmlFor="nationality" error={err("nationality")}>
+                <Input id="nationality" autoComplete="off" {...form.register("nationality")} />
+              </Field>
+              <Field label="Profissão" htmlFor="profession" error={err("profession")}>
+                <Input id="profession" autoComplete="off" {...form.register("profession")} />
+              </Field>
+            </>
           ) : null}
         </CardBody>
       </Card>

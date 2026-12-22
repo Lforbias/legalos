@@ -34,13 +34,23 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
   if (!(await agendaLink.isVisible())) await nav.getByRole("button", { name: "Jurídico", exact: true }).click();
   await agendaLink.click();
   await expect(page.getByText("Nenhuma atividade no período.")).toBeVisible();
-  await page.getByRole("link", { name: "Nova tarefa" }).first().click();
+  // na Agenda, "Nova atividade" também abre em janela
+  await page.getByRole("button", { name: "Nova atividade" }).click();
+  const novaNaAgenda = page.getByRole("dialog", { name: "Nova atividade" });
   await page.getByLabel("Título", { exact: true }).fill("ab");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByText(/Informe um título/)).toBeVisible();
   await page.getByLabel("Título", { exact: true }).fill(`Revisar contrato ${id}`);
   await page.getByLabel("Prioridade").selectOption("HIGH");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
+  await expect(novaNaAgenda).toBeHidden();
+  await expect(page).toHaveURL(/\/agenda/);
+  if (process.env.TELA) {
+    await page.getByRole("button", { name: "Nova atividade" }).click();
+    await page.screenshot({ path: process.env.TELA });
+    await novaNaAgenda.getByRole("button", { name: "Fechar" }).click();
+  }
+  await page.getByRole("link", { name: `Revisar contrato ${id}` }).first().click();
   await expect(page.getByRole("heading", { name: `Revisar contrato ${id}` })).toBeVisible();
 
   await page.getByLabel("Comentário", { exact: true }).fill("Falta a cláusula de rescisão.");
@@ -61,16 +71,29 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
 
   // ---- prazo: cálculo auxiliar, rascunho e validação humana ----
   await page.goto(`${caseUrl}`);
-  await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Atividades", exact: true }).click();
-  await page.getByRole("link", { name: "Novo prazo" }).click();
-  await page.getByLabel("Título", { exact: true }).fill(`Contestação ${id}`);
-  await page.getByLabel("Ciência / publicação").fill("2030-05-06");
-  await page.getByLabel("Dias", { exact: true }).fill("5");
-  await page.getByLabel("Contagem", { exact: true }).selectOption("BUSINESS");
-  await page.getByRole("button", { name: "Calcular sugestão" }).click();
-  await expect(page.getByText(/Sugestão: 13\/05\/2030/)).toBeVisible();
-  await expect(page.getByLabel("Data fatal")).toHaveValue("2030-05-13");
-  await page.getByRole("button", { name: "Cadastrar prazo" }).click();
+  await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Atividades e histórico", exact: true }).click();
+  await expect(page).toHaveURL(/aba=historico/);
+  // na página do processo, "Nova atividade" abre uma janela sobre ela
+  await page.getByRole("button", { name: "Nova atividade" }).click();
+  const janela = page.getByRole("dialog", { name: "Nova atividade" });
+  await janela.getByRole("button", { name: "Prazo", exact: true }).click();
+  await janela.getByLabel("Título", { exact: true }).fill(`Contestação ${id}`);
+  await janela.getByLabel("Ciência / publicação").fill("2030-05-06");
+  await janela.getByLabel("Dias", { exact: true }).fill("5");
+  await janela.getByLabel("Contagem", { exact: true }).selectOption("BUSINESS");
+  await janela.getByRole("button", { name: "Calcular sugestão" }).click();
+  await expect(janela.getByText(/Sugestão: 13\/05\/2030/)).toBeVisible();
+  await expect(janela.getByLabel("Data fatal")).toHaveValue("2030-05-13");
+  await janela.getByRole("button", { name: "Cadastrar prazo" }).click();
+  // salva, fecha e o prazo aparece na lista, sem sair do processo
+  await expect(janela).toBeHidden();
+  await expect(page).toHaveURL(/\/processos\//);
+  if (process.env.TELA) {
+    await page.getByRole("button", { name: "Nova atividade" }).click();
+    await page.screenshot({ path: process.env.TELA });
+    await janela.getByRole("button", { name: "Fechar" }).click();
+  }
+  await page.getByTestId("case-pending").getByRole("link", { name: `Contestação ${id}` }).click();
   await expect(page.getByRole("heading", { name: `Contestação ${id}` })).toBeVisible();
   await expect(page.getByText("Aguardando validação").first()).toBeVisible();
   await expect(page.getByText(/não foi validado/)).toBeVisible();
@@ -80,14 +103,27 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
   await page.getByRole("button", { name: "Marcar como cumprido" }).click();
   await expect(page.getByText("Cumprido", { exact: true }).first()).toBeVisible();
 
+  // anotação marcada como tarefa fica pendente no próprio processo
+  await page.goto(`${caseUrl}?aba=historico`);
+  await page.getByText("+ Nova anotação").click();
+  await page.getByLabel("Anotação", { exact: true }).fill(`Pendência ${id}`);
+  await page.getByLabel("É uma tarefa a fazer").check();
+  await page.getByRole("button", { name: "Criar tarefa" }).click();
+  await expect(page.getByTestId("case-pending").getByText(`Pendência ${id}`)).toBeVisible();
+
   // linha do tempo do processo registrou o ciclo do prazo
   await page.goto(`${caseUrl}?aba=andamentos`);
   await expect(page.getByText(/Prazo validado: Contestação/)).toBeVisible();
 
   // ---- agenda: compromisso aparece no mês ----
   await page.goto("/agenda/novo?data=2030-05-10");
+  const tipos = page.getByRole("navigation", { name: "Tipo de atividade" });
+  await expect(tipos.getByRole("link")).toHaveText(["Tarefa", "Prazo", "Audiência", "Evento"]);
+  await tipos.getByRole("link", { name: "Prazo" }).click();
+  await expect(page.getByLabel("Data fatal")).toHaveValue("2030-05-10");
+  await tipos.getByRole("link", { name: "Audiência" }).click();
+  await expect(page.getByRole("button", { name: "Agendar" })).toBeVisible();
   await page.getByLabel("Título", { exact: true }).fill(`Audiência ${id}`);
-  await page.getByLabel("Tipo").selectOption("HEARING");
   await page.getByRole("button", { name: "Agendar" }).click();
   await expect(page).toHaveURL(/\/agenda\?mes=2030-05/);
   await expect(page.getByRole("link", { name: new RegExp(`Audiência ${id}`) }).first()).toBeVisible();
@@ -137,7 +173,7 @@ test("equipe e produtividade: carga por responsável e registro de horas", async
   await expect(row).toBeVisible();
 
   await page.getByLabel("Duração").fill("abc");
-  await page.getByLabel("Atividade").fill("Revisão de minuta");
+  await page.getByLabel("Atividade", { exact: true }).fill("Revisão de minuta");
   await page.getByRole("button", { name: "Registrar horas" }).click();
   await expect(page.getByText(/Duração inválida/)).toBeVisible();
   await page.getByLabel("Duração").fill("1:30");
@@ -150,4 +186,62 @@ test("equipe e produtividade: carga por responsável e registro de horas", async
 
 test("caixa de entrada retirada bloqueia leitura e cadastro", async ({ request }) => {
   await expectRetired(request, ["/caixa-de-entrada", "/caixa-de-entrada/nova"]);
+});
+
+test("nova atividade: escolhido o cliente, o campo processo mostra só os dele", async ({ page }) => {
+  const id = await signUpWithOffice(page, "cli");
+  for (const nome of ["Alice", "Bruno"]) {
+    await page.goto("/clientes/novo");
+    await page.getByLabel("Nome completo").fill(`${nome} ${id}`);
+    await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+    await expect(page.getByRole("heading", { name: `${nome} ${id}` })).toBeVisible();
+    await page.goto("/processos/novo");
+    await page.getByLabel("Título do caso ou processo").fill(`Caso de ${nome} ${id}`);
+    await page.getByPlaceholder("Buscar cliente pelo nome…").fill(nome);
+    await page.getByRole("button", { name: new RegExp(`${nome} ${id}`) }).click();
+    await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+    await expect(page.getByRole("heading", { name: `Caso de ${nome} ${id}` })).toBeVisible();
+  }
+  for (const tipo of ["tarefa", "prazo", "audiencia", "evento"]) {
+    await page.goto(`/agenda/novo?tipo=${tipo}`);
+    await page.getByLabel("Cliente", { exact: true }).fill("Alice");
+    await page.getByRole("button", { name: new RegExp(`Alice ${id}`) }).click();
+    await page.getByLabel("Processo", { exact: true }).click();
+    await expect(page.getByRole("listbox", { name: "Processos" }).getByRole("option")).toHaveText([new RegExp(`Caso de Alice ${id}`)]);
+  }
+  // trocar o cliente limpa o processo que era do anterior
+  await page.getByRole("listbox", { name: "Processos" }).getByRole("option").click();
+  await page.getByRole("button", { name: "Remover cliente selecionado" }).click();
+  await expect(page.getByRole("button", { name: "Remover processo selecionado" })).toHaveCount(0);
+
+  await page.getByLabel("Cliente", { exact: true }).fill("Alice");
+  await page.getByRole("button", { name: new RegExp(`Alice ${id}`) }).click();
+  await page.getByLabel("Processo", { exact: true }).click();
+  await expect(page.getByRole("listbox", { name: "Processos" }).getByRole("option")).toHaveCount(1);
+  if (process.env.TELA) await page.screenshot({ path: process.env.TELA, fullPage: true });
+});
+
+test("topo do processo e atalho do + Criar abrindo em janela", async ({ page }) => {
+  const id = await signUpWithOffice(page, "topo");
+  await page.goto("/processos/novo");
+  await page.getByLabel("Título do caso ou processo").fill(`Caso ${id}`);
+  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await expect(page.getByRole("heading", { name: `Caso ${id}` })).toBeVisible();
+  const topo = page.getByTestId("case-facts");
+  await expect(topo).toContainText("Status:");
+  await expect(topo).toContainText(`Criado por:Dona topo${id}`);
+
+  const url = page.url();
+  await page.getByRole("button", { name: "Criação rápida" }).click();
+  await page.getByRole("menuitem", { name: "Nova atividade" }).click();
+  const janela = page.getByRole("dialog", { name: "Nova atividade" });
+  // a janela oferece o mesmo que a tela "Nova tarefa": busca de etiqueta, colaboradores e checklist
+  for (const name of ["Etiquetas", "Colaboradores", "Checklist"]) await expect(janela.getByRole("group", { name })).toBeVisible();
+  await janela.getByLabel("Título", { exact: true }).fill(`Atalho ${id}`);
+  await janela.getByRole("button", { name: "Criar tarefa" }).click();
+  await expect(janela).toBeHidden();
+  expect(page.url()).toBe(url);
+  // salvar não pode deslocar a moldura do sistema (menu cortado)
+  await expect(page.getByTestId("case-pending").getByText(`Atalho ${id}`)).toHaveCount(0);
+  expect(await page.locator("[data-space]").evaluate((el) => el.scrollTop)).toBe(0);
 });

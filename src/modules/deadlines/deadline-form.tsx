@@ -10,6 +10,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { formatYmd } from "@/lib/dates/ymd";
 import { CasePicker } from "@/modules/cases/case-picker";
+import { ClientPicker } from "@/modules/clients/client-picker";
 import { calculateDeadlineAction, createDeadlineAction, updateDeadlineAction } from "./actions";
 import { COUNT_TYPES, COUNT_TYPE_LABEL, DEADLINE_KINDS, deadlineSchema, type DeadlineInput } from "./schemas";
 
@@ -21,7 +22,10 @@ export function DeadlineForm({
   cases,
   lockCase,
   noticeId,
+  onClose,
 }: {
+  /** Em janela suspensa: salvar e cancelar fecham a janela, sem sair da página. */
+  onClose?: (saved: boolean) => void;
   deadlineId?: string;
   initial: DeadlineInput;
   members: { id: string; name: string }[];
@@ -45,6 +49,7 @@ export function DeadlineForm({
       return createDeadlineAction(v, noticeId);
     },
     onSuccess: (data) => {
+      if (onClose) return onClose(true);
       router.replace(`/prazos/${data?.id ?? deadlineId}`);
       router.refresh();
     },
@@ -66,6 +71,8 @@ export function DeadlineForm({
     });
   };
 
+  // o cliente só filtra a lista de processos; o prazo continua ligado ao processo
+  const [client, setClient] = React.useState({ id: "", name: "" });
   const initialCase = cases.find((c) => c.id === initial.caseId);
   const [caseLabel, setCaseLabel] = React.useState(initialCase ? `${initialCase.title}${initialCase.number ? ` (${initialCase.number})` : ""}` : initial.caseId ? "Processo vinculado" : "");
 
@@ -81,17 +88,34 @@ export function DeadlineForm({
       <Card>
         <CardHeader title="Identificação" />
         <CardBody className="grid gap-4 md:grid-cols-2">
-          <div className="md:col-span-2">
+          {lockCase ? null : (
+            <Field label="Cliente" htmlFor="clientId" hint="Opcional. Escolha para ver só os processos dele.">
+              <ClientPicker
+                id="clientId"
+                value={client.id}
+                label={client.name}
+                onChange={(id, name) => {
+                  setClient({ id, name });
+                  form.setValue("caseId", "", { shouldDirty: true });
+                  setCaseLabel("");
+                }}
+              />
+            </Field>
+          )}
+          <div className={lockCase ? "md:col-span-2" : undefined}>
             <Field label="Processo" htmlFor="caseId" error={err("caseId")}>
               <CasePicker
+                key={client.id}
+                clientId={client.id || null}
                 id="caseId"
                 value={form.watch("caseId") ?? ""}
                 label={caseLabel}
                 disabled={lockCase}
                 invalid={Boolean(err("caseId"))}
-                onChange={(id, label) => {
+                onChange={(id, label, picked) => {
                   form.setValue("caseId", id, { shouldDirty: true });
                   setCaseLabel(label);
+                  if (picked) setClient(picked);
                 }}
               />
             </Field>
@@ -172,7 +196,7 @@ export function DeadlineForm({
 
       <div className="flex gap-2">
         <Button type="submit" loading={pending}>{deadlineId ? "Salvar alterações" : "Cadastrar prazo"}</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => (onClose ? onClose(false) : router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

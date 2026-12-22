@@ -3,6 +3,7 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { hiddenCaseIds } from "./case.service";
+import { queryPortalSignatures } from "./portal-signature.service";
 import { queryApprovedUpdates, queryClientMessages, queryClientPendings } from "./portal-plus.service";
 import { queryPortalCase, queryPortalCases, queryPortalDocuments } from "./portal.service";
 
@@ -27,15 +28,19 @@ async function previewClient(ctx: TenantContext, clientId: string) {
 export async function previewPortalHome(ctx: TenantContext, clientId: string) {
   const client = await previewClient(ctx, clientId);
   const ids = [client.id];
-  const [cases, documents, pendings, messages, hiddenIds] = await Promise.all([queryPortalCases(ctx, ids), queryPortalDocuments(ctx, ids), queryClientPendings(ctx, ids), queryClientMessages(ctx, ids), hiddenCaseIds(ctx)]);
+  const [cases, documents, pendings, messages, hiddenIds, signatures] = await Promise.all([queryPortalCases(ctx, ids), queryPortalDocuments(ctx, ids), queryClientPendings(ctx, ids), queryClientMessages(ctx, ids), hiddenCaseIds(ctx), queryPortalSignatures(ctx, ids, null)]);
   const hidden = new Set(hiddenIds);
   const visible = {
     cases: cases.filter((c) => !hidden.has(c.id)),
     documents: documents.filter((d) => !d.caseId || !hidden.has(d.caseId)),
     pendings: pendings.filter((p) => !p.caseId || !hidden.has(p.caseId)),
+    signatures: {
+      toSign: signatures.toSign.filter((r) => !r.caseId || !hidden.has(r.caseId)),
+      signed: signatures.signed.filter((r) => !r.caseId || !hidden.has(r.caseId)),
+    },
   };
   // quantos itens o cliente vê e quem está olhando não pode ver (só a contagem, sem título)
-  const withheld = cases.length - visible.cases.length + (documents.length - visible.documents.length) + (pendings.length - visible.pendings.length);
+  const withheld = cases.length - visible.cases.length + (documents.length - visible.documents.length) + (pendings.length - visible.pendings.length) + (signatures.toSign.length - visible.signatures.toSign.length) + (signatures.signed.length - visible.signatures.signed.length);
   await audit({ action: "portal.preview", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "client", resourceId: client.id, meta: ctx.meta });
   return { client, ...visible, messages, withheld };
 }

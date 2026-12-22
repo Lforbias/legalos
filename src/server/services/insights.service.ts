@@ -1,3 +1,6 @@
+import { elapsedLabel, isSignatureVeryOverdue } from "@/lib/signatures/elapsed";
+import { SIGNATURE_KIND_LABEL } from "@/modules/signatures/schemas";
+import { overdueSignatures } from "./signature.service";
 import { BOX_AVAILABLE } from "@/lib/box-retirement";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
@@ -5,6 +8,7 @@ import { addDays, dateToYmd, todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { can, type TenantContext } from "@/server/context";
 import { birthdaysWithin } from "@/lib/birthdays";
 import { caseVisibility } from "./case.service";
+import { CENTRAL_SOURCES } from "./central-judicial.service";
 
 /**
  * 2.0-F2: indicadores e central de alertas. Tudo é CALCULADO na hora a partir dos dados reais do escritório (sem tabela nova).
@@ -133,14 +137,14 @@ export async function getIndicators(ctx: TenantContext): Promise<Indicators> {
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me } }) : null,
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me, dueDate: { lt: s.todayD } } }) : null,
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me, dueDate: { gte: s.todayD, lte: in7 } } }) : null,
-    canInbox ? db.courtNotice.count({ where: { ...s.notices, status: "DISTRIBUTED", assigneeId: me } }) : null,
+    canInbox ? db.courtNotice.count({ where: { ...s.notices, AND: [CENTRAL_SOURCES], status: "DISTRIBUTED", assigneeId: me } }) : null,
     canCases ? db.case.count({ where: { AND: [s.caseWhere, { status: "ACTIVE" }, { members: { some: { userId: me } } }] } }) : null,
   ]);
   const [oTk, oDl, oDl7, oNt] = await Promise.all([
     canTk ? db.task.count({ where: s.tasks }) : null,
     canDl ? db.deadline.count({ where: s.deadlines }) : null,
     canDl ? db.deadline.count({ where: { ...s.deadlines, dueDate: { gte: s.todayD, lte: in7 } } }) : null,
-    canInbox ? db.courtNotice.count({ where: { ...s.notices, status: "DISTRIBUTED" } }) : null,
+    canInbox ? db.courtNotice.count({ where: { ...s.notices, AND: [CENTRAL_SOURCES], status: "DISTRIBUTED" } }) : null,
   ]);
   const office = { tasksOpen: oTk, tasksOverdue: tk, deadlinesOpen: oDl, deadlinesOverdue: dl, deadlinesNext7: oDl7, notices: oNt, cases: movement?.total ?? null };
   return { today: s.today, overdue, movement, evolution, perClient, office, mine: { tasksOpen: mTk, tasksOverdue: mTkOver, deadlinesOpen: mDl, deadlinesOverdue: mDlOver, deadlinesNext7: mDl7, notices: mNt, cases: mCases } };
@@ -156,6 +160,7 @@ export const ALERT_TABS = [
   { key: "prazos", label: "Prazos" },
   { key: "agenda", label: "Agenda" },
   { key: "financeiro", label: "Financeiro" },
+  { key: "assinaturas", label: "Assinaturas" },
   { key: "integracao", label: "Integrações" },
   { key: "aniversarios", label: "Aniversariantes" },
 ] as const;
@@ -173,6 +178,7 @@ function tabPermission(ctx: TenantContext, tab: AlertTab): boolean {
     case "tarefas": return can(ctx, "tasks:read");
     case "prazos": case "agenda": return can(ctx, "deadlines:read");
     case "financeiro": return can(ctx, "finance:read");
+    case "assinaturas": return can(ctx, "documents:read");
     case "integracao": return can(ctx, "integrations:manage") || can(ctx, "certificates:manage") || can(ctx, "whatsapp:manage");
     case "aniversarios": return can(ctx, "clients:read");
   }
@@ -236,11 +242,29 @@ function tabParts(ctx: TenantContext, tab: AlertTab): Parts {
           .map((f) => ({ id: f.id, title: f.description, sub: `${f.kind === "RECEIVABLE" ? "A receber" : "A pagar"} · saldo ${(num(f.amount) - num(f.paidAmount)).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`, when: f.dueDate, whenKind: "ymd" as const, href: `/financeiro/lancamentos/${f.id}`, action: "Abrir lançamento", tone: (f.dueDate < s.todayD ? "danger" : "warning") as "danger" | "warning", badge: f.dueDate < s.todayD ? "Vencido" : "Vence em breve" })),
       };
     }
+    case "assinaturas":
+      return { items: () => signatureItems(ctx) };
     case "integracao":
       return { items: async () => [] };
     case "aniversarios":
       return { items: async () => [] };
   }
+}
+
+async function signatureItems(ctx: TenantContext): Promise<AlertItem[]> {
+  const { rows } = await overdueSignatures(ctx, LIMIT);
+  const now = new Date();
+  return rows.map((r) => ({
+    id: r.id,
+    title: `${SIGNATURE_KIND_LABEL[r.kind as keyof typeof SIGNATURE_KIND_LABEL] ?? "Documento"} não assinado: ${r.title}`,
+    sub: [`Aguardando ${r.signerName}`, r.client?.name ?? r.case?.title].filter(Boolean).join(" · "),
+    when: r.sentAt,
+    whenKind: "datetime" as const,
+    href: "/assinaturas?status=overdue",
+    action: "Cobrar assinatura",
+    tone: isSignatureVeryOverdue(r, now) ? ("danger" as const) : ("warning" as const),
+    badge: `enviado ${elapsedLabel(r.sentAt, now)}`,
+  }));
 }
 
 async function integrationItems(ctx: TenantContext): Promise<AlertItem[]> {
@@ -279,6 +303,7 @@ async function tabCount(ctx: TenantContext, tab: AlertTab): Promise<number> {
     case "tarefas": return db.task.count({ where: { ...s.tasks, dueDate: { lt: new Date(s.todayD.getTime() + DAY) } } });
     case "prazos": return db.deadline.count({ where: { ...s.deadlines, dueDate: { lte: in7 } } });
     case "agenda": return db.agendaEvent.count({ where: { organizationId: s.org, deletedAt: null, startsAt: { gte: s.todayD, lt: new Date(s.todayD.getTime() + 3 * DAY) }, OR: [{ caseId: null }, { case: s.caseOk }] } });
+    case "assinaturas": return (await overdueSignatures(ctx, 0)).total;
     case "financeiro": return db.financeEntry.count({ where: { ...s.finance, dueDate: { lte: new Date(s.todayD.getTime() + 3 * DAY) } } });
     case "integracao": return (await integrationItems(ctx)).length;
     case "aniversarios": return (await birthdayRows(ctx)).length;

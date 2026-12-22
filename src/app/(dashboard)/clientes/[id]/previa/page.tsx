@@ -21,7 +21,7 @@ export default async function PortalPreviewPage({ params }: { params: Promise<{ 
     <PortalPreviewFrame organizationName={organization.name} client={data.client}>
       <div className="space-y-4">
         <PreviewWithheld count={data.withheld} />
-        <PortalHomeView cases={data.cases} documents={data.documents} pendings={data.pendings} messages={data.messages} tz={organization.timezone} previewBase={`/clientes/${data.client.id}/previa`} />
+        <PortalHomeView cases={data.cases} documents={data.documents} pendings={data.pendings} messages={data.messages} signatures={data.signatures} tz={organization.timezone} previewBase={`/clientes/${data.client.id}/previa`} />
       </div>
     </PortalPreviewFrame>
   );

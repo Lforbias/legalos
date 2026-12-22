@@ -1,5 +1,6 @@
 "use client";
 
+import { CaseSearchField, caseLabelOf } from "@/modules/cases/case-search-field";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -48,17 +49,11 @@ export function AssignControl({ id, members, current, disabled }: { id: string; 
 export function LinkCaseControl({ id, cases, current, disabled }: { id: string; cases: { id: string; title: string; number: string | null }[]; current: string; disabled?: boolean }) {
   const { run, pending, error } = useRun();
   const [value, setValue] = React.useState(current);
-  const options = current && !cases.some((c) => c.id === current) ? [{ id: current, title: "Processo vinculado", number: null }, ...cases] : cases;
   return (
     <div className="space-y-2">
       {error ? <Alert tone="error">{error}</Alert> : null}
       <label htmlFor="link-case" className="sr-only">Processo</label>
-      <Select id="link-case" value={value} disabled={disabled || pending} onChange={(e) => setValue(e.target.value)}>
-        <option value="">Sem processo</option>
-        {options.map((c) => (
-          <option key={c.id} value={c.id}>{c.title}{c.number ? ` — ${c.number}` : ""}</option>
-        ))}
-      </Select>
+      <CaseSearchField id="link-case" value={value} initialLabel={current ? (cases.find((c) => c.id === current) ? caseLabelOf(cases, current) : "Processo vinculado") : ""} disabled={disabled || pending} onChange={setValue} />
       <Button size="sm" variant="secondary" disabled={disabled || value === current} loading={pending} onClick={() => run(() => linkNoticeCaseAction(id, value))}>
         Salvar vínculo
       </Button>
