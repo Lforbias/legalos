@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { addDays, todayYmd } from "@/lib/dates/ymd";
+import { PAIR_WINDOW_DAYS, samePair } from "@/lib/judicial/notice-clock";
 import { zonedToUtc } from "@/lib/dates/zoned";
 import { dayStatus } from "@/lib/deadlines/calculator";
 import { ValidationError } from "@/lib/permissions/check";
@@ -59,6 +60,38 @@ async function destinations(organizationId: string): Promise<Map<string, Date>> 
   return map;
 }
 
+/**
+ * O mesmo ato chega pelo Diário e pelo PJe/eproc: se uma via já tem destino (ou ciência), a outra também tem.
+ * Pareamento um a um (datas mais próximas), para um prazo não dar por resolvidos dois atos diferentes.
+ */
+async function shareWithTwins(organizationId: string, open: { id: string; caseId: string | null }[], dest: Map<string, Date>): Promise<void> {
+  const caseIds = [...new Set(open.filter((n) => n.caseId && !dest.has(n.id)).map((n) => n.caseId!))];
+  if (!caseIds.length) return;
+  const rows = await db.courtNotice.findMany({
+    where: { organizationId, deletedAt: null, duplicateOfId: null, caseId: { in: caseIds }, sourceSystem: { in: ["djen", "pje", "eproc"] } },
+    select: { id: true, caseId: true, sourceSystem: true, publishedAt: true, receivedAt: true, status: true, processedAt: true },
+  });
+  const day = (r: (typeof rows)[number]) => (r.publishedAt ?? r.receivedAt).toISOString().slice(0, 10);
+  const pairs: { d: (typeof rows)[number]; e: (typeof rows)[number]; gap: number }[] = [];
+  for (const d of rows.filter((r) => r.sourceSystem === "djen")) {
+    for (const e of rows.filter((r) => r.sourceSystem !== "djen" && r.caseId === d.caseId)) {
+      const gap = Math.abs(Date.parse(day(d)) - Date.parse(day(e)));
+      if (gap <= PAIR_WINDOW_DAYS * 86_400_000 && samePair(day(d), day(e))) pairs.push({ d, e, gap });
+    }
+  }
+  const used = new Set<string>();
+  const doneAt = (r: (typeof rows)[number]) => dest.get(r.id) ?? (r.status === "PROCESSED" || r.status === "DISCARDED" ? r.processedAt : null);
+  for (const { d, e } of pairs.sort((a, b) => a.gap - b.gap || a.d.id.localeCompare(b.d.id) || a.e.id.localeCompare(b.e.id))) {
+    if (used.has(d.id) || used.has(e.id)) continue;
+    used.add(d.id);
+    used.add(e.id);
+    const fromD = doneAt(d);
+    const fromE = doneAt(e);
+    if (fromD && !fromE) dest.set(e.id, fromD);
+    if (fromE && !fromD) dest.set(d.id, fromE);
+  }
+}
+
 export type StalledNotice = { id: string; title: string; caseNumber: string | null; caseTitle: string | null; arrivedOn: string; responsible: string | null };
 export type NoticeFollowup = { received: number; treated: number; pending: number; limitDays: number; stalledTotal: number; stalled: StalledNotice[] };
 
@@ -76,8 +109,9 @@ export async function noticeFollowup(ctx: TenantContext, now = new Date()): Prom
     destinations(ctx.organizationId),
     db.courtNotice.count({ where: and({ createdAt: { gte: dayStart, lt: dayEnd } }) }),
     db.courtNotice.findMany({ where: and({ status: { in: ["PROCESSED", "DISCARDED"] }, processedAt: { gte: dayStart, lt: dayEnd } }), select: { id: true } }),
-    db.courtNotice.findMany({ where: and(OPEN), orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, createdAt: true, snoozedUntil: true } }),
+    db.courtNotice.findMany({ where: and(OPEN), orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, createdAt: true, snoozedUntil: true, caseId: true } }),
   ]);
+  await shareWithTwins(ctx.organizationId, open, dest);
   const without = open.filter((n) => !dest.has(n.id));
   const destinedToday = open.filter((n) => { const at = dest.get(n.id); return at && at >= dayStart && at < dayEnd; }).length;
   // quem já tinha destino em dia anterior não conta de novo ao ser encerrado hoje

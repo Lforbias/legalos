@@ -19,6 +19,15 @@ export async function staleCharges(orgId: string, entryId: string) {
   return { remaining, stale: all.filter((c) => centsOf(c.value) > remaining) };
 }
 
+/** Quem decide sobre dinheiro: o dono, os administradores e quem tem `finance:manage`, só com acesso ativo. */
+export async function moneyAlertRecipients(orgId: string): Promise<string[]> {
+  const rows = await db.membership.findMany({
+    where: { organizationId: orgId, status: "ACTIVE", user: { disabledAt: null }, role: { OR: [{ key: { in: ["OWNER", "ADMIN"] } }, { permissions: { has: "finance:manage" } }] } },
+    select: { userId: true },
+  });
+  return rows.map((r) => r.userId);
+}
+
 /**
  * Cobrança (boleto/Pix) que continua pagável depois que o título foi quitado, cancelado ou reduzido por uma baixa.
  * Nada é cancelado no provedor sozinho: quem deu a baixa e a administração são avisados para cancelar (ou conferir).
@@ -28,8 +37,7 @@ export async function warnOpenCharges(orgId: string, entryId: string, userId: st
   try {
     const { remaining, stale } = await staleCharges(orgId, entryId);
     if (!stale.length) return;
-    const admins = await db.membership.findMany({ where: { organizationId: orgId, role: { key: { in: ["OWNER", "ADMIN"] } } }, select: { userId: true }, take: 5 });
-    const users = [...new Set([...admins.map((a) => a.userId), ...(userId ? [userId] : [])])];
+    const users = [...new Set([...(await moneyAlertRecipients(orgId)), ...(userId ? [userId] : [])])];
     const title = remaining <= 0n ? "Título quitado ou cancelado com cobrança ainda aberta: cancele o boleto/Pix" : "Baixa parcial com cobrança aberta no valor antigo: cancele e gere de novo";
     await notify(stale.flatMap((c) => users.map((u) => ({ organizationId: orgId, userId: u, kind: "finance", title, link: `/financeiro/lancamentos/${entryId}`, dedupeKey: `opencharge:${c.id}:${remaining}:${u}` }))));
   } catch (e) {

@@ -14,7 +14,7 @@ import { audit } from "./audit.service";
 import { cancelBolecode, checkBolecode, settleCreatingBolecode } from "./fee-bolecode-itau.service";
 import { appUrl } from "./auth.service";
 import { notify } from "./notification.service";
-import { warnOpenCharges } from "./open-charges.service";
+import { moneyAlertRecipients, warnOpenCharges } from "./open-charges.service";
 
 /**
  * Cobrança Pix de honorários pela API Pix do Itaú (conta DO ESCRITÓRIO). Nasce desligada.
@@ -349,8 +349,8 @@ export async function checkPixCharge(ctx: TenantContext, chargeId: string) {
 export type Source = "WEBHOOK" | "RECONCILE" | "CHECK";
 
 export async function notifyAdmins(orgId: string, title: string, link: string, key: string) {
-  const admins = await db.membership.findMany({ where: { organizationId: orgId, role: { key: { in: ["OWNER", "ADMIN"] } } }, select: { userId: true }, take: 5 });
-  await notify(admins.map((a) => ({ organizationId: orgId, userId: a.userId, kind: "finance", title, link, dedupeKey: `${key}:${a.userId}` })));
+  const admins = await moneyAlertRecipients(orgId);
+  await notify(admins.map((userId) => ({ organizationId: orgId, userId, kind: "finance", title, link, dedupeKey: `${key}:${userId}` })));
 }
 
 /**

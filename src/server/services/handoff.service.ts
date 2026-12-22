@@ -18,9 +18,11 @@ import { recordTaskEvent } from "./task-event";
 
 const OPEN_DEADLINE = ["DRAFT", "VALIDATED"] as ("DRAFT" | "VALIDATED")[];
 const OPEN_TASK = ["TODO", "IN_PROGRESS", "WAITING"] as ("TODO" | "IN_PROGRESS" | "WAITING")[];
-const TYPES = ["case", "deadline", "task"] as const;
+const CLOSED_EVENT = ["DONE", "CANCELED"] as ("DONE" | "CANCELED")[];
+const CLOSED_NOTICE = ["PROCESSED", "DISCARDED"] as ("PROCESSED" | "DISCARDED")[];
+const TYPES = ["case", "deadline", "task", "event", "notice"] as const;
 type ItemType = (typeof TYPES)[number];
-const NEEDS: Record<ItemType, string> = { case: "cases:read", deadline: "deadlines:read", task: "tasks:read" };
+const NEEDS: Record<ItemType, string> = { case: "cases:read", deadline: "deadlines:read", task: "tasks:read", event: "deadlines:read", notice: "cases:read" };
 
 export const handoffSchema = z
   .object({
@@ -42,6 +44,8 @@ type Moved = {
   addedMember?: boolean;
   /** Prazo sem responsável que era de quem o cadastrou. */
   wasUnassigned?: boolean;
+  /** O dono anterior na cadeia já retomou o item: esta passagem não o devolve mais. */
+  reclaimed?: boolean;
 };
 
 function assertAllowed(ctx: TenantContext) {
@@ -54,7 +58,9 @@ const deadlineHolder = (userId: string): Prisma.DeadlineWhereInput => ({ OR: [{ 
 /** O que está em aberto com a pessoa neste escritório. Sem filtro de sigilo: só chamar após `assertAllowed` ou para contar. */
 async function pendingOf(client: Tx | typeof db, organizationId: string, userId: string) {
   const caseSelect = { select: { id: true, title: true, number: true, confidential: true } } as const;
-  const [cases, deadlines, tasks] = await Promise.all([
+  const liveCase: { OR: ({ caseId: null } | { case: { deletedAt: null } })[] } = { OR: [{ caseId: null }, { case: { deletedAt: null } }] };
+  const now = new Date();
+  const [cases, deadlines, tasks, events, notices] = await Promise.all([
     client.case.findMany({
       where: { organizationId, deletedAt: null, archivedAt: null, status: { notIn: ["ARCHIVED", "CLOSED"] }, members: { some: { userId, role: "RESPONSIBLE" } } },
       orderBy: { title: "asc" },
@@ -70,13 +76,27 @@ async function pendingOf(client: Tx | typeof db, organizationId: string, userId:
       orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { title: "asc" }],
       select: { id: true, title: true, dueDate: true, case: caseSelect },
     }),
+    client.agendaEvent.findMany({
+      where: {
+        organizationId, deletedAt: null, assigneeId: userId, status: { notIn: CLOSED_EVENT },
+        // futuros ou em andamento; o de dia inteiro vale até o fim do dia
+        AND: [liveCase, { OR: [{ startsAt: { gte: now } }, { endsAt: { gte: now } }, { allDay: true, startsAt: { gte: new Date(now.getTime() - 86_400_000) } }] }],
+      },
+      orderBy: { startsAt: "asc" },
+      select: { id: true, title: true, startsAt: true, case: caseSelect },
+    }),
+    client.courtNotice.findMany({
+      where: { organizationId, deletedAt: null, duplicateOfId: null, assigneeId: userId, status: { notIn: CLOSED_NOTICE }, AND: [liveCase] },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, title: true, receivedAt: true, case: caseSelect },
+    }),
   ]);
-  return { cases, deadlines, tasks };
+  return { cases, deadlines, tasks, events, notices };
 }
 
 export async function countPending(client: Tx | typeof db, organizationId: string, userId: string): Promise<number> {
   const p = await pendingOf(client, organizationId, userId);
-  return p.cases.length + p.deadlines.length + p.tasks.length;
+  return p.cases.length + p.deadlines.length + p.tasks.length + p.events.length + p.notices.length;
 }
 
 async function loadMember(ctx: TenantContext, membershipId: string) {
@@ -174,6 +194,8 @@ export async function transferCare(ctx: TenantContext, raw: HandoffInput) {
         case: new Map(pending.cases.map((c) => [c.id, { case: c, unassigned: false }])),
         deadline: new Map(pending.deadlines.map((d) => [d.id, { case: d.case, unassigned: d.responsibleId === null }])),
         task: new Map(pending.tasks.map((t) => [t.id, { case: t.case, unassigned: false }])),
+        event: new Map(pending.events.map((e) => [e.id, { case: e.case, unassigned: false }])),
+        notice: new Map(pending.notices.map((n) => [n.id, { case: n.case, unassigned: false }])),
       };
       const moved: Moved[] = [];
       const seen = new Set<string>();
@@ -210,6 +232,12 @@ export async function transferCare(ctx: TenantContext, raw: HandoffInput) {
             entry.wasUnassigned = found.unassigned;
             await tx.deadline.updateMany({ where: { id: item.id, organizationId: ctx.organizationId }, data: { responsibleId: item.toUserId } });
             await logCaseEvent(tx, ctx, kase!.id, { kind: "DEADLINE_REASSIGNED", title: `Passagem de carteira: prazo passou de ${fromName} para ${t.user.name}` });
+          } else if (item.type === "event") {
+            await tx.agendaEvent.updateMany({ where: { id: item.id, organizationId: ctx.organizationId }, data: { assigneeId: item.toUserId } });
+            if (kase) await logCaseEvent(tx, ctx, kase.id, { kind: "RESPONSIBLE_CHANGED", title: `Passagem de carteira: compromisso passou de ${fromName} para ${t.user.name}` });
+          } else if (item.type === "notice") {
+            await tx.courtNotice.updateMany({ where: { id: item.id, organizationId: ctx.organizationId }, data: { assigneeId: item.toUserId } });
+            await tx.noticeEvent.create({ data: { organizationId: ctx.organizationId, noticeId: item.id, kind: "STATUS", actorId: ctx.userId, data: { action: "handoff", from, to: item.toUserId } } });
           } else {
             await tx.task.updateMany({ where: { id: item.id, organizationId: ctx.organizationId }, data: { assigneeId: item.toUserId } });
             await recordTaskEvent(tx, ctx, item.id, "UPDATED", `Passagem de carteira: ${fromName} → ${t.user.name}`);
@@ -275,36 +303,90 @@ export async function returnCare(ctx: TenantContext, handoffId: string) {
     async (tx) => {
       const claimed = await tx.careHandoff.updateMany({ where: { id: record.id, organizationId: ctx.organizationId, returnedAt: null }, data: { returnedAt: new Date() } });
       if (!claimed.count) throw new ConflictError("Esta carteira já foi devolvida.");
-      const back: { type: ItemType; id: string }[] = [];
-      for (const i of items) {
+      // passagens ainda abertas: o substituto pode ter saído de férias (ou do escritório) e passado os itens adiante
+      const open = (await tx.careHandoff.findMany({ where: { organizationId: ctx.organizationId, returnedAt: null, id: { not: record.id } }, orderBy: { createdAt: "asc" } })).map((r) => ({ id: r.id, from: r.fromUserId, createdAt: r.createdAt, items: r.items as unknown as Moved[], dirty: false }));
+      const same = (a: Moved, b: Moved) => a.type === b.type && a.id === b.id && !a.reclaimed;
+      const chainOf = (i: Moved) => {
+        const hops: { rec: (typeof open)[number]; entry: Moved }[] = [];
+        let holder = i.toUserId;
+        let after = record.createdAt;
+        for (;;) {
+          const rec = open.find((r) => r.from === holder && r.createdAt >= after && !hops.some((h) => h.rec === r) && r.items.some((x) => same(x, i)));
+          if (!rec) return hops;
+          const entry = rec.items.find((x) => same(x, i))!;
+          hops.push({ rec, entry });
+          holder = entry.toUserId;
+          after = rec.createdAt;
+        }
+      };
+
+      const giveBack = async (i: Moved, holder: string): Promise<boolean> => {
         if (i.type === "case") {
-          const r = await tx.caseMember.updateMany({ where: { caseId: i.id, organizationId: ctx.organizationId, userId: i.toUserId, role: "RESPONSIBLE", case: { deletedAt: null } }, data: { role: "COLLABORATOR" } });
-          if (!r.count) continue;
+          const where = { caseId: i.id, organizationId: ctx.organizationId, userId: holder, role: "RESPONSIBLE" as const, case: { deletedAt: null } };
+          if (!(await tx.caseMember.count({ where }))) return false;
+          await tx.caseMember.updateMany({ where, data: { role: "COLLABORATOR" } });
           await tx.caseMember.upsert({
             where: { caseId_userId: { caseId: i.id, userId: from } },
             create: { caseId: i.id, userId: from, organizationId: ctx.organizationId, role: "RESPONSIBLE" },
             update: { role: "RESPONSIBLE" },
           });
           await logCaseEvent(tx, ctx, i.id, { kind: "RESPONSIBLE_CHANGED", title: `Volta de férias: ${member.user.name} reassumiu o processo` });
-        } else if (i.type === "deadline") {
-          const r = await tx.deadline.updateMany({ where: { id: i.id, organizationId: ctx.organizationId, responsibleId: i.toUserId, status: { in: OPEN_DEADLINE } }, data: { responsibleId: i.wasUnassigned ? null : from } });
-          if (!r.count) continue;
-          await logCaseEvent(tx, ctx, i.caseId!, { kind: "DEADLINE_REASSIGNED", title: `Volta de férias: prazo devolvido a ${member.user.name}` });
-        } else {
-          const r = await tx.task.updateMany({ where: { id: i.id, organizationId: ctx.organizationId, assigneeId: i.toUserId, deletedAt: null, status: { in: OPEN_TASK } }, data: { assigneeId: from } });
-          if (!r.count) continue;
-          await recordTaskEvent(tx, ctx, i.id, "UPDATED", `Volta de férias: devolvida a ${member.user.name}`);
+          return true;
         }
-        back.push({ type: i.type, id: i.id });
-      }
-      // desfaz o acesso que a passagem criou, salvo se o substituto ainda tiver algo em aberto no processo
+        const scope = { id: i.id, organizationId: ctx.organizationId };
+        if (i.type === "deadline") {
+          const r = await tx.deadline.updateMany({ where: { ...scope, responsibleId: holder, status: { in: OPEN_DEADLINE } }, data: { responsibleId: i.wasUnassigned ? null : from } });
+          if (r.count) await logCaseEvent(tx, ctx, i.caseId!, { kind: "DEADLINE_REASSIGNED", title: `Volta de férias: prazo devolvido a ${member.user.name}` });
+          return r.count > 0;
+        }
+        if (i.type === "event") {
+          const r = await tx.agendaEvent.updateMany({ where: { ...scope, assigneeId: holder, deletedAt: null, status: { notIn: CLOSED_EVENT } }, data: { assigneeId: from } });
+          if (r.count && i.caseId) await logCaseEvent(tx, ctx, i.caseId, { kind: "RESPONSIBLE_CHANGED", title: `Volta de férias: compromisso devolvido a ${member.user.name}` });
+          return r.count > 0;
+        }
+        if (i.type === "notice") {
+          const r = await tx.courtNotice.updateMany({ where: { ...scope, assigneeId: holder, deletedAt: null, status: { notIn: CLOSED_NOTICE } }, data: { assigneeId: from } });
+          if (r.count) await tx.noticeEvent.create({ data: { organizationId: ctx.organizationId, noticeId: i.id, kind: "STATUS", actorId: ctx.userId, data: { action: "handoff_return", from: holder, to: from } } });
+          return r.count > 0;
+        }
+        const r = await tx.task.updateMany({ where: { ...scope, assigneeId: holder, deletedAt: null, status: { in: OPEN_TASK } }, data: { assigneeId: from } });
+        if (r.count) await recordTaskEvent(tx, ctx, i.id, "UPDATED", `Volta de férias: devolvida a ${member.user.name}`);
+        return r.count > 0;
+      };
+
+      const back: { type: ItemType; id: string }[] = [];
+      const links: Moved[] = [];
       for (const i of items) {
+        if (i.reclaimed) continue;
+        links.push(i);
+        let done = await giveBack(i, i.toUserId);
+        if (!done) {
+          const hops = chainOf(i);
+          const last = hops.at(-1)?.entry;
+          if (last && last.toUserId !== from) {
+            done = await giveBack(i, last.toUserId);
+            // quem passou adiante um item que só tinha por cobertura não o recebe de volta depois
+            if (done) {
+              for (const h of hops) { h.entry.reclaimed = true; h.rec.dirty = true; links.push(h.entry); }
+            }
+          }
+        }
+        if (done) back.push({ type: i.type, id: i.id });
+      }
+      for (const r of open.filter((r) => r.dirty)) {
+        await tx.careHandoff.updateMany({ where: { id: r.id, organizationId: ctx.organizationId }, data: { items: r.items as unknown as Prisma.InputJsonValue } });
+      }
+      // desfaz o acesso que as passagens criaram, salvo se o substituto ainda tiver algo em aberto no processo
+      for (const i of links) {
         if (!i.addedMember || !i.caseId) continue;
-        const [d, t] = await Promise.all([
-          tx.deadline.count({ where: { organizationId: ctx.organizationId, caseId: i.caseId, status: { in: OPEN_DEADLINE }, ...deadlineHolder(i.toUserId) } }),
-          tx.task.count({ where: { organizationId: ctx.organizationId, caseId: i.caseId, deletedAt: null, status: { in: OPEN_TASK }, assigneeId: i.toUserId } }),
+        const inCase = { organizationId: ctx.organizationId, caseId: i.caseId };
+        const counts = await Promise.all([
+          tx.deadline.count({ where: { ...inCase, status: { in: OPEN_DEADLINE }, ...deadlineHolder(i.toUserId) } }),
+          tx.task.count({ where: { ...inCase, deletedAt: null, status: { in: OPEN_TASK }, assigneeId: i.toUserId } }),
+          tx.agendaEvent.count({ where: { ...inCase, deletedAt: null, status: { notIn: CLOSED_EVENT }, assigneeId: i.toUserId } }),
+          tx.courtNotice.count({ where: { ...inCase, deletedAt: null, status: { notIn: CLOSED_NOTICE }, assigneeId: i.toUserId } }),
         ]);
-        if (!d && !t) await tx.caseMember.deleteMany({ where: { organizationId: ctx.organizationId, caseId: i.caseId, userId: i.toUserId, role: "COLLABORATOR" } });
+        if (counts.every((n) => !n)) await tx.caseMember.deleteMany({ where: { ...inCase, userId: i.toUserId, role: "COLLABORATOR" } });
       }
       await audit(
         { action: "member.handoff_return", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "membership", resourceId: member.id, metadata: { handoffId: record.id, targetUserId: from, items: back }, meta: ctx.meta },

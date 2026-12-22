@@ -221,6 +221,47 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
   await finishIngest(account, m, conv.id, messageId, pending);
 }
 
+const RESUME_WINDOW_MS = 7 * 86_400_000;
+
+/**
+ * Retoma mensagens gravadas cujos efeitos ficaram pela metade. A Meta reenvia; a conexão por QR-Code não,
+ * então sem isto a conversa ficaria sem não lida, fila e responsável. Só toca no que não está reservado.
+ */
+export async function resumePendingIngests(now = new Date(), organizationId?: string): Promise<{ resumed: number; failed: number }> {
+  const stale = { OR: [{ ingestClaimedAt: null }, { ingestClaimedAt: { lt: new Date(now.getTime() - CLAIM_MS) } }] };
+  const rows = await db.whatsappMessage.findMany({
+    where: { ...(organizationId ? { organizationId } : {}), ingestPending: { not: Prisma.DbNull }, createdAt: { gte: new Date(now.getTime() - RESUME_WINDOW_MS) }, ...stale },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+    select: { id: true, organizationId: true, conversationId: true, waMessageId: true, type: true, body: true, direction: true, mediaKey: true, mediaMime: true, createdAt: true, conversation: { select: { waId: true, contactName: true, accountId: true } } },
+  });
+  const out = { resumed: 0, failed: 0 };
+  // mais antigas primeiro
+  for (const r of rows.reverse()) {
+    const account = await db.whatsappAccount.findFirst({ where: { id: r.conversation.accountId, organizationId: r.organizationId, enabled: true }, select: { id: true, organizationId: true, awayEnabled: true, awayMessage: true, openFrom: true, openUntil: true, openDays: true } });
+    if (!account) continue;
+    const claim = await db.whatsappMessage.updateMany({ where: { id: r.id, ingestPending: { not: Prisma.DbNull }, ...stale }, data: { ingestClaimedAt: new Date() } });
+    if (claim.count !== 1) continue;
+    const state = (await db.whatsappMessage.findUniqueOrThrow({ where: { id: r.id }, select: { ingestPending: true } })).ingestPending as Pending;
+    const hasMedia = Boolean(r.mediaKey || r.mediaMime);
+    const m: IngestMessage = {
+      waMessageId: r.waMessageId!, waId: r.conversation.waId, contactName: r.conversation.contactName, type: r.type,
+      text: r.body === `[${TYPE_LABEL[r.type] ?? "Mensagem"}]` ? null : r.body, timestamp: r.createdAt, fromMe: r.direction === "OUT",
+      noAutoReply: now.getTime() - r.createdAt.getTime() > CLAIM_MS * 3,
+      // a mídia já foi guardada; aqui só indica que havia uma
+      media: hasMedia ? { mime: r.mediaMime, filename: null, fetch: async () => { throw new Error("Mídia já guardada."); } } : null,
+    };
+    try {
+      await finishIngest(account, m, r.conversationId, r.id, state);
+      out.resumed++;
+    } catch (e) {
+      out.failed++;
+      logger.warn("whatsapp.resume_failed", { messageId: r.id, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  return out;
+}
+
 /** Aplica os efeitos da mensagem gravada. Se falhar, solta a reserva para o reenvio retomar de onde parou. */
 async function finishIngest(account: IngestAccount, m: IngestMessage, conversationId: string, messageId: string, state: Pending) {
   try {

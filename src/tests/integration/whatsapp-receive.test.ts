@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
-import { ingestHistoricalMessage, ingestMessage, type IngestAccount, type IngestMessage } from "@/server/services/whatsapp-ingest.service";
+import { ingestHistoricalMessage, ingestMessage, resumePendingIngests, type IngestAccount, type IngestMessage } from "@/server/services/whatsapp-ingest.service";
 import { startConversation } from "@/server/services/whatsapp.service";
 import { markQrSessionsOffline } from "@/server/services/whatsapp-qr.service";
 import { handleWebhook } from "@/server/services/whatsapp-webhook.service";
@@ -50,6 +50,19 @@ describe("recebimento do WhatsApp", () => {
     const body = JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "555000111" }, messages: [{ id: "wamid.US", from: "14155550123", type: "text", text: { body: "hi" }, timestamp: String(Math.floor(Date.now() / 1000)) }] } }] }] });
     await handleWebhook(body, signBody(body));
     expect(await convs(["14155550123"])).toHaveLength(1);
+  });
+
+  it("mensagem que ficou pela metade é retomada uma vez pela rotina, sem reenvio", async () => {
+    await ingestMessage(account, msg("p1", "5571966665555", { noAutoReply: true }));
+    const saved = await db.whatsappMessage.findFirstOrThrow({ where: { waMessageId: "p1" } });
+    await db.whatsappConversation.update({ where: { id: saved.conversationId }, data: { unreadCount: 0 } });
+    const pend = (claimed: Date | null) => db.whatsappMessage.update({ where: { id: saved.id }, data: { ingestPending: { created: true, reopened: false }, ingestClaimedAt: claimed } });
+    await pend(new Date()); // outro processo ainda trabalhando
+    expect(await resumePendingIngests(new Date(), A.org.id)).toEqual({ resumed: 0, failed: 0 });
+    await pend(null);
+    expect(await resumePendingIngests(new Date(), A.org.id)).toEqual({ resumed: 1, failed: 0 });
+    expect(await resumePendingIngests(new Date(), A.org.id)).toEqual({ resumed: 0, failed: 0 });
+    expect((await db.whatsappConversation.findUniqueOrThrow({ where: { id: saved.conversationId } })).unreadCount).toBe(1);
   });
 
   it("QR desligado no servidor tira o 'Conectado'", async () => {

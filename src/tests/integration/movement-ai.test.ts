@@ -93,4 +93,25 @@ describe("Interpretar com IA — provedor simulado", () => {
     expect((await interpretMovement(A.ctx, e.id)).result.exigeAcao).toBe("sim");
     expect(urls[0]).toContain("generativelanguage.googleapis.com");
   });
+
+  it("provedor escolhido pelo escritório vence a chave do Gemini do servidor", async () => {
+    __setAiProviderForTests(undefined);
+    vi.stubEnv("GEMINI_API_KEY", "chave-simulada");
+    vi.stubEnv("OPENAI_API_KEY", "chave-openai-simulada");
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(String(url));
+      return new Response("{}", { status: 500 });
+    });
+    await db.ruteSettings.upsert({ where: { organizationId: A.org.id }, create: { organizationId: A.org.id, provider: "OPENAI" }, update: { provider: "OPENAI" } });
+    const e = await event(open.id);
+    await expect(interpretMovement(A.ctx, e.id)).rejects.toThrow();
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.join()).not.toContain("googleapis");
+    // Anthropic salvo na tela, sem chave em lugar nenhum: fica indisponível, não cai no Gemini
+    await db.ruteSettings.update({ where: { organizationId: A.org.id }, data: { provider: "ANTHROPIC" } });
+    await db.auditLog.create({ data: { organizationId: A.org.id, action: "rute.provider", resourceType: "organization" } });
+    expect((await movementAiAvailability(A.ctx, open.id)).canAsk).toBe(false);
+  });
 });
