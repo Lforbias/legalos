@@ -41,20 +41,14 @@ test("3.0-F1: campos personalizados, notas fixas, acervo, cadastro de partes e n
   await page.reload();
   await expect(page.getByLabel("Pasta física")).toHaveValue("PF-777");
 
-  // ---- notas: a fixada fica no topo ----
+  // ---- notas: sem anotação gravada, a aba nem aparece (anotações novas vão no histórico) ----
   await page.goto(`${url1}?aba=notas`);
-  await page.getByLabel("Nota", { exact: true }).fill("Primeira nota comum");
-  await page.getByRole("button", { name: "Salvar nota" }).click();
-  await expect(page.getByTestId("case-note")).toHaveCount(1);
-  await page.getByLabel("Título (opcional)").fill("Urgente");
-  await page.getByLabel("Nota", { exact: true }).fill("Nota fixada importante");
-  await page.getByLabel("Fixar no topo").check();
-  await page.getByRole("button", { name: "Salvar nota" }).click();
-  await expect(page.getByTestId("case-note")).toHaveCount(2);
-  await expect(page.getByTestId("case-note").first()).toContainText("Nota fixada importante");
+  await expect(page.getByLabel("Nota", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Notas", exact: true })).toHaveCount(0);
 
   // ---- acervo ----
   await page.goto(url1);
+  await page.getByRole("button", { name: "Gerenciar" }).click();
   await page.getByRole("button", { name: "Mover para o acervo" }).click();
   await expect(page.getByRole("button", { name: "Devolver à carteira ativa" })).toBeVisible();
   await page.goto("/processos");
@@ -62,6 +56,7 @@ test("3.0-F1: campos personalizados, notas fixas, acervo, cadastro de partes e n
   await page.getByTestId("acervo-link").click();
   await expect(page.getByText(`Caso um ${id}`)).toBeVisible();
   await page.goto(url1);
+  await page.getByRole("button", { name: "Gerenciar" }).click();
   await page.getByRole("button", { name: "Devolver à carteira ativa" }).click();
   await expect(page.getByRole("button", { name: "Mover para o acervo" })).toBeVisible();
 

@@ -44,7 +44,7 @@ export async function CaseChatPanel({
                 const isSelected = row.id === selected?.id;
                 return (
                   <li key={row.id}>
-                    <Link href={href} aria-current={isSelected ? "page" : undefined} className={`block rounded-lg border p-3 text-sm ${isSelected ? "border-primary bg-info-bg" : "border-transparent hover:bg-surface-2"}`}>
+                    <Link href={href} scroll={false} aria-current={isSelected ? "page" : undefined} className={`block rounded-lg border p-3 text-sm ${isSelected ? "border-primary bg-info-bg" : "border-transparent hover:bg-surface-2"}`}>
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-medium">{row.contactName ?? formatWaId(row.waId)}</span>
                         {row.unreadCount > 0 ? <Badge tone="info">{row.unreadCount}</Badge> : row.status !== "OPEN" ? <Badge>Encerrada</Badge> : null}
