@@ -24,7 +24,7 @@ export default async function AccountPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title="Minha conta" description={session.user.email} actions={session.user.emailVerifiedAt ? <Badge tone="success">E-mail confirmado</Badge> : <Badge tone="warning">E-mail não confirmado</Badge>} />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader title="Perfil e preferências" />
           <CardBody>

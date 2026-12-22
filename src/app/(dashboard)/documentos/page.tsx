@@ -37,7 +37,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         title="Documentos"
         description="Repositório privado do escritório. Para enviar arquivos, abra o processo ou o cliente; documentos de processos sigilosos só aparecem para quem pode ver o processo."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Link href="/documentos/modelos" className={bv({ variant: "secondary" })}>
               <LayoutTemplate className="h-4 w-4" aria-hidden /> {canTemplates ? "Modelos" : "Ver modelos"}
             </Link>
