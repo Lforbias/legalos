@@ -11,7 +11,7 @@ import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { appUrl } from "./auth.service";
 import { notify } from "./notification.service";
-import { warnOpenCharges } from "./open-charges.service";
+import { moneyAlertRecipients, warnOpenCharges } from "./open-charges.service";
 
 /**
  * 5.0-F3 — cobrança de honorários por Pix e boleto na conta Asaas DO ESCRITÓRIO, com baixa automática pelo aviso do Asaas.
@@ -184,8 +184,8 @@ export async function handleFeeWebhook(orgId: string, token: string | null, body
   if (outcome === "revoked") {
     await db.feeCharge.update({ where: { id: ch.id }, data: { status: "REFUNDED" } });
     await audit({ action: "finance.fee_charge_refunded", organizationId: orgId, resourceType: "fee_charge", resourceId: ch.id, metadata: { asaasStatus: p.status }, meta: undefined });
-    const admins = await db.membership.findMany({ where: { organizationId: orgId, role: { key: { in: ["OWNER", "ADMIN"] } } }, select: { userId: true }, take: 5 });
-    await notify(admins.map((a) => ({ organizationId: orgId, userId: a.userId, kind: "finance", title: "Cobrança estornada no Asaas: confira a baixa do lançamento", link: `/financeiro/lancamentos/${ch.entryId}`, dedupeKey: `feerefund:${ch.id}:${a.userId}` })));
+    const admins = await moneyAlertRecipients(orgId);
+    await notify(admins.map((userId) => ({ organizationId: orgId, userId, kind: "finance", title: "Cobrança estornada no Asaas: confira a baixa do lançamento", link: `/financeiro/lancamentos/${ch.entryId}`, dedupeKey: `feerefund:${ch.id}:${userId}` })));
     return { status: "refunded" };
   }
   if (outcome !== "paid") return { status: "pending" };
@@ -217,8 +217,8 @@ export async function handleFeeWebhook(orgId: string, token: string | null, body
     return pay < (toCents(ch.value.toString()) ?? 0n); // sobrou dinheiro recebido sem lançar
   });
   if (unapplied) {
-    const admins = await db.membership.findMany({ where: { organizationId: orgId, role: { key: { in: ["OWNER", "ADMIN"] } } }, select: { userId: true }, take: 5 });
-    await notify(admins.map((a) => ({ organizationId: orgId, userId: a.userId, kind: "finance", title: "Cobrança Asaas paga em lançamento já quitado, cancelado ou de valor menor: confira (pode ser preciso devolver)", link: `/financeiro/lancamentos/${ch.entryId}`, dedupeKey: `feeunapplied:${ch.id}:${a.userId}` })));
+    const admins = await moneyAlertRecipients(orgId);
+    await notify(admins.map((userId) => ({ organizationId: orgId, userId, kind: "finance", title: "Cobrança Asaas paga em lançamento já quitado, cancelado ou de valor menor: confira (pode ser preciso devolver)", link: `/financeiro/lancamentos/${ch.entryId}`, dedupeKey: `feeunapplied:${ch.id}:${userId}` })));
   }
   await warnOpenCharges(orgId, ch.entryId, null);
   return { status: "paid" };

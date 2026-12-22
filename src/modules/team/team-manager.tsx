@@ -255,24 +255,28 @@ function InvitePanel({ roles, defaultOpen, onDone }: { roles: RoleOpt[]; default
         {result ? (
           <Alert tone={result.emailDelivered ? "success" : "warning"}>
             <p>{result.emailDelivered ? "Convite enviado por e-mail." : "O envio de e-mail não está configurado nesta instalação. Copie o link abaixo e envie ao convidado por um canal seguro."}</p>
-            <div className="mt-2 flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate rounded bg-surface-2 px-2 py-1 text-xs text-fg">{result.link}</code>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(result.link);
-                    setCopied(true);
-                  } catch {
-                    setCopied(false);
-                  }
-                }}
-              >
-                {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />} {copied ? "Copiado" : "Copiar"}
-              </Button>
-            </div>
-            <p className="mt-1 text-xs opacity-80">Este link é exibido apenas agora e não pode ser recuperado depois (revogue e crie outro, se necessário).</p>
+            {result.link ? (
+              <>
+                <div className="mt-2 flex items-center gap-2">
+                  <code className="min-w-0 flex-1 truncate rounded bg-surface-2 px-2 py-1 text-xs text-fg">{result.link}</code>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(result.link);
+                        setCopied(true);
+                      } catch {
+                        setCopied(false);
+                      }
+                    }}
+                  >
+                    {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />} {copied ? "Copiado" : "Copiar"}
+                  </Button>
+                </div>
+                <p className="mt-1 text-xs opacity-80">Este link é exibido apenas agora e não pode ser recuperado depois (revogue e crie outro, se necessário).</p>
+              </>
+            ) : null}
           </Alert>
         ) : null}
         <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-[1fr_220px_auto] sm:items-end">

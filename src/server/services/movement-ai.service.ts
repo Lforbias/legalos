@@ -38,17 +38,24 @@ export function cachedInterpretation(e: { title: string; description: string | n
 }
 
 /**
- * Gemini para esta função: se o ambiente tem a chave do Gemini, ela vale mesmo sem a RUTE ligada.
- * Um escritório que já configurou Gemini com chave própria continua com a dele.
+ * O provedor escolhido pelo escritório manda (o texto da movimentação só vai para quem ele escolheu).
+ * A chave do Gemini do servidor vale apenas quando o escritório não configurou provedor nenhum.
  */
 async function movementProvider(organizationId: string): Promise<AiProvider | null> {
   if (aiProviderOverride() !== undefined) return aiProviderOverride()!;
   const key = process.env.GEMINI_API_KEY?.trim();
-  if (key) {
-    const s = await db.ruteSettings.findUnique({ where: { organizationId }, select: { provider: true } });
-    if (s?.provider !== "GEMINI") return asAiProvider(buildToolChat("GEMINI", key, process.env.GEMINI_MODEL?.trim() || DEFAULT_MODELS.GEMINI));
+  if (key && !(await officeChoseProvider(organizationId))) {
+    return asAiProvider(buildToolChat("GEMINI", key, process.env.GEMINI_MODEL?.trim() || DEFAULT_MODELS.GEMINI));
   }
   return officeAiProvider(organizationId);
+}
+
+/** "ANTHROPIC" sem chave nem modelo também é o padrão de fábrica: aí só o registro de quem salvou a tela distingue. */
+async function officeChoseProvider(organizationId: string): Promise<boolean> {
+  const s = await db.ruteSettings.findUnique({ where: { organizationId }, select: { provider: true, model: true, apiKeyEnc: true } });
+  if (!s) return false;
+  if (s.apiKeyEnc || s.model || s.provider !== "ANTHROPIC") return true;
+  return (await db.auditLog.count({ where: { organizationId, action: "rute.provider" } })) > 0;
 }
 
 /** O que a linha do tempo mostra: se dá para pedir a interpretação e, se não der, o motivo em português. */

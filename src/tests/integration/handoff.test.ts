@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { handoffOverview, returnCare, transferCare } from "@/server/services/handoff.service";
+import { moneyAlertRecipients } from "@/server/services/open-charges.service";
 import { removeMember, setMemberStatus } from "@/server/services/membership.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 
@@ -85,5 +86,72 @@ describe("passagem de carteira", () => {
     expect((await db.deadline.findUniqueOrThrow({ where: { id: B.orphanable.id } })).responsibleId).toBeNull();
     expect(await db.caseMember.count({ where: { userId: B.sub.user.id } })).toBe(0);
     await expect(returnCare(B.ctx, h.id)).rejects.toThrow(ConflictError);
+  });
+});
+
+describe("passagem de carteira: compromissos, publicações e cadeia", () => {
+  let seq = 0;
+  async function office(label: string) {
+    const o = await makeOrgWithOwner(label);
+    const [a, b, c] = await Promise.all(["a", "b", "c"].map((x) => addMember(o.org.id, "LAWYER", `${label}-${x}`)));
+    return { ...o, a: a!, b: b!, c: c! };
+  }
+  const kase = (org: string, userIds: string[], confidential = false) =>
+    db.case.create({ data: { organizationId: org, title: `Caso ${++seq}`, confidential, members: { create: userIds.map((userId) => ({ organizationId: org, userId, role: "RESPONSIBLE" as const })) } } });
+  const vacation = async (o: Awaited<ReturnType<typeof office>>, who: Awaited<ReturnType<typeof addMember>>, items: Parameters<typeof transferCare>[1]["items"]) => {
+    await transferCare(o.ctx, { membershipId: who.membership.id, kind: "VACATION", returnOn: "2030-02-01", grantConfidential: true, items });
+    return (await db.careHandoff.findFirstOrThrow({ where: { organizationId: o.org.id, fromUserId: who.user.id }, orderBy: { createdAt: "desc" } })).id;
+  };
+
+  it("compromissos futuros e publicações abertas entram na contagem, na passagem e na volta", async () => {
+    const o = await office("ho-ev");
+    const org = o.org.id;
+    const k = await kase(org, [], true);
+    const ev = (title: string, startsAt: string, status: "TODO" | "CANCELED" = "TODO") => db.agendaEvent.create({ data: { organizationId: org, title, startsAt: new Date(startsAt), assigneeId: o.a.user.id, status, caseId: k.id } });
+    const hearing = await ev("Audiência", "2030-03-01T13:00:00Z");
+    await ev("Passada", "2020-03-01T13:00:00Z");
+    await ev("Cancelada", "2030-03-02T13:00:00Z", "CANCELED");
+    const n = await db.courtNotice.create({ data: { organizationId: org, title: "Intimação", content: "x", receivedAt: new Date(), contentHash: "ho-ev", assigneeId: o.a.user.id, status: "DISTRIBUTED" } });
+    const view = await handoffOverview(o.ctx, o.a.membership.id);
+    expect([view.events.map((e) => e.id), view.notices.map((x) => x.id)]).toEqual([[hearing.id], [n.id]]);
+    await expect(removeMember(o.ctx, o.a.membership.id)).rejects.toThrow(ConflictError);
+    const h = await vacation(o, o.a, [{ type: "event", id: hearing.id, toUserId: o.b.user.id }, { type: "notice", id: n.id, toUserId: o.b.user.id }]);
+    expect((await db.agendaEvent.findUniqueOrThrow({ where: { id: hearing.id } })).assigneeId).toBe(o.b.user.id);
+    expect((await db.courtNotice.findUniqueOrThrow({ where: { id: n.id } })).assigneeId).toBe(o.b.user.id);
+    expect(await db.caseMember.count({ where: { caseId: k.id, userId: o.b.user.id } })).toBe(1);
+    expect(await returnCare(o.ctx, h)).toEqual({ returned: 2, kept: 0 });
+    expect((await db.agendaEvent.findUniqueOrThrow({ where: { id: hearing.id } })).assigneeId).toBe(o.a.user.id);
+    expect((await db.courtNotice.findUniqueOrThrow({ where: { id: n.id } })).assigneeId).toBe(o.a.user.id);
+    expect(await db.caseMember.count({ where: { caseId: k.id, userId: o.b.user.id } })).toBe(0);
+  });
+
+  it("férias sobrepostas: A volta primeiro e recupera o que foi adiante; B não recebe depois", async () => {
+    const o = await office("ho-chain");
+    const k = await kase(o.org.id, [o.a.user.id]);
+    const own = await kase(o.org.id, [o.b.user.id]);
+    const task = await db.task.create({ data: { organizationId: o.org.id, title: "Ligar", assigneeId: o.a.user.id } });
+    const items = (to: string) => [{ type: "case" as const, id: k.id, toUserId: to }, { type: "task" as const, id: task.id, toUserId: to }];
+    const hA = await vacation(o, o.a, items(o.b.user.id));
+    const hB = await vacation(o, o.b, [...items(o.c.user.id), { type: "case", id: own.id, toUserId: o.c.user.id }]);
+    expect(await returnCare(o.ctx, hA)).toEqual({ returned: 2, kept: 0 });
+    expect(await responsible(k.id)).toEqual([o.a.user.id]);
+    expect((await db.task.findUniqueOrThrow({ where: { id: task.id } })).assigneeId).toBe(o.a.user.id);
+    await returnCare(o.ctx, hB);
+    expect(await responsible(k.id)).toEqual([o.a.user.id]);
+    expect(await responsible(own.id)).toEqual([o.b.user.id]);
+    expect((await db.task.findUniqueOrThrow({ where: { id: task.id } })).assigneeId).toBe(o.a.user.id);
+    expect(await db.caseMember.count({ where: { caseId: k.id } })).toBe(1);
+  });
+
+});
+
+describe("alerta de dinheiro", () => {
+  it("inclui dono e quem gerencia o financeiro, sem suspensos", async () => {
+    const o = await makeOrgWithOwner("money-alert");
+    const fin = await addMember(o.org.id, "FINANCE", "money-fin");
+    const gone = await addMember(o.org.id, "ADMIN", "money-gone");
+    await addMember(o.org.id, "LAWYER", "money-law");
+    await db.membership.update({ where: { id: gone.membership.id }, data: { status: "SUSPENDED" } });
+    expect((await moneyAlertRecipients(o.org.id)).sort()).toEqual([o.ctx.userId, fin.user.id].sort());
   });
 });

@@ -308,6 +308,8 @@ export async function runChatExtras() {
   const { runReportSchedules } = await import("./chat-report.service");
   const { runEmailInboxes } = await import("./chat-email.service");
   await part("email_", runEmailInboxes);
+  const { resumePendingIngests } = await import("./whatsapp-ingest.service");
+  await part("recebidas_", () => resumePendingIngests());
   await part("", runScheduledMessages);
   await part("", runFollowUpReminders);
   await part("arquivo_", () => runAutoArchive(new Date()));
