@@ -147,7 +147,7 @@ describe("2.0-F6 — pequenos itens", () => {
     await handleWebhook(b.body, b.signature);
     const r = await sendToClient(A.ctx, { clientId: maria, caseId, text: "Olá, Maria! Tudo bem?" }, "case");
     expect(r.error).toBeNull();
-    expect(texts()).toEqual(["Olá, Maria! Tudo bem?"]);
+    expect(texts()).toEqual([expect.stringMatching(/^\*.+\*\nOlá, Maria! Tudo bem\?$/)]);
     const conv = await db.whatsappConversation.findUniqueOrThrow({ where: { id: r.conversationId } });
     expect(conv.clientId).toBe(maria);
     expect(conv.caseId).toBe(caseId);

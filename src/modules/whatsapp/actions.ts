@@ -557,10 +557,10 @@ export async function createTriageRulesAction(input: unknown): Promise<ActionSta
   });
 }
 
-export async function sendToClientAction(input: unknown, source: "case" | "client" | "birthday"): Promise<ActionState<{ status: string; error: string | null }>> {
+export async function sendToClientAction(input: unknown, source: "case" | "client" | "birthday" | "task"): Promise<ActionState<{ status: string; error: string | null }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const r = await sendToClient(ctx, input, parse(z.enum(["case", "client", "birthday"]), source));
+    const r = await sendToClient(ctx, input, parse(z.enum(["case", "client", "birthday", "task"]), source));
     revalidatePath("/atendimento");
     return { status: r.status, error: r.error };
   });

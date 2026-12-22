@@ -17,7 +17,10 @@ import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL } from "@/modules/tasks/schemas"
 import { DeleteTaskButton } from "@/modules/tasks/delete-task-button";
 import { CommentForm, TaskStatusSelect } from "@/modules/tasks/task-controls";
 import { dueState, PRIORITY_TONE } from "@/modules/tasks/tone";
+import { TabsNav } from "@/components/ui/tabs-nav";
+import { TaskMessagePanel } from "@/modules/tasks/message-panel";
 import { can } from "@/server/context";
+import { taskMessageView } from "@/server/services/message-draft.service";
 import { listTaskStages } from "@/server/services/task-stage.service";
 import { getTask } from "@/server/services/task.service";
 import { getTaskClassification, listTaskAttachments, listTaskEvents, listTaskLabels, listTaskTypes } from "@/server/services/task-extras.service";
@@ -27,7 +30,7 @@ import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Tarefa" };
 
-export default async function TaskDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function TaskDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ aba?: string }> }) {
   const { ctx, organization } = await requireTenant();
   if (!can(ctx, "tasks:read")) return <AccessDenied />;
   const parsed = uuidSchema.safeParse((await params).id);
@@ -35,6 +38,8 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
   const t = await getTask(ctx, parsed.data).catch((e) => (e instanceof NotFoundError ? null : Promise.reject(e)));
   if (!t) notFound();
   const canWrite = can(ctx, "tasks:write");
+  const canMessage = can(ctx, "whatsapp:write") && can(ctx, "clients:read");
+  const tab = canMessage && (await searchParams).aba === "mensagem" ? "mensagem" : "detalhes";
   const [cls, types, labels, attachments, events, members, stages] = await Promise.all([
     getTaskClassification(ctx, t.id), listTaskTypes(ctx, { onlyActive: true }), listTaskLabels(ctx), listTaskAttachments(ctx, t.id), listTaskEvents(ctx, t.id), listActiveMembers(ctx), listTaskStages(ctx),
   ]);
@@ -80,6 +85,8 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
           </p>
         ) : null}
       </div>
+      {canMessage ? <TabsNav base={`/tarefas/${t.id}`} current={tab} tabs={[{ key: "detalhes", label: "Detalhes" }, { key: "mensagem", label: "Mensagem" }]} /> : null}
+      {tab === "mensagem" ? <TaskMessagePanel taskId={t.id} view={await taskMessageView(ctx, t.id, organization.name)} /> : (<>
       <Card className="mb-5">
         <CardBody className="grid items-start gap-4 sm:grid-cols-[220px_1fr]">
           <div>
@@ -153,6 +160,7 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
         </div>
       </div>
       <ActivityDetailsSection ctx={ctx} kind="TASK" id={t.id} />
+      </>)}
     </div>
   );
 }

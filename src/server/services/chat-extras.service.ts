@@ -4,7 +4,7 @@ import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { notify } from "./notification.service";
 import { listFields } from "./chat-meta.service";
-import { sendMessage, systemSendText } from "./whatsapp.service";
+import { sendMessage, signHumanText, systemSendText } from "./whatsapp.service";
 import { logger } from "@/lib/logging/logger";
 
 /**
@@ -160,7 +160,8 @@ export async function runScheduledMessages(now = new Date()) {
     try {
       const s = await db.whatsappExtrasSettings.findUnique({ where: { organizationId: m.organizationId }, select: { scheduledEnabled: true } });
       if (!s?.scheduledEnabled) { await finish("CANCELED", "A chave de mensagens agendadas estava desligada no horário do envio."); out.canceled++; continue; }
-      const r = await systemSendText(m.organizationId, m.conversationId, m.body);
+      // Escrita por uma pessoa: sai assinada com o responsável da conversa no momento do envio.
+      const r = await systemSendText(m.organizationId, m.conversationId, await signHumanText(m.organizationId, m.conversationId, m.createdById, m.body));
       if (r.status === "SENT") {
         if (m.createdById) await db.whatsappMessage.update({ where: { id: r.id }, data: { authorId: m.createdById, automatic: false } }).catch(() => undefined);
         await finish("SENT", null);
