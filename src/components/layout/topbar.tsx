@@ -12,6 +12,12 @@ import { GlobalSearch } from "./global-search";
 import { ThemeToggle } from "./theme-toggle";
 import { InstallAppButton } from "@/components/pwa/install-app-button";
 import { openFeedback } from "@/modules/feedback/feedback-button";
+import dynamic from "next/dynamic";
+import { newActivityOptionsAction } from "@/modules/agenda/actions";
+import type { ActivityData } from "@/modules/agenda/new-activity-dialog";
+
+// os formulários só são baixados quando a pessoa abre a janela
+const ActivityDialog = dynamic(() => import("@/modules/agenda/new-activity-dialog").then((m) => m.ActivityDialog), { ssr: false });
 
 type Org = { id: string; name: string; roleName: string };
 
@@ -43,6 +49,13 @@ export function Topbar({
   const router = useRouter();
   const [, startTransition] = React.useTransition();
   const [mobileSearch, setMobileSearch] = React.useState(false);
+  const [activity, setActivity] = React.useState<ActivityData | null>(null);
+  const openActivity = () =>
+    startTransition(async () => {
+      const res = await newActivityOptionsAction();
+      if (res.ok && res.data?.types.length) setActivity(res.data);
+      else router.push("/agenda/novo");
+    });
   const active = organizations.find((o) => o.id === activeOrganizationId);
   const initials = user.name
     .split(" ")
@@ -166,10 +179,10 @@ export function Topbar({
               hint={canCreateTask ? undefined : "Requer a permissão de criar e editar tarefas."}
               onClick={() => {
                 close();
-                router.push("/tarefas/nova");
+                openActivity();
               }}
             >
-              <CheckSquare className="h-4 w-4" aria-hidden /> Nova tarefa
+              <CheckSquare className="h-4 w-4" aria-hidden /> Nova atividade
             </MenuItem>
           </>
         )}
@@ -301,6 +314,7 @@ export function Topbar({
         )}
       </Menu>
     </header>
+    {activity ? <ActivityDialog {...activity} onClosed={() => setActivity(null)} /> : null}
     {mobileSearch ? (
       <div className="border-b border-border bg-surface px-3 py-2 sm:hidden">
         <GlobalSearch visibleKeys={visibleKeys} idSuffix="-mobile" />

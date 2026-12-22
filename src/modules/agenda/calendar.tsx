@@ -4,7 +4,7 @@ import type { Activity, ActivityKind } from "@/server/services/activity.service"
 
 /** Cor e nome de cada tipo de atividade. A cor é a mesma em todas as visões (legenda no topo). */
 export const KIND_STYLE: Record<ActivityKind, { label: string; plural: string; dot: string; bar: string; text: string }> = {
-  EVENT: { label: "Compromisso", plural: "Compromissos", dot: "bg-accent", bar: "border-l-accent", text: "text-accent-text" },
+  EVENT: { label: "Evento", plural: "Eventos", dot: "bg-accent", bar: "border-l-accent", text: "text-accent-text" },
   DEADLINE: { label: "Prazo", plural: "Prazos", dot: "bg-danger", bar: "border-l-danger", text: "text-danger" },
   TASK: { label: "Tarefa", plural: "Tarefas", dot: "bg-warning", bar: "border-l-warning", text: "text-warning" },
 };

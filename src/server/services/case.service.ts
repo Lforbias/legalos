@@ -587,8 +587,16 @@ export async function listCaseOptions(ctx: TenantContext) {
     where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, status: { not: "ARCHIVED" } }, caseVisibility(ctx)] },
     orderBy: { updatedAt: "desc" },
     take: 200,
-    select: { id: true, title: true, number: true },
-  });
+    select: { id: true, title: true, number: true, ...caseClientSelect },
+  }).then((rows) => rows.map(withClient));
+}
+
+/** Cliente do escritório no processo, para o formulário preencher sozinho ao escolher o processo. */
+const caseClientSelect = {
+  parties: { where: { isOurClient: true, client: { deletedAt: null } }, orderBy: { createdAt: "asc" as const }, take: 1, select: { client: { select: { id: true, name: true } } } },
+};
+function withClient({ parties, ...c }: { id: string; title: string; number: string | null; parties: { client: { id: string; name: string } | null }[] }) {
+  return { ...c, client: parties[0]?.client ?? null };
 }
 
 /**
@@ -617,9 +625,9 @@ export async function searchCaseOptions(ctx: TenantContext, opts: { q?: string; 
     },
     orderBy: { updatedAt: "desc" },
     take: 30,
-    select: { id: true, title: true, number: true },
+    select: { id: true, title: true, number: true, ...caseClientSelect },
   });
-  return rows.map((c) => ({ id: c.id, title: c.title, number: c.number }));
+  return rows.map(withClient);
 }
 
 export async function listAssignableMembers(ctx: TenantContext) {
