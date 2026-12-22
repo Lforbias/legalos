@@ -41,7 +41,7 @@ export function cachedInterpretation(e: { title: string; description: string | n
  * O provedor escolhido pelo escritório manda (o texto da movimentação só vai para quem ele escolheu).
  * A chave do Gemini do servidor vale apenas quando o escritório não configurou provedor nenhum.
  */
-async function movementProvider(organizationId: string): Promise<AiProvider | null> {
+export async function textAiProvider(organizationId: string): Promise<AiProvider | null> {
   if (aiProviderOverride() !== undefined) return aiProviderOverride()!;
   const key = process.env.GEMINI_API_KEY?.trim();
   if (key && !(await officeChoseProvider(organizationId))) {
@@ -64,7 +64,7 @@ export async function movementAiAvailability(ctx: TenantContext, caseId: string)
   const off = (notice: string | null) => ({ canAsk: false, confidential: c.confidential, notice });
   if (!can(ctx, "ai:use")) return off(null);
   if (c.confidential) return off("Processo sigiloso: as movimentações dele não são enviadas à inteligência artificial.");
-  if (!(await movementProvider(ctx.organizationId))) return off("A interpretação com IA ainda não está disponível: falta cadastrar a chave do serviço de inteligência artificial. Peça a quem administra o sistema.");
+  if (!(await textAiProvider(ctx.organizationId))) return off("A interpretação com IA ainda não está disponível: falta cadastrar a chave do serviço de inteligência artificial. Peça a quem administra o sistema.");
   const org = await db.organization.findUnique({ where: { id: ctx.organizationId }, select: { aiEnabled: true } });
   if (!org?.aiEnabled) return off("A inteligência artificial está desligada neste escritório. Quem administra as integrações pode ligá-la na tela Inteligência artificial.");
   return { canAsk: true, confidential: false, notice: null };
@@ -94,7 +94,7 @@ export async function interpretMovement(ctx: TenantContext, eventId: string): Pr
   const cached = cachedInterpretation(event);
   if (cached) return { caseId: event.caseId, cached: true, result: cached };
 
-  const provider = await movementProvider(ctx.organizationId);
+  const provider = await textAiProvider(ctx.organizationId);
   if (!provider) throw new ConflictError("A interpretação com IA ainda não está disponível: falta cadastrar a chave do serviço de inteligência artificial.");
   const org = await db.organization.findUnique({ where: { id: ctx.organizationId }, select: { aiEnabled: true } });
   if (!org?.aiEnabled) throw new ConflictError("A inteligência artificial está desligada neste escritório. Peça a quem administra as integrações para ligá-la.");

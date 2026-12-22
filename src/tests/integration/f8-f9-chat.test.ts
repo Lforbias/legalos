@@ -141,7 +141,7 @@ describe("2.0-F8/F9 — vários números e extras do Chat", () => {
     expect(r).toMatchObject({ picked: 1, sent: 1, failed: 0 });
     expect(sentTo(P1).length).toBe(before + 1);
     expect((await runScheduledMessages(new Date(at.getTime() + 5000))).picked).toBe(0); // não reenvia
-    const msg = await db.whatsappMessage.findFirstOrThrow({ where: { conversationId: c1, body: "Lembrete da audiência" } });
+    const msg = await db.whatsappMessage.findFirstOrThrow({ where: { conversationId: c1, body: { endsWith: "*\nLembrete da audiência" } } });
     expect(msg.authorId).toBe(ana.user.id);
     expect(msg.automatic).toBe(false);
     const rows = await listScheduled(A.ctx, c1);

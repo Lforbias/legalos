@@ -49,7 +49,7 @@ export async function sendPixToConversation(ctx: TenantContext, conversationId: 
   ].filter(Boolean).join("\n");
 
   const img = await sendFile(ctx, conversationId, { name: "pix.png", buffer: png }, caption);
-  const txt = await sendMessage(ctx, conversationId, emv);
+  const txt = await sendMessage(ctx, conversationId, emv, { sign: false });
   await audit({ action: "whatsapp.send_pix", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_entry", resourceId: entryId, metadata: { conversationId, chargeId: charge.id, created, imageStatus: img.status, textStatus: txt.status }, meta: ctx.meta });
   const failed = [img, txt].find((m) => m.status === "FAILED");
   return { chargeId: charge.id, created, status: failed ? "FAILED" : img.status, error: failed?.error ?? null };
