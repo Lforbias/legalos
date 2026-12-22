@@ -4,6 +4,8 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageActionsMenu } from "@/components/layout/page-actions-menu";
 import { PageHeader } from "@/components/layout/page-header";
+import { Pagination } from "@/components/ui/pagination";
+import { QuickCompleteProvider } from "@/modules/agenda/quick-complete";
 import { FilterPanel } from "@/components/layout/filter-panel";
 import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
@@ -16,7 +18,7 @@ import { AgendaRow, AgendaSummary, MonthChip, WeekItem } from "@/modules/agenda/
 import { addDays, diffDays, formatYmd, isYmd, todayYmd, weekday } from "@/lib/dates/ymd";
 import { cn } from "@/lib/utils";
 import { can } from "@/server/context";
-import { ACTIVITY_STATUS_FILTERS, ACTIVITY_TYPES, activityFilterSchema, listActivities, type Activity, type ActivityStatusFilter, type ActivityType } from "@/server/services/activity.service";
+import { ACTIVITY_STATUS_FILTERS, ACTIVITY_TYPES, activityFilterSchema, listActivities, type Activity, type ActivityFilter, type ActivityPage, type ActivityStatusFilter, type ActivityType } from "@/server/services/activity.service";
 import { listCaseOptions } from "@/server/services/case.service";
 import { listActiveMembers } from "@/server/services/members";
 import { requireTenant } from "@/server/session";
@@ -27,10 +29,14 @@ const WEEK = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const WEEK_LONG = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 /** Quantas atividades cabem num dia da grade do mês antes do "+N mais". */
 const MONTH_CELL_MAX = 3;
+/** Itens por página em cada seção das visões Lista e Dia. */
+const PAGE_SIZE = 100;
+/** Grade de mês/semana: carrega o período inteiro. */
+const GRID_MAX = 5000;
 const VIEWS = [{ value: "dia", label: "Dia" }, { value: "semana", label: "Semana" }, { value: "mes", label: "Mês" }, { value: "lista", label: "Lista" }] as const;
 const TYPE_LABEL: Record<ActivityType, string> = { TASK: "Tarefas", DEADLINE: "Prazos", HEARING: "Audiências", EVENT: "Eventos" };
 const STATUS_LABEL: Record<ActivityStatusFilter, string> = { open: "A concluir", done: "Concluídas", canceled: "Canceladas", all: "Todas" };
-type SearchParams = { mes?: string; data?: string; ate?: string; periodo?: string; visao?: string; tipos?: string | string[]; status?: string; tipo?: string; responsavel?: string; closed?: string };
+type SearchParams = { mes?: string; data?: string; ate?: string; periodo?: string; visao?: string; tipos?: string | string[]; status?: string; tipo?: string; responsavel?: string; closed?: string; pagina?: string; atrasados?: string; semdata?: string };
 
 export default async function AgendaPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { ctx } = await requireTenant();
@@ -54,23 +60,59 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const legacyKind = sp.tipo === "EVENT" ? (["EVENT", "HEARING"] as ActivityType[]) : sp.tipo === "TASK" || sp.tipo === "DEADLINE" ? [sp.tipo as ActivityType] : [];
   const types = rawTypes.length ? rawTypes : legacyKind;
   const status: ActivityStatusFilter = (ACTIVITY_STATUS_FILTERS as readonly string[]).includes(sp.status ?? "") ? (sp.status as ActivityStatusFilter) : sp.closed === "1" ? "all" : "open";
-  const filters = activityFilterSchema.safeParse({ ...(allDates ? {} : { from }), to, limit: allDates ? 1000 : 300, types: types.length ? types : undefined, status, openEnded: view === "lista" && !allDates && !until, assigneeId: sp.responsavel || undefined });
-  const [data, members] = await Promise.all([
-    listActivities(ctx, filters.success ? filters.data : { from, to: to ?? addDays(from, length - 1) }),
+  const grid = view === "mes" || view === "semana";
+  // Lista dos "a concluir": atrasados e sem data são consultas e páginas próprias, para os antigos não esconderem os atuais.
+  const splitLate = view === "lista" && status === "open";
+  const showLate = splitLate && (allDates || !until);
+  const showUndated = splitLate && !until;
+  const base = { types: types.length ? types : undefined, status, assigneeId: sp.responsavel || undefined };
+  const periodFrom = allDates && !splitLate ? undefined : from;
+  const filters = activityFilterSchema.safeParse({ ...base, from: periodFrom, to });
+  const periodFilter = filters.success ? filters.data : { from, to: to && to >= from ? to : addDays(from, length - 1) };
+  const cutoff = from < today ? from : today;
+  const beforeCutoff = addDays(cutoff, -1);
+  const pageOf = (v?: string) => Math.min(10000, Math.max(1, Math.trunc(Number(v)) || 1));
+  // Se a página pedida esvaziou (ex.: concluiu o último item dela), volta para a última que existe.
+  const paged = async (filter: ActivityFilter, requested: number, extra: ActivityPage = {}) => {
+    const size = grid ? GRID_MAX : PAGE_SIZE;
+    let page = grid ? 1 : requested;
+    let result = await listActivities(ctx, filter, { ...extra, take: size, offset: (page - 1) * size });
+    const pages = Math.max(1, Math.ceil(result.total / size));
+    if (page > pages) {
+      page = pages;
+      result = await listActivities(ctx, filter, { ...extra, take: size, offset: (page - 1) * size });
+    }
+    return { ...result, page, pages };
+  };
+  const empty = { items: [] as Activity[], total: 0, truncated: false, counts: { TASK: 0, DEADLINE: 0, HEARING: 0, EVENT: 0 }, overdue: 0, page: 1, pages: 1 };
+  const emptyPeriod = Boolean(periodFilter.from && periodFilter.to && periodFilter.from > periodFilter.to);
+  const [data, late, undated, members] = await Promise.all([
+    emptyPeriod || (to && periodFrom && to < periodFrom) ? empty : paged(periodFilter, pageOf(sp.pagina), { desc: allDates && !splitLate }),
+    showLate ? paged({ ...base, to: until && until < beforeCutoff ? until : beforeCutoff }, pageOf(sp.atrasados), { desc: true }) : empty,
+    showUndated ? paged(base, pageOf(sp.semdata), { undated: true }) : empty,
     listActiveMembers(ctx),
   ]);
+  const sections = [data, late, undated];
+  const counts = { TASK: 0, DEADLINE: 0, HEARING: 0, EVENT: 0 };
+  for (const s of sections) for (const k of Object.keys(counts) as (keyof typeof counts)[]) counts[k] += s.counts[k];
+  const total = sections.reduce((n, s) => n + s.total, 0);
+  const overdue = sections.reduce((n, s) => n + s.overdue, 0);
   const dayCount = to && view === "lista" ? Math.max(1, Math.min(366, diffDays(to, from) + 1)) : length;
-  // "Todo o período": os dias exibidos são só os que têm atividade (a partir de hoje); o que já passou vai em "Atrasados".
-  const days = allDates ? [...new Set(data.items.map((i) => i.date).filter((d): d is string => Boolean(d) && d! >= from))].sort() : Array.from({ length: dayCount }, (_, i) => addDays(from, i));
+  // "Todo o período": os dias exibidos são só os que têm atividade, na ordem em que vêm do banco.
+  const days = allDates ? [...new Set(data.items.map((i) => i.date).filter((d): d is string => Boolean(d)))] : Array.from({ length: dayCount }, (_, i) => addDays(from, i));
   const byDay = new Map<string, Activity[]>();
-  for (const item of data.items) if (item.date && item.date >= from) byDay.set(item.date, [...(byDay.get(item.date) ?? []), item]);
-  // Na lista dos "a concluir": o que já passou da data e as tarefas sem data ganham seção própria.
-  const lateItems = view === "lista" ? data.items.filter((i) => i.date && i.date < from) : [];
-  const undatedItems = view === "lista" ? data.items.filter((i) => !i.date) : [];
+  for (const item of data.items) if (item.date) byDay.set(item.date, [...(byDay.get(item.date) ?? []), item]);
+  const lateItems = late.items;
+  const undatedItems = view === "lista" ? [...data.items.filter((i) => !i.date), ...undated.items] : [];
+  const pageParams = {
+    data: selected, visao: view, tipos: types.join(",") || undefined, status: status !== "open" ? status : undefined, responsavel: sp.responsavel,
+    periodo: allDates ? "todos" : undefined, ate: until ?? undefined, pagina: sp.pagina, atrasados: sp.atrasados, semdata: sp.semdata,
+  };
+  const pager = (result: { page: number; pages: number; total: number }, param: string, label: string) =>
+    !grid && result.pages > 1 ? <Pagination basePath="/agenda" params={pageParams} param={param} label={label} page={result.page} pages={result.pages} total={result.total} pageSize={PAGE_SIZE} /> : null;
   // No dia: compromissos com hora primeiro (em ordem), depois os de dia todo, prazos e tarefas.
   const rank = (i: Activity) => (i.kind === "EVENT" ? (i.time ? 0 : 1) : i.kind === "DEADLINE" ? 2 : 3);
   for (const list of byDay.values()) list.sort((a, b) => rank(a) - rank(b) || (a.time ?? "").localeCompare(b.time ?? ""));
-  const grid = view === "mes" || view === "semana";
   // Lista (e mês/semana no celular): só os dias com atividade; no Dia, o próprio dia mesmo vazio.
   const listDays = days.filter((d) => view === "dia" || ((byDay.get(d)?.length ?? 0) > 0 && (view !== "mes" || d.startsWith(ym))));
   const shifted = (direction: number) => view === "mes"
@@ -96,6 +138,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   ];
 
   return (
+    <QuickCompleteProvider>
     <div className="mx-auto max-w-7xl space-y-5">
       <PageHeader title="Agenda" description="Tarefas, prazos, audiências e eventos do escritório em um só lugar." actions={
         <>
@@ -125,7 +168,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
         {hasFilters ? <Link href={clearHref} className="text-xs text-muted underline underline-offset-4 sm:col-span-2 xl:col-span-full">Limpar filtros</Link> : null}
       </form>
       </FilterPanel>
-      {!filters.success ? <Alert tone="error">Filtro inválido; mostrando todos os tipos e responsáveis no período.</Alert> : null}
+      {!filters.success && !(to && periodFrom && to < periodFrom) ? <Alert tone="error">Filtro inválido; mostrando todos os tipos e responsáveis no período.</Alert> : null}
 
       <section aria-label="Calendário" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -141,7 +184,8 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
             {VIEWS.map((v) => <Link key={v.value} href={href(selected, v.value)} aria-current={view === v.value ? "page" : undefined} className={cn("rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary", view === v.value ? "bg-surface-3 font-medium text-fg" : "text-muted hover:text-fg")}>{v.label}</Link>)}
           </nav>
         </div>
-        <AgendaSummary items={data.items} today={today} truncated={data.truncated} />
+        <AgendaSummary counts={counts} overdue={overdue} />
+        {grid && data.truncated ? <p className="text-xs text-warning">Mostrando {data.items.length} de {data.total} atividades na grade. Use os filtros ou a visão Lista para ver todas.</p> : null}
 
         {view === "mes" ? (
           <div className="hidden overflow-hidden rounded-xl border border-border bg-surface md:block" data-testid="agenda-month">
@@ -193,10 +237,11 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
 
         {lateItems.length ? (
           <section aria-label="Atrasados" className="overflow-hidden rounded-xl border border-danger/40 bg-surface" data-testid="agenda-late">
-            <h3 className="flex items-center justify-between border-b border-border bg-danger-bg px-3 py-2 text-sm font-medium text-danger">Atrasados<span className="text-xs font-normal">{lateItems.length} atividade(s)</span></h3>
+            <h3 className="flex items-center justify-between border-b border-border bg-danger-bg px-3 py-2 text-sm font-medium text-danger">Atrasados<span className="text-xs font-normal">{late.total} atividade(s)</span></h3>
             <ul className="divide-y divide-border">{lateItems.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
           </section>
         ) : null}
+        {pager(late, "atrasados", "Paginação dos atrasados")}
         <div className={cn("space-y-3", grid && "md:hidden")} data-testid="agenda-list">
           {listDays.map((day) => {
             const items = byDay.get(day) ?? [];
@@ -209,7 +254,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
                     <span className="inline-block font-medium first-letter:uppercase">{WEEK_LONG[weekday(day)]}</span>
                     <span className="text-muted"> · <time dateTime={day} aria-current={isToday ? "date" : undefined}>{formatYmd(day)}</time></span>
                   </span>
-                  <span className={cn("ml-auto shrink-0 text-xs", isToday ? "font-medium text-primary-text" : "text-muted")}>{isToday ? "Hoje" : `${items.length} atividade(s)`}</span>
+                  <span className={cn("ml-auto shrink-0 text-xs", isToday ? "font-medium text-primary-text" : "text-muted")}>{isToday ? "Hoje" : `${items.length} atividade(s)${data.truncated || data.page > 1 ? " nesta página" : ""}`}</span>
                 </h3>
                 {items.length ? (
                   <ul className="divide-y divide-border">{items.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
@@ -220,14 +265,17 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
             );
           })}
         </div>
+        {pager(data, "pagina", "Paginação do período")}
         {undatedItems.length ? (
           <section aria-label="Sem data" className="overflow-hidden rounded-xl border border-border bg-surface" data-testid="agenda-undated">
-            <h3 className="flex items-center justify-between border-b border-border bg-surface-2/60 px-3 py-2 text-sm font-medium">Sem data<span className="text-xs font-normal text-muted">{undatedItems.length} atividade(s)</span></h3>
+            <h3 className="flex items-center justify-between border-b border-border bg-surface-2/60 px-3 py-2 text-sm font-medium">Sem data<span className="text-xs font-normal text-muted">{undated.total || undatedItems.length} atividade(s)</span></h3>
             <ul className="divide-y divide-border">{undatedItems.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
           </section>
         ) : null}
-        {!data.total && view !== "dia" ? <Card className="px-6 py-8 text-center"><p className="text-sm font-medium">Nenhuma atividade no período.</p><p className="mt-1 text-xs text-muted">Escolha outra data{hasFilters ? " ou limpe os filtros" : " para consultar a agenda"}.</p>{hasFilters ? <Link href={clearHref} className="mt-3 inline-block text-sm underline underline-offset-4">Limpar filtros</Link> : null}</Card> : null}
+        {pager(undated, "semdata", "Paginação das atividades sem data")}
+        {!total && view !== "dia" ? <Card className="px-6 py-8 text-center"><p className="text-sm font-medium">Nenhuma atividade no período.</p><p className="mt-1 text-xs text-muted">Escolha outra data{hasFilters ? " ou limpe os filtros" : " para consultar a agenda"}.</p>{hasFilters ? <Link href={clearHref} className="mt-3 inline-block text-sm underline underline-offset-4">Limpar filtros</Link> : null}</Card> : null}
       </section>
     </div>
+    </QuickCompleteProvider>
   );
 }

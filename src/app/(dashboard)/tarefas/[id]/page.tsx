@@ -23,6 +23,7 @@ import { getTask } from "@/server/services/task.service";
 import { getTaskClassification, listTaskAttachments, listTaskEvents, listTaskLabels, listTaskTypes } from "@/server/services/task-extras.service";
 import { listActiveMembers } from "@/server/services/members";
 import { AttachmentsCard, ClassificationCard, LabelBadge } from "@/modules/tasks/extras-ui";
+import { QuickComplete, QuickCompleteProvider } from "@/modules/agenda/quick-complete";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Tarefa" };
@@ -43,6 +44,7 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
   const ds = dueState(due, t.status !== "DONE" && t.status !== "CANCELED", tz);
 
   return (
+    <QuickCompleteProvider>
     <div className="mx-auto max-w-7xl">
       <RecordBackLink href="/agenda">Agenda</RecordBackLink>
       <PageHeader
@@ -50,7 +52,8 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
         description={`Criada${t.createdByName ? ` por ${t.createdByName}` : ""} em ${formatDate(t.createdAt, tz)}`}
         actions={
           canWrite ? (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              {t.status !== "DONE" && t.status !== "CANCELED" ? <QuickComplete kind="TASK" id={t.id} title={t.title} size="button" /> : null}
               <Link href="#comentarios" className={buttonVariants({ variant: "secondary" })}>Comentários ({t.comments.length})</Link>
               <Link href={`/tarefas/${t.id}/editar`} className={buttonVariants({ variant: "secondary" })}>
                 <Pencil className="h-4 w-4" aria-hidden /> Editar
@@ -85,7 +88,6 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
           <div>
             <p className="mb-2 text-xs font-medium text-muted">Situação</p>
             <TaskStatusSelect stages={stages} stageId={t.stageId} taskId={t.id} status={t.status} disabled={!canWrite} />
-            <p className="mt-2 text-xs text-muted">{t.assigneeName ?? "Sem responsável"}</p>
           </div>
           <div className="space-y-2">
             <div className="flex flex-wrap gap-1.5">
@@ -135,24 +137,11 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
         </div>
         <div className="space-y-4">
           <ClassificationCard taskId={t.id} canWrite={canWrite} types={types.map((x) => ({ id: x.id, name: x.name, points: x.points }))} labels={labels.map((l) => ({ id: l.id, name: l.name, color: l.color }))} typeId={cls.type?.id ?? ""} labelIds={cls.labels.map((l) => l.id)} />
-          <Card>
-            <CardHeader title="Vínculos" />
-            <CardBody className="space-y-2 text-sm">
-              <p><span className="text-xs text-muted">Responsável</span><br />{t.assigneeName ?? "—"}</p>
-              <p>
-                <span className="text-xs text-muted">Processo</span><br />
-                {t.case ? <Link className="hover:underline" href={`/processos/${t.case.id}`}>{t.case.title}</Link> : "—"}
-              </p>
-              <p>
-                <span className="text-xs text-muted">Cliente</span><br />
-                {t.client ? <Link className="hover:underline" href={`/clientes/${t.client.id}`}>{t.client.name}</Link> : "—"}
-              </p>
-            </CardBody>
-          </Card>
           {canWrite ? <DeleteTaskButton taskId={t.id} /> : null}
         </div>
       </div>
       <ActivityDetailsSection ctx={ctx} kind="TASK" id={t.id} />
     </div>
+    </QuickCompleteProvider>
   );
 }

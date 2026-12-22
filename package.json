@@ -18,6 +18,8 @@
     "import:astrea": "tsx scripts/import-astrea.ts",
     "aprovacoes": "tsx scripts/aprovacoes.ts",
     "audit:astrea-tasks": "tsx scripts/audit-astrea-tasks.ts",
+    "reconcile:astrea": "tsx scripts/reconcile-astrea.ts",
+    "fix:astrea-parties": "tsx scripts/fix-astrea-parties.ts",
     "seed:team-astrea": "tsx scripts/seed-team-astrea.ts",
     "check:prod": "tsx scripts/check-prod.ts",
     "platform-admin": "tsx scripts/platform-admin.ts",
