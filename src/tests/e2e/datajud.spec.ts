@@ -64,3 +64,45 @@ test("DataJud: falha externa aparece sem referência genérica e último teste p
     await expect(page.getByText(/Último teste:.*autenticação aceita/)).toBeVisible();
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
+
+test("DataJud no processo: o clique não prende a tela, a falha aparece em português e o resultado chega sozinho", async ({ page }) => {
+  const http = await import("node:http");
+  const { computeCnjCheck } = await import("../../lib/validation/br-documents");
+  const p = { sequence: "0004321", year: "2024", segment: "8", court: "26", origin: "0001" };
+  let status = 401;
+  const hit = (grau: string, nome: string, dataHora: string) => ({ _source: { grau, classe: { nome: "Procedimento Comum" }, orgaoJulgador: { nome: `Órgão ${grau}` }, movimentos: [{ codigo: 1, nome, dataHora }] } });
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => setTimeout(() => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify({ hits: { hits: [hit("G1", "Distribuição", "2024-01-01T00:00:00Z"), hit("G2", "Acórdão", "2024-06-01T00:00:00Z")] } })); }, 1_500));
+  });
+  await new Promise<void>((resolve) => server.listen(3198, "127.0.0.1", resolve));
+  try {
+    const id = uid();
+    await page.goto("/register");
+    await page.getByLabel("Nome completo").fill(`Painel dj${id}`);
+    await page.getByLabel("E-mail").fill(`painel-dj-${id}@example.test`);
+    await page.getByLabel("Senha", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Criar conta", exact: true }).click();
+    await completeWelcomeOnboarding(page, `Painel ${id}`);
+    await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
+    await page.goto("/processos/novo");
+    await page.getByLabel("Título do caso ou processo").fill(`Caso painel ${id}`);
+    await page.locator("select", { has: page.locator("option", { hasText: "Processo judicial" }) }).selectOption({ label: "Processo judicial" });
+    await page.getByLabel("Número CNJ").fill(`${p.sequence}-${computeCnjCheck(p)}.2024.8.26.0001`);
+    await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+    const panel = page.getByTestId("datajud-status");
+    await expect(panel).toContainText("ainda sem consulta concluída");
+    await page.getByRole("button", { name: "Consultar DataJud" }).click();
+    await expect(panel).toContainText("consultando em segundo plano");
+    await expect(panel).toContainText(/A última consulta ao DataJud falhou.*recusou a chave/, { timeout: 20_000 });
+    status = 200;
+    await page.getByRole("button", { name: "Consultar DataJud" }).click();
+    await expect(panel).toContainText("atualizado em", { timeout: 20_000 });
+    await expect(panel).toContainText("2º grau");
+    await expect(panel).not.toContainText("falhou");
+    await page.screenshot({ path: "test-results/datajud-painel.png" });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

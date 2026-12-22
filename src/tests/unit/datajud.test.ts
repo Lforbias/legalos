@@ -74,7 +74,7 @@ describe("DataJud: falhas externas distinguíveis e resposta completa", () => {
   it.each(["html-invalido", { hits: {} }, { hits: { hits: [] }, timed_out: true }, { hits: { hits: [] }, _shards: { failed: 1 } }])("não considera resposta inválida/incompleta como processo ausente", async body => {
     const { vi } = await import("vitest"); const { fetchDatajud } = await import("@/lib/datajud/client");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(typeof body === "string" ? body : JSON.stringify(body), { status: 200 })));
-    try { await expect(fetchDatajud(cnj("8", "26"), "chave-ficticia")).rejects.toBeInstanceOf(Error); }
+    try { await expect(fetchDatajud(cnj("8", "26"), "chave-ficticia", { delaysMs: [] })).rejects.toBeInstanceOf(Error); }
     finally { vi.unstubAllGlobals(); }
   });
 });

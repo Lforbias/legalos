@@ -7,6 +7,7 @@
 #   a cada 10 min  → assinatura própria (expira pedidos vencidos, refaz PDF selado) e, a cada 15, conferência da Assina AI
 #   a cada 15 min  → avisos judiciais (intimação nova ao responsável, falha de captura, resumo das 8h)
 #   a cada 30 min  → publicações do DJEN (fonte pública, não é Box)
+#   a cada 5 min   → andamentos do DataJud (pedidos da tela primeiro; cada processo 1× por dia)
 #   Box retirado: sem captura judicial, peticionamento, autos ou robôs
 #   09:00 (diário)  → assistente de BPO financeiro (domingo roda a semanal; dia 1, a mensal)
 #   de hora em hora → conteúdo público: captura de fontes e campanhas (só se ligados no ambiente)
@@ -35,6 +36,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 */15 * * * * root $S/cron-call.sh push-due
 3-59/15 * * * * root $S/cron-call.sh judicial-alerts
 */30 * * * * root $S/cron-call.sh djen
+1-59/5 * * * * root $S/cron-call.sh datajud
 0 9 * * *    root $S/cron-call.sh bpo
 41 * * * *   root $S/cron-call.sh audience
 2-59/5 * * * * root $S/cron-call.sh ops-alerts
