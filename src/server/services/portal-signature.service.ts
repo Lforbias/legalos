@@ -20,9 +20,9 @@ const linkLimiter = new RateLimiter(10, 60_000);
 type SignerLike = { email: string | null; phone: string | null; cpf: string | null };
 type Identity = { emails: Set<string>; phones: Set<string>; cpfs: Set<string> };
 
-async function identityOf(ctx: TenantContext, clientIds: string[]): Promise<Identity> {
+async function identityOf(ctx: TenantContext, clientIds: string[], userId: string | null): Promise<Identity> {
   const [user, clients] = await Promise.all([
-    db.user.findUnique({ where: { id: ctx.userId }, select: { email: true } }),
+    userId ? db.user.findUnique({ where: { id: userId }, select: { email: true } }) : null,
     db.client.findMany({ where: { organizationId: ctx.organizationId, id: { in: clientIds }, deletedAt: null }, select: { email: true, phone: true, document: true } }),
   ]);
   const emails = new Set<string>();
@@ -41,13 +41,19 @@ function isMe(s: SignerLike, id: Identity): boolean {
   return Boolean((e && id.emails.has(e)) || (p && id.phones.has(p)) || (c && id.cpfs.has(c)));
 }
 
-export type PortalToSign = { id: string; title: string; expiresAt: Date | null; createdAt: Date; canSignNow: boolean; others: { name: string; signed: boolean }[] };
-export type PortalSigned = { id: string; title: string; resolvedAt: Date | null; documentId: string; sizeBytes: number };
+export type PortalToSign = { id: string; title: string; expiresAt: Date | null; createdAt: Date; canSignNow: boolean; others: { name: string; signed: boolean }[]; caseId: string | null };
+export type PortalSigned = { id: string; title: string; resolvedAt: Date | null; documentId: string; sizeBytes: number; caseId: string | null };
 
-export async function listPortalSignatures(ctx: TenantContext, now = new Date()): Promise<{ toSign: PortalToSign[]; signed: PortalSigned[] }> {
-  const ids = await portalClientIds(ctx);
+export type PortalSignatures = { toSign: PortalToSign[]; signed: PortalSigned[] };
+
+export async function listPortalSignatures(ctx: TenantContext, now = new Date()): Promise<PortalSignatures> {
+  return queryPortalSignatures(ctx, await portalClientIds(ctx), ctx.userId, now);
+}
+
+/** Mesma consulta para o portal e para a prévia do escritório (`userId` nulo: a prévia só reconhece o cadastro do cliente). Quem chama valida o acesso. */
+export async function queryPortalSignatures(ctx: TenantContext, ids: string[], userId: string | null, now = new Date()): Promise<PortalSignatures> {
   if (!ids.length) return { toSign: [], signed: [] };
-  const identity = await identityOf(ctx, ids);
+  const identity = await identityOf(ctx, ids, userId);
   const pending = await db.signatureRequest.findMany({
     where: { organizationId: ctx.organizationId, provider: LEGALOS_PROVIDER, deletedAt: null, status: "PENDING", expiredAt: null, clientId: { in: ids }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
     orderBy: { sentAt: "desc" },
@@ -59,13 +65,13 @@ export async function listPortalSignatures(ctx: TenantContext, now = new Date())
     const me = r.signers.find((s) => s.status === "PENDING" && isMe(s, identity));
     if (!me) continue;
     const blocked = r.sequential && r.signers.some((s) => s.position < me.position && s.status !== "SIGNED");
-    toSign.push({ id: r.id, title: r.title, expiresAt: r.expiresAt, createdAt: r.createdAt, canSignNow: !blocked, others: r.signers.filter((s) => s.id !== me.id).map((s) => ({ name: s.name, signed: s.status === "SIGNED" })) });
+    toSign.push({ id: r.id, caseId: r.caseId, title: r.title, expiresAt: r.expiresAt, createdAt: r.createdAt, canSignNow: !blocked, others: r.signers.filter((s) => s.id !== me.id).map((s) => ({ name: s.name, signed: s.status === "SIGNED" })) });
   }
   const done = await db.signatureRequest.findMany({
     where: { organizationId: ctx.organizationId, provider: LEGALOS_PROVIDER, deletedAt: null, status: "SIGNED", clientId: { in: ids }, finalDocumentId: { not: null } },
     orderBy: { resolvedAt: "desc" },
     take: 100,
-    select: { id: true, title: true, resolvedAt: true, finalDocumentId: true },
+    select: { id: true, caseId: true, title: true, resolvedAt: true, finalDocumentId: true },
   });
   const docs = done.length
     ? await db.document.findMany({
@@ -74,7 +80,7 @@ export async function listPortalSignatures(ctx: TenantContext, now = new Date())
       })
     : [];
   const byId = new Map(docs.map((d) => [d.id, d]));
-  const signed = done.flatMap((d) => { const doc = byId.get(d.finalDocumentId as string); return doc ? [{ id: d.id, title: d.title, resolvedAt: d.resolvedAt, documentId: doc.id, sizeBytes: doc.sizeBytes }] : []; });
+  const signed = done.flatMap((d) => { const doc = byId.get(d.finalDocumentId as string); return doc ? [{ id: d.id, caseId: d.caseId, title: d.title, resolvedAt: d.resolvedAt, documentId: doc.id, sizeBytes: doc.sizeBytes }] : []; });
   return { toSign, signed };
 }
 
@@ -92,7 +98,7 @@ export async function openPortalSignatureLink(ctx: TenantContext, requestId: str
     include: { signers: { orderBy: { position: "asc" } } },
   });
   if (!r) throw notFound;
-  const identity = await identityOf(ctx, ids);
+  const identity = await identityOf(ctx, ids, ctx.userId);
   const me = r.signers.find((s) => s.status === "PENDING" && isMe(s, identity));
   if (!me) throw notFound;
   if (r.status !== "PENDING" || r.expiredAt || (r.expiresAt && r.expiresAt <= now)) throw new ConflictError("Este pedido não está mais disponível para assinatura. Fale com o escritório.");

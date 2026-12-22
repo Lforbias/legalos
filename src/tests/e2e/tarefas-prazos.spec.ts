@@ -37,10 +37,10 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
   // na Agenda, "Nova atividade" também abre em janela
   await page.getByRole("button", { name: "Nova atividade" }).click();
   const novaNaAgenda = page.getByRole("dialog", { name: "Nova atividade" });
-  await page.getByLabel("Título").fill("ab");
+  await page.getByLabel("Título", { exact: true }).fill("ab");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByText(/Informe um título/)).toBeVisible();
-  await page.getByLabel("Título").fill(`Revisar contrato ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Revisar contrato ${id}`);
   await page.getByLabel("Prioridade").selectOption("HIGH");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(novaNaAgenda).toBeHidden();
@@ -77,7 +77,7 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
   await page.getByRole("button", { name: "Nova atividade" }).click();
   const janela = page.getByRole("dialog", { name: "Nova atividade" });
   await janela.getByRole("button", { name: "Prazo", exact: true }).click();
-  await janela.getByLabel("Título").fill(`Contestação ${id}`);
+  await janela.getByLabel("Título", { exact: true }).fill(`Contestação ${id}`);
   await janela.getByLabel("Ciência / publicação").fill("2030-05-06");
   await janela.getByLabel("Dias", { exact: true }).fill("5");
   await janela.getByLabel("Contagem", { exact: true }).selectOption("BUSINESS");
@@ -123,14 +123,14 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
   await expect(page.getByLabel("Data fatal")).toHaveValue("2030-05-10");
   await tipos.getByRole("link", { name: "Audiência" }).click();
   await expect(page.getByRole("button", { name: "Agendar" })).toBeVisible();
-  await page.getByLabel("Título").fill(`Audiência ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Audiência ${id}`);
   await page.getByRole("button", { name: "Agendar" }).click();
   await expect(page).toHaveURL(/\/agenda\?mes=2030-05/);
   await expect(page.getByRole("link", { name: new RegExp(`Audiência ${id}`) }).first()).toBeVisible();
 
   // ---- notificações: tarefa atrasada atribuída gera aviso no sino ----
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Atrasada ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Atrasada ${id}`);
   await page.getByLabel("Vencimento").fill("2020-01-02");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Atrasada ${id}` })).toBeVisible();
@@ -143,7 +143,7 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
 test("tarefas e prazos de um escritório não aparecem em outro", async ({ page, browser }) => {
   const idA = await signUpWithOffice(page, "iso-a");
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Segredo ${idA}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Segredo ${idA}`);
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Segredo ${idA}` })).toBeVisible();
   const taskUrl = page.url();
@@ -161,7 +161,7 @@ test("tarefas e prazos de um escritório não aparecem em outro", async ({ page,
 test("equipe e produtividade: carga por responsável e registro de horas", async ({ page }) => {
   const id = await signUpWithOffice(page, "eq");
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Tarefa de carga ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Tarefa de carga ${id}`);
   await page.getByLabel("Vencimento").fill("2020-01-02");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Tarefa de carga ${id}` })).toBeVisible();
@@ -235,7 +235,9 @@ test("topo do processo e atalho do + Criar abrindo em janela", async ({ page }) 
   await page.getByRole("button", { name: "Criação rápida" }).click();
   await page.getByRole("menuitem", { name: "Nova atividade" }).click();
   const janela = page.getByRole("dialog", { name: "Nova atividade" });
-  await janela.getByLabel("Título").fill(`Atalho ${id}`);
+  // a janela oferece o mesmo que a tela "Nova tarefa": busca de etiqueta, colaboradores e checklist
+  for (const name of ["Etiquetas", "Colaboradores", "Checklist"]) await expect(janela.getByRole("group", { name })).toBeVisible();
+  await janela.getByLabel("Título", { exact: true }).fill(`Atalho ${id}`);
   await janela.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(janela).toBeHidden();
   expect(page.url()).toBe(url);

@@ -13,6 +13,7 @@ import { TaskForm } from "@/modules/tasks/task-form";
 import { can } from "@/server/context";
 import { listCaseOptions } from "@/server/services/case.service";
 import { listActiveMembers } from "@/server/services/members";
+import { listTaskLabels } from "@/server/services/task-extras.service";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Nova atividade" };
@@ -39,7 +40,7 @@ export default async function NewActivityPage({ searchParams }: { searchParams: 
   if (!types.length) return <AccessDenied />;
   const sp = await searchParams;
   const type = (types.find((t) => t.value === sp.tipo) ?? types[0]!).value;
-  const [members, cases] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([])]);
+  const [members, cases, labels] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([]), can(ctx, "tasks:read") ? listTaskLabels(ctx) : Promise.resolve([])]);
   const today = todayYmd(ctx.timezone);
   const date = sp.data && isYmd(sp.data) ? sp.data : "";
   const caseId = cases.some((c) => c.id === sp.processo) ? (sp.processo as string) : "";
@@ -54,7 +55,7 @@ export default async function NewActivityPage({ searchParams }: { searchParams: 
         {types.map((t) => <Link key={t.value} href={href(t.value)} replace aria-current={type === t.value ? "page" : undefined} className={cn("rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary", type === t.value ? "bg-surface-3 font-medium text-fg" : "text-muted hover:text-fg")}>{t.label}</Link>)}
       </nav>
       {type === "tarefa" ? (
-        <TaskForm initial={{ ...EMPTY_TASK, caseId, clientId: client?.id ?? "", assigneeId: ctx.userId, dueDate: date }} initialClientLabel={client?.name} members={members} cases={cases} />
+        <TaskForm initial={{ ...EMPTY_TASK, caseId, clientId: client?.id ?? "", assigneeId: ctx.userId, dueDate: date }} initialClientLabel={client?.name} members={members} cases={cases} labels={labels} />
       ) : type === "prazo" ? (
         // a data de hoje é o padrão do calendário, não uma escolha: não vira data fatal sozinha
         <DeadlineForm initial={{ ...EMPTY_DEADLINE, caseId, responsibleId: ctx.userId, dueDate: date === today ? "" : date }} members={members} cases={cases} />

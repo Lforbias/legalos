@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import * as React from "react";
 import { EvolutionSidebar } from "@/components/evolution/evolution-sidebar";
 import { FeedbackButton } from "@/modules/feedback/feedback-button";
+import { NavigationProgress } from "./navigation-progress";
 import { OfficeActivityPanel } from "@/modules/office-activity/office-activity-panel";
 import { Topbar } from "./topbar";
 
@@ -33,6 +34,7 @@ export function AppShell(props: {
       <a href="#conteudo" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-fg">
         Pular para o conteúdo
       </a>
+      <NavigationProgress />
       <EvolutionSidebar visibleKeys={props.evolutionKeys} menuKeys={props.visibleKeys} chatBadge={props.chatBadge} coworkBadge={props.coworkBadge} mobileOpen={mobileOpen} onCloseMobile={close} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar

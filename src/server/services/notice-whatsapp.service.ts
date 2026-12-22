@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { db } from "@/lib/db/client";
-import { dateToYmd, todayYmd } from "@/lib/dates/ymd";
+import { dateToYmd } from "@/lib/dates/ymd";
 import { calculateDeadline } from "@/lib/deadlines/calculator";
 import { logger } from "@/lib/logging/logger";
 import { deadlineSuggestion } from "@/lib/notices/triage-rules";
@@ -55,7 +55,7 @@ export async function sendWhatsappNoticeTest(ctx: TenantContext) {
 }
 
 // ---------------------------------------------------------------- envio
-export function askText(a: { kindLabel: string; caseNumber: string; caseTitle: string | null; court: string | null; noticeTitle: string; excerpt: string; code: string; days: number | null; countType: string | null; actLabel: string | null; startDate: string | null; dueDate: string | null; link: string; conflict: boolean }) {
+export function askText(a: { kindLabel: string; caseNumber: string; caseTitle: string | null; court: string | null; noticeTitle: string; excerpt: string; code: string; days: number | null; countType: string | null; actLabel: string | null; startDate: string | null; dueDate: string | null; link: string; conflict: boolean; noDate?: boolean }) {
   const lines = [
     `*LegalOS · ${a.kindLabel} nova*`,
     `Processo ${a.caseNumber}${a.caseTitle ? ` (${a.caseTitle})` : ""}${a.court ? ` · ${a.court}` : ""}`,
@@ -68,6 +68,8 @@ export function askText(a: { kindLabel: string; caseNumber: string; caseTitle: s
     lines.push(`*Sugestão:* ${a.actLabel ?? "prazo"} — ${a.days} dias ${a.countType === "CALENDAR" ? "corridos" : "úteis"}, intimação em ${br(a.startDate)}, *vence ${br(a.dueDate)}*.`);
     if (a.conflict) lines.push("Atenção: o mesmo ato chegou pelo Diário e pelo tribunal com datas diferentes; usei a mais cedo.");
     lines.push("", `Responda *OK ${a.code}* para criar o prazo, ou *NÃO ${a.code}* para tratar depois na Central.`);
+  } else if (a.noDate) {
+    lines.push("Sem data confirmada de publicação ou intimação: não vou sugerir o vencimento. Abra para conferir a data e criar o prazo.");
   } else {
     lines.push("Não identifiquei o prazo no texto: abra para tratar.");
   }
@@ -82,21 +84,22 @@ export async function sendNoticeAsk(organizationId: string, noticeId: string, us
   if (await db.noticeWhatsappAsk.findUnique({ where: { noticeId_userId: { noticeId, userId } }, select: { id: true } })) return "SKIPPED";
   const ctx = await resolveTenantContext(userId, organizationId);
   if (!ctx) return "SKIPPED";
-  const n = await db.courtNotice.findFirst({ where: { id: noticeId, organizationId }, select: { id: true, title: true, content: true, courtCode: true, court: true, caseNumber: true, sourceSystem: true, case: { select: { title: true, number: true } } } });
+  const n = await db.courtNotice.findFirst({ where: { id: noticeId, organizationId }, select: { id: true, title: true, content: true, courtCode: true, court: true, caseNumber: true, sourceSystem: true, publishedAt: true, case: { select: { title: true, number: true } } } });
   if (!n) return "SKIPPED";
   const sug = deadlineSuggestion(`${n.title}\n${n.content}`, { court: [n.courtCode, n.court].filter(Boolean).join(" ") });
   const clock = await noticeClock(ctx, noticeId, now);
-  const startDate = clock?.safeIntimation ?? todayYmd(ctx.timezone, now);
+  // Só há sugestão com data real de publicação/intimação: contar a partir de hoje daria um vencimento mais tarde que o verdadeiro.
+  const startDate = n.publishedAt && clock ? clock.safeIntimation : null;
   let dueDate: string | null = null;
-  if (sug.days && sug.countType) {
+  if (startDate && sug.days && sug.countType) {
     try { dueDate = calculateDeadline({ startDate, days: sug.days, countType: sug.countType, forensic: true, court: n.courtCode ?? null }).dueDate; } catch { dueDate = null; }
   }
   const canDraft = can(ctx, "deadlines:write") && Boolean(sug.days && dueDate);
   const code = newCode();
   const kindLabel = n.sourceSystem === "pje" || n.sourceSystem === "eproc" ? "Intimação" : "Publicação";
   const excerpt = n.content.replace(/\s+/g, " ").trim().slice(0, 380) + (n.content.length > 380 ? "…" : "");
-  const text = askText({ kindLabel, caseNumber: n.case?.number ?? n.caseNumber ?? "—", caseTitle: n.case?.title ?? null, court: n.courtCode ?? n.court, noticeTitle: n.title, excerpt, code, days: canDraft ? sug.days : null, countType: sug.countType, actLabel: sug.actLabel ?? sug.kind, startDate, dueDate, link: `${appUrl()}/escritorio/juridico/publicacoes/${n.id}`, conflict: Boolean(clock?.conflict) });
-  const ask = await db.noticeWhatsappAsk.create({ data: { organizationId, noticeId, userId, waId: pref.whatsappPhone, code, title: `${sug.kind} — ${n.case?.title ?? n.caseNumber ?? n.title}`.slice(0, 200), kind: sug.kind, startDate: canDraft ? new Date(`${startDate}T00:00:00Z`) : null, days: canDraft ? sug.days : null, countType: canDraft ? sug.countType : null, dueDate: dueDate && canDraft ? new Date(`${dueDate}T00:00:00Z`) : null, status: canDraft ? "SENT" : "INFO" } }).catch(() => null);
+  const text = askText({ kindLabel, caseNumber: n.case?.number ?? n.caseNumber ?? "—", caseTitle: n.case?.title ?? null, court: n.courtCode ?? n.court, noticeTitle: n.title, excerpt, code, days: canDraft ? sug.days : null, countType: sug.countType, actLabel: sug.actLabel ?? sug.kind, startDate, dueDate, link: `${appUrl()}/escritorio/juridico/publicacoes/${n.id}`, conflict: Boolean(clock?.conflict), noDate: !startDate });
+  const ask = await db.noticeWhatsappAsk.create({ data: { organizationId, noticeId, userId, waId: pref.whatsappPhone, code, title: `${sug.kind} — ${n.case?.title ?? n.caseNumber ?? n.title}`.slice(0, 200), kind: sug.kind, startDate: canDraft && startDate ? new Date(`${startDate}T00:00:00Z`) : null, days: canDraft ? sug.days : null, countType: canDraft ? sug.countType : null, dueDate: dueDate && canDraft ? new Date(`${dueDate}T00:00:00Z`) : null, status: canDraft ? "SENT" : "INFO" } }).catch(() => null);
   if (!ask) return "SKIPPED"; // outra rodada já enviou
   try {
     const t = await getTransport(organizationId);
@@ -112,6 +115,18 @@ export async function sendNoticeAsk(organizationId: string, noticeId: string, us
 }
 
 // ---------------------------------------------------------------- resposta
+/**
+ * Prazo (não cancelado) já criado para o mesmo ato: pela própria publicação ou pela mesma comunicação vinda pela outra via
+ * (DJEN × PJe/eproc). Na outra via, só conta se o tipo e a quantidade de dias forem iguais — outro ato da mesma semana não é o mesmo prazo.
+ */
+async function existingDeadline(ctx: TenantContext, caseId: string, ask: { noticeId: string; kind: string | null; days: number | null }, now: Date) {
+  const twin = (await noticeClock(ctx, ask.noticeId, now))?.twin?.id;
+  return db.deadline.findFirst({
+    where: { organizationId: ctx.organizationId, caseId, status: { not: "CANCELED" }, OR: [{ sourceNoticeId: ask.noticeId }, ...(twin ? [{ sourceNoticeId: twin, days: ask.days, kind: ask.kind }] : [])] },
+    select: { id: true, title: true, dueDate: true },
+  });
+}
+
 const REPLY = /^\s*(ok|sim|aprovo|aprovado|confirmo|n[aã]o|nao|n)\b[\s.,:-]*([a-z0-9]{3})?\s*[.!]*\s*$/i;
 
 /** É o eco (QR-Code) de uma mensagem que esta rotina enviou? Não vira conversa no Chat. */
@@ -155,15 +170,31 @@ export async function handleNoticeReply(organizationId: string, accountId: strin
     return true;
   }
   const ctx = await resolveTenantContext(target.userId, organizationId, { userAgent: "whatsapp" });
-  const n = await db.courtNotice.findFirst({ where: { id: target.noticeId, organizationId }, select: { caseId: true } });
-  if (!ctx || !n?.caseId || !target.dueDate || !target.days) {
+  const n = await db.courtNotice.findFirst({ where: { id: target.noticeId, organizationId }, select: { caseId: true, publishedAt: true, sourceSystem: true } });
+  const dated = Boolean(n?.publishedAt) && ["pje", "eproc", "djen"].includes(n?.sourceSystem ?? "");
+  if (!ctx || !n?.caseId || !dated || !target.startDate || !target.dueDate || !target.days) {
     await db.noticeWhatsappAsk.update({ where: { id: target.id }, data: { status: "FAILED", error: "Sem processo, sem prazo sugerido ou sem acesso." } });
     await reply("Não consegui criar o prazo por aqui. Abra a publicação na Central Judicial para tratar.");
     return true;
   }
   try {
     const start = target.startDate ? dateToYmd(target.startDate) : "";
-    const d = await createDeadline(ctx, { caseId: n.caseId, title: target.title, kind: target.kind ?? "", startDate: start, days: String(target.days), countType: (target.countType ?? "BUSINESS") as "BUSINESS", dueDate: dateToYmd(target.dueDate), internalDueDate: "", responsibleId: ctx.userId, notes: "Criado pela resposta OK no WhatsApp.", calculationNote: `Intimação em ${br(start)}; ${target.days} dias ${target.countType === "CALENDAR" ? "corridos" : "úteis"}; feriados forenses e recesso considerados.` }, { sourceNoticeId: target.noticeId });
+    const caseId = n.caseId;
+    const dueDate = target.dueDate;
+    // A trava por processo impede que dois responsáveis respondendo ao mesmo tempo criem o prazo duas vezes.
+    const { existing, created } = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wa-deadline:${caseId}`},0))`;
+      const existing = await existingDeadline(ctx, caseId, target, now);
+      if (existing) return { existing, created: null };
+      const created = await createDeadline(ctx, { caseId, title: target.title, kind: target.kind ?? "", startDate: start, days: String(target.days), countType: (target.countType ?? "BUSINESS") as "BUSINESS", dueDate: dateToYmd(dueDate), internalDueDate: "", responsibleId: ctx.userId, notes: "Criado pela resposta OK no WhatsApp.", calculationNote: `Intimação em ${br(start)}; ${target.days} dias ${target.countType === "CALENDAR" ? "corridos" : "úteis"}; feriados forenses e recesso considerados.` }, { sourceNoticeId: target.noticeId });
+      return { existing: null, created };
+    }, { timeout: 30_000, maxWait: 10_000 });
+    if (existing) {
+      await db.noticeWhatsappAsk.update({ where: { id: target.id }, data: { status: "DUPLICATE", deadlineId: existing.id } });
+      await reply(`Este prazo já existe: ${existing.title}, vence ${br(dateToYmd(existing.dueDate))}. Não criei outro. Se for um ato diferente, crie pela Central Judicial.`);
+      return true;
+    }
+    const d = created!;
     let validated = false;
     if (can(ctx, "deadlines:validate")) {
       await validateDeadline(ctx, d.id);

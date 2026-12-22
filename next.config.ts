@@ -16,6 +16,9 @@ const nextConfig: NextConfig = {
   // Baileys é ESM puro e usa módulos nativos opcionais: não pode ser empacotado.
   serverExternalPackages: ["@whiskeysockets/baileys", "pino", "qrcode", "web-push", "playwright-core"],
   poweredByHeader: false,
+  // Server Actions: o padrão do Next é 1 MB, mas a interface aceita anexos e CSV de até 8 MB. A folga cobre o multipart
+  // e fica abaixo dos 10 MB que o proxy guarda em memória.
+  experimental: { serverActions: { bodySizeLimit: "9mb" } },
   reactStrictMode: true,
   // "Evolution" era o nome provisório da interface nova; o Lobby e os setores agora ficam em /escritorio.
   async redirects() {

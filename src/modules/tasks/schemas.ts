@@ -28,6 +28,18 @@ export const taskSchema = z.object({
 });
 export type TaskInput = z.infer<typeof taskSchema>;
 
+/** Extras que só existem na criação; na tarefa salva, checklist e colaboradores têm cartões próprios. */
+export const taskExtrasSchema = z.object({
+  collaboratorIds: z.array(z.uuid()).max(30, "Máximo de 30 colaboradores.").default([]),
+  checklist: z
+    .object({
+      title: z.string().trim().min(2, "Título do checklist: mín. 2 caracteres.").max(100),
+      items: z.array(z.string().trim().min(1).max(500)).min(1).max(30, "Máximo de 30 itens no checklist."),
+    })
+    .optional(),
+});
+export type TaskExtrasInput = z.input<typeof taskExtrasSchema>;
+
 export const commentSchema = z.object({
   body: z.string().trim().min(1, "Escreva o comentário.").max(2000),
   reschedule: z.boolean().optional(),

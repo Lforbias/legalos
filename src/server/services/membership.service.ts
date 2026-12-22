@@ -3,6 +3,7 @@ import { ConflictError, ForbiddenError, NotFoundError, isSubset } from "@/lib/pe
 import { OWNER_ROLE_KEY } from "@/lib/permissions/roles";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { countPending } from "./handoff.service";
 
 export async function listMembers(ctx: TenantContext) {
   assertCan(ctx, "members:read");
@@ -83,7 +84,7 @@ export async function changeMemberRole(ctx: TenantContext, membershipId: string,
 
 export async function setMemberStatus(ctx: TenantContext, membershipId: string, status: "ACTIVE" | "SUSPENDED") {
   assertCan(ctx, "members:manage");
-  await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     const target = await loadTarget(ctx, membershipId, tx);
     if (target.userId === ctx.userId) throw new ConflictError("Você não pode suspender a si mesmo.");
     assertCanActOn(ctx, target);
@@ -108,6 +109,8 @@ export async function setMemberStatus(ctx: TenantContext, membershipId: string, 
       },
       tx,
     );
+    // suspender é imediato (pode ser urgente); quem chama oferece a passagem de carteira
+    return { pending: status === "SUSPENDED" ? await countPending(tx, ctx.organizationId, target.userId) : 0 };
   });
 }
 
@@ -118,7 +121,13 @@ export async function removeMember(ctx: TenantContext, membershipId: string) {
     if (target.userId === ctx.userId) throw new ConflictError("Você não pode remover a si mesmo.");
     assertCanActOn(ctx, target);
     await assertNotLastOwner(ctx, target, tx);
+    const pending = await countPending(tx, ctx.organizationId, target.userId);
+    if (pending) {
+      throw new ConflictError(`Esta pessoa ainda tem ${pending} item(ns) em aberto (processos, prazos ou tarefas). Passe a carteira antes de remover; para cortar o acesso agora, suspenda.`);
+    }
     await tx.membership.delete({ where: { id: target.id } });
+    // sem isto, um novo convite devolveria o acesso antigo, inclusive a processos sigilosos
+    const links = await tx.caseMember.deleteMany({ where: { organizationId: ctx.organizationId, userId: target.userId } });
     await tx.session.updateMany({
       where: { userId: target.userId, activeOrganizationId: ctx.organizationId },
       data: { activeOrganizationId: null },
@@ -130,7 +139,7 @@ export async function removeMember(ctx: TenantContext, membershipId: string) {
         userId: ctx.userId,
         resourceType: "membership",
         resourceId: target.id,
-        metadata: { targetUserId: target.userId, role: target.role.key },
+        metadata: { targetUserId: target.userId, role: target.role.key, caseLinksRemoved: links.count },
         meta: ctx.meta,
       },
       tx,

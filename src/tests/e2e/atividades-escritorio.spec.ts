@@ -18,7 +18,7 @@ async function signUp(page: Page, label: string) {
 test("painel Atividades do escritório mostra o que a equipe fez e não vaza para outro escritório", async ({ page, browser }) => {
   const id = await signUp(page, "a");
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Revisar acordo ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Revisar acordo ${id}`);
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Revisar acordo ${id}` })).toBeVisible();
   const taskUrl = page.url();

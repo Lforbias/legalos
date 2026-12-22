@@ -123,7 +123,7 @@ export async function routeToAgent(account: { id: string; organizationId: string
     try {
       const f = await m.media.fetch();
       if (f.buffer.length <= MAX_AUDIO) {
-        mediaKey = `${account.organizationId}/agent-audio/${randomUUID()}`;
+        mediaKey = `${account.organizationId}/${randomUUID()}`; // o armazenamento só aceita escritório/uuid
         mediaMime = (m.media.mime ?? f.mime).slice(0, 100);
         await putObject(mediaKey, f.buffer);
         kind = "audio";

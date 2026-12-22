@@ -12,7 +12,9 @@ export function startFakeAsaas() {
   const payments = new Map<string, FakePayment>();
   const requests: Req[] = [];
   const state = { down: false, failNext: null as null | { match: RegExp; status: number; description: string } };
-  const nextId = (p: string) => `${p}_${++n}`;
+  // ids únicos entre instâncias: o banco de teste é compartilhado entre arquivos e asaas_payment_id é único
+  const run = Math.random().toString(36).slice(2, 8);
+  const nextId = (p: string) => `${p}_${run}_${++n}`;
 
   const server = http.createServer((req, res) => {
     let raw = "";

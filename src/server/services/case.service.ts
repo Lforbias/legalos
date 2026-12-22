@@ -646,9 +646,11 @@ export async function listAssignableMembers(ctx: TenantContext) {
 export async function countCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
-  return db.caseEvent.count({ where: { caseId, organizationId: ctx.organizationId, ...(source ? { source } : {}) } });
+  return db.caseEvent.count({ where: { caseId, organizationId: ctx.organizationId, kind: { notIn: NON_TIMELINE_KINDS }, ...(source ? { source } : {}) } });
 }
 
+/** Registros antigos de honorários: ficam no banco (e na auditoria), mas fora da linha do tempo. */
+export const NON_TIMELINE_KINDS = ["FEE_ADDED", "FEE_REMOVED"];
 export const CASE_EVENTS_PAGE = 300;
 export const CASE_EVENTS_MAX = 3000;
 
@@ -656,7 +658,7 @@ export async function listCaseEvents(ctx: TenantContext, caseId: string, source?
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
   const events = await db.caseEvent.findMany({
-    where: { caseId, organizationId: ctx.organizationId, ...(source ? { source } : {}) },
+    where: { caseId, organizationId: ctx.organizationId, kind: { notIn: NON_TIMELINE_KINDS }, ...(source ? { source } : {}) },
     orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
     take: Math.min(Math.max(Math.floor(limit) || CASE_EVENTS_PAGE, 1), CASE_EVENTS_MAX),
   });

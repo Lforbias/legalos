@@ -6,13 +6,16 @@ import { renderMail } from "@/lib/mail/layout";
 import { enqueueMail } from "./mail-outbox.service";
 import { notify } from "./notification.service";
 import { sendToSub, setup as pushReady } from "./push.service";
+import { isBusinessDay, noticeFollowup } from "./notice-followup.service";
+import type { TenantContext } from "@/server/context";
 
 /**
  * Avisos judiciais (rotina a cada 15 min, idempotente por dedupeKey):
  *  1. intimação/publicação nova num processo → responsável(is) do processo (no sistema, no celular e por e-mail);
  *  2. movimentação nova do tribunal (ocorrida nos últimos dias) → responsável(is), no sistema e no celular;
  *  3. problema de captura (robô parado, login do tribunal recusado) → quem administra as integrações;
- *  4. às 8h (hora do escritório) → resumo diário por e-mail.
+ *  4. às 8h (hora do escritório) → resumo diário por e-mail;
+ *  5. dias úteis: publicação sem destino além do limite sobe a quem administra (8h–18h) e, às 18h, o fechamento do dia.
  * O aviso no celular é genérico (sem cliente nem número), como os de prazo.
  */
 
@@ -20,6 +23,7 @@ const NOTICE_WINDOW_MS = 6 * 3600_000;
 const MOVEMENT_MAX_AGE_DAYS = 3;
 const STALL_MS = 20 * 60_000;
 const DIGEST_HOUR = 8;
+const CLOSING_HOUR = 18;
 const PROBLEM_STATUSES = ["FAILED", "ERROR", "NEEDS_ACTION"];
 
 const appUrl = () => (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
@@ -28,7 +32,7 @@ const localHour = (tz: string, now: Date) => Number(new Intl.DateTimeFormat("en-
 type Prefs = { noticeAlerts: boolean; dailyDigest: boolean; emailAlerts: boolean };
 const DEFAULT_PREFS: Prefs = { noticeAlerts: true, dailyDigest: true, emailAlerts: true };
 
-export type JudicialAlertsResult = { orgs: number; whatsapp: number; noticeAlerts: number; movementAlerts: number; adminAlerts: number; digests: number; emails: number; pushes: number; mailDriver: boolean };
+export type JudicialAlertsResult = { orgs: number; whatsapp: number; noticeAlerts: number; movementAlerts: number; adminAlerts: number; stalledAlerts: number; closings: number; digests: number; emails: number; pushes: number; mailDriver: boolean };
 
 async function prefsFor(organizationId: string, userIds: string[]): Promise<Map<string, Prefs>> {
   if (!userIds.length) return new Map();
@@ -66,19 +70,32 @@ async function mail(organizationId: string, to: string | null | undefined, dedup
   return q.queued ? 1 : 0;
 }
 
-/** Responsáveis de cada processo (ou quem cadastrou, se ninguém foi marcado). */
+/**
+ * Responsáveis de cada processo (ou quem cadastrou, se ninguém foi marcado). Só conta quem segue ativo no escritório:
+ * ex-membro ou suspenso continua na equipe do processo, mas não recebe nada. Sem ninguém ativo, vai para quem administra
+ * o escritório (que enxerga também os processos sigilosos), marcado com `orphan`.
+ */
 async function responsiblesOf(organizationId: string, caseIds: string[]) {
-  const map = new Map<string, { userId: string; email: string | null }[]>();
+  const map = new Map<string, { userId: string; email: string | null; orphan?: boolean }[]>();
   if (!caseIds.length) return map;
+  const active = { disabledAt: null, memberships: { some: { organizationId, status: "ACTIVE" as const } } };
   const cases = await db.case.findMany({
     where: { organizationId, id: { in: caseIds } },
-    select: { id: true, createdById: true, members: { where: { role: "RESPONSIBLE", user: { disabledAt: null } }, select: { userId: true, user: { select: { email: true } } } } },
+    select: { id: true, createdById: true, members: { where: { role: "RESPONSIBLE", user: active }, select: { userId: true, user: { select: { email: true } } } } },
   });
   const fallbackIds = cases.filter((c) => !c.members.length && c.createdById).map((c) => c.createdById!);
-  const fallback = fallbackIds.length ? await db.user.findMany({ where: { id: { in: fallbackIds }, disabledAt: null, memberships: { some: { organizationId, status: "ACTIVE" } } }, select: { id: true, email: true } }) : [];
+  const fallback = fallbackIds.length ? await db.user.findMany({ where: { id: { in: fallbackIds }, ...active }, select: { id: true, email: true } }) : [];
   const fb = new Map(fallback.map((u) => [u.id, u.email]));
+  let admins: { userId: string; email: string | null; orphan: boolean }[] | null = null;
   for (const c of cases) {
-    const list = c.members.length ? c.members.map((m) => ({ userId: m.userId, email: m.user.email })) : c.createdById && fb.has(c.createdById) ? [{ userId: c.createdById, email: fb.get(c.createdById) ?? null }] : [];
+    let list: { userId: string; email: string | null; orphan?: boolean }[] = c.members.length ? c.members.map((m) => ({ userId: m.userId, email: m.user.email })) : c.createdById && fb.has(c.createdById) ? [{ userId: c.createdById, email: fb.get(c.createdById) ?? null }] : [];
+    if (!list.length) {
+      admins ??= (await db.membership.findMany({
+        where: { organizationId, status: "ACTIVE", user: { disabledAt: null }, OR: [{ role: { permissions: { has: "organization:manage" } } }, { role: { key: "OWNER" } }] },
+        select: { userId: true, user: { select: { email: true } } },
+      })).map((m) => ({ userId: m.userId, email: m.user.email, orphan: true }));
+      list = admins;
+    }
     map.set(c.id, list);
   }
   return map;
@@ -98,7 +115,7 @@ async function whatsappAsks(org: { id: string; timezone: string }, now: Date, ou
   const resp = await responsiblesOf(org.id, [...new Set(notices.map((n) => n.caseId!))]);
   const ok = new Set(wanted.map((w) => w.userId));
   const { sendNoticeAsk } = await import("./notice-whatsapp.service");
-  for (const n of notices) for (const r of resp.get(n.caseId!) ?? []) if (ok.has(r.userId) && (await sendNoticeAsk(org.id, n.id, r.userId, now)) === "SENT") out.whatsapp++;
+  for (const n of notices) for (const r of resp.get(n.caseId!) ?? []) if (!r.orphan && ok.has(r.userId) && (await sendNoticeAsk(org.id, n.id, r.userId, now)) === "SENT") out.whatsapp++;
 }
 
 async function noticeAndMovementAlerts(org: { id: string; timezone: string }, now: Date, out: JudicialAlertsResult) {
@@ -126,13 +143,13 @@ async function noticeAndMovementAlerts(org: { id: string; timezone: string }, no
     for (const r of resp.get(n.caseId!) ?? []) {
       const p = prefs.get(r.userId) ?? DEFAULT_PREFS;
       if (!p.noticeAlerts) continue;
-      const created = await notify({ organizationId: org.id, userId: r.userId, kind: "judicial.notice", title: `${kind} nova: ${n.case?.title ?? proc}`.slice(0, 200), body: [proc, n.courtCode ?? n.court, n.title].filter(Boolean).join(" · "), link: `/escritorio/juridico/publicacoes/${n.id}`, dedupeKey: `judicial-notice:${n.id}:${r.userId}` });
+      const created = await notify({ organizationId: org.id, userId: r.userId, kind: "judicial.notice", title: `${kind} nova: ${n.case?.title ?? proc}`.slice(0, 200), body: [r.orphan ? "Processo sem responsável ativo" : null, proc, n.courtCode ?? n.court, n.title].filter(Boolean).join(" · "), link: `/escritorio/juridico/publicacoes/${n.id}`, dedupeKey: `judicial-notice:${n.id}:${r.userId}` });
       if (!created) continue;
       out.noticeAlerts++;
       out.pushes += await pushOnce(org.id, r.userId, `judicial-notice:${n.id}`, `LegalOS: ${kind.toLowerCase()} nova`, "Chegou uma comunicação num processo seu. Toque para ver.", `/escritorio/juridico/publicacoes/${n.id}`, org.timezone, now);
       if (p.emailAlerts) out.emails += await mail(org.id, r.email, `judicial-notice:${n.id}:${r.userId}`, `${kind} nova — processo ${proc}`, {
         title: `${kind} nova num processo seu`,
-        paragraphs: [`Processo: ${proc}${n.case?.title ? ` (${n.case.title})` : ""}`, `Tribunal: ${n.courtCode ?? n.court ?? "—"}`, `Assunto: ${n.title}`, "Abra no LegalOS para ler, criar o prazo e marcar como tratada."],
+        paragraphs: [`Processo: ${proc}${n.case?.title ? ` (${n.case.title})` : ""}`, `Tribunal: ${n.courtCode ?? n.court ?? "—"}`, `Assunto: ${n.title}`, ...(r.orphan ? ["Este processo está sem responsável ativo: você recebeu porque administra o escritório. Defina um responsável."] : []), "Abra no LegalOS para ler, criar o prazo e marcar como tratada."],
         button: { label: "Abrir no LegalOS", url: `${appUrl()}/escritorio/juridico/publicacoes/${n.id}` },
       });
     }
@@ -178,6 +195,43 @@ async function adminAlerts(org: { id: string; timezone: string }, now: Date, out
       out.adminAlerts++;
       if ((prefs.get(a.userId) ?? DEFAULT_PREFS).emailAlerts) out.emails += await mail(org.id, a.email, `${it.key}:${a.userId}`, it.title, { title: it.title, paragraphs: [it.body, "Enquanto isso, intimações e andamentos deste tribunal podem não chegar ao LegalOS."], button: { label: "Abrir Fontes e conexões", url: `${appUrl()}/escritorio/juridico/fontes` } });
     }
+  }
+}
+
+/** Cobrança das publicações paradas e fechamento do dia, para quem administra (um aviso de cada por dia útil). */
+async function followupAlerts(org: { id: string; timezone: string }, now: Date, out: JudicialAlertsResult) {
+  const h = localHour(org.timezone, now);
+  const today = todayYmd(org.timezone, now);
+  if (h < DIGEST_HOUR || !isBusinessDay(today)) return;
+  const closing = h >= CLOSING_HOUR;
+  const admins = await db.membership.findMany({
+    where: { organizationId: org.id, status: "ACTIVE", user: { disabledAt: null }, OR: [{ role: { permissions: { has: "organization:manage" } } }, { role: { key: "OWNER" } }] },
+    select: { userId: true, user: { select: { email: true } }, role: { select: { permissions: true } } },
+  });
+  const prefs = await prefsFor(org.id, admins.map((a) => a.userId));
+  const kind = closing ? "judicial.closing" : "judicial.stalled";
+  const link = "/escritorio/juridico/publicacoes";
+  for (const a of admins) {
+    const key = `${kind}:${org.id}:${today}:${a.userId}`;
+    if (await db.notification.findFirst({ where: { organizationId: org.id, userId: a.userId, dedupeKey: key }, select: { id: true } })) continue;
+    const ctx = { organizationId: org.id, userId: a.userId, timezone: org.timezone, permissions: new Set(a.role.permissions) } as unknown as TenantContext;
+    if (!ctx.permissions.has("cases:read")) continue;
+    const f = await noticeFollowup(ctx, now);
+    if (closing ? !(f.received || f.treated || f.pending) : !f.stalledTotal) continue;
+    const summary = `Recebidas hoje: ${f.received} · tratadas hoje: ${f.treated} · faltam: ${f.pending}`;
+    const title = closing ? `Fechamento de ${formatYmd(today)}: faltam ${f.pending} publicação(ões)` : `${f.stalledTotal} publicação(ões) parada(s) há mais de ${f.limitDays} dia(s) útil(eis)`;
+    const list = f.stalled.map((n) => `• ${n.caseNumber ?? n.caseTitle ?? "sem processo"} — ${n.title} (chegou ${formatYmd(n.arrivedOn)}; ${n.responsible ?? "sem responsável"})`.slice(0, 260));
+    const created = await notify({ organizationId: org.id, userId: a.userId, kind, title, body: closing ? `${summary}${f.stalledTotal ? ` · paradas: ${f.stalledTotal}` : ""}` : "Sem prazo, tarefa nem ciência. Toque para ver e cobrar o responsável.", link, dedupeKey: key });
+    if (!created) continue;
+    if (closing) out.closings++;
+    else out.stalledAlerts++;
+    const p = prefs.get(a.userId) ?? DEFAULT_PREFS;
+    if (!p.emailAlerts || (closing && !p.dailyDigest)) continue;
+    out.emails += await mail(org.id, a.user.email, key, title, {
+      title,
+      paragraphs: [...(closing ? [summary] : []), ...(list.length ? [f.stalledTotal > list.length ? `Paradas (as ${list.length} mais antigas de ${f.stalledTotal}):` : "Paradas:", ...list] : []), "Tratada é a publicação com prazo, tarefa ou compromisso criado, ou marcada como tratada ou descartada."],
+      button: { label: "Abrir a Central Judicial", url: `${appUrl()}${link}` },
+    });
   }
 }
 
@@ -243,11 +297,11 @@ async function digests(org: { id: string; timezone: string }, now: Date, out: Ju
 
 export async function runJudicialAlerts(now: Date = new Date()): Promise<JudicialAlertsResult> {
   const { getMailer } = await import("@/lib/mail/mailer");
-  const out: JudicialAlertsResult = { orgs: 0, whatsapp: 0, noticeAlerts: 0, movementAlerts: 0, adminAlerts: 0, digests: 0, emails: 0, pushes: 0, mailDriver: getMailer().delivers };
+  const out: JudicialAlertsResult = { orgs: 0, whatsapp: 0, noticeAlerts: 0, movementAlerts: 0, adminAlerts: 0, stalledAlerts: 0, closings: 0, digests: 0, emails: 0, pushes: 0, mailDriver: getMailer().delivers };
   const orgs = await db.organization.findMany({ where: { deletedAt: null, suspendedAt: null }, select: { id: true, timezone: true } });
   for (const org of orgs) {
     out.orgs++;
-    for (const step of [noticeAndMovementAlerts, whatsappAsks, adminAlerts, digests]) {
+    for (const step of [noticeAndMovementAlerts, whatsappAsks, adminAlerts, followupAlerts, digests]) {
       try {
         await step(org, now, out);
       } catch (e) {

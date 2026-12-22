@@ -22,10 +22,15 @@ export const JOBS = {
   "itau-statement": { label: "Extrato Itaú automático na conciliação (a cada 6 horas por escritório)", everyMin: 15, manual: false },
   bpo: { label: "Assistente de BPO financeiro (rotina diária, semanal e mensal)", everyMin: 1440, manual: false },
   "judicial-alerts": { label: "Avisos judiciais (intimações, captura e resumo diário)", everyMin: 15, manual: false },
+  audience: { label: "Conteúdo público (captura de fontes e campanhas)", everyMin: 60, manual: false },
+  "ops-alerts": { label: "Aviso ao dono (rotina parada ou baixa com falha)", everyMin: 5, manual: false },
   assinaai: { label: "Conferência das assinaturas no Assina AI (se o aviso automático falhar)", everyMin: 30, manual: false },
   "assinatura-propria": { label: "Assinatura LegalOS: expirar pedidos vencidos e refazer PDFs selados que falharam", everyMin: 30, manual: false },
 } as const;
 export type JobKey = keyof typeof JOBS;
+
+/** Depois de quanto tempo sem rodar a rotina conta como atrasada: 3× o intervalo (mín. 15 min); nas diárias, 3 h de folga. */
+export const lateAfterMs = (everyMin: number) => Math.max(15, Math.min(everyMin * 3, everyMin + 180)) * 60_000;
 
 /** Mensagem técnica curta e mascarada: sem e-mails, sem sequências longas de dígitos (CPF/CNPJ/CNJ), sem pilha. */
 export function sanitizeError(err: unknown): string {

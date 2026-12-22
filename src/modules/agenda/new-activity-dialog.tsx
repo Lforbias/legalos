@@ -10,6 +10,7 @@ import { DeadlineForm } from "@/modules/deadlines/deadline-form";
 import { EMPTY_DEADLINE } from "@/modules/deadlines/schemas";
 import { EMPTY_TASK } from "@/modules/tasks/schemas";
 import { TaskForm } from "@/modules/tasks/task-form";
+import type { PickerLabel } from "@/modules/tasks/label-picker";
 import { EventForm } from "./event-form";
 import { EMPTY_EVENT, EVENT_KINDS } from "./schemas";
 
@@ -24,6 +25,8 @@ export type ActivityData = {
   cases?: { id: string; title: string; number: string | null; client?: { id: string; name: string } | null }[];
   date?: string;
   members: { id: string; name: string }[];
+  /** Etiquetas do escritório, para buscar e marcar na tarefa nova. */
+  labels: PickerLabel[];
   userId: string;
   today: string;
   /** Tarefa criada a partir de uma intimação. */
@@ -31,7 +34,7 @@ export type ActivityData = {
 };
 
 /** Janela "Nova atividade" sobre a própria página: salva, fecha e a lista atualiza. */
-export function ActivityDialog({ types, kase, client = null, cases: options = [], date = "", members, userId, today, notice, onClosed }: ActivityData & { onClosed: () => void }) {
+export function ActivityDialog({ types, kase, client = null, cases: options = [], date = "", members, labels, userId, today, notice, onClosed }: ActivityData & { onClosed: () => void }) {
   const router = useRouter();
   const ref = React.useRef<HTMLDialogElement>(null);
   const titleId = React.useId();
@@ -60,7 +63,7 @@ export function ActivityDialog({ types, kase, client = null, cases: options = []
           </div>
         ) : null}
         {type === "tarefa" ? (
-          <TaskForm noticeId={notice?.id} noticeFromFunc={notice?.fromFunc} initial={{ ...EMPTY_TASK, ...link, assigneeId: userId, dueDate: date, title: notice ? `Providência: ${notice.title}`.slice(0, 200) : "" }} initialClientLabel={client?.name} members={members} cases={cases} onClose={onClose} />
+          <TaskForm noticeId={notice?.id} noticeFromFunc={notice?.fromFunc} initial={{ ...EMPTY_TASK, ...link, assigneeId: userId, dueDate: date, title: notice ? `Providência: ${notice.title}`.slice(0, 200) : "" }} initialClientLabel={client?.name} members={members} cases={cases} labels={labels} onClose={onClose} />
         ) : type === "prazo" ? (
           // a data de hoje é o padrão do calendário, não uma escolha: não vira data fatal sozinha
           <DeadlineForm initial={{ ...EMPTY_DEADLINE, caseId: link.caseId, responsibleId: userId, dueDate: date === today ? "" : date }} members={members} cases={cases} lockCase={Boolean(kase)} onClose={onClose} />

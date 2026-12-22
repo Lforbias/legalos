@@ -112,6 +112,20 @@ export async function replyToClient(ctx: TenantContext, clientId: string, body: 
   return row;
 }
 
+// ---------------- o que o cliente vê (portal e prévia do escritório) ----------------
+// Só leitura, sem marcar nada como lido; quem chama é responsável por autorizar o processo e os `clientIds`.
+export function queryApprovedUpdates(ctx: TenantContext, caseId: string) {
+  return db.portalUpdate.findMany({ where: { organizationId: ctx.organizationId, caseId, status: "APPROVED" }, orderBy: { approvedAt: "desc" }, take: 20, select: { id: true, plainText: true, approvedAt: true } });
+}
+
+export function queryClientPendings(ctx: TenantContext, clientIds: string[]) {
+  return db.clientPending.findMany({ where: { organizationId: ctx.organizationId, clientId: { in: clientIds }, status: { in: ["OPEN", "CLIENT_DONE"] } }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, title: true, description: true, dueDate: true, status: true, caseId: true } });
+}
+
+export function queryClientMessages(ctx: TenantContext, clientIds: string[]) {
+  return db.portalMessage.findMany({ where: { organizationId: ctx.organizationId, clientId: { in: clientIds } }, orderBy: { createdAt: "asc" }, take: 200, select: { id: true, body: true, fromClient: true, createdAt: true } });
+}
+
 // ---------------- cliente (portal) ----------------
 async function myClientIds(ctx: TenantContext): Promise<string[]> {
   if (!ctx.permissions.has("portal:access")) throw new ForbiddenError();
@@ -125,13 +139,13 @@ export async function approvedUpdatesForPortalCase(ctx: TenantContext, caseId: s
   if (!ids.length) return [];
   const ok = await db.case.findFirst({ where: { id: caseId, organizationId: ctx.organizationId, deletedAt: null, sharedWithPortal: true, parties: { some: { clientId: { in: ids } } } }, select: { id: true } });
   if (!ok) return [];
-  return db.portalUpdate.findMany({ where: { organizationId: ctx.organizationId, caseId, status: "APPROVED" }, orderBy: { approvedAt: "desc" }, take: 20, select: { id: true, plainText: true, approvedAt: true } });
+  return queryApprovedUpdates(ctx, caseId);
 }
 
 export async function listMyPendings(ctx: TenantContext) {
   const ids = await myClientIds(ctx);
   if (!ids.length) return [];
-  return db.clientPending.findMany({ where: { organizationId: ctx.organizationId, clientId: { in: ids }, status: { in: ["OPEN", "CLIENT_DONE"] } }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, title: true, description: true, dueDate: true, status: true } });
+  return queryClientPendings(ctx, ids);
 }
 
 export async function markMyPendingDone(ctx: TenantContext, id: string, note?: string) {
@@ -146,7 +160,7 @@ export async function markMyPendingDone(ctx: TenantContext, id: string, note?: s
 export async function listMyMessages(ctx: TenantContext) {
   const ids = await myClientIds(ctx);
   if (!ids.length) return [];
-  return db.portalMessage.findMany({ where: { organizationId: ctx.organizationId, clientId: { in: ids } }, orderBy: { createdAt: "asc" }, take: 200, select: { id: true, body: true, fromClient: true, createdAt: true } });
+  return queryClientMessages(ctx, ids);
 }
 
 export async function sendMyMessage(ctx: TenantContext, body: string) {

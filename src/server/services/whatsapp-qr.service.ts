@@ -4,6 +4,7 @@ import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { openBytes, sealBytes } from "@/lib/security/pfx";
+import { waIdVariants } from "@/lib/whatsapp/phone";
 import { getQrDriver } from "@/lib/whatsapp/qr";
 import { liveSessions } from "@/lib/whatsapp/qr/live";
 import type { AuthKv, QrEvent, QrInbound } from "@/lib/whatsapp/qr/types";
@@ -16,6 +17,8 @@ import { qrMessageId } from "./whatsapp-transport";
 
 const MAX_BACKOFF_MS = 60_000;
 const CRED = "creds";
+/** Acima disto a mensagem é "atrasada": robô, ausência e automações não respondem. */
+const AUTO_REPLY_MAX_AGE_MS = 5 * 60_000;
 
 /** Estado de autenticação da sessão no banco, cifrado com a chave do cofre. */
 function dbKv(accountId: string): AuthKv {
@@ -48,7 +51,8 @@ async function toIngest(accountId: string, msg: QrInbound) {
   if (!acc || acc.provider !== "QR" || !acc.enabled) return;
   const media = msg.media;
   await ingestMessage(acc, {
-    waMessageId: qrMessageId(accountId, msg.id), waId: msg.chat, contactName: msg.name, type: media ? media.kind : "text", text: msg.text, timestamp: msg.timestamp, fromMe: msg.fromMe,
+    waMessageId: qrMessageId(accountId, msg.id), waId: msg.chat, contactName: msg.name, type: msg.unsupported ? "unsupported" : media ? media.kind : "text", text: msg.text, timestamp: msg.timestamp, fromMe: msg.fromMe,
+    noAutoReply: Date.now() - msg.timestamp.getTime() > AUTO_REPLY_MAX_AGE_MS,
     media: media ? { mime: media.mime, filename: media.filename, fetch: async () => ({ buffer: await media.download(), mime: media.mime ?? "application/octet-stream" }) } : null,
   });
 }
@@ -92,7 +96,7 @@ async function handleEvent(accountId: string, live: NonNullable<ReturnType<typeo
           waMessageId: qrMessageId(accountId, msg.id),
           waId: msg.chat,
           contactName: msg.name,
-          type: media?.kind ?? "text",
+          type: msg.unsupported ? "unsupported" : media?.kind ?? "text",
           text: msg.text,
           timestamp: msg.timestamp,
           fromMe: msg.fromMe,
@@ -101,7 +105,7 @@ async function handleEvent(accountId: string, live: NonNullable<ReturnType<typeo
       }
       // Nome salvo na agenda do celular: só preenche conversas sem nome (não sobrescreve o que a equipe ajustou).
       for (const c of e.contacts ?? []) {
-        await db.whatsappConversation.updateMany({ where: { accountId, waId: c.chat, contactName: null }, data: { contactName: c.name.slice(0, 200) } }).catch(() => undefined);
+        await db.whatsappConversation.updateMany({ where: { accountId, waId: { in: waIdVariants(c.chat) }, contactName: null }, data: { contactName: c.name.slice(0, 200) } }).catch(() => undefined);
       }
     }).catch((err) => logger.error("whatsapp.qr_history_failed", { accountId, error: err instanceof Error ? err.message : String(err) }));
   } else if (e.type === "status") {
@@ -164,6 +168,15 @@ export async function stopQrSession(accountId: string, opts: { logout: boolean }
   }
   if (opts.logout) await dbKv(accountId).clear();
   await setState(accountId, { qrState: "DISCONNECTED", qrCode: null });
+}
+
+/** Servidor subiu com o QR-Code desligado: nenhum número pode continuar aparecendo "Conectado". As credenciais ficam guardadas. */
+export async function markQrSessionsOffline(): Promise<number> {
+  const r = await db.whatsappAccount.updateMany({
+    where: { provider: "QR", qrState: { not: "DISCONNECTED" } },
+    data: { qrState: "DISCONNECTED", qrCode: null, qrUpdatedAt: new Date(), lastStatus: "ERROR", lastMessage: "A conexão por QR-Code está desligada neste servidor. Nenhuma mensagem está sendo recebida." },
+  });
+  return r.count;
 }
 
 /** Ao subir o servidor: religa as sessões que já tinham sido pareadas (as que nunca foram lidas não geram QR sozinhas). */

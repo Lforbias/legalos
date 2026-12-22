@@ -6,6 +6,7 @@ import { limiters } from "@/lib/security/rate-limit";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
+import { returnCare, transferCare, type HandoffInput } from "@/server/services/handoff.service";
 import { createInvitation, revokeInvitation } from "@/server/services/invitation.service";
 import { changeMemberRole, removeMember, setMemberStatus } from "@/server/services/membership.service";
 import { createRole, deleteRole, updateRole } from "@/server/services/role.service";
@@ -44,13 +45,13 @@ export async function changeMemberRoleAction(membershipId: string, roleId: strin
   });
 }
 
-export async function setMemberStatusAction(membershipId: string, status: "ACTIVE" | "SUSPENDED"): Promise<ActionState> {
+export async function setMemberStatusAction(membershipId: string, status: "ACTIVE" | "SUSPENDED"): Promise<ActionState<{ pending: number }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     if (status !== "ACTIVE" && status !== "SUSPENDED") throw new ValidationError("Status inválido.");
-    await setMemberStatus(ctx, parse(uuidSchema, membershipId), status);
+    const res = await setMemberStatus(ctx, parse(uuidSchema, membershipId), status);
     refresh();
-    return undefined;
+    return res;
   });
 }
 
@@ -60,6 +61,24 @@ export async function removeMemberAction(membershipId: string): Promise<ActionSt
     await removeMember(ctx, parse(uuidSchema, membershipId));
     refresh();
     return undefined;
+  });
+}
+
+export async function transferCareAction(input: HandoffInput): Promise<ActionState<{ moved: number; remaining: number }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const res = await transferCare(ctx, input);
+    revalidatePath("/", "layout");
+    return res;
+  });
+}
+
+export async function returnCareAction(handoffId: string): Promise<ActionState<{ returned: number; kept: number }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const res = await returnCare(ctx, parse(uuidSchema, handoffId));
+    revalidatePath("/", "layout");
+    return res;
   });
 }
 

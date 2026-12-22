@@ -48,6 +48,12 @@ describe("assistente do LegalOS no WhatsApp (IA e WhatsApp simulados)", () => {
     expect((await say(A, "ajuda")).last).toMatch(/Assistente do LegalOS/);
   });
 
+  it("áudio é guardado (a chave precisa ser aceita pelo armazenamento)", async () => {
+    const m = { ...inbound(""), type: "audio", text: null, media: { mime: "audio/ogg", fetch: async () => ({ buffer: Buffer.from("ogg"), mime: "audio/ogg" }) } };
+    expect(await routeToAgent({ id: "00000000-0000-4000-8000-000000000001", organizationId: A.org.id }, m)).toBe(true);
+    expect((await db.whatsappAgentMessage.findUniqueOrThrow({ where: { waMessageId: m.waMessageId } })).kind).toBe("audio");
+  });
+
   it("outro número nunca fala com o assistente", async () => {
     expect(await routeToAgent({ id: "00000000-0000-4000-8000-000000000001", organizationId: A.org.id }, inbound("quais prazos?", "5521988887777"))).toBe(false);
   });

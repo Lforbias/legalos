@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { NotFoundError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { findContactConversation } from "./whatsapp-ingest.service";
 export const callSchema = z.object({ id: z.string().min(1).max(250), chat: z.string().regex(/^(?:lid:)?\d{5,25}$/), status: z.enum(["offer", "ringing", "accept", "reject", "timeout", "terminate"]), video: z.boolean(), at: z.date() });
 export type CallEvent = z.infer<typeof callSchema>;
 const LABEL: Record<CallEvent["status"], string> = { offer: "recebida", ringing: "chamando", accept: "atendida", reject: "recusada", timeout: "não atendida", terminate: "encerrada" };
@@ -15,7 +16,8 @@ export async function ingestQrCall(accountId: string, raw: CallEvent) {
     return db.$transaction(async (tx) => {
         const key = `call:${a.id}:${event.id}`;
         await tx.$executeRaw `SELECT pg_advisory_xact_lock(hashtextextended(${key},0))`;
-        const conversation = await tx.whatsappConversation.upsert({ where: { accountId_waId: { accountId: a.id, waId: event.chat } }, create: { accountId: a.id, organizationId: a.organizationId, waId: event.chat }, update: {}, select: { id: true, lastMessageAt: true } });
+        const waId = (await findContactConversation(a.id, event.chat, tx))?.waId ?? event.chat;
+        const conversation = await tx.whatsappConversation.upsert({ where: { accountId_waId: { accountId: a.id, waId } }, create: { accountId: a.id, organizationId: a.organizationId, waId }, update: {}, select: { id: true, lastMessageAt: true } });
         const old = await tx.whatsappMessage.findFirst({ where: { waMessageId: key, organizationId: a.organizationId }, select: { callData: true, id: true } });
         const prev = (old?.callData ?? {}) as Record<string, unknown>;
         const terminal = ["reject", "timeout", "terminate"].includes(String(prev.state));

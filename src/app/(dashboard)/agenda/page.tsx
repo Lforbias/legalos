@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
 import { activityTypes } from "@/modules/agenda/activity-types";
 import { NewActivityDialog } from "@/modules/agenda/new-activity-dialog";
+import { listTaskLabels } from "@/server/services/task-extras.service";
 import { AgendaRow, AgendaSummary, MonthChip, WeekItem } from "@/modules/agenda/calendar";
 import { addDays, diffDays, formatYmd, isYmd, todayYmd, weekday } from "@/lib/dates/ymd";
 import { cn } from "@/lib/utils";
@@ -99,7 +100,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
       <PageHeader title="Agenda" description="Tarefas, prazos, audiências e eventos do escritório em um só lugar." actions={
         <>
           <PageActionsMenu items={actions} label="Mais ações da agenda" />
-          {newTypes.length ? <NewActivityDialog plus types={newTypes} cases={caseOptions} date={selected} members={members.map((m) => ({ id: m.id, name: m.name }))} userId={ctx.userId} today={today} /> : null}
+          {newTypes.length ? <NewActivityDialog plus types={newTypes} cases={caseOptions} date={selected} members={members.map((m) => ({ id: m.id, name: m.name }))} userId={ctx.userId} today={today} labels={newTypes.includes("tarefa") && can(ctx, "tasks:read") ? await listTaskLabels(ctx) : []} /> : null}
         </>
       } />
 

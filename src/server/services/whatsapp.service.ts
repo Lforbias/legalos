@@ -18,6 +18,7 @@ import { audit } from "./audit.service";
 import { isUniqueViolation } from "./db-errors";
 import { loadAuth } from "./whatsapp-auth";
 import { getTransport } from "./whatsapp-transport";
+import { findContactConversation } from "./whatsapp-ingest.service";
 import { assertStorageAvailable } from "./plan.service";
 import { sanitizeFileName } from "./document.service";
 
@@ -536,8 +537,10 @@ export async function startConversation(ctx: TenantContext, input: { phone: stri
     if (!cl) throw new NotFoundError("Cliente não encontrado.");
     clientId = cl.id;
   }
+  // Já existe conversa deste número com/sem o nono dígito: usa ela, sem criar outra.
+  const existing = await findContactConversation(account.id, waId);
   const c = await db.whatsappConversation.upsert({
-    where: { accountId_waId: { accountId: account.id, waId } },
+    where: { accountId_waId: { accountId: account.id, waId: existing?.waId ?? waId } },
     create: { organizationId: ctx.organizationId, accountId: account.id, waId, clientId, assignedToId: ctx.userId, status: "OPEN" },
     update: { status: "OPEN", ...(clientId ? { clientId } : {}) },
     select: { id: true },

@@ -1,0 +1,119 @@
+/**
+ * Aviso ao dono da plataforma: rotina que não rodou/atrasou/falhou, baixa de pagamento com erro ou item preso.
+ * Um e-mail quando o problema abre e outro quando normaliza (nada a cada rodada). O texto leva só nomes de rotinas,
+ * contagens e horários: nunca dados de escritórios ou clientes, nem a mensagem do erro.
+ * E-mail direto (não pela fila): a própria fila pode ser o que está parado.
+ */
+import { formatDateTime } from "@/lib/dates/format";
+import { db } from "@/lib/db/client";
+import { getMailer, sendMailSafe } from "@/lib/mail/mailer";
+import { JOBS, lateAfterMs, type JobKey } from "@/server/job-runs";
+
+/** Rotinas que o agendador do servidor chama (scripts/server/install-cron.sh). As demais não são cobradas. */
+export const SCHEDULED_JOBS: JobKey[] = ["webhooks", "mail", "drive", "billing", "whatsapp-billing", "pix-itau", "itau-statement", "chat-sla", "chat-extras", "push-due", "judicial-alerts", "djen", "bpo", "audience", "assinaai", "assinatura-propria"];
+/** Nestas, `errors > 0` no resultado significa pagamento ou extrato que não pôde ser conferido. */
+const SETTLEMENT_JOBS: JobKey[] = ["pix-itau", "itau-statement"];
+
+const MIN = 60_000;
+/** Só dá por normalizado depois deste tempo sem o problema (falha intermitente não gera e-mail a cada vez). */
+const QUIET_MS = 15 * MIN;
+const HUNG_MS = 15 * MIN;
+
+export type OpsProblem = { key: string; label: string };
+
+export async function detectProblems(now = new Date()): Promise<OpsProblem[]> {
+  const t = now.getTime();
+  const before = (ms: number) => new Date(t - ms);
+  const out: OpsProblem[] = [];
+  // "nunca rodou" só conta depois que o próprio vigia está no ar há tempo suficiente (instalação nova não dispara tudo)
+  const first = await db.jobRun.findFirst({ where: { job: "ops-alerts" }, orderBy: { startedAt: "asc" }, select: { startedAt: true } });
+  const watchingFor = first ? t - first.startedAt.getTime() : 0;
+
+  for (const job of SCHEDULED_JOBS) {
+    const [last, done] = await Promise.all([
+      db.jobRun.findFirst({ where: { job }, orderBy: { startedAt: "desc" }, select: { status: true, startedAt: true } }),
+      db.jobRun.findFirst({ where: { job, status: { not: "RUNNING" } }, orderBy: { startedAt: "desc" }, select: { status: true, summary: true } }),
+    ]);
+    const { label, everyMin } = JOBS[job];
+    const late = lateAfterMs(everyMin);
+    let what: string | null = null;
+    if (!last) what = watchingFor > late ? "não rodou" : null;
+    else if (last.status === "RUNNING" && t - last.startedAt.getTime() > HUNG_MS) what = "começou e não terminou";
+    else if (last.status !== "RUNNING" && t - last.startedAt.getTime() > late) what = "atrasada";
+    else if (done?.status === "ERROR") what = "falhou";
+    else if (SETTLEMENT_JOBS.includes(job) && Number((done?.summary as { errors?: number } | null)?.errors ?? 0) > 0) what = "terminou com falha em baixa/conferência";
+    if (what) out.push({ key: `rotina:${job}`, label: `${label}: ${what}` });
+  }
+
+  const [asaas, itau, mailFailed, mailLate, hooksLate, pixStuck, driveFailed] = await Promise.all([
+    db.appError.count({ where: { source: "baixa:asaas", createdAt: { gte: before(60 * MIN) } } }),
+    db.appError.count({ where: { source: "baixa:pix-itau", createdAt: { gte: before(60 * MIN) } } }),
+    db.mailOutbox.count({ where: { status: "FAILED", createdAt: { gte: before(7 * 86_400_000) } } }),
+    db.mailOutbox.count({ where: { status: "PENDING", nextAttemptAt: { lt: before(60 * MIN) } } }),
+    db.webhookDelivery.count({ where: { status: "PENDING", nextAttemptAt: { lt: before(60 * MIN) } } }),
+    db.feePixCharge.count({ where: { status: "CREATING", createdAt: { lt: before(30 * MIN) } } }),
+    db.documentDriveSync.count({ where: { status: "FAILED" } }),
+  ]);
+  const items: [string, number, string][] = [
+    ["baixa:asaas", asaas, "Baixa automática pelo Asaas: falha ao processar aviso de pagamento"],
+    ["baixa:pix-itau", itau, "Baixa automática pelo Pix Itaú: falha ao processar aviso de pagamento"],
+    ["preso:email-falhou", mailFailed, "E-mails que desistiram de ser enviados"],
+    ["preso:email-fila", mailLate, "E-mails parados na fila há mais de 1 hora"],
+    ["preso:webhooks", hooksLate, "Webhooks parados na fila há mais de 1 hora"],
+    ["preso:cobranca-pix", pixStuck, "Cobranças Pix/boleto presas na criação"],
+    ["preso:drive", driveFailed, "Documentos que não foram para o Google Drive"],
+  ];
+  for (const [key, n, label] of items) if (n > 0) out.push({ key, label: `${label} (${n})` });
+  return out;
+}
+
+async function recipients(): Promise<string[]> {
+  const rows = await db.platformAdmin.findMany({ where: { user: { disabledAt: null } }, select: { user: { select: { email: true } } } });
+  return rows.map((r) => r.user.email);
+}
+
+async function sendToAdmins(subject: string, intro: string, lines: string[]): Promise<boolean> {
+  const base = process.env.APP_URL?.replace(/\/+$/, "") ?? "";
+  const text = [intro, "", ...lines.map((l) => `- ${l}`), "", `Detalhes: ${base}/admin/developer`, "", "E-mail automático, não responda."].join("\n");
+  let delivered = false;
+  for (const to of await recipients()) delivered = (await sendMailSafe({ to, subject, text })).delivered || delivered;
+  return delivered;
+}
+
+export type OpsAlertsResult = { open: number; alerted: number; recovered: number; skipped: boolean };
+
+export async function runOpsAlerts(now = new Date()): Promise<OpsAlertsResult> {
+  const problems = await detectProblems(now);
+  for (const p of problems) await db.opsAlert.upsert({ where: { key: p.key }, create: { ...p, openedAt: now, lastSeenAt: now }, update: { label: p.label, lastSeenAt: now } });
+
+  const keys = problems.map((p) => p.key);
+  const gone = await db.opsAlert.findMany({ where: { key: { notIn: keys }, lastSeenAt: { lte: new Date(now.getTime() - QUIET_MS) } } });
+  // quem nunca foi avisado some em silêncio
+  await db.opsAlert.deleteMany({ where: { key: { in: gone.filter((g) => !g.notifiedAt).map((g) => g.key) }, notifiedAt: null } });
+
+  const result: OpsAlertsResult = { open: problems.length, alerted: 0, recovered: 0, skipped: !getMailer().delivers };
+  if (result.skipped) return result; // sem e-mail de verdade nada é marcado como avisado; a tela mostra os avisos
+
+  // cada linha é "reservada" antes do envio (duas rodadas simultâneas não mandam o mesmo e-mail); se não sair, volta
+  const opened: { key: string; label: string; openedAt: Date }[] = [];
+  for (const a of await db.opsAlert.findMany({ where: { key: { in: keys }, notifiedAt: null }, orderBy: { key: "asc" } })) {
+    if ((await db.opsAlert.updateMany({ where: { key: a.key, notifiedAt: null }, data: { notifiedAt: now } })).count) opened.push(a);
+  }
+  if (opened.length) {
+    const ok = await sendToAdmins(`[LegalOS] Atenção: ${opened.length === 1 ? "1 problema" : `${opened.length} problemas`} no sistema`, "O LegalOS encontrou:", opened.map((a) => `${a.label} (desde ${formatDateTime(a.openedAt)})`));
+    if (ok) result.alerted = opened.length;
+    else await db.opsAlert.updateMany({ where: { key: { in: opened.map((a) => a.key) } }, data: { notifiedAt: null } });
+  }
+
+  const back: typeof gone = [];
+  for (const g of gone.filter((x) => x.notifiedAt)) {
+    if ((await db.opsAlert.deleteMany({ where: { key: g.key, lastSeenAt: g.lastSeenAt } })).count) back.push(g);
+  }
+  if (back.length) {
+    // o rótulo guardado descreve a falha; no aviso de normalização vai só o nome (sem a situação e a contagem)
+    const ok = await sendToAdmins("[LegalOS] Normalizado", "Voltou ao normal:", back.map((g) => g.label.replace(/(: [^:]*| \(\d+\))$/, "")));
+    if (ok) result.recovered = back.length;
+    else await db.opsAlert.createMany({ data: back, skipDuplicates: true });
+  }
+  return result;
+}

@@ -35,7 +35,7 @@ test("3.0-F2: tipo com pontuação, etiqueta, anexo, menção e histórico numa 
 
   // tarefa
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Preparar audiência ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Preparar audiência ${id}`);
   await page.getByRole("button", { name: /Criar tarefa|Salvar/ }).first().click();
   await expect(page.getByRole("heading", { name: `Preparar audiência ${id}` })).toBeVisible();
 

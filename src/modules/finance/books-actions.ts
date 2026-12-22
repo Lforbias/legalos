@@ -6,7 +6,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import { approveConfident, approveReview, dismissReview, rejectReview, runBpoRoutine, setEntryNfse, type RoutineSummary } from "@/server/services/bpo.service";
-import { closePeriod, createLedgerAccount, reopenPeriod, setCategoryLedgerAccount, setLedgerAccountActive, thirdPartyReceive, thirdPartyRetainFee, thirdPartyTransfer } from "@/server/services/ledger.service";
+import { closePeriod, createLedgerAccount, reopenPeriod, setCategoryLedgerAccount, setLedgerAccountActive, thirdPartyReceive, thirdPartyRetainFee, thirdPartyReverse, thirdPartyTransfer } from "@/server/services/ledger.service";
 import { cadenceSchema, ledgerAccountSchema, monthSchema, reopenSchema, retainFeeSchema, reviewDecisionSchema, thirdPartySchema } from "./books-schemas";
 
 const touch = () => {
@@ -136,6 +136,15 @@ export async function thirdPartyRetainFeeAction(input: unknown): Promise<ActionS
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await thirdPartyRetainFee(ctx, parse(retainFeeSchema, input));
+    touch();
+    return undefined;
+  });
+}
+
+export async function thirdPartyReverseAction(journalId: string, reason: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await thirdPartyReverse(ctx, parse(uuidSchema, journalId), parse(z.string().max(300), reason));
     touch();
     return undefined;
   });

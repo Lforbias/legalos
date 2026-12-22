@@ -23,6 +23,7 @@ import { can } from "@/server/context";
 import { listCasesForClient } from "@/server/services/case.service";
 import { getClient } from "@/server/services/client.service";
 import { PortalPanel } from "@/modules/portal/portal-panel";
+import { canPreviewPortal } from "@/server/services/portal-preview.service";
 import { listPortalAccess } from "@/server/services/portal.service";
 import { ClientWhatsappCard } from "@/modules/whatsapp/client-whatsapp-card";
 import { VaultPanel } from "@/modules/vault/vault-panel";
@@ -79,6 +80,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link href={`/area-de-trabalho/${client.id}`} className={buttonVariants({ variant: "secondary" })}>Abrir pasta</Link>
+            {canPreviewPortal(ctx) ? <Link href={`/clientes/${client.id}/previa`} prefetch={false} className={buttonVariants({ variant: "secondary" })}>Ver como o cliente vê</Link> : null}
             <Badge tone={TONE[client.status]}>{CLIENT_STATUS_LABEL[client.status]}</Badge>
             {can(ctx, "clients:write") ? (
               <Link href={`/clientes/${client.id}/editar`} className={buttonVariants({ variant: "secondary" })}>
@@ -160,7 +162,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
         const pend = await listPendingsForClient(ctx, client.id);
         return (
           <div className="space-y-6">
-            <PortalPanel clientId={client.id} canManage accounts={access.accounts.map((a) => ({ id: a.id, name: a.name, email: a.email }))} invitations={access.invitations.map((i) => ({ id: i.id, email: i.email }))} />
+            <PortalPanel clientId={client.id} canManage accounts={access.accounts.map((a) => ({ id: a.id, name: a.name, email: a.email }))} invitations={access.invitations.map((i) => ({ id: i.id, email: i.email, hasLink: i.hasLink }))} />
             <div>
               <h2 className="mb-2 text-sm font-semibold">Pendências do cliente</h2>
               <ClientPendingsPanel clientId={client.id} canWrite={can(ctx, "clients:write")} rows={pend.map((x) => ({ id: x.id, title: x.title, description: x.description, status: x.status, dueDate: x.dueDate ? x.dueDate.toISOString().slice(0, 10) : null, clientNote: x.clientNote }))} />

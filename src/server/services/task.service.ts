@@ -3,7 +3,8 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
-import { commentSchema, taskSchema, toTaskData, TASK_STATUS_LABEL, type CommentInput, type TaskInput } from "@/modules/tasks/schemas";
+import { commentSchema, taskExtrasSchema, taskSchema, toTaskData, TASK_STATUS_LABEL, type CommentInput, type TaskExtrasInput, type TaskInput } from "@/modules/tasks/schemas";
+import { assertCollaborator } from "./collaborator-guard";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { assertActiveMember, assertCaseVisible, caseVisibility, logCaseEvent } from "./case.service";
@@ -96,10 +97,13 @@ async function notifyAssignment(ctx: TenantContext, task: { id: string; title: s
   });
 }
 
-export async function createTask(ctx: TenantContext, raw: TaskInput, opts: { sourceNoticeId?: string; surface?: "legacy" | "v3" | "func" } = {}) {
+export async function createTask(ctx: TenantContext, raw: TaskInput, opts: { sourceNoticeId?: string; surface?: "legacy" | "v3" | "func"; extras?: TaskExtrasInput } = {}) {
   assertCan(ctx, "tasks:write");
   const data = toTaskData(taskSchema.parse(raw));
   await validateLinks(ctx, data);
+  const extras = taskExtrasSchema.parse(opts.extras ?? {});
+  const collaboratorIds = [...new Set(extras.collaboratorIds)];
+  for (const userId of collaboratorIds) await assertCollaborator(ctx, data.caseId, userId);
   if (opts.sourceNoticeId) await assertNoticeUsable(ctx, opts.sourceNoticeId, opts.surface, opts.surface === "v3" || opts.surface === "func" ? data.caseId ?? undefined : undefined);
   const created = await db.$transaction(async (tx) => {
     const t = await tx.task.create({
@@ -107,6 +111,15 @@ export async function createTask(ctx: TenantContext, raw: TaskInput, opts: { sou
     });
     if (t.caseId) await logCaseEvent(tx, ctx, t.caseId, { kind: "TASK_CREATED", title: `Tarefa criada: ${t.title}` });
     await recordTaskEvent(tx, ctx, t.id, "created", "Tarefa criada");
+    const activity = { organizationId: ctx.organizationId, activityKind: "TASK", activityId: t.id };
+    if (extras.checklist) {
+      const c = await tx.activityChecklist.create({ data: { ...activity, title: extras.checklist.title, items: { create: extras.checklist.items.map((body, position) => ({ body, position })) } } });
+      await audit({ action: "activity.checklist_create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "activity_checklist", resourceId: c.id, meta: ctx.meta }, tx);
+    }
+    if (collaboratorIds.length) {
+      await tx.activityCollaborator.createMany({ data: collaboratorIds.map((userId) => ({ ...activity, userId })) });
+      for (const collaboratorId of collaboratorIds) await audit({ action: "activity.collaborator_add", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "task", resourceId: t.id, metadata: { collaboratorId }, meta: ctx.meta }, tx);
+    }
     await audit({ action: "task.create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "task", resourceId: t.id, meta: ctx.meta }, tx);
     return t;
   });

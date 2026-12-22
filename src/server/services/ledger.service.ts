@@ -8,6 +8,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions
 import { formatMoneyBR, parseMoneyBR } from "@/lib/validation/money";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { caseVisibility, hiddenCaseIds } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
 
 /**
@@ -288,6 +289,20 @@ async function syncInTx(tx: Tx, org: string, userId: string | null, timezone: st
     return true;
   };
 
+  /**
+   * Em mês fechado, mudar o nome ou o mapeamento de uma categoria não reclassifica o que já foi fechado: o lançamento
+   * continua valendo se a única diferença for a conta de receita/despesa (data, valores e vínculos iguais).
+   */
+  const isResult = (id: string) => typeById.get(id) === "REVENUE" || typeById.get(id) === "EXPENSE";
+  const onlyAccountChanged = async (j: (typeof existingRows)[number], want: Desired): Promise<boolean> => {
+    const old = await tx.journalLine.findMany({ where: { entryId: j.id }, select: { ledgerAccountId: true, debit: true, credit: true } });
+    const lines = want.lines.map((l) => {
+      const o = old.find((x) => centsOf(x.debit) === l.debit && centsOf(x.credit) === l.credit);
+      return o && o.ledgerAccountId !== l.accountId && isResult(o.ledgerAccountId) && isResult(l.accountId) ? { ...l, accountId: o.ledgerAccountId } : l;
+    });
+    return fp({ date: want.date, lines }) === j.fingerprint;
+  };
+
   const keys = new Set([...desired.keys(), ...active.keys()]);
   const toDelete: string[] = [];
   for (const k of keys) {
@@ -298,6 +313,7 @@ async function syncInTx(tx: Tx, org: string, userId: string | null, timezone: st
     for (const j of have) {
       if (want && !satisfied && j.fingerprint === wantFp) { satisfied = true; continue; }
       if (closed.has(monthOf(dateToYmd(j.date)))) {
+        if (want && !satisfied && (await onlyAccountChanged(j, want))) { satisfied = true; continue; }
         if (await reverse(j)) stats.reversed += 1;
         else stats.blocked += 1;
       } else {
@@ -353,6 +369,11 @@ async function clientCustody(tx: Tx | typeof db, org: string, clientId: string, 
   return centsOf(r[0]?.net);
 }
 
+/** Processo informado num movimento de terceiros: do escritório, não excluído e visível a quem lança. */
+async function assertTrustCase(tx: Tx, ctx: TenantContext, caseId: string | null) {
+  if (caseId && !(await tx.case.findFirst({ where: { AND: [{ id: caseId, organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)] }, select: { id: true } }))) throw new ValidationError("Processo não encontrado.", { caseId: ["Processo não encontrado."] });
+}
+
 export type ThirdPartyInput = { clientId: string; caseId?: string; amount: string; date: string; description: string };
 
 /** Entrada de dinheiro que NÃO é do escritório (alvará, depósito judicial, valor do cliente): vai para a conta de terceiros. */
@@ -366,7 +387,7 @@ export async function thirdPartyReceive(ctx: TenantContext, input: ThirdPartyInp
     const chart = await ensureChart(tx, ctx.organizationId);
     await assertClient(tx, ctx.organizationId, input.clientId);
     const caseId = input.caseId || null;
-    if (caseId && !(await tx.case.findFirst({ where: { id: caseId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true } }))) throw new ValidationError("Processo não encontrado.", { caseId: ["Processo não encontrado."] });
+    await assertTrustCase(tx, ctx, caseId);
     const je = await postJournal(tx, ctx, {
       date: input.date, description: `Valor de terceiros recebido: ${desc}`, source: "THIRD_PARTY",
       lines: [{ accountId: chart.byCode.get(CODE.THIRD_PARTY_BANK)!, debit: amt, credit: 0n, clientId: input.clientId, caseId }, { accountId: chart.byCode.get(CODE.THIRD_PARTY_LIABILITY)!, debit: 0n, credit: amt, clientId: input.clientId, caseId }],
@@ -387,6 +408,7 @@ export async function thirdPartyTransfer(ctx: TenantContext, input: ThirdPartyIn
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`third:${ctx.organizationId}:${input.clientId}`}))`;
     const chart = await ensureChart(tx, ctx.organizationId);
     await assertClient(tx, ctx.organizationId, input.clientId);
+    await assertTrustCase(tx, ctx, input.caseId || null);
     const liability = chart.byCode.get(CODE.THIRD_PARTY_LIABILITY)!;
     const balance = await clientCustody(tx, ctx.organizationId, input.clientId, liability);
     if (amt > balance) throw new ValidationError(`Saldo insuficiente: o escritório guarda R$ ${fromCents(balance).replace(".", ",")} deste cliente.`, { amount: ["Maior que o saldo guardado para o cliente."] });
@@ -410,24 +432,104 @@ export async function thirdPartyRetainFee(ctx: TenantContext, input: ThirdPartyI
   assertPastOrToday(ctx, input.date);
   const { createEntry, registerPayment } = await import("./finance.service");
   const desc = input.description.trim() || "Honorários retidos";
-  const out = await db.$transaction(async (tx) => {
+  const brl = fromCents(amt).replace(".", ",");
+  // tudo ou nada: se a receita ou a baixa falhar, o dinheiro continua na conta de terceiros
+  return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`third:${ctx.organizationId}:${input.clientId}`}))`;
     const chart = await ensureChart(tx, ctx.organizationId);
     await assertClient(tx, ctx.organizationId, input.clientId);
+    await assertTrustCase(tx, ctx, input.caseId || null);
     const liability = chart.byCode.get(CODE.THIRD_PARTY_LIABILITY)!;
     const balance = await clientCustody(tx, ctx.organizationId, input.clientId, liability);
     if (amt > balance) throw new ValidationError(`Saldo insuficiente: o escritório guarda R$ ${fromCents(balance).replace(".", ",")} deste cliente.`, { amount: ["Maior que o saldo guardado para o cliente."] });
+    const entry = await createEntry(ctx, { kind: "RECEIVABLE", type: "FEE", description: `Honorários retidos — ${desc}`.slice(0, 200), amount: brl, issueDate: input.date, dueDate: input.date, accountId: "", categoryId: "", costCenterId: "", clientId: input.clientId, caseId: input.caseId ?? "", counterparty: "", notes: "Retido do dinheiro de terceiros do cliente.", installments: "1" }, tx);
+    await registerPayment(ctx, entry.id, { amount: brl, paidOn: input.date, accountId: input.accountId, method: "Retenção", note: "Retido do dinheiro de terceiros" }, tx);
     const je = await postJournal(tx, ctx, {
-      date: input.date, description: `Honorários retidos do valor de terceiros: ${desc}`, source: "THIRD_PARTY",
+      date: input.date, description: `Honorários retidos do valor de terceiros: ${desc}`, source: "THIRD_PARTY", sourceId: entry.id,
       lines: [{ accountId: liability, debit: amt, credit: 0n, clientId: input.clientId, caseId: input.caseId || null }, { accountId: chart.byCode.get(CODE.THIRD_PARTY_BANK)!, debit: 0n, credit: amt, clientId: input.clientId, caseId: input.caseId || null }],
     });
-    return je.id;
+    await audit({ action: "ledger.third_party_retain_fee", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "journal_entry", resourceId: je.id, metadata: { clientId: input.clientId, amount: fromCents(amt), entryId: entry.id }, meta: ctx.meta }, tx);
+    return { id: je.id, entryId: entry.id };
   });
-  const brl = fromCents(amt).replace(".", ",");
-  const entry = await createEntry(ctx, { kind: "RECEIVABLE", type: "FEE", description: `Honorários retidos — ${desc}`, amount: brl, issueDate: input.date, dueDate: input.date, accountId: "", categoryId: "", costCenterId: "", clientId: input.clientId, caseId: input.caseId ?? "", counterparty: "", notes: "Retido do dinheiro de terceiros do cliente.", installments: "1" });
-  await registerPayment(ctx, entry.id, { amount: brl, paidOn: input.date, accountId: input.accountId, method: "Retenção", note: "Retido do dinheiro de terceiros" });
-  await audit({ action: "ledger.third_party_retain_fee", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "journal_entry", resourceId: out, metadata: { clientId: input.clientId, amount: fromCents(amt), entryId: entry.id }, meta: ctx.meta });
-  return { id: out, entryId: entry.id };
+}
+
+/**
+ * Estorno de um movimento de dinheiro de terceiros (lançado errado). O original fica no histórico e um lançamento
+ * inverso, datado de hoje, o anula. Numa retenção de honorários, o recebimento e o lançamento gerados também são
+ * desfeitos. Exige `finance:manage` e motivo.
+ */
+export async function thirdPartyReverse(ctx: TenantContext, journalId: string, rawReason: string) {
+  assertCan(ctx, "finance:manage");
+  const reason = rawReason.trim().slice(0, 300);
+  if (reason.length < 5) throw new ValidationError("Informe o motivo do estorno.", { reason: ["Informe o motivo (mínimo 5 caracteres)."] });
+  const { cancelEntry, reversePayment } = await import("./finance.service");
+  const org = ctx.organizationId;
+  const today = todayYmd(ctx.timezone);
+  try {
+    return await db.$transaction(async (tx) => {
+      const orig = await tx.journalEntry.findFirst({ where: { id: journalId, organizationId: org, source: "THIRD_PARTY" }, include: { lines: true } });
+      if (!orig) throw new NotFoundError("Movimento não encontrado.");
+      if (orig.reversalOfId) throw new ConflictError("Um estorno não pode ser estornado: registre o movimento de novo.");
+      const clientId = orig.lines[0]?.clientId ?? null;
+      await assertTrustCase(tx, ctx, orig.lines[0]?.caseId ?? null);
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`third:${org}:${clientId}`}))`;
+      if (await tx.journalEntry.findUnique({ where: { reversalOfId: orig.id }, select: { id: true } })) throw new ConflictError("Este movimento já foi estornado.");
+
+      const chart = await ensureChart(tx, org);
+      const liability = chart.byCode.get(CODE.THIRD_PARTY_LIABILITY)!;
+      const custodyDelta = orig.lines.filter((l) => l.ledgerAccountId === liability).reduce((a, l) => a + centsOf(l.debit) - centsOf(l.credit), 0n);
+      if (clientId && custodyDelta < 0n && (await clientCustody(tx, org, clientId, liability)) + custodyDelta < 0n) {
+        throw new ConflictError("Parte deste valor já foi repassada ou retida: estorne primeiro esses movimentos.");
+      }
+      await assertPeriodOpen(org, today, tx);
+
+      // retenção de honorários: desfaz também o recebimento no gerencial
+      const retained = await tx.auditLog.findFirst({ where: { organizationId: org, action: "ledger.third_party_retain_fee", resourceId: orig.id }, select: { metadata: true } });
+      const feeEntryId = orig.sourceId ?? (retained?.metadata as { entryId?: string } | null)?.entryId ?? null;
+      if (feeEntryId) {
+        const entry = await tx.financeEntry.findFirst({ where: { id: feeEntryId, organizationId: org }, select: { status: true, payments: { where: { reversedAt: null }, select: { id: true } } } });
+        if (entry) {
+          for (const p of entry.payments) await reversePayment(ctx, p.id, reason, tx);
+          if (entry.status !== "CANCELED") await cancelEntry(ctx, feeEntryId, reason, tx);
+        }
+      }
+
+      const je = await tx.journalEntry.create({
+        data: {
+          organizationId: org, date: ymdToDate(today), description: `Estorno: ${orig.description} (${reason})`.slice(0, 240), source: "THIRD_PARTY", sourceId: orig.sourceId,
+          fingerprint: `reversal:${orig.fingerprint}`, reversalOfId: orig.id, createdById: ctx.userId,
+          lines: { create: orig.lines.map((l) => ({ organizationId: org, ledgerAccountId: l.ledgerAccountId, debit: l.credit, credit: l.debit, clientId: l.clientId, caseId: l.caseId, costCenterId: l.costCenterId, memo: l.memo })) },
+        },
+        select: { id: true },
+      });
+      await audit({ action: "ledger.third_party_reverse", organizationId: org, userId: ctx.userId, resourceType: "journal_entry", resourceId: je.id, metadata: { reversedId: orig.id, clientId, entryId: feeEntryId, reason }, meta: ctx.meta }, tx);
+      return { id: je.id };
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new ConflictError("Este movimento já foi estornado.");
+    throw err;
+  }
+}
+
+// ======================= sigilo =======================
+
+const SECRET_TEXT = "Lançamento de processo sigiloso";
+
+/**
+ * O que identifica um processo sigiloso nas telas e arquivos contábeis, para quem não tem acesso: o processo nas linhas
+ * do razão e os títulos/baixas ligados a ele. Os valores continuam (o razão precisa fechar); texto e cliente, não.
+ */
+async function secretFilter(ctx: TenantContext) {
+  const hidden = await hiddenCaseIds(ctx);
+  const entries = hidden.length
+    ? await db.financeEntry.findMany({ where: { organizationId: ctx.organizationId, caseId: { in: hidden } }, select: { id: true, payments: { select: { id: true } } } })
+    : [];
+  const cases = new Set(hidden);
+  const sources = new Set(entries.flatMap((e) => [e.id, ...e.payments.map((p) => p.id)]));
+  return {
+    entry: (id: string) => sources.has(id),
+    line: (caseId: string | null, sourceId: string | null) => (!!caseId && cases.has(caseId)) || (!!sourceId && sources.has(sourceId)),
+  };
 }
 
 export async function thirdPartyOverview(ctx: TenantContext) {
@@ -449,13 +551,18 @@ export async function thirdPartyOverview(ctx: TenantContext) {
     .sort((a, b) => (a.balance < b.balance ? 1 : -1));
   const total = list.reduce((a, r) => a + r.balance, 0n);
   const bankBalance = centsOf(bankNet[0]?.net);
-  const recent = await db.journalEntry.findMany({ where: { organizationId: ctx.organizationId, source: "THIRD_PARTY" }, orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 30, include: { lines: { select: { clientId: true, debit: true, credit: true, ledgerAccountId: true } } } });
+  const recent = await db.journalEntry.findMany({ where: { organizationId: ctx.organizationId, source: "THIRD_PARTY" }, orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 30, include: { lines: { select: { clientId: true, caseId: true, debit: true, credit: true, ledgerAccountId: true } } } });
+  const secret = await secretFilter(ctx);
+  const reversed = new Set((await db.journalEntry.findMany({ where: { organizationId: ctx.organizationId, reversalOfId: { in: recent.map((j) => j.id) } }, select: { reversalOfId: true } })).map((r) => r.reversalOfId));
   return {
     clients: list.map((r) => ({ clientId: r.clientId, name: r.name, balance: fromCents(r.balance), last: r.last })),
     total: fromCents(total),
     custodyBank: fromCents(bankBalance),
     consistent: bankBalance === total,
-    recent: recent.map((j) => ({ id: j.id, date: dateToYmd(j.date), description: j.description, amount: j.lines.filter((l) => l.ledgerAccountId === liability).reduce((a, l) => a + centsOf(l.credit) - centsOf(l.debit), 0n).toString(), clientId: j.lines[0]?.clientId ?? null })),
+    recent: recent.map((j) => {
+      const hidden = j.lines.some((l) => secret.line(l.caseId, j.sourceId));
+      return { id: j.id, date: dateToYmd(j.date), description: hidden ? SECRET_TEXT : j.description, amount: j.lines.filter((l) => l.ledgerAccountId === liability).reduce((a, l) => a + centsOf(l.credit) - centsOf(l.debit), 0n).toString(), clientId: hidden ? null : (j.lines[0]?.clientId ?? null), reversible: !hidden && !j.reversalOfId && !reversed.has(j.id), reversed: reversed.has(j.id) };
+    }),
   };
 }
 
@@ -579,8 +686,9 @@ export async function ledgerStatement(ctx: TenantContext, accountId: string, f: 
   const a = await db.ledgerAccount.findFirst({ where: { id: accountId, organizationId: ctx.organizationId } });
   if (!a) throw new NotFoundError("Conta não encontrada.");
   const opening = await db.$queryRaw<{ net: string }[]>`SELECT COALESCE(SUM(l.debit - l.credit), 0)::text AS net FROM journal_lines l JOIN journal_entries j ON j.id = l.entry_id WHERE l.organization_id = ${ctx.organizationId}::uuid AND l.ledger_account_id = ${accountId}::uuid AND j.date < ${from}::date`;
-  const lines = await db.$queryRaw<{ id: string; date: Date; description: string; debit: string; credit: string; client_id: string | null }[]>`
-    SELECT l.id::text AS id, j.date, j.description, l.debit::text AS debit, l.credit::text AS credit, l.client_id::text AS client_id
+  const secret = await secretFilter(ctx);
+  const lines = await db.$queryRaw<{ id: string; date: Date; description: string; debit: string; credit: string; case_id: string | null; source_id: string | null }[]>`
+    SELECT l.id::text AS id, j.date, j.description, l.debit::text AS debit, l.credit::text AS credit, l.case_id::text AS case_id, j.source_id
     FROM journal_lines l JOIN journal_entries j ON j.id = l.entry_id
     WHERE l.organization_id = ${ctx.organizationId}::uuid AND l.ledger_account_id = ${accountId}::uuid AND j.date >= ${from}::date AND j.date <= ${to}::date
     ORDER BY j.date, j.created_at, l.id LIMIT 2000`;
@@ -588,7 +696,7 @@ export async function ledgerStatement(ctx: TenantContext, accountId: string, f: 
   const openingBalance = run;
   const out = lines.map((l) => {
     run += naturalBalance(a.type, centsOf(l.debit), centsOf(l.credit));
-    return { id: l.id, date: dateToYmd(l.date), description: l.description, debit: l.debit, credit: l.credit, balance: fromCents(run) };
+    return { id: l.id, date: dateToYmd(l.date), description: secret.line(l.case_id, l.source_id) ? SECRET_TEXT : l.description, debit: l.debit, credit: l.credit, balance: fromCents(run) };
   });
   return { account: { id: a.id, code: a.code, name: a.name, type: a.type }, from, to, opening: fromCents(openingBalance), lines: out, closing: fromCents(run), truncated: lines.length >= 2000 };
 }
@@ -730,21 +838,22 @@ export async function accountantPackage(ctx: TenantContext, month: string) {
   const to = lastDayOf(month);
   await syncLedger(ctx);
   const org = ctx.organizationId;
+  const secret = await secretFilter(ctx);
   const [tb, dre, journal, open, period] = await Promise.all([
     trialBalance(ctx, { from, to }),
     incomeStatement(ctx, { from, to }),
-    db.$queryRaw<{ date: Date; id: string; description: string; code: string; name: string; debit: string; credit: string; client: string | null }[]>`
-      SELECT j.date, j.id::text AS id, j.description, a.code, a.name, l.debit::text AS debit, l.credit::text AS credit, c.name AS client
+    db.$queryRaw<{ date: Date; id: string; description: string; code: string; name: string; debit: string; credit: string; client: string | null; case_id: string | null; source_id: string | null }[]>`
+      SELECT j.date, j.id::text AS id, j.description, a.code, a.name, l.debit::text AS debit, l.credit::text AS credit, c.name AS client, l.case_id::text AS case_id, j.source_id
       FROM journal_lines l JOIN journal_entries j ON j.id = l.entry_id JOIN ledger_accounts a ON a.id = l.ledger_account_id LEFT JOIN clients c ON c.id = l.client_id
       WHERE l.organization_id = ${org}::uuid AND j.date >= ${from}::date AND j.date <= ${to}::date ORDER BY j.date, j.created_at, l.id`,
-    db.financeEntry.findMany({ where: { organizationId: org, status: { in: ["OPEN", "PARTIAL"] } }, orderBy: { dueDate: "asc" }, select: { kind: true, description: true, counterparty: true, amount: true, paidAmount: true, dueDate: true, nfseNumber: true } }),
+    db.financeEntry.findMany({ where: { organizationId: org, status: { in: ["OPEN", "PARTIAL"] } }, orderBy: { dueDate: "asc" }, select: { id: true, kind: true, description: true, counterparty: true, amount: true, paidAmount: true, dueDate: true, nfseNumber: true } }),
     db.accountingPeriod.findUnique({ where: { organizationId_month: { organizationId: org, month } } }),
   ]);
   const files: Record<string, string> = {
-    "diario.csv": csv([["Data", "Lançamento", "Histórico", "Conta", "Nome da conta", "Débito", "Crédito", "Cliente"], ...journal.map((j) => [dateToYmd(j.date), j.id.slice(0, 8), j.description, j.code, j.name, br(j.debit), br(j.credit), j.client])]),
+    "diario.csv": csv([["Data", "Lançamento", "Histórico", "Conta", "Nome da conta", "Débito", "Crédito", "Cliente"], ...journal.map((j) => { const h = secret.line(j.case_id, j.source_id); return [dateToYmd(j.date), j.id.slice(0, 8), h ? SECRET_TEXT : j.description, j.code, j.name, br(j.debit), br(j.credit), h ? null : j.client]; })]),
     "balancete.csv": csv([["Conta", "Nome", "Saldo anterior (D-C)", "Débitos", "Créditos", "Saldo final (D-C)"], ...tb.rows.map((r) => [r.code, r.name, br(r.opening), br(r.debit), br(r.credit), br(r.closing)]), ["", "TOTAL", "", br(tb.totalDebit), br(tb.totalCredit), ""]]),
     "dre.csv": csv([["Grupo", "Conta", "Nome", "Valor"], ...dre.revenue.map((l) => ["Receita", l.code, l.name, br(l.total)]), ...dre.expense.map((l) => ["Despesa", l.code, l.name, br(l.total)]), ["Resultado", "", "", br(dre.result)]]),
-    "titulos-em-aberto.csv": csv([["Tipo", "Descrição", "Contraparte", "Valor", "Pago", "Vencimento", "NFS-e"], ...open.map((e) => [e.kind === "RECEIVABLE" ? "A receber" : "A pagar", e.description, e.counterparty, br(e.amount.toString()), br(e.paidAmount.toString()), dateToYmd(e.dueDate), e.nfseNumber])]),
+    "titulos-em-aberto.csv": csv([["Tipo", "Descrição", "Contraparte", "Valor", "Pago", "Vencimento", "NFS-e"], ...open.map((e) => [e.kind === "RECEIVABLE" ? "A receber" : "A pagar", secret.entry(e.id) ? SECRET_TEXT : e.description, secret.entry(e.id) ? null : e.counterparty, br(e.amount.toString()), br(e.paidAmount.toString()), dateToYmd(e.dueDate), e.nfseNumber])]),
   };
   return { month, status: period?.status ?? "OPEN", files, balanced: tb.balanced };
 }

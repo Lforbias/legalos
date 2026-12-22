@@ -7,7 +7,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import { addTaskComment, changeTaskStatus, createTask, deleteTask, updateTask } from "@/server/services/task.service";
-import { commentSchema, TASK_STATUSES, taskSchema } from "./schemas";
+import { commentSchema, TASK_STATUSES, taskExtrasSchema, taskSchema } from "./schemas";
 
 const touch = (id?: string, caseId?: string) => {
   revalidatePath("/tarefas");
@@ -16,10 +16,10 @@ const touch = (id?: string, caseId?: string) => {
   if (caseId) revalidatePath(`/processos/${caseId}`);
 };
 
-export async function createTaskAction(input: unknown, noticeId?: string, fromFunc = false): Promise<ActionState<{ id: string }>> {
+export async function createTaskAction(input: unknown, noticeId?: string, fromFunc = false, extras?: unknown): Promise<ActionState<{ id: string }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const t = await createTask(ctx, parse(taskSchema, input), { surface: fromFunc === true ? "func" : boxV3PreviewEnabled() ? "v3" : "legacy", sourceNoticeId: noticeId ? parse(uuidSchema, noticeId) : undefined });
+    const t = await createTask(ctx, parse(taskSchema, input), { surface: fromFunc === true ? "func" : boxV3PreviewEnabled() ? "v3" : "legacy", sourceNoticeId: noticeId ? parse(uuidSchema, noticeId) : undefined, extras: extras === undefined ? undefined : parse(taskExtrasSchema, extras) });
     touch(undefined, t.caseId ?? undefined);
     return { id: t.id };
   });

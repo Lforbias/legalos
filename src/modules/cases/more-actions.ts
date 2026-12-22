@@ -9,12 +9,13 @@ import { setManualIndex, syncOfficialIndexes } from "@/server/services/monetary-
 import { appealSchema, feeSchema, linkSchema, valuationSchema } from "./case-extras-schemas";
 
 const touch = (id: string) => revalidatePath(`/processos/${id}`);
+const touchFees = (id: string) => { touch(id); revalidatePath("/financeiro/honorarios"); };
 
 export async function addFeeAction(caseId: string, input: unknown): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await addCaseFee(ctx, parse(uuidSchema, caseId), parse(feeSchema, input));
-    touch(caseId);
+    touchFees(caseId);
     return undefined;
   });
 }
@@ -22,7 +23,7 @@ export async function removeFeeAction(caseId: string, feeId: string): Promise<Ac
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await removeCaseFee(ctx, parse(uuidSchema, caseId), parse(uuidSchema, feeId));
-    touch(caseId);
+    touchFees(caseId);
     return undefined;
   });
 }

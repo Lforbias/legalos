@@ -13,6 +13,8 @@ export type QrInbound = {
   name: string | null;
   text: string | null;
   timestamp: Date;
+  /** Tipo que o LegalOS não sabe mostrar: entra como marcador "[tipo não suportado]". */
+  unsupported?: boolean;
   media: { kind: MediaKind; mime: string | null; filename: string | null; download: () => Promise<Buffer> } | null;
 };
 

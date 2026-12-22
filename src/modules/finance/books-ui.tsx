@@ -9,9 +9,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { formatMoneyBR } from "@/lib/validation/money";
+import { ReasonAction } from "./reason-action";
 import {
   approveConfidentAction, approveReviewAction, closePeriodAction, createLedgerAccountAction, dismissReviewAction, rejectReviewAction, reopenPeriodAction, runRoutineAction,
-  setCategoryLedgerAccountAction, thirdPartyReceiveAction, thirdPartyRetainFeeAction, thirdPartyTransferAction,
+  setCategoryLedgerAccountAction, thirdPartyReceiveAction, thirdPartyRetainFeeAction, thirdPartyReverseAction, thirdPartyTransferAction,
 } from "./books-actions";
 import { LEDGER_TYPE_LABEL, ledgerAccountSchema, reopenSchema, retainFeeSchema, thirdPartySchema, type LedgerAccountInput, type RetainFeeFormInput, type ThirdPartyFormInput } from "./books-schemas";
 
@@ -274,6 +275,10 @@ export function ThirdPartyForms({ clients, accounts, today }: { clients: Opt[]; 
       </p>
     </form>
   );
+}
+
+export function ThirdPartyReverseButton({ id }: { id: string }) {
+  return <ReasonAction label="Estornar" confirmLabel="Confirmar estorno" placeholder="Motivo do estorno" action={(reason) => thirdPartyReverseAction(id, reason)} />;
 }
 
 // ------------------------------------------------------------------ plano de contas

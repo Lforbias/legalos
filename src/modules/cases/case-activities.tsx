@@ -12,6 +12,7 @@ import { getCase } from "@/server/services/case.service";
 import { listActiveMembers } from "@/server/services/members";
 import { listDeadlinesForCase } from "@/server/services/deadline.service";
 import { listTasksForCase } from "@/server/services/task.service";
+import { listTaskLabels } from "@/server/services/task-extras.service";
 
 /** Prazos e tarefas ainda em aberto do processo, num bloco só. */
 export async function CasePendingCard({ ctx, caseId, tz }: { ctx: TenantContext; caseId: string; tz: string }) {
@@ -26,6 +27,7 @@ export async function CasePendingCard({ ctx, caseId, tz }: { ctx: TenantContext;
   const openTasks = (tasks?.items ?? []).filter((t) => t.status !== "DONE" && t.status !== "CANCELED");
   const types = activityTypes(ctx);
   const [kase, members] = types.length ? await Promise.all([getCase(ctx, caseId), listActiveMembers(ctx)]) : [null, []];
+  const labels = kase && canTasks ? await listTaskLabels(ctx) : [];
   const client = kase?.parties.find((p) => p.isOurClient && p.client && !p.client.deletedAt)?.client ?? null;
 
   return (
@@ -40,6 +42,7 @@ export async function CasePendingCard({ ctx, caseId, tz }: { ctx: TenantContext;
             kase={{ id: kase.id, title: kase.title, number: kase.number }}
             client={client ? { id: client.id, name: client.name } : null}
             members={members.map((m) => ({ id: m.id, name: m.name }))}
+            labels={labels}
             userId={ctx.userId}
             today={todayYmd(ctx.timezone)}
           />
