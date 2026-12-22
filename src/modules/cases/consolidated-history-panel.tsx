@@ -29,7 +29,7 @@ export function ConsolidatedHistoryPanel({ items, timezone }: { items: Consolida
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(18rem,0.82fr)_minmax(0,1.55fr)]">
-      <div className="lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:pr-2">
+      <div className="lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
         {items.length === 0 ? <p className="text-sm text-muted">Sem registros.</p> : null}
         <ol className="relative space-y-2 border-l border-border pl-5">
           {items.map((item, index) => {

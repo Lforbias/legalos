@@ -31,6 +31,7 @@ export function TeamManager({
   currentUserId,
   canInvite,
   canManage,
+  canHandoff,
   timezone,
   openInvite,
 }: {
@@ -40,6 +41,7 @@ export function TeamManager({
   currentUserId: string;
   canInvite: boolean;
   canManage: boolean;
+  canHandoff: boolean;
   timezone: string;
   openInvite: boolean;
 }) {
@@ -140,11 +142,29 @@ export function TeamManager({
                                 <MenuItem
                                   onClick={() => {
                                     close();
-                                    run(() => setMemberStatusAction(m.id, m.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE"), m.status === "ACTIVE" ? "Membro suspenso." : "Membro reativado.");
+                                    if (m.status !== "ACTIVE") return run(() => setMemberStatusAction(m.id, "ACTIVE"), "Membro reativado.");
+                                    start(async () => {
+                                      const res = await setMemberStatusAction(m.id, "SUSPENDED");
+                                      if (!res.ok) return setFeedback({ tone: "error", text: res.message ?? "Falha na operação." });
+                                      // suspenso com itens em aberto: segue direto para a passagem
+                                      if (canHandoff && res.data?.pending) return router.push(`/configuracoes/equipe/passagem/${m.id}`);
+                                      setFeedback({ tone: "success", text: "Membro suspenso." });
+                                      router.refresh();
+                                    });
                                   }}
                                 >
                                   {m.status === "ACTIVE" ? "Suspender acesso" : "Reativar acesso"}
                                 </MenuItem>
+                                {canHandoff ? (
+                                  <MenuItem
+                                    onClick={() => {
+                                      close();
+                                      router.push(`/configuracoes/equipe/passagem/${m.id}`);
+                                    }}
+                                  >
+                                    Passar carteira ou férias
+                                  </MenuItem>
+                                ) : null}
                                 <MenuItem
                                   className="text-danger"
                                   onClick={() => {

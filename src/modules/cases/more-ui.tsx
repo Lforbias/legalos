@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
+import { CasePicker } from "./case-picker";
 import { APPEAL_STATUSES, APPEAL_STATUS_LABEL, DEGREES, DEGREE_LABEL, FEE_KINDS, FEE_KIND_LABEL, LINK_KINDS, LINK_KIND_LABEL } from "./case-extras-schemas";
 import { addFeeAction, linkCasesAction, manualIndexAction, removeAppealAction, removeFeeAction, saveAppealAction, setValuationAction, syncIndexesAction, unlinkCasesAction } from "./more-actions";
 
@@ -30,6 +31,17 @@ export function FeeForm({ caseId }: { caseId: string }) {
       <div className="sm:col-span-2"><Field label="Observações" htmlFor="fee-notes"><Textarea id="fee-notes" rows={2} value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} maxLength={1000} /></Field></div>
       <div className="sm:col-span-2"><Button type="submit" size="sm" loading={pending}>Registrar honorário</Button></div>
     </form>
+  );
+}
+
+/** Cadastro de honorário fora do processo (Financeiro → Honorários): escolhe o processo e usa o mesmo formulário. */
+export function FeeRegister() {
+  const [c, setC] = React.useState({ id: "", label: "" });
+  return (
+    <div className="space-y-3">
+      <Field label="Processo" htmlFor="fee-case"><CasePicker id="fee-case" value={c.id} label={c.label} onChange={(id, label) => setC({ id, label })} /></Field>
+      {c.id ? <FeeForm key={c.id} caseId={c.id} /> : <p className="text-sm text-muted">Escolha o processo para registrar o honorário.</p>}
+    </div>
   );
 }
 

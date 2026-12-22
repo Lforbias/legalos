@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { withJobRun } from "@/server/job-runs";
-import { runDriveAutoSync } from "@/server/services/google-drive.service";
+import { runDriveRoutine } from "@/server/services/google-drive.service";
+import { purgeExpiredPortalInviteSecrets } from "@/server/services/portal.service";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -15,10 +16,12 @@ function authorized(req: Request): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Envio automático ao Google Drive (documentos novos e novas versões, com reenvio). Disparado por agendador com `Authorization: Bearer $CRON_SECRET`. */
+/** Envio automático ao Google Drive (documentos novos e novas versões, com reenvio) e pasta dos clientes ativos, em lotes. Disparado por agendador com `Authorization: Bearer $CRON_SECRET`. */
 export async function POST(req: Request) {
   if (!process.env.CRON_SECRET) return NextResponse.json({ error: "Agendamento não configurado." }, { status: 503 });
   if (!authorized(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
-  const r = await withJobRun("drive", "CRON", () => runDriveAutoSync({ limit: 40 }));
+  // Faxina barata, de carona: apaga o link cifrado de convites do portal que venceram.
+  await purgeExpiredPortalInviteSecrets();
+  const r = await withJobRun("drive", "CRON", () => runDriveRoutine({ limit: 40 }));
   return NextResponse.json(r);
 }

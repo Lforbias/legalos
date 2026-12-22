@@ -41,6 +41,13 @@ describe("mapeamentos", () => {
     expect(c).toMatchObject({ externalId: "10", type: "PERSON", document: "52998224725", email: "maria@exemplo.com", phone: "11912345678", addressState: "SP", addressZip: "01001000", birthDate: "1974-05-03", addressCity: null });
     expect(c.notes).toContain("RG: 12.345");
   });
+  it("o marcador de campo vazio do Astrea (ttcBlank) não vira dado nas observações", () => {
+    const c = mapContact({ ...contact, "Título de eleitor": "ttcBlank", CNH: "TTCBLANK", PIS: "null" })!;
+    expect(c.notes).not.toMatch(/ttcblank/i);
+    expect(c.notes).not.toContain("Título de eleitor");
+    expect(c.notes).not.toContain("CNH");
+    expect(c.notes).toContain("RG: 12.345");
+  });
   it("CPF inválido não é gravado como documento, mas fica nas observações", () => {
     const c = mapContact({ ...contact, CPF: "111.111.111-11" })!;
     expect(c.document).toBeNull();

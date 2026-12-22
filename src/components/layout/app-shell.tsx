@@ -3,6 +3,8 @@
 import { usePathname } from "next/navigation";
 import * as React from "react";
 import { EvolutionSidebar } from "@/components/evolution/evolution-sidebar";
+import { FeedbackButton } from "@/modules/feedback/feedback-button";
+import { NavigationProgress } from "./navigation-progress";
 import { Topbar } from "./topbar";
 
 export function AppShell(props: {
@@ -26,10 +28,11 @@ export function AppShell(props: {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const close = React.useCallback(() => setMobileOpen(false), []);
   return (
-    <div className="flex h-dvh overflow-hidden" data-space="evolution">
+    <div className="fixed inset-0 flex overflow-hidden" data-space="evolution">
       <a href="#conteudo" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-fg">
         Pular para o conteúdo
       </a>
+      <NavigationProgress />
       <EvolutionSidebar visibleKeys={props.evolutionKeys} menuKeys={props.visibleKeys} chatBadge={props.chatBadge} coworkBadge={props.coworkBadge} mobileOpen={mobileOpen} onCloseMobile={close} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
@@ -46,10 +49,11 @@ export function AppShell(props: {
           onOpenMobile={() => setMobileOpen(true)}
         />
         {props.banner}
-        <main id="conteudo" tabIndex={-1} className={fullBleed ? "min-h-0 flex-1 overflow-hidden" : "min-h-0 flex-1 overflow-y-auto p-4 md:p-7 xl:p-8"}>
+        <main id="conteudo" tabIndex={-1} className={fullBleed ? "min-h-0 flex-1 overflow-hidden" : "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-20 md:p-7 md:pb-20 xl:p-8 xl:pb-20"}>
           {props.children}
         </main>
       </div>
+      <FeedbackButton organizationName={props.organizations.find((o) => o.id === props.activeOrganizationId)?.name ?? ""} userName={props.user.name} />
     </div>
   );
 }

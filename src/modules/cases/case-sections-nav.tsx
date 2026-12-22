@@ -9,7 +9,7 @@ const GROUPS = [
   { label: "Atividades", icon: ListChecks, keys: ["prazos", "tarefas", "publicacoes", "intimacoes", "notas"] },
   { label: "Histórico", icon: Activity, keys: ["andamentos", "historico", "recursos"] },
   { label: "Documentos", icon: Files, keys: ["documentos", "peticoes"] },
-  { label: "Financeiro", icon: CircleDollarSign, keys: ["honorarios", "valores"] },
+  { label: "Financeiro", icon: CircleDollarSign, keys: ["valores"] },
 ] as const;
 
 export function CaseSectionsNav({ base, current, tabs }: { base: string; current: string; tabs: CaseTab[] }) {

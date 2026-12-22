@@ -155,14 +155,18 @@
   .section { padding: 80px 18px; }
   .row { grid-template-columns: 1fr; }
 }
+/* Celular e tablet: o planeta começa abaixo do símbolo, para o texto do rodapé cair sempre sobre a área clara. */
+@media (max-width: 1024px) {
+  .hero { min-height: 0; }
+  .mark { top: 255px; width: min(52vw, 230px); }
+  .planet { top: 350px; bottom: auto; width: 320vw; height: 320vw; }
+  .heroFoot { margin-top: 410px; }
+}
 @media (max-width: 520px) {
   .grid { grid-template-columns: 1fr; }
   .cell { min-height: 0; }
-  .hero { min-height: 0; }
   .word { font-size: 16vw; }
-  .mark { top: 255px; width: 52vw; }
-  .planet { top: 350px; bottom: auto; width: 320vw; height: 320vw; }
-  .heroFoot { margin-top: 410px; }
+  .mark { width: 52vw; }
   .heroTitle { font-size: 30px; }
   .navRight { gap: 14px; }
 }

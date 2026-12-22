@@ -10,12 +10,9 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input, Select } from "@/components/ui/form";
 import { addTaskAttachmentAction, deleteTaskAttachmentAction, deleteTaskLabelAction, deleteTaskTypeAction, saveTaskLabelAction, saveTaskTypeAction, setTaskClassificationAction } from "./extras-actions";
+import { LabelBadge, LabelPicker } from "./label-picker";
+export { LabelBadge };
 import { LABEL_COLORS, LABEL_COLOR_LABEL, taskLabelSchema, taskTypeSchema, type TaskLabelInput, type TaskTypeInput } from "./extras-schemas";
-
-export const LABEL_TONE = { gray: "neutral", blue: "info", green: "success", amber: "warning", red: "danger", purple: "accent" } as const;
-export function LabelBadge({ name, color }: { name: string; color: string }) {
-  return <Badge tone={LABEL_TONE[color as keyof typeof LABEL_TONE] ?? "neutral"}>{name}</Badge>;
-}
 
 /* ---------- Configurações: tipos de tarefa ---------- */
 type TypeRow = { id: string; name: string; points: number };
@@ -153,18 +150,7 @@ export function ClassificationCard({ taskId, types, labels, typeId, labelIds, ca
             {types.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.points} pt)</option>)}
           </Select>
         </div>
-        <fieldset disabled={!canWrite || pending}>
-          <legend className="text-xs text-muted">Etiquetas</legend>
-          {labels.length === 0 ? <p className="text-xs text-muted">Nenhuma etiqueta cadastrada (Configurações → Tarefas).</p> : null}
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1.5">
-            {labels.map((l) => (
-              <label key={l.id} className="inline-flex items-center gap-1.5 text-sm">
-                <input type="checkbox" checked={sel.includes(l.id)} onChange={(e) => setSel((p) => (e.target.checked ? [...p, l.id] : p.filter((x) => x !== l.id)))} />
-                <LabelBadge name={l.name} color={l.color} />
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <LabelPicker labels={labels} value={sel} onChange={setSel} disabled={!canWrite || pending} />
         {canWrite ? <Button size="sm" onClick={save} loading={pending}>Salvar classificação</Button> : null}
         {msg ? <p role="status" className="text-xs text-muted">{msg}</p> : null}
       </CardBody>

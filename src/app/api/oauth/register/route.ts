@@ -19,7 +19,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid_client_metadata", error_description: "JSON inválido." }, { status: 400, headers: H });
   }
   try {
-    const c = await registerClient(body);
+    const c = await registerClient(body, ip(req));
     return NextResponse.json({ client_id: c.clientId, client_name: c.name, redirect_uris: c.redirectUris, token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], client_id_issued_at: Math.floor(Date.now() / 1000) }, { status: 201, headers: H });
   } catch (e) {
     if (e instanceof OAuthError) return NextResponse.json({ error: e.code, error_description: e.message }, { status: 400, headers: H });

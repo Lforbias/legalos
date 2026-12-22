@@ -10,6 +10,9 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { createTaskAction, updateTaskAction } from "./actions";
+import { ChecklistBuilder, checklistFromDraft, CollaboratorPicker, EMPTY_CHECKLIST } from "./create-extras";
+import { setTaskClassificationAction } from "./extras-actions";
+import { LabelPicker, type PickerLabel } from "./label-picker";
 import { TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, taskSchema, type TaskInput } from "./schemas";
 
 
@@ -21,6 +24,7 @@ export function TaskForm({
   initialClientLabel = "",
   noticeId,
   noticeFromFunc = false,
+  labels,
 }: {
   taskId?: string;
   initial: TaskInput;
@@ -29,8 +33,13 @@ export function TaskForm({
   initialClientLabel?: string;
   noticeId?: string;
   noticeFromFunc?: boolean;
+  /** Só na criação; na edição as etiquetas ficam no cartão "Tipo e etiquetas". */
+  labels?: PickerLabel[];
 }) {
   const router = useRouter();
+  const [labelIds, setLabelIds] = React.useState<string[]>([]);
+  const [collaboratorIds, setCollaboratorIds] = React.useState<string[]>([]);
+  const [checklist, setChecklist] = React.useState(EMPTY_CHECKLIST);
   const [clientLabel, setClientLabel] = React.useState(initialClientLabel);
   const { form, submit, pending, message } = useServerForm<TaskInput, { id: string }>({
     schema: taskSchema,
@@ -40,7 +49,10 @@ export function TaskForm({
         const res = await updateTaskAction(taskId, v);
         return res.ok ? { ok: true, data: { id: taskId } } : { ok: false, message: res.message, fieldErrors: res.fieldErrors };
       }
-      return createTaskAction(v, noticeId, noticeFromFunc);
+      const created = await createTaskAction(v, noticeId, noticeFromFunc, { collaboratorIds, checklist: checklistFromDraft(checklist) });
+      // a tarefa já existe: se a etiqueta falhar, segue para ela, onde dá para marcar de novo (evita criar em dobro)
+      if (created.ok && created.data && labelIds.length) await setTaskClassificationAction(created.data.id, { typeId: "", labelIds });
+      return created;
     },
     onSuccess: (data) => {
       router.replace(`/tarefas/${data?.id ?? taskId}`);
@@ -116,6 +128,21 @@ export function TaskForm({
               }}
             />
           </Field>
+          {labels ? (
+            <div className="md:col-span-2">
+              <LabelPicker labels={labels} value={labelIds} onChange={setLabelIds} disabled={pending} />
+            </div>
+          ) : null}
+          {taskId ? null : (
+            <>
+              <div className="md:col-span-2">
+                <CollaboratorPicker members={members} value={collaboratorIds} onChange={setCollaboratorIds} disabled={pending} />
+              </div>
+              <div className="md:col-span-2">
+                <ChecklistBuilder value={checklist} onChange={setChecklist} disabled={pending} />
+              </div>
+            </>
+          )}
         </CardBody>
       </Card>
       <div className="flex gap-2">

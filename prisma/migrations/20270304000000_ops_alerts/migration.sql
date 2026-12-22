@@ -1,0 +1,8 @@
+CREATE TABLE "ops_alerts" (
+  "key" TEXT NOT NULL,
+  "label" TEXT NOT NULL,
+  "opened_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "last_seen_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "notified_at" TIMESTAMPTZ(3),
+  CONSTRAINT "ops_alerts_pkey" PRIMARY KEY ("key")
+);

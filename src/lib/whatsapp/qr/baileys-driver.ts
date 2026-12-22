@@ -1,4 +1,5 @@
 import { logger } from "@/lib/logging/logger";
+import { waIdVariants } from "../phone";
 import { makeAuthState } from "./auth-state";
 import { chatFromKey, statusFromProto } from "./jid";
 import { jidOfChat, type MediaKind, type OutMedia, type QrDriver, type QrEvent, type QrInbound, type QrSession } from "./types";
@@ -8,6 +9,10 @@ import { jidOfChat, type MediaKind, type OutMedia, type QrDriver, type QrEvent, 
  * testado contra o WhatsApp de verdade neste ambiente. A biblioteca quebra de tempos em tempos quando o WhatsApp muda o protocolo.
  */
 const KINDS: [string, MediaKind][] = [["imageMessage", "image"], ["documentMessage", "document"], ["audioMessage", "audio"], ["videoMessage", "video"], ["stickerMessage", "sticker"]];
+/** Recebida enquanto a sessão estava caída (chega como "append") e ainda dentro deste prazo: conta como mensagem nova. */
+const RECENT_APPEND_MS = 24 * 60 * 60_000;
+/** Conteúdo só de controle (chaves, votos, fixar, reagir): não é mensagem para a equipe. */
+const CONTROL_ONLY = new Set(["senderKeyDistributionMessage", "messageContextInfo", "encReactionMessage", "pollUpdateMessage", "pinInChatMessage", "keepInChatMessage"]);
 
 export const baileysDriver: QrDriver = {
   async connect({ accountId, kv, onEvent }) {
@@ -77,10 +82,20 @@ export const baileysDriver: QrDriver = {
     function readMessage(m: import("@whiskeysockets/baileys").WAMessage, historical = false): QrInbound | null {
       try {
         const chat = chatFromKey(keyOf(m.key as { remoteJid?: string | null; remoteJidAlt?: string | null }));
-        if (!chat || !m.key.id || !m.message) return null;
-        const content = B.normalizeMessageContent(m.message) as Record<string, unknown> | undefined;
-        if (!content) return null;
-        if (content.protocolMessage || content.reactionMessage || content.senderKeyDistributionMessage) return null;
+        if (!chat || !m.key.id) return null;
+        const content = m.message ? (B.normalizeMessageContent(m.message) as Record<string, unknown> | undefined) : undefined;
+        if (!content) {
+          // Sem marcador de propósito: se não foi possível decifrar, o WhatsApp reenvia com o mesmo id e o conteúdo se perderia como repetido.
+          if (!historical && !m.key.fromMe) logger.warn("whatsapp.qr_message_without_content", { messageId: m.key.id, stubType: m.messageStubType ?? null });
+          return null;
+        }
+        if (content.protocolMessage || content.reactionMessage) return null;
+        const keys = Object.keys(content).filter((k) => content[k] != null);
+        if (keys.every((k) => CONTROL_ONLY.has(k))) {
+          if (!historical) logger.info("whatsapp.qr_control_message", { types: keys.join(",") });
+          return null;
+        }
+        let unsupported = false;
         let text: string | null = null;
         let media: QrInbound["media"] = null;
         const kind = KINDS.find(([k]) => content[k]);
@@ -97,17 +112,21 @@ export const baileysDriver: QrDriver = {
         else if (content.locationMessage) {
           const l = content.locationMessage as { degreesLatitude?: number; degreesLongitude?: number };
           text = `Localização: ${l.degreesLatitude}, ${l.degreesLongitude}`;
-        } else return null; // tipo não suportado
+        } else {
+          unsupported = true;
+          logger.info("whatsapp.qr_unsupported_type", { types: keys.join(",") });
+        }
         const ts = typeof m.messageTimestamp === "number" ? m.messageTimestamp : Number(m.messageTimestamp ?? 0);
         if (historical && (!Number.isFinite(ts) || ts <= 0)) return null;
-        return { id: m.key.id, chat, fromMe: !!m.key.fromMe, name: m.key.fromMe ? null : (m.pushName ?? null), text, timestamp: ts > 0 ? new Date(ts * 1000) : new Date(), media };
+        return { id: m.key.id, chat, fromMe: !!m.key.fromMe, name: m.key.fromMe ? null : (m.pushName ?? null), text, timestamp: ts > 0 ? new Date(ts * 1000) : new Date(), media, ...(unsupported ? { unsupported } : {}) };
       } catch (e) {
         logger.warn("whatsapp.qr_message_skipped", { error: e instanceof Error ? e.message : String(e) });
         return null;
       }
     }
 
-    // "notify" = mensagem nova (aciona atendimento); "append" = mensagem que o aparelho sincronizou depois (entra como histórico).
+    // "notify" = mensagem nova (aciona atendimento). "append" = sincronizada depois: as recebidas e recentes (chegaram com a sessão
+    // caída) também acionam o atendimento; as enviadas por nós e as antigas entram como histórico.
     const historicalIds = new Set<string>();
     const emitHistory = (messages: import("@whiskeysockets/baileys").WAMessage[], contacts: { chat: string; name: string }[] = []) => {
       const batch: QrInbound[] = [];
@@ -123,11 +142,19 @@ export const baileysDriver: QrDriver = {
     };
 
     sock.ev.on("messages.upsert", ({ messages, type }) => {
-      if (type === "append") return emitHistory(messages);
-      if (type !== "notify") return;
-      for (const message of messages) {
+      if (type !== "notify" && type !== "append") return;
+      let fresh = messages;
+      if (type === "append") {
+        const since = Date.now() - RECENT_APPEND_MS;
+        const isRecent = (m: (typeof messages)[number]) => !m.key.fromMe && Number(m.messageTimestamp ?? 0) * 1000 >= since;
+        fresh = messages.filter(isRecent).sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp));
+        emitHistory(messages.filter((m) => !isRecent(m)));
+      }
+      for (const message of fresh) {
         const msg = readMessage(message);
-        if (msg) emit({ type: "message", msg });
+        if (!msg) continue;
+        if (type === "append") historicalIds.add(msg.id); // não entra de novo pelo histórico
+        emit({ type: "message", msg });
       }
     });
 
@@ -148,15 +175,34 @@ export const baileysDriver: QrDriver = {
       emitHistory(messages.filter((m) => Number(m.messageTimestamp ?? 0) * 1000 < syncStartedAt), [...names].map(([chat, name]) => ({ chat, name })));
     });
 
+    // O número do cadastro pode ter (ou não) o nono dígito: pergunta ao WhatsApp qual é o JID que existe.
+    const jids = new Map<string, string>();
+    const resolveJid = async (chat: string) => {
+      const asked = jidOfChat(chat);
+      if (chat.startsWith("lid:")) return asked;
+      const known = jids.get(chat);
+      if (known) return known;
+      try {
+        const found = (await sock.onWhatsApp(...waIdVariants(chat).map(jidOfChat)))?.filter((r) => r.exists) ?? [];
+        const jid = (found.find((r) => r.jid === asked) ?? found[0])?.jid;
+        if (!jid) return asked;
+        jids.set(chat, jid);
+        return jid;
+      } catch (e) {
+        logger.warn("whatsapp.qr_jid_lookup_failed", { error: e instanceof Error ? e.message : String(e) });
+        return asked;
+      }
+    };
+
     const session: QrSession = {
       profilePictureUrl: (chat) => sock.profilePictureUrl(jidOfChat(chat), "preview", 4000),
       async sendText(chat, body) {
-        const r = await sock.sendMessage(jidOfChat(chat), { text: body });
+        const r = await sock.sendMessage(await resolveJid(chat), { text: body });
         if (!r?.key.id) throw new Error("O WhatsApp não confirmou o envio.");
         return r.key.id;
       },
       async sendMedia(chat, m: OutMedia) {
-        const jid = jidOfChat(chat);
+        const jid = await resolveJid(chat);
         const cap = m.caption ?? undefined;
         const content = m.kind === "image" ? { image: m.buffer, caption: cap } : m.kind === "video" ? { video: m.buffer, caption: cap } : m.kind === "audio" ? (m.voice ? { audio: m.buffer, mimetype: "audio/ogg; codecs=opus", ptt: true } : { audio: m.buffer, mimetype: m.mime }) : { document: m.buffer, mimetype: m.mime, fileName: m.filename, caption: cap };
         const r = await sock.sendMessage(jid, content);
@@ -164,7 +210,7 @@ export const baileysDriver: QrDriver = {
         return r.key.id;
       },
       async fetchOlder(chat, oldest, count) {
-        const jid = jidOfChat(chat);
+        const jid = await resolveJid(chat);
         await sock.fetchMessageHistory(Math.min(50, Math.max(1, count)), { remoteJid: jid, fromMe: oldest.fromMe, id: oldest.id }, Math.floor(oldest.timestamp.getTime() / 1000));
       },
       async logout() {

@@ -9,6 +9,8 @@ import { explainMovement } from "@/lib/judicial/movement-explain";
 import { EVENT_KIND_LABEL } from "@/modules/cases/schemas";
 import { SendToClient, type SendTarget } from "@/modules/whatsapp/send-to-client";
 import { EventTags } from "./event-tags";
+import { MovementAi } from "./movement-ai";
+import type { MovementInterpretation } from "@/server/services/movement-ai.service";
 
 type TimelineDocument = {
   id: string | null;
@@ -33,6 +35,7 @@ export type TimelineTreeEvent = {
   documents: TimelineDocument[];
   instance?: string;
   tags?: string[];
+  interpretation?: MovementInterpretation | null;
 };
 
 const sourceText = {
@@ -56,7 +59,7 @@ function documentKey(eventId: string, document: TimelineDocument, index: number)
   return document.id ?? document.externalId ?? `${eventId}-${index}`;
 }
 
-export function TimelineTree({ events, timezone, instanceOrder, caseId, canWrite = false, clientTargets = [] }: { events: TimelineTreeEvent[]; timezone: string; instanceOrder?: string[]; caseId?: string; canWrite?: boolean; clientTargets?: SendTarget[] }) {
+export function TimelineTree({ events, timezone, instanceOrder, caseId, canWrite = false, clientTargets = [], canInterpret = false }: { events: TimelineTreeEvent[]; timezone: string; instanceOrder?: string[]; caseId?: string; canWrite?: boolean; clientTargets?: SendTarget[]; canInterpret?: boolean }) {
   const groups = instanceOrder
     ? [...instanceOrder, ...new Set(events.map((e) => e.instance ?? "Instância não informada"))].filter((v, i, a) => a.indexOf(v) === i).map((label) => ({ label, events: events.filter((e) => (e.instance ?? "Instância não informada") === label) })).filter((g) => g.events.length)
     : [{ label: "", events }];
@@ -85,7 +88,7 @@ export function TimelineTree({ events, timezone, instanceOrder, caseId, canWrite
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(18rem,0.82fr)_minmax(0,1.55fr)]">
-      <div className="space-y-2 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:pr-2">
+      <div className="space-y-2 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
         {events.length === 0 ? <p className="text-sm text-muted">Nenhum evento para este filtro.</p> : null}
         {groups.map((group) => {
           const closed = closedGroups.has(group.label);
@@ -122,9 +125,10 @@ export function TimelineTree({ events, timezone, instanceOrder, caseId, canWrite
                             {event.description ? <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{event.description}</p> : null}
                             <p className="mt-2 text-xs text-muted">{formatDateTime(new Date(event.occurredAt), timezone)}{event.authorName ? ` · ${event.authorName}` : ""}</p>
                             {caseId && (canWrite || (event.tags?.length ?? 0) > 0) ? <EventTags caseId={caseId} eventId={event.id} tags={event.tags ?? []} canWrite={canWrite} /> : null}
+                            {event.source === "IMPORTED" ? <MovementAi eventId={event.id} result={event.interpretation ?? null} canAsk={canInterpret} /> : null}
                             {event.source === "IMPORTED" && sendable.length ? (
                               <div className="mt-2 flex flex-wrap gap-2">
-                                {sendable.map((t) => <SendToClient key={t.clientId} compact source="case" caseId={caseId} target={{ ...t, suggested: explained ? `Olá, ${t.name.split(" ")[0]}! Novidade no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${explained.client}. Qualquer dúvida, estamos à disposição.` : `Olá, ${t.name.split(" ")[0]}! Houve uma movimentação no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${event.title}. Qualquer dúvida, estamos à disposição.` }} />)}
+                                {sendable.map((t) => <SendToClient key={`${t.clientId}-${event.interpretation ? "ia" : "padrao"}`} compact source="case" caseId={caseId} target={{ ...t, suggested: event.interpretation?.textoCliente ? event.interpretation.textoCliente : explained ? `Olá, ${t.name.split(" ")[0]}! Novidade no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${explained.client}. Qualquer dúvida, estamos à disposição.` : `Olá, ${t.name.split(" ")[0]}! Houve uma movimentação no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${event.title}. Qualquer dúvida, estamos à disposição.` }} />)}
                               </div>
                             ) : null}
                             {event.documents.length > 0 ? (

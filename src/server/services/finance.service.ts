@@ -11,6 +11,7 @@ import { audit } from "./audit.service";
 import { caseVisibility, hiddenCaseIds } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
 import { userNames } from "./members";
+import { warnOpenCharges } from "./open-charges.service";
 import { assertPeriodOpen } from "./ledger.service";
 import { centsOf } from "@/lib/finance/chart";
 
@@ -138,18 +139,18 @@ function entryData(v: Omit<EntryInput, "installments">) {
 }
 
 /** Cria 1 lançamento ou N parcelas mensais (o valor informado é o TOTAL; centavos restantes vão para as primeiras parcelas). */
-export async function createEntry(ctx: TenantContext, raw: unknown) {
+export async function createEntry(ctx: TenantContext, raw: unknown, outer?: Tx) {
   assertCan(ctx, "finance:write");
   const v = entrySchema.parse(raw);
   const total = toCents(money(v.amount))!;
   const n = Number(v.installments);
   if (total === 0n) throw new ValidationError("O valor deve ser maior que zero.", { amount: ["O valor deve ser maior que zero."] });
   if (total < BigInt(n)) throw new ValidationError("Valor pequeno demais para este número de parcelas.", { installments: ["Valor pequeno demais para este número de parcelas."] });
-  await resolveRefs(ctx, v);
-  await assertPeriodOpen(ctx.organizationId, v.issueDate);
+  await resolveRefs(ctx, v, outer);
+  await assertPeriodOpen(ctx.organizationId, v.issueDate, outer);
   const parts = splitInstallments(total, n);
   const groupId = n > 1 ? randomUUID() : null;
-  const ids = await db.$transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     const out: string[] = [];
     for (let i = 0; i < n; i++) {
       const e = await tx.financeEntry.create({
@@ -169,7 +170,8 @@ export async function createEntry(ctx: TenantContext, raw: unknown) {
     }
     await audit({ action: "finance.entry_create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_entry", resourceId: out[0], metadata: { kind: v.kind, installments: n, total: fromCents(total) }, meta: ctx.meta }, tx);
     return out;
-  });
+  };
+  const ids = outer ? await run(outer) : await db.$transaction(run);
   return { id: ids[0]!, ids };
 }
 
@@ -206,10 +208,10 @@ export async function updateEntry(ctx: TenantContext, id: string, raw: unknown) 
 }
 
 /** Cancela um lançamento SEM baixas (com baixas, estorne-as primeiro). Exige `finance:manage` e motivo. */
-export async function cancelEntry(ctx: TenantContext, id: string, rawReason: unknown) {
+export async function cancelEntry(ctx: TenantContext, id: string, rawReason: unknown, outer?: Tx) {
   assertCan(ctx, "finance:manage");
   const { reason } = reasonSchema.parse({ reason: rawReason });
-  await db.$transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     const res = await tx.financeEntry.updateMany({
       where: { id, organizationId: ctx.organizationId, status: "OPEN", paidAmount: 0 },
       data: { status: "CANCELED", canceledAt: new Date(), canceledReason: reason, canceledById: ctx.userId },
@@ -220,7 +222,10 @@ export async function cancelEntry(ctx: TenantContext, id: string, rawReason: unk
       throw new ConflictError(cur.status === "CANCELED" ? "O lançamento já está cancelado." : "Há baixas neste lançamento. Estorne-as antes de cancelar.");
     }
     await audit({ action: "finance.entry_cancel", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_entry", resourceId: id, metadata: { reason }, meta: ctx.meta }, tx);
-  });
+  };
+  if (outer) return run(outer);
+  await db.$transaction(run);
+  await warnOpenCharges(ctx.organizationId, id, ctx.userId);
 }
 
 // ---------- baixas e estornos ----------
@@ -229,13 +234,13 @@ export async function cancelEntry(ctx: TenantContext, id: string, rawReason: unk
  * Registra um pagamento (total ou parcial). Atômico: o UPDATE condicional impede baixar mais que o saldo, mesmo com
  * dois usuários ao mesmo tempo. A data não pode estar no futuro.
  */
-export async function registerPayment(ctx: TenantContext, entryId: string, raw: unknown) {
+export async function registerPayment(ctx: TenantContext, entryId: string, raw: unknown, outer?: Tx) {
   assertCan(ctx, "finance:write");
   const v = paymentSchema.parse(raw);
   const amount = money(v.amount);
   if (toCents(amount) === 0n) throw new ValidationError("O valor deve ser maior que zero.", { amount: ["O valor deve ser maior que zero."] });
   if (v.paidOn > todayYmd(ctx.timezone)) throw new ValidationError("A data do pagamento não pode ser futura.", { paidOn: ["A data do pagamento não pode ser futura."] });
-  return db.$transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     await assertPeriodOpen(ctx.organizationId, v.paidOn, tx);
     const entry = await tx.financeEntry.findFirst({ where: { id: entryId, organizationId: ctx.organizationId }, select: { id: true, status: true } });
     if (!entry) throw new NotFoundError("Lançamento não encontrado.");
@@ -253,14 +258,19 @@ export async function registerPayment(ctx: TenantContext, entryId: string, raw: 
     });
     await audit({ action: "finance.payment_register", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_payment", resourceId: p.id, metadata: { entryId, amount }, meta: ctx.meta }, tx);
     return { id: p.id };
-  });
+  };
+  if (outer) return run(outer);
+  const out = await db.$transaction(run);
+  // baixa manual não cancela o boleto/Pix no provedor: avisa para ninguém receber duas vezes
+  await warnOpenCharges(ctx.organizationId, entryId, ctx.userId);
+  return out;
 }
 
 /** Estorna uma baixa (a baixa permanece no histórico, marcada como estornada, e o saldo do lançamento volta). Exige motivo. */
-export async function reversePayment(ctx: TenantContext, paymentId: string, rawReason: unknown) {
+export async function reversePayment(ctx: TenantContext, paymentId: string, rawReason: unknown, outer?: Tx) {
   assertCan(ctx, "finance:manage");
   const { reason } = reasonSchema.parse({ reason: rawReason });
-  await db.$transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     const p = await tx.financePayment.findFirst({ where: { id: paymentId, organizationId: ctx.organizationId }, select: { id: true, entryId: true, amount: true, reversedAt: true } });
     if (!p) throw new NotFoundError("Baixa não encontrada.");
     const claimed = await tx.financePayment.updateMany({ where: { id: paymentId, organizationId: ctx.organizationId, reversedAt: null }, data: { reversedAt: new Date(), reversedById: ctx.userId, reversalReason: reason } });
@@ -273,7 +283,9 @@ export async function reversePayment(ctx: TenantContext, paymentId: string, rawR
       WHERE id = ${p.entryId}::uuid AND organization_id = ${ctx.organizationId}::uuid AND status IN ('PAID', 'PARTIAL') AND paid_amount - ${amount}::numeric >= 0`;
     if (n === 0) throw new ConflictError("Não foi possível estornar: o lançamento mudou. Recarregue a página.");
     await audit({ action: "finance.payment_reverse", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_payment", resourceId: paymentId, metadata: { entryId: p.entryId, amount, reason }, meta: ctx.meta }, tx);
-  });
+  };
+  if (outer) return run(outer);
+  await db.$transaction(run);
 }
 
 // ---------- consultas ----------

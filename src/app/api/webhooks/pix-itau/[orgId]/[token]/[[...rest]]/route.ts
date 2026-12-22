@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logging/logger";
+import { recordAppError } from "@/server/job-runs";
 import { handleItauPixWebhook, PixWebhookAuthError } from "@/server/services/fee-pix-itau.service";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
     return NextResponse.json({ ok: true, ...r });
   } catch (e) {
     if (e instanceof PixWebhookAuthError) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+    await recordAppError("baixa:pix-itau", e);
     logger.error("pix_itau.webhook_failed", { error: e instanceof Error ? e.message : String(e) });
     return NextResponse.json({ error: "Falha ao processar." }, { status: 500 });
   }

@@ -18,7 +18,7 @@ const CENTRAL_SOURCES: Prisma.CourtNoticeWhereInput = {
 };
 const DIARIO: Prisma.CourtNoticeWhereInput = { OR: [{ sourceSystem: "djen" }, { sourceSystem: "astrea" }] };
 const INTIMACAO: Prisma.CourtNoticeWhereInput = { sourceSystem: { in: ["pje", "eproc"] } };
-const OPEN: Prisma.CourtNoticeWhereInput = { status: { notIn: ["PROCESSED", "DISCARDED"] } };
+export const OPEN: Prisma.CourtNoticeWhereInput = { status: { notIn: ["PROCESSED", "DISCARDED"] } };
 
 export const CENTRAL_PAGE_SIZE = 50;
 
@@ -57,7 +57,7 @@ export function parseCentralQuery(sp: Record<string, string | string[] | undefin
   };
 }
 
-function baseWhere(ctx: TenantContext): Prisma.CourtNoticeWhereInput {
+export function baseWhere(ctx: TenantContext): Prisma.CourtNoticeWhereInput {
   return { organizationId: ctx.organizationId, deletedAt: null, AND: [CENTRAL_SOURCES, { OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] }] };
 }
 

@@ -116,10 +116,19 @@ export function ReplyForm({ clientId }: { clientId: string }) {
 // ---- lado do cliente ----
 export function MyPendingActions({ id }: { id: string }) {
   const { run, pending, error } = useRun();
+  const [asking, setAsking] = React.useState(false);
   return (
-    <span className="flex items-center gap-2">
+    <span className="flex flex-wrap items-center gap-2">
       {error ? <span role="alert" className="text-xs text-danger">{error}</span> : null}
-      <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => markPendingDoneAction(id, ""))}>Já fiz</Button>
+      {asking ? (
+        <span role="group" aria-label="Confirmar pendência feita" className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted">Confirma? A equipe vai conferir.</span>
+          <Button className="min-h-10" size="sm" loading={pending} onClick={() => run(() => markPendingDoneAction(id, ""))}>Sim, já fiz</Button>
+          <Button className="min-h-10" size="sm" variant="ghost" disabled={pending} onClick={() => setAsking(false)}>Cancelar</Button>
+        </span>
+      ) : (
+        <Button className="min-h-10" size="sm" variant="secondary" onClick={() => setAsking(true)}>Já fiz</Button>
+      )}
     </span>
   );
 }

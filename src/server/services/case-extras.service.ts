@@ -4,10 +4,10 @@ import { fromCents, toCents } from "@/lib/finance/money";
 import type { IndexSeries } from "@/lib/finance/correction";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { parseMoneyBR } from "@/lib/validation/money";
-import { appealSchema, feeSchema, linkSchema, valuationSchema, APPEAL_STATUS_LABEL, DEGREE_LABEL, FEE_KIND_LABEL, LINK_KIND_LABEL } from "@/modules/cases/case-extras-schemas";
+import { appealSchema, feeSchema, linkSchema, valuationSchema, APPEAL_STATUS_LABEL, DEGREE_LABEL, LINK_KIND_LABEL } from "@/modules/cases/case-extras-schemas";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
-import { assertCaseVisible, caseVisibility, logCaseEvent } from "./case.service";
+import { assertCaseVisible, caseVisibility, logCaseEvent, NON_TIMELINE_KINDS } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
 import { correctValue } from "./monetary-index.service";
 import { entryTotalsFor } from "./finance.service";
@@ -41,7 +41,6 @@ export async function addCaseFee(ctx: TenantContext, caseId: string, raw: unknow
   const percent = v.percent ? v.percent.replace(",", ".") : null;
   return db.$transaction(async (tx) => {
     const r = await tx.caseFee.create({ data: { organizationId: ctx.organizationId, caseId, kind: v.kind, description: v.description, amount, percent, notes: nz(v.notes), createdById: ctx.userId }, select: { id: true } });
-    await logCaseEvent(tx, ctx, caseId, { kind: "FEE_ADDED", title: `Honorário registrado: ${FEE_KIND_LABEL[v.kind]} — ${v.description}` });
     await audit({ action: "case.fee_add", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, meta: ctx.meta }, tx);
     return r;
   });
@@ -54,8 +53,51 @@ export async function removeCaseFee(ctx: TenantContext, caseId: string, feeId: s
   await db.$transaction(async (tx) => {
     const res = await tx.caseFee.updateMany({ where: { id: feeId, caseId, organizationId: ctx.organizationId, deletedAt: null }, data: { deletedAt: new Date() } });
     if (res.count === 0) throw new NotFoundError("Honorário não encontrado.");
-    await logCaseEvent(tx, ctx, caseId, { kind: "FEE_REMOVED", title: "Honorário removido do processo" });
+    await audit({ action: "case.fee_remove", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, meta: ctx.meta }, tx);
   });
+}
+
+export const FEE_BOARD_PAGE = 30;
+
+/**
+ * Financeiro → Honorários: processos com honorário registrado ou com valor a receber em aberto, com o cliente.
+ * Processo sigiloso só aparece para quem é da equipe dele (ou administra o escritório).
+ */
+export async function listFeeBoard(ctx: TenantContext, f: { q?: string; page?: number } = {}) {
+  assertCan(ctx, "finance:read");
+  const org = ctx.organizationId;
+  const q = f.q?.trim().slice(0, 80);
+  const open = { organizationId: org, kind: "RECEIVABLE" as const, status: { in: ["OPEN" as const, "PARTIAL" as const] } };
+  const withOpen = await db.financeEntry.findMany({ where: { ...open, caseId: { not: null } }, distinct: ["caseId"], select: { caseId: true } });
+  const where = {
+    AND: [
+      { organizationId: org, deletedAt: null },
+      caseVisibility(ctx),
+      { OR: [{ fees: { some: { deletedAt: null } } }, { id: { in: withOpen.map((e) => e.caseId!) } }] },
+      ...(q ? [{ OR: [{ title: { contains: q, mode: "insensitive" as const } }, { number: { contains: q } }, { parties: { some: { isOurClient: true, name: { contains: q, mode: "insensitive" as const } } } }] }] : []),
+    ],
+  };
+  const page = Math.max(1, Math.floor(f.page ?? 1) || 1);
+  const [rows, total] = await Promise.all([
+    db.case.findMany({
+      where, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], skip: (page - 1) * FEE_BOARD_PAGE, take: FEE_BOARD_PAGE,
+      select: { id: true, title: true, number: true, parties: { where: { isOurClient: true }, select: { name: true } }, fees: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
+    }),
+    db.case.count({ where }),
+  ]);
+  const receivables = rows.length ? await db.financeEntry.findMany({ where: { ...open, caseId: { in: rows.map((r) => r.id) } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }] }) : [];
+  return {
+    total,
+    page,
+    pageSize: FEE_BOARD_PAGE,
+    receivables,
+    cases: rows.map((c) => ({
+      id: c.id, title: c.title, number: c.number,
+      clients: c.parties.map((p) => p.name),
+      fees: c.fees.map((r) => ({ id: r.id, kind: r.kind, description: r.description, amount: money2(r.amount), percent: r.percent ? r.percent.toString() : null, notes: r.notes })),
+      receivables: receivables.filter((e) => e.caseId === c.id),
+    })),
+  };
 }
 
 // ======================= apensos / processos relacionados =======================
@@ -196,7 +238,7 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
   const iso = (d: Date) => d.toISOString();
   const jobs: Promise<void>[] = [];
   jobs.push(
-    db.caseEvent.findMany({ where: { caseId, organizationId: org }, orderBy: { occurredAt: "desc" }, take }).then((rows) => {
+    db.caseEvent.findMany({ where: { caseId, organizationId: org, kind: { notIn: NON_TIMELINE_KINDS } }, orderBy: { occurredAt: "desc" }, take }).then((rows) => {
       for (const r of rows) items.push({ at: iso(r.occurredAt), source: r.source === "IMPORTED" ? "Andamento" : "Registro", title: r.title, detail: r.description ?? undefined });
     }),
     db.caseNote.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then((rows) => {

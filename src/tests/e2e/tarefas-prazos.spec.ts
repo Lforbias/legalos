@@ -35,10 +35,10 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
   await agendaLink.click();
   await expect(page.getByText("Nenhuma atividade no período.")).toBeVisible();
   await page.getByRole("link", { name: "Nova tarefa" }).first().click();
-  await page.getByLabel("Título").fill("ab");
+  await page.getByLabel("Título", { exact: true }).fill("ab");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByText(/Informe um título/)).toBeVisible();
-  await page.getByLabel("Título").fill(`Revisar contrato ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Revisar contrato ${id}`);
   await page.getByLabel("Prioridade").selectOption("HIGH");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Revisar contrato ${id}` })).toBeVisible();
@@ -63,7 +63,7 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
   await page.goto(`${caseUrl}`);
   await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Atividades", exact: true }).click();
   await page.getByRole("link", { name: "Novo prazo" }).click();
-  await page.getByLabel("Título").fill(`Contestação ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Contestação ${id}`);
   await page.getByLabel("Ciência / publicação").fill("2030-05-06");
   await page.getByLabel("Dias", { exact: true }).fill("5");
   await page.getByLabel("Contagem", { exact: true }).selectOption("BUSINESS");
@@ -86,7 +86,7 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
 
   // ---- agenda: compromisso aparece no mês ----
   await page.goto("/agenda/novo?data=2030-05-10");
-  await page.getByLabel("Título").fill(`Audiência ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Audiência ${id}`);
   await page.getByLabel("Tipo").selectOption("HEARING");
   await page.getByRole("button", { name: "Agendar" }).click();
   await expect(page).toHaveURL(/\/agenda\?mes=2030-05/);
@@ -94,7 +94,7 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
 
   // ---- notificações: tarefa atrasada atribuída gera aviso no sino ----
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Atrasada ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Atrasada ${id}`);
   await page.getByLabel("Vencimento").fill("2020-01-02");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Atrasada ${id}` })).toBeVisible();
@@ -107,7 +107,7 @@ test("tarefas, prazos (validação humana), agenda e notificações", async ({ p
 test("tarefas e prazos de um escritório não aparecem em outro", async ({ page, browser }) => {
   const idA = await signUpWithOffice(page, "iso-a");
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Segredo ${idA}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Segredo ${idA}`);
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Segredo ${idA}` })).toBeVisible();
   const taskUrl = page.url();
@@ -125,7 +125,7 @@ test("tarefas e prazos de um escritório não aparecem em outro", async ({ page,
 test("equipe e produtividade: carga por responsável e registro de horas", async ({ page }) => {
   const id = await signUpWithOffice(page, "eq");
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Tarefa de carga ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Tarefa de carga ${id}`);
   await page.getByLabel("Vencimento").fill("2020-01-02");
   await page.getByRole("button", { name: "Criar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Tarefa de carga ${id}` })).toBeVisible();

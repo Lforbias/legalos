@@ -7,7 +7,7 @@ import { db } from "@/lib/db/client";
 import { formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { fromCents } from "@/lib/finance/money";
-import { ThirdPartyForms } from "@/modules/finance/books-ui";
+import { ThirdPartyForms, ThirdPartyReverseButton } from "@/modules/finance/books-ui";
 import { FinanceNav } from "@/modules/finance/finance-nav";
 import { can } from "@/server/context";
 import { listAccounts } from "@/server/services/finance.service";
@@ -59,8 +59,9 @@ export default async function ThirdPartyPage() {
           <ul className="divide-y divide-border">
             {ov.recent.map((m) => (
               <li key={m.id} className="flex items-center justify-between gap-3 px-5 py-2 text-sm">
-                <span>{formatYmd(m.date)} · {m.description}</span>
+                <span>{formatYmd(m.date)} · {m.description}{m.reversed ? <span className="ml-2 text-xs text-muted">(estornado)</span> : null}</span>
                 <span className={`tabular-nums ${BigInt(m.amount) < 0n ? "text-danger" : "text-success"}`}>{formatMoneyBR(fromCents(BigInt(m.amount)))}</span>
+                {m.reversible && can(ctx, "finance:manage") ? <ThirdPartyReverseButton id={m.id} /> : null}
               </li>
             ))}
           </ul>

@@ -19,7 +19,11 @@ export async function officeAiProvider(organizationId: string): Promise<AiProvid
   const override = aiProviderOverride();
   if (override !== undefined) return override;
   const provider = await officeToolProvider(organizationId);
-  if (!provider) return null;
+  return provider ? asAiProvider(provider) : null;
+}
+
+/** Usa um provedor de conversa como provedor simples de pergunta e resposta. */
+export function asAiProvider(provider: ToolChatProvider): AiProvider {
   return {
     name: provider.name, model: provider.model,
     async complete(input) {

@@ -7,7 +7,7 @@ import { ConflictError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { maskSensitive } from "@/lib/ai/mask";
 import { audit } from "./audit.service";
-import { assertCaseVisible } from "./case.service";
+import { assertCaseVisible, NON_TIMELINE_KINDS } from "./case.service";
 import { caseDocumentExcerpts } from "./document-text.service";
 
 export type AiStatus = { providerConfigured: boolean; orgEnabled: boolean; model: string | null; usedThisMonth: number; monthlyLimit: number };
@@ -67,7 +67,7 @@ export async function buildCaseContext(ctx: TenantContext, caseId: string): Prom
   add("processo", c.title, `PROCESSO: ${c.title}; número ${c.number ?? c.legacyNumber ?? "não informado"}; área ${c.area ?? "—"}; órgão ${c.court ?? "—"} ${c.courtUnit ?? ""}; situação ${c.status}; fase ${c.phase ?? "—"}; assunto ${clip(c.subject, 200) || "—"}; valor da causa ${c.claimValue ? c.claimValue.toString() : "—"}; anotações: ${clip(c.notes, 500) || "—"}`, `/processos/${caseId}`);
   for (const p of c.parties) add("parte", p.name, `PARTE (${p.role}${p.isOurClient ? ", nosso cliente" : ""}): ${p.name}${p.lawyerName ? `; advogado ${p.lawyerName}` : ""}`, `/processos/${caseId}`);
 
-  const events = await db.caseEvent.findMany({ where: { caseId, organizationId: org }, orderBy: [{ occurredAt: "desc" }], take: 25 });
+  const events = await db.caseEvent.findMany({ where: { caseId, organizationId: org, kind: { notIn: NON_TIMELINE_KINDS } }, orderBy: [{ occurredAt: "desc" }], take: 25 });
   for (const e of events) add("andamento", e.title, `ANDAMENTO em ${dateToYmd(e.occurredAt)} (${e.kind}): ${e.title}. ${clip(e.description, 400)}`, `/processos/${caseId}`);
 
   if (can(ctx, "deadlines:read")) {

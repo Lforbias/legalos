@@ -11,11 +11,11 @@ import { db } from "@/lib/db/client";
 import { defaultHttp, fetchDjen } from "@/lib/djen/client";
 import { verifySmtpConnection } from "@/lib/mail/mailer";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
-import { JOBS, sanitizeError, withJobRun, type JobKey } from "@/server/job-runs";
+import { JOBS, lateAfterMs, sanitizeError, withJobRun, type JobKey } from "@/server/job-runs";
 import { audit } from "./audit.service";
 import { runDjenAll } from "./djen.service";
 import { runMailOutbox } from "./mail-outbox.service";
-import { runDriveAutoSync } from "./google-drive.service";
+import { runDriveRoutine } from "./google-drive.service";
 import { runMniAll } from "./mni.service";
 import { runDueSchedules } from "./petition-queue.service";
 import { runHealthCheck } from "@/server/judicial/health.service";
@@ -48,7 +48,7 @@ export async function jobsOverview(pc: PlatformCtx) {
       db.jobRun.count({ where: { job: key, startedAt: { gte: ago(86_400_000) } } }),
       db.jobRun.count({ where: { job: key, status: "ERROR", startedAt: { gte: ago(86_400_000) } } }),
     ]);
-    const lateAfter = Math.max(def.everyMin * 3, 15) * MIN;
+    const lateAfter = lateAfterMs(def.everyMin);
     let state: JobState = "never";
     if (last) {
       const age = now - last.startedAt.getTime();
@@ -87,6 +87,12 @@ export async function systemOverview(pc: PlatformCtx) {
   };
 }
 
+/** Avisos abertos (os mesmos que vão por e-mail aos administradores). */
+export async function openOpsAlerts(pc: PlatformCtx) {
+  await assertPlatform(pc);
+  return db.opsAlert.findMany({ orderBy: { openedAt: "asc" }, select: { key: true, label: true, openedAt: true, notifiedAt: true } });
+}
+
 /** Disparo manual de uma rotina (só as que não enviam nada a clientes). Uma por vez; auditado. */
 export async function runJobManually(pc: PlatformCtx, job: string) {
   await assertPlatform(pc);
@@ -94,7 +100,7 @@ export async function runJobManually(pc: PlatformCtx, job: string) {
   const key = job as JobKey;
   const running = await db.jobRun.findFirst({ where: { job: key, status: "RUNNING", startedAt: { gte: ago(10 * MIN) } }, select: { id: true } });
   if (running) throw new ConflictError("Esta rotina já está rodando. Aguarde terminar.");
-  const fn: () => Promise<object> = { webhooks: () => runWebhookDeliveries(), mail: () => runMailOutbox(), drive: () => runDriveAutoSync(), djen: () => runDjenAll(), mni: () => runMniAll(), "chat-sla": () => runSlaCheck(), "chat-extras": () => runChatExtras(), "push-due": () => runPushDue(), "petition-queue": () => runDueSchedules(), monitoring: () => runHealthCheck() }[key as "webhooks" | "mail" | "drive" | "djen" | "mni" | "chat-sla" | "chat-extras" | "push-due" | "petition-queue" | "monitoring"];
+  const fn: () => Promise<object> = { webhooks: () => runWebhookDeliveries(), mail: () => runMailOutbox(), drive: () => runDriveRoutine(), djen: () => runDjenAll(), mni: () => runMniAll(), "chat-sla": () => runSlaCheck(), "chat-extras": () => runChatExtras(), "push-due": () => runPushDue(), "petition-queue": () => runDueSchedules(), monitoring: () => runHealthCheck() }[key as "webhooks" | "mail" | "drive" | "djen" | "mni" | "chat-sla" | "chat-extras" | "push-due" | "petition-queue" | "monitoring"];
   await audit({ action: "platform.job_run", userId: pc.userId, resourceType: "job", metadata: { job: key }, meta: pc.meta });
   try {
     const r = await withJobRun<object>(key, "MANUAL", fn);

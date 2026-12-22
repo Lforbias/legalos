@@ -4,6 +4,8 @@ import { reconciliationEnabled } from "@/lib/finance/flags";
 
 const ITEMS = [
   { key: "visao", label: "Visão geral", href: "/financeiro" },
+  { key: "honorarios", label: "Honorários", href: "/financeiro/honorarios" },
+  { key: "resolver", label: "A resolver", href: "/financeiro/resolver" },
   { key: "assistente", label: "Assistente BPO", href: "/financeiro/assistente" },
   { key: "contabil", label: "Contabilidade", href: "/financeiro/contabil" },
   { key: "fechamento", label: "Fechamento", href: "/financeiro/fechamento" },

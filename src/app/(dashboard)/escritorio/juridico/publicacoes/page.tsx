@@ -9,6 +9,8 @@ import { EmptyState } from "@/components/evolution/empty-state";
 import { DEPARTMENTS } from "@/config/evolution-navigation";
 import { NOTICE_KIND_LABEL } from "@/modules/inbox/schemas";
 import { CentralList, PrintButton, type CentralRow } from "@/modules/judicial/central-list";
+import { NoticeFollowupCard } from "@/modules/judicial/notice-followup-ui";
+import { noticeFollowup } from "@/server/services/notice-followup.service";
 import { can } from "@/server/context";
 import { listCases } from "@/server/services/case.service";
 import { centralCaptureAlerts, centralFilterOptions, centralScoreboard, listCentral, parseCentralQuery, type CentralItem } from "@/server/services/central-judicial.service";
@@ -30,13 +32,14 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
 
   const query = parseCentralQuery(sp);
   const canWrite = can(ctx, "cases:write");
-  const [list, score, alerts, watch, options, cases] = await Promise.all([
+  const [list, score, alerts, watch, options, cases, followup] = await Promise.all([
     listCentral(ctx, query),
     centralScoreboard(ctx),
     centralCaptureAlerts(ctx),
     clockWatch(ctx),
     centralFilterOptions(ctx),
     canWrite ? listCases(ctx, { board: true, acervo: "all" }).then((r) => r.items.map((i) => ({ id: i.id, title: i.title, number: i.number }))) : Promise.resolve([]),
+    noticeFollowup(ctx),
   ]);
   const params: Record<string, string | undefined> = { q: query.q, status: query.status === "pendente" ? undefined : query.status, tipo: query.tipo, vinculada: query.vinculada, tribunal: query.tribunal, responsavel: query.responsavel, de: query.de, ate: query.ate };
   const href = (over: Record<string, string | undefined>) => {
@@ -91,6 +94,8 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
           </CardBody>
         </Card>
       </section>
+
+      <NoticeFollowupCard data={followup} canAdmin={can(ctx, "organization:manage")} />
 
       <ClockStrip data={watch} />
 

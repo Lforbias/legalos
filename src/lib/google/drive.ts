@@ -30,10 +30,14 @@ export function buildAuthUrl(p: { clientId: string; redirectUri: string; state: 
   return `${AUTH_URL}?${q.toString()}`;
 }
 
+/** Sem limite, uma chamada pendurada trava o cron do Drive e a ação de quem está esperando. */
+const API_TIMEOUT_MS = 15_000;
+const TRANSFER_TIMEOUT_MS = 60_000;
+
 async function tokenCall(body: Record<string, string>, f: FetchFn) {
   let res: Response;
   try {
-    res = await f(TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body).toString() });
+    res = await f(TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body).toString(), signal: AbortSignal.timeout(API_TIMEOUT_MS) });
   } catch {
     throw new DriveError("Não foi possível falar com o Google. Tente de novo em instantes.");
   }
@@ -57,13 +61,14 @@ export async function refreshAccessToken(p: { clientId: string; clientSecret: st
 }
 
 export async function revokeToken(token: string, f: FetchFn = fetch): Promise<void> {
-  await f(REVOKE_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token }).toString() }).catch(() => undefined);
+  await f(REVOKE_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token }).toString(), signal: AbortSignal.timeout(API_TIMEOUT_MS) }).catch(() => undefined);
 }
 
 async function api(f: FetchFn, accessToken: string, url: string, init: RequestInit = {}) {
   let res: Response;
   try {
-    res = await f(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${accessToken}` } });
+    const transfer = url.startsWith(UPLOAD) || url.includes("alt=media") || url.includes("/export?");
+    res = await f(url, { signal: AbortSignal.timeout(transfer ? TRANSFER_TIMEOUT_MS : API_TIMEOUT_MS), ...init, headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${accessToken}` } });
   } catch {
     throw new DriveError("Não foi possível falar com o Google. Tente de novo em instantes.");
   }
@@ -144,7 +149,8 @@ export async function updateFileContent(accessToken: string, p: { fileId: string
 /** Baixa o conteúdo: Documento Google → exporta como .docx; outros arquivos → conteúdo original. */
 export async function downloadFile(accessToken: string, fileId: string, isGoogleDoc: boolean, f: FetchFn = fetch): Promise<Buffer> {
   const url = isGoogleDoc ? `${API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(DOCX_MIME)}` : `${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
-  const buf = Buffer.from(await (await api(f, accessToken, url)).arrayBuffer());
+  const res = await api(f, accessToken, url);
+  const buf = Buffer.from(await res.arrayBuffer().catch(() => { throw new DriveError("O download do Drive foi interrompido. Tente de novo em instantes."); }));
   if (buf.length > MAX_DRIVE_BYTES) throw new DriveError("O arquivo no Drive é grande demais para trazer (máximo de 25 MB).");
   return buf;
 }

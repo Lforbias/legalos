@@ -96,9 +96,9 @@ export default async function DeadlinesPage({ searchParams }: { searchParams: Pr
         <Card className="p-10 text-center text-sm text-muted"><p>{filtered ? "Nenhum prazo encontrado com esses filtros." : "Nenhum prazo em aberto."}</p>{filtered ? <Link href="/prazos" className="mt-3 inline-block font-medium text-fg underline underline-offset-4">Limpar filtros</Link> : null}</Card>
       ) : (
         <Card className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="block w-full text-sm md:table">
             <caption className="sr-only">Lista de prazos</caption>
-            <thead className="bg-surface-2/60">
+            <thead className="hidden bg-surface-2/60 md:table-header-group">
               <tr className="border-b border-border text-left text-xs text-muted">
                 <th scope="col" className="px-4 py-2 font-medium">Data fatal</th>
                 <th scope="col" className="px-3 py-2 font-medium">Prazo</th>
@@ -107,23 +107,23 @@ export default async function DeadlinesPage({ searchParams }: { searchParams: Pr
                 <th scope="col" className="px-3 py-2 font-medium">Situação</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="block md:table-row-group">
               {result.items.map((d) => {
                 const due = dateToYmd(d.dueDate);
                 const st = dueStates.get(d.id)!;
                 return (
-                  <tr key={d.id} className="border-b border-border transition-colors last:border-0 hover:bg-surface-2/50">
-                    <td className="px-4 py-4 whitespace-nowrap">
+                  <tr key={d.id} className="block border-b border-border py-2 transition-colors last:border-0 hover:bg-surface-2/50 md:table-row md:py-0">
+                    <td className="block px-4 py-1 whitespace-nowrap md:table-cell md:py-4">
                       <Badge tone={DUE_BADGE[st.state]}>{formatYmd(due)}</Badge>
                       {dueText(st.state, st.days) ? <p className="mt-0.5 text-[11px] text-muted">{dueText(st.state, st.days)}</p> : null}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="block px-4 py-1 md:table-cell md:px-3 md:py-2.5">
                       <Link href={`/prazos/${d.id}`} className="font-medium hover:underline">{d.title}</Link>
                       {d.kind ? <p className="text-xs text-muted">{d.kind}</p> : null}
                     </td>
-                    <td className="px-3 py-2.5"><Link href={`/processos/${d.case.id}`} className="hover:underline">{d.case.title}</Link></td>
-                    <td className="px-3 py-2.5 text-muted">{d.responsibleName ?? "—"}</td>
-                    <td className="px-3 py-2.5"><Badge tone={STATUS_TONE[d.status]}>{DEADLINE_STATUS_LABEL[d.status]}</Badge></td>
+                    <td className="block px-4 py-1 md:table-cell md:px-3 md:py-2.5"><Link href={`/processos/${d.case.id}`} className="hover:underline">{d.case.title}</Link></td>
+                    <td className="block px-4 py-1 text-muted before:content-['Responsável:_'] md:table-cell md:px-3 md:py-2.5 md:before:content-none">{d.responsibleName ?? "—"}</td>
+                    <td className="block px-4 py-1 md:table-cell md:px-3 md:py-2.5"><Badge tone={STATUS_TONE[d.status]}>{DEADLINE_STATUS_LABEL[d.status]}</Badge></td>
                   </tr>
                 );
               })}

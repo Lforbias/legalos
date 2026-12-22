@@ -29,6 +29,7 @@ import { isBolecodeEnabled } from "@/server/services/fee-bolecode-itau.service";
 import { PixItauCard } from "@/modules/finance/pix-itau-ui";
 import { db } from "@/lib/db/client";
 import { requireTenant } from "@/server/session";
+import { TitleAccount } from "@/modules/finance/title-account";
 
 export const metadata: Metadata = { title: "Lançamento" };
 
@@ -112,6 +113,8 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
           {entry.notes ? <p className="mt-4 whitespace-pre-wrap border-t border-border pt-3 text-sm">{entry.notes}</p> : null}
         </CardBody>
       </Card>
+
+      {entry.kind === "RECEIVABLE" ? <TitleAccount ctx={ctx} entryId={entry.id} canWrite={canWrite} /> : null}
 
       {open && canWrite ? (
         <Card className="mt-4">

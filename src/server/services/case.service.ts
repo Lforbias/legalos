@@ -626,13 +626,25 @@ export async function listAssignableMembers(ctx: TenantContext) {
 
 // ---------- linha do tempo ----------
 
-export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
+/** Total de movimentações do processo (para dizer quantas ainda não estão na tela). */
+export async function countCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
+  assertCan(ctx, "cases:read");
+  await assertCaseVisible(ctx, caseId);
+  return db.caseEvent.count({ where: { caseId, organizationId: ctx.organizationId, kind: { notIn: NON_TIMELINE_KINDS }, ...(source ? { source } : {}) } });
+}
+
+/** Registros antigos de honorários: ficam no banco (e na auditoria), mas fora da linha do tempo. */
+export const NON_TIMELINE_KINDS = ["FEE_ADDED", "FEE_REMOVED"];
+export const CASE_EVENTS_PAGE = 300;
+export const CASE_EVENTS_MAX = 3000;
+
+export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC", limit: number = CASE_EVENTS_PAGE) {
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
   const events = await db.caseEvent.findMany({
-    where: { caseId, organizationId: ctx.organizationId, ...(source ? { source } : {}) },
+    where: { caseId, organizationId: ctx.organizationId, kind: { notIn: NON_TIMELINE_KINDS }, ...(source ? { source } : {}) },
     orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
-    take: 300,
+    take: Math.min(Math.max(Math.floor(limit) || CASE_EVENTS_PAGE, 1), CASE_EVENTS_MAX),
   });
   const ids = [...new Set(events.map((e) => e.createdById).filter((v): v is string => Boolean(v)))];
   const includeDocuments = can(ctx, "documents:read");

@@ -6,6 +6,7 @@ import { clientSchema, contactSchema, toClientData, type ClientInput, type Conta
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { isUniqueViolation } from "./db-errors";
+import { ensureClientFolderSoon } from "./drive-sync-hook";
 
 export const PAGE_SIZE = 20;
 
@@ -110,6 +111,7 @@ export async function createClient(ctx: TenantContext, raw: ClientInput) {
       metadata: { type: client.type },
       meta: ctx.meta,
     });
+    ensureClientFolderSoon(client.id);
     return client;
   } catch (err) {
     if (isUniqueViolation(err)) throw new ConflictError("Já existe um cliente com este documento neste escritório.");

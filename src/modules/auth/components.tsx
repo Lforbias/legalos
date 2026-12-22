@@ -53,9 +53,12 @@ export function LoginForm({ next, inviteToken }: { next?: string; inviteToken?: 
     onSuccess: (data) => (data?.mfaChallenge ? setChallenge(data.mfaChallenge) : go(data?.redirectTo ?? "/escritorio")),
   });
   if (challenge) return <MfaStep challenge={challenge} onDone={go} onCancel={() => setChallenge(null)} />;
+  // cliente vindo da vitrine (next=/portal): sem "Criar conta", que abre um escritório novo
+  const portal = !inviteToken && (next === "/portal" || !!next?.startsWith("/portal/"));
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <h1 className="text-lg font-semibold">Entrar</h1>
+      <h1 className="text-lg font-semibold">{portal ? "Acesso do cliente" : "Entrar"}</h1>
+      {portal ? <p className="text-sm text-muted">Entre para acompanhar seus processos e documentos. O acesso começa pelo convite enviado pelo seu escritório.</p> : null}
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Field label="E-mail" htmlFor="email" error={fieldError(form, "email")}>
         <Input id="email" type="email" autoComplete="email" aria-invalid={!!form.formState.errors.email} {...form.register("email")} />
@@ -66,13 +69,15 @@ export function LoginForm({ next, inviteToken }: { next?: string; inviteToken?: 
       <Button type="submit" className="w-full" loading={pending}>
         Entrar
       </Button>
-      <div className="flex justify-between text-xs">
-        <Link href="/forgot-password" className="text-primary-text hover:underline">
+      <div className="flex justify-between text-sm">
+        <Link href="/forgot-password" className="inline-flex min-h-10 items-center text-primary-text hover:underline">
           Esqueci a senha
         </Link>
-        <Link href={inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : "/register"} className="text-primary-text hover:underline">
-          Criar conta
-        </Link>
+        {portal ? null : (
+          <Link href={inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : "/register"} className="inline-flex min-h-10 items-center text-primary-text hover:underline">
+            Criar conta
+          </Link>
+        )}
       </div>
     </form>
   );

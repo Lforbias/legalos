@@ -10,6 +10,7 @@ import { listCaseOptions } from "@/server/services/case.service";
 import { listActiveMembers } from "@/server/services/members";
 import { resolveSourceNotice } from "@/server/services/notice.service";
 import { NotFoundError } from "@/lib/permissions/check";
+import { listTaskLabels } from "@/server/services/task-extras.service";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Nova tarefa" };
@@ -18,7 +19,7 @@ export default async function NewTaskPage({ searchParams }: { searchParams: Prom
   const { ctx } = await requireTenant();
   if (!can(ctx, "tasks:write")) return <AccessDenied />;
   const sp = await searchParams;
-  const [members, cases] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([])]);
+  const [members, cases, labels] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([]), listTaskLabels(ctx)]);
   const fromFunc = sp.origem === "func";
   const canReadNotice = fromFunc ? await canReadLegalMailInFunc(ctx) : can(ctx, "inbox:read") || (boxV3PreviewEnabled() && ctx.permissions.has("inbox:read"));
   const surface = fromFunc ? "func" : boxV3PreviewEnabled() ? "v3" : "legacy";
@@ -35,6 +36,7 @@ export default async function NewTaskPage({ searchParams }: { searchParams: Prom
         initial={{ ...EMPTY_TASK, caseId, assigneeId: ctx.userId, title: sp.titulo?.trim() ? sp.titulo.trim().slice(0, 200) : notice ? `Providência: ${notice.title}`.slice(0, 200) : "" }}
         members={members}
         cases={cases}
+        labels={labels}
       />
     </div>
   );

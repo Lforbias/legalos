@@ -179,8 +179,10 @@ export async function acceptInvitation(userId: string, token: string, meta: Requ
     if (inv.clientId) {
       await tx.portalAccount.create({ data: { organizationId: inv.organizationId, userId, clientId: inv.clientId, createdById: inv.invitedById } });
     }
-    // Posse do token enviado ao e-mail convidado comprova controle do e-mail.
-    if (!user.emailVerifiedAt) await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+    // Posse do token enviado ao e-mail convidado comprova controle do e-mail — salvo se o link foi mostrado na tela
+    // para o escritório. Relido depois do consumo, para não perder uma revelação concorrente.
+    const { linkRevealedAt } = await tx.invitation.findUniqueOrThrow({ where: { id: inv.id }, select: { linkRevealedAt: true } });
+    if (!user.emailVerifiedAt && !linkRevealedAt) await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
     await audit(
       {
         action: "invitation.accept",

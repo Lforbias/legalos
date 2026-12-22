@@ -48,6 +48,7 @@ enum AuditResult {
 }
 
 model User {
+  feedbackReports         FeedbackReport[]
   courtOtpAuthenticators  CourtOtpAuthenticator[]
   pjeDiscoveries          PjeDiscovery[]
   portalAccesses          PortalAccess[]
@@ -148,6 +149,7 @@ model Organization {
   classificationRules     ClassificationRule[]
   reviewItems             ReviewItem[]
   bpoRuns                 BpoRun[]
+  feedbackReports         FeedbackReport[]
   welcomeOnboarding       WelcomeOnboarding?
   giftRedemptions         GiftCodeRedemption[]
   legalMailPilots         LegalMailPilot[]
@@ -276,6 +278,7 @@ model Organization {
   feePixCharges           FeePixCharge[]
   feePixReceipts          FeePixReceipt[]
   feeContracts            FeeContract[]
+  feeMoneyResolutions     FeeMoneyResolution[]
   noticeTriages           NoticeTriage[]
   serviceSessions         ServiceSession[]
   workGoals               WorkGoal[]
@@ -292,6 +295,7 @@ model Organization {
   coworkChannels          CoworkChannel[]
   coworkMeetings          CoworkMeeting[]
   itauStatementConfig     ItauStatementConfig?
+  careHandoffs CareHandoff[]
 
   @@map("organizations")
 }
@@ -407,6 +411,10 @@ model Invitation {
   acceptedAt     DateTime? @map("accepted_at") @db.Timestamptz(3)
   revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(3)
   clientId       String?   @map("client_id") @db.Uuid
+  // Só convite de portal: link cifrado (mfaKey), apagado ao aceitar/revogar/expirar.
+  tokenEnc       String?   @map("token_enc")
+  // Link mostrado na tela: o aceite deixa de comprovar o e-mail.
+  linkRevealedAt DateTime? @map("link_revealed_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   role         Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
@@ -735,6 +743,8 @@ model CaseEvent {
   createdById    String?     @map("created_by_id") @db.Uuid
   tags           String[]    @default([])
   createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Interpretação por IA feita sob demanda (cache; inclui o hash do texto interpretado).
+  aiInterpretation Json?     @map("ai_interpretation")
 
   case      Case                @relation(fields: [caseId], references: [id], onDelete: Cascade)
   documents CaseEventDocument[]
@@ -2368,6 +2378,9 @@ model WhatsappMessage {
   historical     Boolean  @default(false)
   automatic      Boolean  @default(false)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Gravada mas ainda sem os efeitos (não lida, fila, robô): o reenvio da Meta retoma daqui. Nulo = concluída.
+  ingestPending   Json?     @map("ingest_pending")
+  ingestClaimedAt DateTime? @map("ingest_claimed_at") @db.Timestamptz(3)
 
   organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   conversation WhatsappConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -5304,6 +5317,48 @@ model WhatsappAgentConfirm {
   @@map("whatsapp_agent_confirms")
 }
 
+/// Reportes de problema e sugestões de melhoria enviados pelos usuários dos escritórios (botão flutuante).
+/// Só a equipe da plataforma (/admin/reportes) lê a lista; o escritório só grava.
+enum FeedbackReportKind {
+  PROBLEM
+  SUGGESTION
+}
+
+enum FeedbackReportStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+model FeedbackReport {
+  id                 String               @id @default(uuid()) @db.Uuid
+  organizationId     String               @map("organization_id") @db.Uuid
+  userId             String?              @map("user_id") @db.Uuid
+  kind               FeedbackReportKind
+  status             FeedbackReportStatus @default(OPEN)
+  description        String
+  pageUrl            String               @map("page_url")
+  /// Contexto capturado no envio: navegador, tela, fuso, papel no escritório. Nunca senhas nem conteúdo de documentos.
+  metadata           Json                 @default("{}")
+  attachmentName     String?              @map("attachment_name")
+  attachmentMimeType String?              @map("attachment_mime_type")
+  attachmentSize     Int?                 @map("attachment_size")
+  attachmentKey      String?              @map("attachment_key")
+  /// Anotação interna da equipe da plataforma (não aparece para o escritório).
+  platformNote       String?              @map("platform_note")
+  handledById        String?              @map("handled_by_id") @db.Uuid
+  resolvedAt         DateTime?            @map("resolved_at") @db.Timestamptz(3)
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("feedback_reports")
+}
+
 // ======================= contabilidade (razão de partida dobrada) e BPO financeiro =======================
 
 enum LedgerAccountType {
@@ -5497,4 +5552,77 @@ model BpoRun {
 
   @@index([organizationId, createdAt(sort: Desc)])
   @@map("bpo_runs")
+}
+
+// ======================= fila de aprovação de mudanças (só a administração da plataforma) =======================
+
+enum ChangeProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  DONE
+}
+
+/// Mudança proposta para o produto. Nada é feito antes de um administrador da plataforma aprovar em /admin/aprovacoes.
+model ChangeProposal {
+  id          String               @id @default(uuid()) @db.Uuid
+  title       String
+  summary     String
+  area        String
+  status      ChangeProposalStatus @default(PENDING)
+  adminNote   String?              @map("admin_note")
+  resultNote  String?              @map("result_note")
+  decidedById String?              @map("decided_by_id") @db.Uuid
+  decidedAt   DateTime?            @map("decided_at") @db.Timestamptz(3)
+  doneAt      DateTime?            @map("done_at") @db.Timestamptz(3)
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+  @@map("change_proposals")
+}
+
+/// Avisos abertos ao dono da plataforma (rotina parada, baixa com falha, item preso). Sem dados de escritórios ou clientes.
+model OpsAlert {
+  key        String    @id
+  label      String
+  openedAt   DateTime  @default(now()) @map("opened_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  notifiedAt DateTime? @map("notified_at") @db.Timestamptz(3)
+
+  @@map("ops_alerts")
+}
+
+/// Item da fila "A resolver" (dinheiro recebido sem título) que uma pessoa já tratou. Não move dinheiro.
+model FeeMoneyResolution {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// "asaas:<cobrança>" ou "itau:<recebimento>"
+  sourceKey      String   @map("source_key")
+  note           String
+  resolvedById   String   @map("resolved_by_id") @db.Uuid
+  resolvedAt     DateTime @default(now()) @map("resolved_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sourceKey])
+  @@map("fee_money_resolutions")
+}
+
+/// Passagem de carteira (saída ou férias): quem passou o quê, para quem e quando volta.
+model CareHandoff {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  fromUserId     String    @map("from_user_id") @db.Uuid
+  kind           String
+  returnOn       DateTime? @map("return_on") @db.Date
+  returnedAt     DateTime? @map("returned_at") @db.Timestamptz(3)
+  items          Json
+  createdById    String    @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, fromUserId])
+  @@map("care_handoffs")
 }

@@ -79,6 +79,24 @@ export async function suggestClassification(ctx: TenantContext, kind: FinanceEnt
 
 // ======================= varreduras =======================
 
+type MatchLine = { description: string; postedOn: Date };
+type MatchEntry = { dueDate: Date; counterparty: string | null; clientId: string | null };
+const NEAR_DAYS = 3;
+
+/**
+ * Valor igual não basta para aprovar em lote: exige também que o extrato cite o cliente/contraparte do título ou que a
+ * data caia a poucos dias do vencimento. Extrato citando outro cliente nunca é compatível.
+ */
+function compatibleMatch(line: MatchLine, entry: MatchEntry, clientName: string | null, cited: { id: string } | null): boolean {
+  if (cited && entry.clientId && cited.id !== entry.clientId) return false;
+  const words = new Set(normalizeText(line.description).split(" "));
+  const named = [clientName, entry.counterparty].some((name) => {
+    const tokens = patternOf(name ?? "").split(" ").filter(Boolean);
+    return tokens.length > 0 && tokens.filter((t) => words.has(t)).length >= Math.min(2, tokens.length);
+  });
+  return named || Math.abs(entry.dueDate.getTime() - line.postedOn.getTime()) <= NEAR_DAYS * 86_400_000;
+}
+
 async function scanStatementLines(org: string): Promise<Item[]> {
   if (!reconciliationEnabled()) return [];
   const lines = await db.bankStatementLine.findMany({ where: { organizationId: org, status: "PENDING" }, orderBy: { postedOn: "desc" }, take: 300, include: { import: { select: { id: true, accountId: true } } } });
@@ -87,9 +105,10 @@ async function scanStatementLines(org: string): Promise<Item[]> {
   const fresh = lines.filter((l) => !have.has(`line:${l.id}`));
   if (!fresh.length) return [];
   const [open, cls] = await Promise.all([
-    db.financeEntry.findMany({ where: { organizationId: org, status: { in: [...OPEN_STATUSES] } }, orderBy: { dueDate: "desc" }, take: 3000, select: { id: true, kind: true, description: true, counterparty: true, amount: true, paidAmount: true, dueDate: true, accountId: true } }),
+    db.financeEntry.findMany({ where: { organizationId: org, status: { in: [...OPEN_STATUSES] } }, orderBy: { dueDate: "desc" }, take: 3000, select: { id: true, kind: true, description: true, counterparty: true, amount: true, paidAmount: true, dueDate: true, accountId: true, clientId: true, caseId: true } }),
     classifier(org),
   ]);
+  const clientName = new Map((await db.client.findMany({ where: { organizationId: org, id: { in: [...new Set(open.map((e) => e.clientId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
   const out: Item[] = [];
   for (const l of fresh) {
     const cents = centsOf(l.amount);
@@ -104,8 +123,9 @@ async function scanStatementLines(org: string): Promise<Item[]> {
     let title: string;
     const pick = exact.length === 1 ? exact[0]! : byName(exact)[0] ?? (exact.length ? near(exact)[0]! : null);
     if (pick) {
-      confidence = exact.length === 1 ? 92 : byName(exact).length ? 85 : 68;
-      suggestion = { type: "MATCH", importId: l.import.id, entryId: pick.id, entryDescription: pick.description, entryDue: dateToYmd(pick.dueDate), kind: l.direction };
+      const sure = exact.length === 1 && compatibleMatch(l, pick, clientName.get(pick.clientId ?? "") ?? null, cls.clientGuess(lineText));
+      confidence = sure ? 92 : byName(exact).length ? 85 : 68;
+      suggestion = { type: "MATCH", importId: l.import.id, entryId: pick.id, entryDescription: pick.description, entryDue: dateToYmd(pick.dueDate), kind: l.direction, caseId: pick.caseId };
       title = `${l.direction === "RECEIVABLE" ? "Entrada" : "Saída"} de ${fromCents(cents)} casa com "${pick.description}"`;
     } else {
       const s = cls.suggest(l.direction, lineText);
@@ -306,15 +326,30 @@ export async function runBpoAll(cadence: Cadence) {
 
 // ======================= fila e decisões =======================
 
+type Suggested = { caseId?: string | null; entryId?: string | null; keepId?: string | null; cancelId?: string | null };
+
+/** Itens que citam processo sigiloso sem acesso — pelo processo da sugestão ou pelo lançamento que ela menciona. */
+async function hiddenReviewIds(ctx: TenantContext, rows: { id: string; subjectType: string; subjectId: string; suggestion: unknown }[]): Promise<Set<string>> {
+  const hidden = await hiddenCaseIds(ctx);
+  if (!hidden.length || !rows.length) return new Set();
+  const refs = rows.map((r) => {
+    const s = (r.suggestion ?? {}) as Suggested;
+    return { id: r.id, caseId: s.caseId, entries: [r.subjectType === "finance_entry" ? r.subjectId : null, s.entryId, s.keepId, s.cancelId].filter((x): x is string => !!x) };
+  });
+  const secret = new Set((await db.financeEntry.findMany({ where: { organizationId: ctx.organizationId, id: { in: [...new Set(refs.flatMap((r) => r.entries))] }, caseId: { in: hidden } }, select: { id: true } })).map((e) => e.id));
+  const cases = new Set(hidden);
+  return new Set(refs.filter((r) => (r.caseId && cases.has(r.caseId)) || r.entries.some((e) => secret.has(e))).map((r) => r.id));
+}
+
 export async function listReviewItems(ctx: TenantContext, f: { status?: "PENDING" | "DONE"; kind?: ReviewKind } = {}) {
   assertCan(ctx, "finance:read");
-  const hidden = new Set(await hiddenCaseIds(ctx));
   const rows = await db.reviewItem.findMany({
     where: { organizationId: ctx.organizationId, ...(f.kind ? { kind: f.kind } : {}), status: f.status === "DONE" ? { not: "PENDING" } : "PENDING" },
     orderBy: f.status === "DONE" ? { resolvedAt: "desc" } : [{ createdAt: "desc" }], take: 300,
   });
+  const hidden = await hiddenReviewIds(ctx, rows);
   return rows
-    .filter((r) => { const cid = (r.suggestion as { caseId?: string | null } | null)?.caseId; return !cid || !hidden.has(cid); })
+    .filter((r) => !hidden.has(r.id))
     .map((r) => ({ ...r, amount: r.amount?.toString() ?? null, suggestion: (r.suggestion ?? null) as Record<string, unknown> | null }));
 }
 
@@ -325,6 +360,11 @@ export async function reviewCounts(ctx: TenantContext) {
 }
 
 export type ReviewDecision = { categoryId?: string; costCenterId?: string; clientId?: string; nfseNumber?: string; note?: string };
+
+async function assertReviewVisible(ctx: TenantContext, id: string) {
+  const item = await db.reviewItem.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { id: true, subjectType: true, subjectId: true, suggestion: true } });
+  if (item && (await hiddenReviewIds(ctx, [item])).size) throw new NotFoundError("Item não encontrado.");
+}
 
 async function finish(ctx: TenantContext, id: string, status: "APPROVED" | "REJECTED" | "DISMISSED", note?: string) {
   const res = await db.reviewItem.updateMany({ where: { id, organizationId: ctx.organizationId, status: "PENDING" }, data: { status, resolvedAt: new Date(), resolvedById: ctx.userId, resolutionNote: note?.slice(0, 500) ?? null } });
@@ -339,6 +379,7 @@ export async function approveReview(ctx: TenantContext, id: string, d: ReviewDec
   assertCan(ctx, "finance:write");
   const item = await db.reviewItem.findFirst({ where: { id, organizationId: ctx.organizationId } });
   if (!item) throw new NotFoundError("Item não encontrado.");
+  await assertReviewVisible(ctx, id);
   if (item.status !== "PENDING") throw new ConflictError("Este item já foi tratado.");
   const s = (item.suggestion ?? {}) as Record<string, string | null | undefined>;
   const org = ctx.organizationId;
@@ -403,24 +444,44 @@ export async function approveReview(ctx: TenantContext, id: string, d: ReviewDec
 
 export async function rejectReview(ctx: TenantContext, id: string, note?: string) {
   assertCan(ctx, "finance:write");
+  await assertReviewVisible(ctx, id);
   await finish(ctx, id, "REJECTED", note);
 }
 
 export async function dismissReview(ctx: TenantContext, id: string, note?: string) {
   assertCan(ctx, "finance:write");
+  await assertReviewVisible(ctx, id);
   await finish(ctx, id, "DISMISSED", note);
+}
+
+async function stillCompatible(org: string, cls: Awaited<ReturnType<typeof classifier>>, lineId: string, entryId: string): Promise<boolean> {
+  const [line, entry] = await Promise.all([
+    db.bankStatementLine.findFirst({ where: { id: lineId, organizationId: org }, select: { description: true, postedOn: true } }),
+    db.financeEntry.findFirst({ where: { id: entryId, organizationId: org }, select: { dueDate: true, counterparty: true, clientId: true } }),
+  ]);
+  if (!line || !entry) return false;
+  const client = entry.clientId ? await db.client.findFirst({ where: { id: entry.clientId, organizationId: org }, select: { name: true } }) : null;
+  return compatibleMatch(line, entry, client?.name ?? null, cls.clientGuess(line.description));
 }
 
 /** Aprova de uma vez os itens de alta confiança (≥ 90) de extrato — o resto continua esperando o humano. */
 export async function approveConfident(ctx: TenantContext, minConfidence = 90) {
   assertCan(ctx, "finance:write");
   const items = await db.reviewItem.findMany({ where: { organizationId: ctx.organizationId, status: "PENDING", kind: "CLASSIFY_STATEMENT_LINE", confidence: { gte: Math.max(90, minConfidence) } }, take: 50 });
+  const hidden = await hiddenReviewIds(ctx, items);
+  const cls = await classifier(ctx.organizationId);
   let ok = 0;
   const failed: string[] = [];
   for (const i of items) {
+    if (hidden.has(i.id)) continue;
     try {
-      const s = (i.suggestion ?? {}) as { type?: string; kind?: string; categoryId?: string | null };
+      const s = (i.suggestion ?? {}) as { type?: string; kind?: string; categoryId?: string | null; entryId?: string };
       if (s.type === "CREATE" && s.kind === "PAYABLE" && !s.categoryId) continue;
+      // reconfere na hora: apontamentos antigos ganharam confiança alta só pelo valor
+      if (s.type === "MATCH" && !(await stillCompatible(ctx.organizationId, cls, i.subjectId, s.entryId ?? ""))) {
+        await db.reviewItem.update({ where: { id: i.id }, data: { confidence: 68 } });
+        continue;
+      }
       await approveReview(ctx, i.id);
       ok++;
     } catch (e) {

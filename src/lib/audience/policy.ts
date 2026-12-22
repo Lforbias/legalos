@@ -7,6 +7,8 @@ export const categories = [
   "Tributário",
   "Rotina do escritório",
 ] as const;
+/** Erro com mensagem escrita para o visitante. Qualquer outro erro vira mensagem genérica (o detalhe vai só para o log). */
+export class PublicError extends Error {}
 export const originSchema = z.enum(["blog", "ferramenta", "comunidade"]);
 export const TERMS_VERSION = "2026-10-26-v1";
 export const TERMS_TEXT =
@@ -30,11 +32,11 @@ export function sensitiveData(text: string): string | null {
 export function safePublicText(text: string) {
   const found = sensitiveData(text);
   if (found)
-    throw new Error(
+    throw new PublicError(
       `Encontramos ${found} no texto. Remova antes de publicar para proteger o sigilo do cliente.`,
     );
   if ((text.match(/https?:\/\//gi) ?? []).length > 1)
-    throw new Error("Use no máximo um link por publicação.");
+    throw new PublicError("Use no máximo um link por publicação.");
 }
 export function officialUrl(value: string) {
   try {
