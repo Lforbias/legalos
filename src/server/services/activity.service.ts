@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
-import { addDays, dateToYmd, diffDays, isYmd } from "@/lib/dates/ymd";
+import { addDays, dateToYmd, diffDays, isYmd, todayYmd } from "@/lib/dates/ymd";
 import { utcToZoned, zonedToUtc } from "@/lib/dates/zoned";
 import { ValidationError } from "@/lib/permissions/check";
 import { can, type TenantContext } from "@/server/context";
@@ -23,7 +23,10 @@ export type ActivityFilter = z.input<typeof activityFilterSchema>;
 export type Activity = { id: string; kind: ActivityKind; title: string; date: string | null; time: string | null; status: "TODO" | "IN_PROGRESS" | "WAITING" | "DONE" | "CANCELED"; originalStatus: string; href: string; assigneeId: string | null; assigneeName: string | null; caseId: string | null; caseTitle: string | null; canWrite: boolean; hearing?: boolean };
 
 /** Projeção dos registros originais: nenhuma cópia de tarefa, prazo ou compromisso é criada. */
-export async function listActivities(ctx: TenantContext, raw: ActivityFilter = {}) {
+/** Opções das telas (não fazem parte do filtro público das ferramentas): página, ordem, só sem data e teto de itens. */
+export type ActivityPage = { offset?: number; desc?: boolean; undated?: boolean; take?: number };
+
+export async function listActivities(ctx: TenantContext, raw: ActivityFilter = {}, page: ActivityPage = {}) {
   const f = activityFilterSchema.parse(raw);
   const org = ctx.organizationId;
   const cv: Prisma.CaseWhereInput = { AND: [{ organizationId: org, deletedAt: null }, caseVisibility(ctx)] };
@@ -40,16 +43,25 @@ export async function listActivities(ctx: TenantContext, raw: ActivityFilter = {
   const clientCase = f.clientId ? { parties: { some: { clientId: f.clientId, organizationId: org } } } : {};
   const clientActivity = f.clientId ? { AND: [{ OR: [{ clientId: f.clientId }, { case: clientCase }] }] } : {};
   const taskDue: Prisma.TaskWhereInput = openEnded ? { OR: [{ dueDate: null }, { dueDate: date }] } : (f.from || f.to) ? { dueDate: date } : {};
-  const tw: Prisma.TaskWhereInput = { AND: [{ ...common, ...clientActivity, deletedAt: null, ...visible, ...(f.assigneeId ? { assigneeId: f.assigneeId } : {}), ...(taskStatus ? { status: { in: taskStatus } } : {}) }, ...(Object.keys(taskDue).length ? [taskDue] : [])] };
+  const limit = page.take ?? f.limit, offset = Math.max(0, page.offset ?? 0), take = offset + limit;
+  const dir = page.desc ? "desc" as const : "asc" as const;
+  const tw: Prisma.TaskWhereInput = { AND: [{ ...common, ...clientActivity, deletedAt: null, ...visible, ...(f.assigneeId ? { assigneeId: f.assigneeId } : {}), ...(taskStatus ? { status: { in: taskStatus } } : {}) }, ...(page.undated ? [{ dueDate: null }] : Object.keys(taskDue).length ? [taskDue] : [])] };
   const dw: Prisma.DeadlineWhereInput = { ...common, case: { AND: [cv, clientCase] }, ...(f.assigneeId ? { responsibleId: f.assigneeId } : {}), ...(deadlineStatus ? { status: { in: deadlineStatus } } : {}), ...((f.from || f.to) ? { dueDate: date } : {}) };
   const eventKindWhere: Prisma.AgendaEventWhereInput = wantsHearing && wantsEvent ? {} : wantsHearing ? { kind: "HEARING" } : { kind: { not: "HEARING" } };
   const ew: Prisma.AgendaEventWhereInput = { ...common, ...clientActivity, ...eventKindWhere, deletedAt: null, ...visible, ...(f.assigneeId ? { assigneeId: f.assigneeId } : {}), ...(taskStatus ? { status: { in: taskStatus } } : {}), ...((f.from || f.to) ? { startsAt: { ...(f.from && !openEnded ? { gte: zonedToUtc(f.from, "00:00", ctx.timezone) } : {}), ...(f.to ? { lt: zonedToUtc(addDays(f.to, 1), "00:00", ctx.timezone) } : {}) } } : {}) };
-  const tk = can(ctx, "tasks:read") && types.includes("TASK"), dl = can(ctx, "deadlines:read") && types.includes("DEADLINE"), ev = (can(ctx, "deadlines:read") || can(ctx, "tasks:read")) && (wantsHearing || wantsEvent);
-  const [tasks, deadlines, events, tc, dc, ec] = await Promise.all([
-    tk ? db.task.findMany({ where: tw, orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { id: "asc" }], take: f.limit, include: { case: { select: { title: true } } } }) : [],
-    dl ? db.deadline.findMany({ where: dw, orderBy: [{ dueDate: "asc" }, { id: "asc" }], take: f.limit, include: { case: { select: { title: true } } } }) : [],
-    ev ? db.agendaEvent.findMany({ where: ew, orderBy: [{ startsAt: "asc" }, { id: "asc" }], take: f.limit, include: { case: { select: { title: true } } } }) : [],
+  const tk = can(ctx, "tasks:read") && types.includes("TASK"), dl = can(ctx, "deadlines:read") && types.includes("DEADLINE") && !page.undated, ev = !page.undated && (can(ctx, "deadlines:read") || can(ctx, "tasks:read")) && (wantsHearing || wantsEvent);
+  // Atrasados (aberto e antes de hoje) contados no banco: a página mostrada nunca serve de base para contagem.
+  const today = todayYmd(ctx.timezone), todayDate = new Date(`${today}T00:00:00Z`);
+  const openTask: Prisma.TaskWhereInput = { status: { in: ["TODO", "IN_PROGRESS", "WAITING"] } };
+  const [tasks, deadlines, events, tc, dc, ec, hc, lt, ld, le] = await Promise.all([
+    tk ? db.task.findMany({ where: tw, orderBy: [{ dueDate: { sort: dir, nulls: "last" } }, { id: "asc" }], take, include: { case: { select: { title: true } } } }) : [],
+    dl ? db.deadline.findMany({ where: dw, orderBy: [{ dueDate: dir }, { id: "asc" }], take, include: { case: { select: { title: true } } } }) : [],
+    ev ? db.agendaEvent.findMany({ where: ew, orderBy: [{ startsAt: dir }, { id: "asc" }], take, include: { case: { select: { title: true } } } }) : [],
     tk ? db.task.count({ where: tw }) : 0, dl ? db.deadline.count({ where: dw }) : 0, ev ? db.agendaEvent.count({ where: ew }) : 0,
+    ev && wantsHearing ? db.agendaEvent.count({ where: { AND: [ew, { kind: "HEARING" }] } }) : 0,
+    tk ? db.task.count({ where: { AND: [tw, openTask, { dueDate: { lt: todayDate } }] } }) : 0,
+    dl ? db.deadline.count({ where: { AND: [dw, { status: { in: ["DRAFT", "VALIDATED"] }, dueDate: { lt: todayDate } }] } }) : 0,
+    ev ? db.agendaEvent.count({ where: { AND: [ew, { status: { in: ["TODO", "IN_PROGRESS", "WAITING"] }, startsAt: { lt: zonedToUtc(today, "00:00", ctx.timezone) } }] } }) : 0,
   ]);
   const names = await userNames(ctx, [...tasks.map(t => t.assigneeId), ...deadlines.map(d => d.responsibleId), ...events.map(e => e.assigneeId)]);
   const items: Activity[] = [
@@ -57,9 +69,11 @@ export async function listActivities(ctx: TenantContext, raw: ActivityFilter = {
     ...deadlines.map(d => ({ id: d.id, kind: "DEADLINE" as const, title: d.title, date: dateToYmd(d.dueDate), time: null, status: (d.status === "DRAFT" ? "TODO" : d.status === "VALIDATED" ? "IN_PROGRESS" : d.status === "FULFILLED" ? "DONE" : "CANCELED") as Activity["status"], originalStatus: d.status, href: `/prazos/${d.id}`, assigneeId: d.responsibleId, caseId: d.caseId, caseTitle: d.case.title, canWrite: can(ctx, "deadlines:write"), assigneeName: d.responsibleId ? names.get(d.responsibleId) ?? null : null })),
     ...events.map(e => { const s = utcToZoned(e.startsAt, ctx.timezone); return { id: e.id, kind: "EVENT" as const, title: e.title, date: s.ymd, time: e.allDay ? null : s.hhmm, status: e.status, originalStatus: e.status, href: `/agenda/${e.id}`, assigneeId: e.assigneeId, caseId: e.caseId, caseTitle: e.case?.title ?? null, canWrite: can(ctx, "deadlines:write") || can(ctx, "tasks:write"), assigneeName: e.assigneeId ? names.get(e.assigneeId) ?? null : null, hearing: e.kind === "HEARING" }; }),
   ];
-  items.sort((a,b) => (a.date ?? "9999").localeCompare(b.date ?? "9999") || (a.time ?? "").localeCompare(b.time ?? "") || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
+  const sign = page.desc ? -1 : 1;
+  items.sort((a,b) => sign * ((a.date ?? "9999").localeCompare(b.date ?? "9999") || (a.time ?? "").localeCompare(b.time ?? "")) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
   const total = tc + dc + ec;
-  return { items: items.slice(0,f.limit), total, truncated: total > f.limit };
+  const counts = { TASK: tc, DEADLINE: dc, HEARING: hc, EVENT: ec - hc };
+  return { items: items.slice(offset, offset + limit), total, truncated: total > offset + limit, counts, overdue: lt + ld + le };
 }
 
 export async function setActivityStatus(ctx: TenantContext, kind: ActivityKind, id: string, raw: string) {

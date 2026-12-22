@@ -24,18 +24,18 @@ const BTN = "flex h-8 min-w-8 items-center justify-center gap-1 rounded-md borde
  * "ir para a página" e, se `pageSize` e `pageSizes` vierem, o tamanho da página (`?tamanho=N`).
  * Os filtros em `params` são mantidos em todos os links e formulários.
  */
-export function Pagination({ basePath, params, page, pages, total, pageSize, pageSizes }: { basePath: string; params: Record<string, string | undefined>; page: number; pages: number; total: number; pageSize?: number; pageSizes?: readonly number[] }) {
-  const kept = Object.entries(params).filter((e): e is [string, string] => Boolean(e[1]) && e[0] !== "pagina");
+export function Pagination({ basePath, params, page, pages, total, pageSize, pageSizes, param = "pagina", label = "Paginação" }: { basePath: string; params: Record<string, string | undefined>; page: number; pages: number; total: number; pageSize?: number; pageSizes?: readonly number[]; param?: string; label?: string }) {
+  const kept = Object.entries(params).filter((e): e is [string, string] => Boolean(e[1]) && e[0] !== param);
   const href = (p: number) => {
     const sp = new URLSearchParams(kept);
-    if (p > 1) sp.set("pagina", String(p));
+    if (p > 1) sp.set(param, String(p));
     const qs = sp.toString();
     return qs ? `${basePath}?${qs}` : basePath;
   };
   const from = total === 0 ? 0 : pageSize ? (page - 1) * pageSize + 1 : undefined;
   const to = pageSize ? Math.min(total, page * pageSize) : undefined;
   return (
-    <nav aria-label="Paginação" className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted" data-testid="pagination">
+    <nav aria-label={label} className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted" data-testid="pagination">
       <span data-testid="pagination-summary">
         {from !== undefined && to !== undefined && total > 0 ? `${from}–${to} de ${total} resultado(s)` : `${total} resultado(s)`} · página {page} de {pages}
       </span>
@@ -66,9 +66,9 @@ export function Pagination({ basePath, params, page, pages, total, pageSize, pag
         {pages > 1 ? (
           <form method="get" action={basePath} className="flex items-center gap-1" aria-label="Ir para a página">
             {kept.map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
-            <label htmlFor="pagina-ir" className="sr-only">Ir para a página</label>
+            <label htmlFor={`${param}-ir`} className="sr-only">Ir para a página</label>
             <span aria-hidden>Ir para</span>
-            <input id="pagina-ir" name="pagina" type="number" inputMode="numeric" min={1} max={pages} defaultValue={page} className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-fg" />
+            <input id={`${param}-ir`} name={param} type="number" inputMode="numeric" min={1} max={pages} defaultValue={page} className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-fg" />
             <button type="submit" className={BTN}>Ir</button>
           </form>
         ) : null}

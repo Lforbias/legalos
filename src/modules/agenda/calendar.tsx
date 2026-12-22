@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { QuickComplete } from "./quick-complete";
 import type { Activity, ActivityKind } from "@/server/services/activity.service";
 
 /** Cor e nome de cada tipo de atividade. A cor é a mesma em todas as visões (legenda no topo). */
@@ -29,6 +30,9 @@ export function shortName(name: string | null): string | null {
   return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1]!.charAt(0)}.` : parts[0]!;
 }
 
+/** Tarefa, evento e audiência concluem com um clique; prazo exige conferência na ficha. */
+const completable = (i: Activity) => i.canWrite && i.kind !== "DEADLINE" && !isClosed(i);
+
 const isClosed = (i: Activity) => i.status === "DONE" || i.status === "CANCELED";
 export const isOverdue = (i: Activity, today: string) => !!i.date && i.date < today && !isClosed(i);
 
@@ -46,13 +50,16 @@ function tooltip(i: Activity): string {
 export function MonthChip({ item, today }: { item: Activity; today: string }) {
   const s = styleOf(item);
   const late = isOverdue(item, today);
+  const quick = completable(item);
   return (
+    <div className="flex min-w-0 items-center">
+    {quick ? <QuickComplete kind={item.kind as "TASK" | "EVENT"} id={item.id} title={item.title} size="chip" /> : null}
     <Link
       href={item.href}
       title={tooltip(item)}
       data-testid="agenda-chip"
       className={cn(
-        "flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs leading-5 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-primary",
+        "flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs leading-5 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-primary",
         isClosed(item) && "text-muted line-through",
       )}
     >
@@ -61,6 +68,7 @@ export function MonthChip({ item, today }: { item: Activity; today: string }) {
       {item.time ? <span className="shrink-0 tabular-nums text-muted">{item.time}</span> : null}
       <span className={cn("truncate", late && "font-medium text-danger")}>{tameCaps(item.title)}</span>
     </Link>
+    </div>
   );
 }
 
@@ -70,6 +78,7 @@ export function WeekItem({ item, today }: { item: Activity; today: string }) {
   const late = isOverdue(item, today);
   const who = shortName(item.assigneeName);
   return (
+    <div className="relative">
     <Link
       href={item.href}
       title={tooltip(item)}
@@ -87,7 +96,10 @@ export function WeekItem({ item, today }: { item: Activity; today: string }) {
       <span className={cn("mt-0.5 line-clamp-2 break-words font-medium text-fg", isClosed(item) && "line-through")}>{tameCaps(item.title)}</span>
       {item.caseTitle ? <span className="mt-0.5 block truncate text-muted">{tameCaps(item.caseTitle)}</span> : null}
       {who ? <span className="mt-0.5 block truncate text-muted">{who}</span> : null}
+      {completable(item) ? <span className="block h-7" aria-hidden /> : null}
     </Link>
+    {completable(item) ? <span className="absolute bottom-1 right-1"><QuickComplete kind={item.kind as "TASK" | "EVENT"} id={item.id} title={item.title} /></span> : null}
+    </div>
   );
 }
 
@@ -96,12 +108,15 @@ export function AgendaRow({ item, today }: { item: Activity; today: string }) {
   const s = styleOf(item);
   const late = isOverdue(item, today);
   return (
-    <li>
+    <li className="flex items-start">
+      <span className="flex w-10 shrink-0 justify-center pt-2">
+        {completable(item) ? <QuickComplete kind={item.kind as "TASK" | "EVENT"} id={item.id} title={item.title} /> : null}
+      </span>
       <Link
         href={item.href}
         title={tooltip(item)}
         data-testid="agenda-row"
-        className="grid grid-cols-[4.25rem_1fr] items-start gap-3 px-3 py-2.5 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-primary sm:grid-cols-[4.75rem_1fr_auto]"
+        className="grid min-w-0 flex-1 grid-cols-[4.25rem_1fr] items-start gap-3 pr-3 py-2.5 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-primary sm:grid-cols-[4.75rem_1fr_auto]"
       >
         <span className={cn("pt-0.5 text-xs font-medium tabular-nums", item.time ? "text-fg" : "text-muted")}>{item.time ?? (item.kind === "EVENT" ? "Dia todo" : "—")}</span>
         <span className="min-w-0">
@@ -124,25 +139,21 @@ export function AgendaRow({ item, today }: { item: Activity; today: string }) {
   );
 }
 
-/** Legenda com a contagem de cada tipo no período (e quantos estão atrasados). */
-export function AgendaSummary({ items, today, truncated }: { items: Activity[]; today: string; truncated: boolean }) {
-  const count = (k: ActivityKind) => items.filter((i) => i.kind === k && !i.hearing).length;
-  const hearings = items.filter((i) => i.hearing).length;
-  const late = items.filter((i) => isOverdue(i, today)).length;
+/** Legenda com a contagem real (do banco) de cada tipo e dos atrasados, independente da página exibida. */
+export function AgendaSummary({ counts, overdue }: { counts: Record<ActivityKind | "HEARING", number>; overdue: number }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted" aria-label="Resumo do período">
       {(Object.keys(KIND_STYLE) as ActivityKind[]).map((k) => (
         <span key={k} className="inline-flex items-center gap-1.5">
           <span className={cn("h-2 w-2 rounded-full", KIND_STYLE[k].dot)} aria-hidden />
-          <span className="font-medium text-fg tabular-nums">{count(k)}</span> {KIND_STYLE[k].plural.toLocaleLowerCase("pt-BR")}
+          <span className="font-medium text-fg tabular-nums">{counts[k]}</span> {KIND_STYLE[k].plural.toLocaleLowerCase("pt-BR")}
         </span>
       ))}
       <span className="inline-flex items-center gap-1.5">
         <span className={cn("h-2 w-2 rounded-full", HEARING_STYLE.dot)} aria-hidden />
-        <span className="font-medium text-fg tabular-nums">{hearings}</span> audiências
+        <span className="font-medium text-fg tabular-nums">{counts.HEARING}</span> audiências
       </span>
-      {late ? <span className="font-medium text-danger">{late} atrasado(s)</span> : null}
-      {truncated ? <span>Mostrando até 300; use os filtros para ver menos.</span> : null}
+      {overdue ? <span className="font-medium text-danger">{overdue} atrasado(s)</span> : null}
     </div>
   );
 }

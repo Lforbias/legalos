@@ -5,7 +5,9 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import { createEvent, deleteEvent, updateEvent } from "@/server/services/agenda.service";
+import { completeActivity, undoCompletion, type Completion } from "@/server/services/quick-complete.service";
 import { listCaseOptions } from "@/server/services/case.service";
+import { z } from "zod";
 import { listActiveMembers } from "@/server/services/members";
 import { listTaskLabels } from "@/server/services/task-extras.service";
 import { can } from "@/server/context";
@@ -51,5 +53,32 @@ export async function newActivityOptionsAction() {
     const { ctx } = await requireTenant();
     const [members, cases, labels] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([]), can(ctx, "tasks:read") ? listTaskLabels(ctx) : Promise.resolve([])]);
     return { types: activityTypes(ctx), members: members.map((m) => ({ id: m.id, name: m.name })), cases, labels, userId: ctx.userId, today: todayYmd(ctx.timezone) };
+  });
+}
+
+const completionSchema = z.object({ kind: z.enum(["TASK", "EVENT"]), id: z.uuid(), status: z.enum(["TODO", "IN_PROGRESS", "WAITING"]), stageId: z.uuid().nullable() });
+const touchActivity = () => {
+  touch();
+  revalidatePath("/tarefas", "layout");
+  revalidatePath("/agenda/[id]", "page");
+  revalidatePath("/processos/[id]", "page");
+};
+
+/** Concluir com um clique; devolve o necessário para desfazer. */
+export async function completeActivityAction(kind: string, id: string): Promise<ActionState<Completion>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const done = await completeActivity(ctx, parse(z.enum(["TASK", "EVENT"]), kind), parse(uuidSchema, id));
+    touchActivity();
+    return done;
+  });
+}
+
+export async function undoCompletionAction(input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await undoCompletion(ctx, parse(completionSchema, input));
+    touchActivity();
+    return undefined;
   });
 }
