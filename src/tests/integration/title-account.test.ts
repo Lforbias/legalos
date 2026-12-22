@@ -14,7 +14,10 @@ const TODAY = todayYmd("America/Sao_Paulo");
 const entry = (o: Record<string, unknown> = {}) => ({ kind: "RECEIVABLE", type: "FEE", description: "Honorários", amount: "500,00", issueDate: TODAY, dueDate: TODAY, accountId: "", categoryId: "", costCenterId: "", clientId: "", caseId: "", counterparty: "", notes: "", installments: "1", ...o });
 
 const fake = startFakeAsaas();
-beforeAll(async () => { __setFeeBaseForTests(await fake.start()); });
+beforeAll(async () => {
+  process.env.MFA_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64"); // o CI não tem .env: a chave do Asaas é cifrada
+  __setFeeBaseForTests(await fake.start());
+});
 afterAll(async () => { __setFeeBaseForTests(undefined); await fake.stop(); });
 
 async function office(label: string) {
