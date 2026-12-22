@@ -131,7 +131,7 @@ export function Topbar({
         <Search className="h-4 w-4" aria-hidden />
       </button>
 
-      {visibleKeys.includes("workspace") ? <Link href="/area-de-trabalho" aria-label="Abrir LegalOS Desktop" title="Abrir LegalOS Desktop" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium transition hover:bg-surface-2"><Command className="h-4 w-4" /><span className={wrapOnMobile ? "hidden sm:inline" : undefined}>Desktop</span></Link> : null}
+      {visibleKeys.includes("workspace") ? <Link href="/area-de-trabalho" aria-label="Abrir LegalOS Desktop" title="Abrir LegalOS Desktop" className={`h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium transition hover:bg-surface-2 ${wrapOnMobile ? "hidden sm:inline-flex" : "inline-flex"}`}><Command className="h-4 w-4" /><span>Desktop</span></Link> : null}
 
       <Menu
         label="Criação rápida"

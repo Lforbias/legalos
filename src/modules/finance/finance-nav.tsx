@@ -20,7 +20,7 @@ const ITEMS = [
 
 export function FinanceNav({ current }: { current: (typeof ITEMS)[number]["key"] }) {
   return (
-    <nav aria-label="Financeiro" className="mb-4 flex gap-1 overflow-x-auto border-b border-border">
+    <nav aria-label="Financeiro" className="mb-4 flex gap-1 overflow-x-auto border-b border-border md:flex-wrap">
       {ITEMS.filter((t) => t.key !== "conciliacao" || reconciliationEnabled()).map((t) => (
         <Link
           key={t.key}

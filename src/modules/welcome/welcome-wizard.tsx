@@ -157,6 +157,8 @@ function initials(name: string) {
 
 export function WelcomeWizard({ userName, emailVerified, initialStep, initialData, initialOffice, initialGift, initialActivationPath, initialPlanKey, checkoutSandboxReady }: { userName: string; emailVerified: boolean; initialStep: number; initialData: WelcomeProfile; initialOffice: WelcomeOfficeDraft; initialGift: GiftCodePreview | null; initialActivationPath: "TRIAL" | "GIFT" | "SUBSCRIPTION"; initialPlanKey: string; checkoutSandboxReady: boolean }) {
   const router = useRouter();
+  // Antes da hidratação, um clique ou texto digitado não chega ao estado do React e o botão fica travado: os campos só liberam depois.
+  const hydrated = React.useSyncExternalStore(() => () => {}, () => true, () => false);
   const [step, setStep] = React.useState(initialStep);
   const [direction, setDirection] = React.useState<"forward" | "back">("forward");
   const [data, setData] = React.useState<WelcomeProfile>(initialData);
@@ -305,6 +307,7 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
           {creating ? <CreatingOverlay activationPath={activationPath} /> : null}
 
           <div key={step} className={cn("rounded-3xl border border-border bg-surface/80 p-5 shadow-2xl shadow-black/10 backdrop-blur sm:p-8", direction === "forward" ? "welcome-step-forward" : "welcome-step-back")}>
+            <fieldset disabled={!hydrated} className="contents">
             {step === 1 ? (
               <div className="space-y-8">
                 <StepHeading title="Como você trabalha?" description="Isso adapta as sugestões iniciais. Dá para mudar depois." />
@@ -504,6 +507,7 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
                 </StepFooter>
               </div>
             ) : null}
+            </fieldset>
           </div>
         </div>
 

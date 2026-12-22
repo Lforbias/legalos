@@ -91,6 +91,25 @@ describe("Séries e etapas de workflow",()=>{
   expect(result.updated).toBe(2);
   expect((await db.task.findUniqueOrThrow({where:{id:occurrences[1]!.activityId}})).status).toBe("DONE");
  });
+ it("série de quem saiu da equipe: não materializa no nome dele e a passagem leva todas as ocorrências",async()=>{
+  const {repeatActivity}=await import("@/server/services/activity-series.service");
+  const {setMemberStatus}=await import("@/server/services/membership.service");
+  const {transferCare,handoffOverview}=await import("@/server/services/handoff.service");
+  const a=await makeOrgWithOwner("series-saida");
+  const gone=await addMember(a.org.id,"LAWYER","saiu");
+  const membership=await db.membership.findFirstOrThrow({where:{organizationId:a.org.id,userId:gone.user.id}});
+  const data={organizationId:a.org.id,dueDate:new Date("2027-01-10T00:00:00Z"),assigneeId:gone.user.id};
+  const moved=await db.task.create({data:{...data,title:"Rotina em série"}});
+  const late=await db.task.create({data:{...data,title:"Ainda sem série"}});
+  const series=await repeatActivity(a.ctx,"TASK",moved.id,{frequency:"MONTHLY",until:"2027-03-10"});
+  await setMemberStatus(a.ctx,membership.id,"SUSPENDED");
+  await expect(repeatActivity(a.ctx,"TASK",late.id,{frequency:"MONTHLY",until:"2027-03-10"})).rejects.toThrow(/inválido/);
+  const pending=await handoffOverview(a.ctx,membership.id);
+  await transferCare(a.ctx,{membershipId:membership.id,kind:"DEPARTURE",items:pending.tasks.map(t=>({type:"task" as const,id:t.id,toUserId:a.ctx.userId}))});
+  const ids=(await db.activityOccurrence.findMany({where:{seriesId:series.id}})).map(o=>o.activityId);
+  expect(ids).toHaveLength(3);
+  expect(await db.task.count({where:{id:{in:ids},assigneeId:a.ctx.userId}})).toBe(3);
+ });
  it("executa pacote atomicamente e libera etapa após conclusão, mantendo o bloqueio nos serviços",async()=>{
   const {savePackage,runPackage}=await import("@/server/services/workflow-package.service");
   const a=await makeOrgWithOwner("dependencies"),b=await makeOrgWithOwner("dependencies-other");

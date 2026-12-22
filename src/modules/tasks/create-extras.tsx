@@ -70,7 +70,7 @@ export function ChecklistBuilder({ value, onChange, disabled }: { value: Checkli
           value={value.next}
           maxLength={500}
           disabled={full}
-          placeholder={full ? "Limite de 30 itens" : "Novo item (Enter adiciona)"}
+          placeholder={full ? "Limite de 30 itens" : "Novo item"}
           onChange={(e) => onChange({ ...value, next: e.target.value })}
           onKeyDown={(e) => {
             if (e.key !== "Enter") return;

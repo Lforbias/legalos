@@ -77,7 +77,7 @@ export function DocumentsPanel({
         description={description}
         action={
           canWrite ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Link href={owner.caseId ? `/documentos/gerar?processo=${owner.caseId}` : `/documentos/gerar?cliente=${owner.clientId}`} className="inline-flex h-8 items-center rounded-md border border-border bg-surface-2 px-3 text-sm hover:bg-surface-3">Gerar de modelo</Link>
               <input
                 ref={inputRef}
