@@ -19,7 +19,7 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { formatCnj, CNJ_SEGMENTS, isValidCnj, parseCnj } from "@/lib/validation/br-documents";
 import { uuidSchema } from "@/lib/validation/common";
 import { formatMoneyBR } from "@/lib/validation/money";
-import { ArchiveCaseButton, MembersPanel, NoteForm, PartiesPanel, StatusControl } from "@/modules/cases/case-panels";
+import { ArchiveCaseButton, MembersPanel, NoteForm, PartiesPanel } from "@/modules/cases/case-panels";
 import { CASE_STATUS_LABEL } from "@/modules/cases/schemas";
 import { CaseShareToggle } from "@/modules/portal/share-toggle";
 import { listPetitions } from "@/server/services/petition.service";
@@ -29,7 +29,7 @@ import { LegalMailHistoryButton } from "@/modules/legalmail/history-button";
 import { canReadLegalMailInFunc, canSyncLegalMailHistory } from "@/server/legalmail-access";
 import { listCaseNoticesForFunc } from "@/server/services/notice.service";
 import { formatYmd } from "@/lib/dates/ymd";
-import { AcervoButton, CaseNotesPanel, CustomValuesCard } from "@/modules/cases/extras-ui";
+import { CaseNotesPanel, CustomValuesCard } from "@/modules/cases/extras-ui";
 import { listCaseNotes, listNoteHistory } from "@/server/services/case-note.service";
 import { listCustomFields } from "@/server/services/custom-field.service";
 import { DocumentsPanel } from "@/modules/documents/documents-panel";
@@ -42,9 +42,6 @@ import { CASE_EVENTS_MAX, CASE_EVENTS_PAGE, countCaseEvents, getCase, listAssign
 import { listDocuments } from "@/server/services/document.service";
 import { SendClientCard } from "@/modules/whatsapp/send-client-card";
 import { caseMessageTargets } from "@/server/services/chat-send.service";
-import { RunPackageCard } from "@/modules/kanban/packages-ui";
-import { listPackages, listRunsForCase } from "@/server/services/workflow-package.service";
-import { listBoards } from "@/server/services/kanban.service";
 import { todayYmd } from "@/lib/dates/ymd";
 import { APPEAL_STATUS_LABEL, DEGREE_LABEL } from "@/modules/cases/case-extras-schemas";
 import { AppealForm, EditableAppeal, IndexTools, LinkForm, RemoveAppeal, RemoveLink, ValuationForm } from "@/modules/cases/more-ui";
@@ -73,9 +70,8 @@ import { CaseChatPanel } from "@/modules/whatsapp/case-chat-panel";
 import { TjspEprocSyncButton } from "@/modules/cases/tjsp-eproc-sync-button";
 import { CaseCourtMenu, CourtLinkBadge } from "@/modules/cases/case-court-menu";
 import { CaseCoverageLine } from "@/modules/court-catalog/coverage-panel";
-import { JurimetryCard } from "@/modules/jurimetry/jurimetry-card";
 import { caseCoverage } from "@/server/services/court-linkage.service";
-import { instancesForEvents, INSTANCE_ORDER } from "@/server/services/case-monitoring.service";
+import { instancesForEvents } from "@/server/services/case-monitoring.service";
 
 export const metadata: Metadata = { title: "Processo" };
 
@@ -95,7 +91,7 @@ export default async function CaseDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ aba?: string; fonte?: string; conversa?: string; limite?: string }>;
+  searchParams: Promise<{ aba?: string; conversa?: string; limite?: string; nota?: string }>;
 }) {
   const { ctx, organization } = await requireTenant();
   if (!can(ctx, "cases:read")) return <AccessDenied />;
@@ -109,16 +105,17 @@ export default async function CaseDetailPage({
   const showDatajud = Boolean(dj?.keyConfigured && dj.orgEnabled);
   const mni = BOX_AVAILABLE && canWrite && c.number && !c.confidential ? await connectionForCase(ctx, c.id).catch(() => null) : null;
   const canDocs = can(ctx, "documents:read");
-  const canTasks = can(ctx, "tasks:read");
   const canSyncLegalMail = canWrite && Boolean(c.number && isValidCnj(c.number)) && await canSyncLegalMailHistory(ctx);
   const canNotices = can(ctx, "inbox:read") || await canReadLegalMailInFunc(ctx);
   const canPetitions = can(ctx, "petitions:read");
+  // Notas novas vão no histórico; a aba só aparece onde já há algo escrito, para nada se perder (texto, anexos e histórico).
+  const [caseNotes, noteHistory] = await Promise.all([listCaseNotes(ctx, c.id), listNoteHistory(ctx, c.id)]);
   const tabs = [
     { key: "resumo", label: "Resumo" },
     { key: "partes", label: "Partes", count: c.parties.length },
     { key: "historico", label: "Atividades e histórico" },
     { key: "andamentos", label: "Movimentações do tribunal" },
-    { key: "notas", label: "Notas" },
+    ...(caseNotes.length || noteHistory.length ? [{ key: "notas", label: "Notas" }] : []),
     { key: "publicacoes", label: "Publicações" },
     ...(canNotices ? [{ key: "intimacoes", label: "Intimações" }] : []),
     ...(canDocs ? [{ key: "documentos", label: "Documentos" }] : []),
@@ -140,8 +137,6 @@ export default async function CaseDetailPage({
   const caseNotices = tab === "intimacoes" && canNotices ? await listCaseNoticesForFunc(ctx, c.id) : null;
   const publicNotices = tab === "publicacoes" ? await listPublicDjenNoticesForCase(ctx, c.id) : null;
   const casePetitions = tab === "peticoes" && canPetitions ? await listPetitions(ctx, { caseId: c.id }) : null;
-  const caseNotes = tab === "notas" ? await listCaseNotes(ctx, c.id) : null;
-  const noteHistory = tab === "notas" ? await listNoteHistory(ctx, c.id) : [];
   const customDefs = tab === "resumo" ? await listCustomFields(ctx) : [];
   const appealsData = tab === "recursos" ? await listAppeals(ctx, c.id) : null;
   const linksData = tab === "recursos" ? await listCaseLinks(ctx, c.id) : null;
@@ -175,7 +170,7 @@ export default async function CaseDetailPage({
                 <Lock className="mr-1 h-3 w-3" aria-hidden /> Sigiloso
               </Badge>
             ) : null}
-            <Badge tone={TONE[c.status]}>{CASE_STATUS_LABEL[c.status]}</Badge>
+            {c.status !== "ACTIVE" && !canWrite ? <Badge tone={TONE[c.status]}>{CASE_STATUS_LABEL[c.status]}</Badge> : null}
             {c.archivedAt ? <Badge>Acervo</Badge> : null}
             {can(ctx, "ai:use") ? (
               <PageActionsMenu label="Mais ações do processo" items={[
@@ -190,7 +185,7 @@ export default async function CaseDetailPage({
             {mni ? <MniConsultButton caseId={c.id} label={mni.label} /> : null}
             {mni && can(ctx, "documents:write") ? <MniAutosButton caseId={c.id} label={mni.label} /> : null}
             {c.number ? <span className="inline-flex items-center gap-1 text-xs text-muted"><CourtLinkBadge monitoring={c.courtMonitoring} />{c.courtMonitoring ? "Vinculado ao tribunal" : "Desvinculado do tribunal"}</span> : null}
-            {canWrite ? <CaseCourtMenu caseId={c.id} monitoring={c.courtMonitoring} closed={c.status === "CLOSED"} canWrite={canWrite} /> : null}
+            {canWrite ? <CaseCourtMenu caseId={c.id} monitoring={c.courtMonitoring} status={c.status} inAcervo={c.archivedAt !== null} canWrite={canWrite} /> : null}
             {watch ? <div className="basis-full"><CaseCoverageLine data={watch} /></div> : null}
           </div>
         }
@@ -199,7 +194,6 @@ export default async function CaseDetailPage({
       <dl className="-mt-3 mb-5 space-y-1 text-sm" data-testid="case-facts">
         {[
           ["Cliente", ourClients.length ? ourClients.map((p, i) => <React.Fragment key={p.id}>{i ? ", " : null}{can(ctx, "clients:read") ? <Link href={`/clientes/${p.client!.id}`} className="hover:underline">{p.client!.name}</Link> : p.client!.name}</React.Fragment>) : null],
-          ["Status", CASE_STATUS_LABEL[c.status]],
           ["Responsável", responsible?.user.name],
           ["Criado por", createdBy],
         ].map(([label, value]) => (
@@ -210,6 +204,14 @@ export default async function CaseDetailPage({
         ))}
       </dl>
       <CaseSectionsNav base={`/processos/${c.id}`} current={tab} tabs={tabs} />
+
+      {tab === "historico" || tab === "andamentos" ? (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Visão do histórico">
+          {[{ key: "historico", label: "Tudo" }, { key: "andamentos", label: "Movimentações do tribunal" }].map((v) => (
+            <Link key={v.key} href={`/processos/${c.id}?aba=${v.key}`} aria-current={tab === v.key ? "true" : undefined} className={`rounded-full border px-3 py-1 text-sm ${tab === v.key ? "border-primary bg-info-bg text-primary-text" : "border-border text-muted hover:text-fg"}`}>{v.label}</Link>
+          ))}
+        </div>
+      ) : null}
 
       {tab === "resumo" ? (
         <div className="grid gap-4 lg:grid-cols-3">
@@ -274,14 +276,6 @@ export default async function CaseDetailPage({
                 </CardBody>
               </Card>
             ) : null}
-            <Card>
-              <CardHeader title="Situação" />
-              <CardBody className="space-y-2">
-                <StatusControl caseId={c.id} status={c.status} canWrite={canWrite} />
-                <p className="text-xs text-muted">Cada alteração é registrada na linha do tempo e na auditoria.</p>
-                {canWrite ? <AcervoButton caseId={c.id} inAcervo={c.archivedAt !== null} /> : null}
-              </CardBody>
-            </Card>
             <CustomValuesCard
               caseId={c.id}
               canWrite={canWrite}
@@ -297,7 +291,6 @@ export default async function CaseDetailPage({
                 </CardBody>
               </Card>
             ) : null}
-            {c.number ? <JurimetryCard caseId={c.id} unit={c.courtUnit} defaultTheme={(c.subject ?? "").split(/[;,\n]/)[0]!.trim().slice(0, 60)} /> : null}
             <Card>
               <CardHeader title="Registro" />
               <CardBody className="space-y-1 text-xs text-muted">
@@ -320,9 +313,8 @@ export default async function CaseDetailPage({
         </section>
       ) : null}
 
-      {tab === "notas" && caseNotes ? (
+      {tab === "notas" ? (
         <CaseNotesPanel
-          caseId={c.id}
           canWrite={canWrite}
           tz={tz}
           notes={caseNotes.map((n) => ({ id: n.id, title: n.title, body: n.body, pinned: n.pinned, authorName: n.authorName, createdAt: n.createdAt.toISOString(), bulk: n.bulkId !== null, attachments: n.attachments }))}
@@ -398,7 +390,7 @@ export default async function CaseDetailPage({
         />
       ) : null}
 
-      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} source={sp.fonte} limit={Number(sp.limite) || CASE_EVENTS_PAGE} canWrite={canWrite} taskAssigneeId={can(ctx, "tasks:write") ? ctx.userId : undefined} orgName={organization.name} /> : null}
+      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} limit={Number(sp.limite) || CASE_EVENTS_PAGE} canWrite={canWrite} orgName={organization.name} /> : null}
 
       {tab === "documentos" && canDocs ? (
         <LinkedDocumentsCard
@@ -546,14 +538,6 @@ export default async function CaseDetailPage({
         </div>
       ) : null}
 
-      {tab === "historico" || tab === "andamentos" ? (
-        <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Visão do histórico">
-          {[{ key: "historico", label: "Tudo" }, { key: "andamentos", label: "Movimentações do tribunal" }].map((v) => (
-            <Link key={v.key} href={`/processos/${c.id}?aba=${v.key}`} aria-current={tab === v.key ? "true" : undefined} className={`rounded-full border px-3 py-1 text-sm ${tab === v.key ? "border-primary bg-info-bg text-primary-text" : "border-border text-muted hover:text-fg"}`}>{v.label}</Link>
-          ))}
-        </div>
-      ) : null}
-
       {tab === "historico" ? <div className="mb-4"><CasePendingCard ctx={ctx} caseId={c.id} tz={tz} /></div> : null}
 
       {tab === "historico" && history ? (
@@ -561,7 +545,7 @@ export default async function CaseDetailPage({
           <CardHeader title="Histórico" description="Tudo o que aconteceu no processo, do mais recente ao mais antigo: andamentos, tarefas, prazos, petições, documentos e anotações. Documentos abrem no painel à direita." />
           {canWrite ? (
             <div className="px-4 pb-1 sm:px-5">
-              <details className="rounded-lg border border-border bg-surface-2 px-3 py-2">
+              <details id="nova-anotacao" open={sp.nota === "1"} className="rounded-lg border border-border bg-surface-2 px-3 py-2">
                 <summary className="cursor-pointer text-sm font-medium text-primary-text">+ Nova anotação</summary>
                 <div className="pt-3"><NoteForm caseId={c.id} taskAssigneeId={can(ctx, "tasks:write") ? ctx.userId : undefined} /></div>
               </details>
@@ -571,18 +555,6 @@ export default async function CaseDetailPage({
             <ConsolidatedHistoryPanel items={history} timezone={tz} />
           </CardBody>
         </Card>
-      ) : null}
-
-      {tab === "historico" && canTasks && can(ctx, "tasks:write") ? (
-        <div className="mt-4">
-          <RunPackageCard
-            caseId={c.id}
-            packages={(await listPackages(ctx, { onlyActive: true })).map((p) => ({ id: p.id, name: p.name, steps: p.steps.map((st) => ({ id: st.id, title: st.title, ask: st.ask ?? "" })) }))}
-            boards={(await listBoards(ctx)).map((b) => ({ id: b.id, name: b.name }))}
-            today={todayYmd(ctx.timezone)}
-            history={(await listRunsForCase(ctx, c.id)).map((r) => ({ id: r.id, name: r.name, taskCount: r.taskCount, when: formatDateTime(r.createdAt) }))}
-          />
-        </div>
       ) : null}
 
       {tab === "equipe" ? (
@@ -598,66 +570,35 @@ export default async function CaseDetailPage({
   );
 }
 
-async function Timeline({ caseId, ctx, tz, source, limit, canWrite, taskAssigneeId, orgName }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; source?: string; limit: number; canWrite: boolean; taskAssigneeId?: string; orgName: string }) {
-  const filter = source === "IMPORTED" || source === "INTERNAL" || source === "AUTOMATIC" ? source : undefined;
-  const [events, totalEvents] = await Promise.all([listCaseEvents(ctx, caseId, filter, limit), countCaseEvents(ctx, caseId, filter)]);
-  const fonteQs = filter ? `&fonte=${filter}` : "";
+async function Timeline({ caseId, ctx, tz, limit, canWrite, orgName }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; limit: number; canWrite: boolean; orgName: string }) {
+  const [events, totalEvents] = await Promise.all([listCaseEvents(ctx, caseId, undefined, limit), countCaseEvents(ctx, caseId)]);
   const nextLimit = Math.min(Math.max(limit, CASE_EVENTS_PAGE) + CASE_EVENTS_PAGE, CASE_EVENTS_MAX);
   const instances = await instancesForEvents(ctx, caseId, events);
   const targets = can(ctx, "whatsapp:read") ? await caseMessageTargets(ctx, caseId, orgName) : [];
   const ai = await movementAiAvailability(ctx, caseId);
-  const filters = [
-    { key: undefined, label: "Tudo" },
-    { key: "INTERNAL", label: "Registros internos" },
-    { key: "AUTOMATIC", label: "Automáticos" },
-    { key: "IMPORTED", label: "Importados do tribunal" },
-  ] as const;
   return (
-    <div className="space-y-4">
-      {canWrite ? (
-        <Card id="nova-anotacao">
-          <CardHeader title="Nova anotação" description="Registro interno do escritório, identificado como tal na linha do tempo." />
-          <CardBody>
-            <NoteForm caseId={caseId} taskAssigneeId={taskAssigneeId} />
-          </CardBody>
-        </Card>
-      ) : null}
-      <Card>
-        <CardHeader title="Linha do tempo" description="Eventos e documentos vinculados, organizados como uma árvore. Abra um evento para visualizar os arquivos capturados." />
-        <CardBody>
-          <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por origem">
-            {filters.map((f) => (
-              <Link
-                key={f.label}
-                href={`/processos/${caseId}?aba=andamentos${f.key ? `&fonte=${f.key}` : ""}`}
-                aria-current={filter === f.key ? "true" : undefined}
-                className={`rounded-full border px-2.5 py-1 text-xs ${filter === f.key ? "border-primary bg-info-bg text-primary-text" : "border-border text-muted hover:text-fg"}`}
-              >
-                {f.label}
-              </Link>
-            ))}
-          </div>
-          {ai.notice && events.some((e) => e.source === "IMPORTED") ? <p className="mb-3 text-xs text-muted" data-testid="movement-ai-notice">{ai.notice}</p> : null}
-          <TimelineTree
-            timezone={tz}
-            events={events.map(({ aiInterpretation, ...event }) => ({ ...event, occurredAt: event.occurredAt.toISOString(), instance: instances.get(event.id) ?? "Instância não informada", interpretation: ai.confidential ? null : cachedInterpretation({ ...event, aiInterpretation }) }))}
-            canInterpret={ai.canAsk}
-            instanceOrder={[...INSTANCE_ORDER]}
-            caseId={caseId}
-            canWrite={canWrite}
-            clientTargets={targets}
-          />
-          {totalEvents > 0 ? (
-            <p className="mt-3 text-xs text-muted" data-testid="timeline-count">
-              Mostrando {events.length.toLocaleString("pt-BR")} de {totalEvents.toLocaleString("pt-BR")} movimentações (as mais recentes primeiro).
-              {events.length < totalEvents && events.length < CASE_EVENTS_MAX ? (
-                <> <Link className="font-medium text-primary-text hover:underline" data-testid="timeline-more" href={`/processos/${caseId}?aba=andamentos${fonteQs}&limite=${nextLimit}`}>Mostrar mais antigas</Link></>
-              ) : null}
-              {events.length < totalEvents && events.length >= CASE_EVENTS_MAX ? <> Este é o máximo exibido de uma vez; filtre por origem para ver as demais.</> : null}
-            </p>
-          ) : null}
-        </CardBody>
-      </Card>
-    </div>
+    <Card>
+      <CardHeader title="Linha do tempo" description="Tudo numa lista só, do mais recente ao mais antigo. Abra um evento para visualizar os arquivos capturados." />
+      <CardBody>
+        {ai.notice && events.some((e) => e.source === "IMPORTED") ? <p className="mb-3 text-xs text-muted" data-testid="movement-ai-notice">{ai.notice}</p> : null}
+        <TimelineTree
+          timezone={tz}
+          events={events.map(({ aiInterpretation, ...event }) => ({ ...event, occurredAt: event.occurredAt.toISOString(), instance: instances.get(event.id), interpretation: ai.confidential ? null : cachedInterpretation({ ...event, aiInterpretation }) }))}
+          canInterpret={ai.canAsk}
+          caseId={caseId}
+          canWrite={canWrite}
+          clientTargets={targets}
+        />
+        {totalEvents > 0 ? (
+          <p className="mt-3 text-xs text-muted" data-testid="timeline-count">
+            Mostrando {events.length.toLocaleString("pt-BR")} de {totalEvents.toLocaleString("pt-BR")} movimentações (as mais recentes primeiro).
+            {events.length < totalEvents && events.length < CASE_EVENTS_MAX ? (
+              <> <Link scroll={false} className="font-medium text-primary-text hover:underline" data-testid="timeline-more" href={`/processos/${caseId}?aba=andamentos&limite=${nextLimit}`}>Mostrar mais antigas</Link></>
+            ) : null}
+            {events.length < totalEvents && events.length >= CASE_EVENTS_MAX ? <> Este é o máximo exibido de uma vez.</> : null}
+          </p>
+        ) : null}
+      </CardBody>
+    </Card>
   );
 }

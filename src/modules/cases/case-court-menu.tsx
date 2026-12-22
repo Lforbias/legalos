@@ -6,10 +6,13 @@ import { useRouter } from "next/navigation";
 import { GitBranch, MoreHorizontal, NotebookPen, Pencil, Power, Rss, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { changeCaseStatusAction } from "./actions";
+import { StatusControl } from "./case-panels";
+import { AcervoButton } from "./extras-ui";
 import { setCourtMonitoringAction } from "./monitoring-actions";
 
-/** Menu do processo (como no Astrea): histórico manual, desdobramento, vincular/desvincular do tribunal, encerrar, editar. */
-export function CaseCourtMenu({ caseId, monitoring, closed, canWrite }: { caseId: string; monitoring: boolean; closed: boolean; canWrite: boolean }) {
+/** Menu do processo (como no Astrea): situação e acervo (único lugar), histórico manual, desdobramento, vincular/desvincular do tribunal, encerrar, editar. */
+export function CaseCourtMenu({ caseId, monitoring, status, inAcervo, canWrite }: { caseId: string; monitoring: boolean; status: string; inAcervo: boolean; canWrite: boolean }) {
+  const closed = status === "CLOSED";
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [confirm, setConfirm] = React.useState<null | "unlink" | "close">(null);
@@ -34,8 +37,13 @@ export function CaseCourtMenu({ caseId, monitoring, closed, canWrite }: { caseId
     <div ref={ref} className="relative">
       <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><MoreHorizontal className="h-4 w-4" aria-hidden />Gerenciar</Button>
       {open ? (
-        <div role="menu" className="absolute right-0 z-20 mt-1 w-72 rounded-lg border border-border bg-surface p-1 shadow-lg">
-          <Link role="menuitem" className={item} href={`/processos/${caseId}?aba=andamentos#nova-anotacao`} onClick={() => setOpen(false)}><NotebookPen className="h-4 w-4" aria-hidden />Adicionar histórico manual</Link>
+        <div role="menu" className="absolute right-0 z-20 mt-1 max-h-[70vh] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-lg">
+          <div className="space-y-2 border-b border-border px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 text-sm"><span aria-hidden>Situação</span><StatusControl caseId={caseId} status={status} canWrite={canWrite} /></div>
+            <p className="text-xs text-muted">Cada alteração é registrada na linha do tempo e na auditoria.</p>
+            <AcervoButton caseId={caseId} inAcervo={inAcervo} />
+          </div>
+          <Link role="menuitem" className={item} href={`/processos/${caseId}?aba=historico&nota=1#nova-anotacao`} onClick={() => setOpen(false)}><NotebookPen className="h-4 w-4" aria-hidden />Adicionar histórico manual</Link>
           <Link role="menuitem" className={item} href={`/processos/${caseId}?aba=recursos`} onClick={() => setOpen(false)}><GitBranch className="h-4 w-4" aria-hidden />Criar desdobramento (recurso ou apenso)</Link>
           {monitoring ? (
             confirm === "unlink" ? (

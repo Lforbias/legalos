@@ -171,7 +171,10 @@ describe("2.0-F5 — processo mais rico", () => {
 
   it("histórico consolidado: junta fontes, ordena do mais novo e respeita permissão de cada fonte", async () => {
     await createTask(A.ctx, { title: "Protocolar contrarrazões", description: "", priority: "NORMAL", status: "TODO", dueDate: addDays(TODAY, 3), assigneeId: "", caseId: main.id, clientId: "" } as never);
+    await createEntry(A.ctx, { kind: "PAYABLE", type: "EXPENSE", description: "Custas do recurso", amount: "50,00", issueDate: TODAY, dueDate: TODAY, accountId: "", categoryId: "", costCenterId: "", clientId: "", caseId: main.id, counterparty: "", notes: "", installments: "1" });
     const h = await consolidatedHistory(A.ctx, main.id);
+    // cobrança (a receber) fica só no Financeiro
+    expect(h.some((i) => i.title.includes("Parcela 1"))).toBe(false);
     const sources = new Set(h.map((i) => i.source));
     for (const s of ["Registro", "Recurso", "Tarefa", "Financeiro"]) expect(sources.has(s)).toBe(true);
     expect([...h].sort((a, b) => (a.at < b.at ? 1 : -1))).toEqual(h);

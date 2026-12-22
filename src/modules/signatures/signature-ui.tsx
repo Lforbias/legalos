@@ -73,7 +73,8 @@ export function SignatureForm({ clientId, caseId, clientLabel, caseLabel, defaul
           {SIGNATURE_REMIND_OPTIONS.map((o) => <option key={o.hours} value={o.hours}>{o.label}</option>)}
         </Select>
       </Field>
-      <div className="sm:col-span-2"><Field label="Observações (opcional)" htmlFor="sig-notes"><Textarea id="sig-notes" rows={2} value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} maxLength={2000} /></Field></div>
+      {/* na aba Documentos do processo não há campo de observação: anotações vão no histórico */}
+      {caseId ? null : <div className="sm:col-span-2"><Field label="Observações (opcional)" htmlFor="sig-notes"><Textarea id="sig-notes" rows={2} value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} maxLength={2000} /></Field></div>}
       <div className="sm:col-span-2"><Button type="submit" loading={run.pending}>Registrar envio para assinatura</Button></div>
     </form>
   );

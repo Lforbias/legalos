@@ -80,19 +80,26 @@ test("clientes e processos: validação, cadastro, linha do tempo, documento e i
   // linha do tempo: anotação interna e mudança de situação (automática)
   await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Atividades e histórico", exact: true }).first().click();
   await page.getByRole("link", { name: "Movimentações do tribunal" }).click();
+  // o seletor de visão fica sempre no topo; a anotação tem um lugar só (o histórico)
+  await expect(page.getByLabel("Anotação", { exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Tudo", exact: true }).click();
+  await page.getByText("+ Nova anotação").click();
   await page.getByLabel("Anotação", { exact: true }).fill("Cliente enviou os documentos pelo WhatsApp.");
   await page.getByRole("button", { name: "Registrar anotação" }).click();
   await expect(page.getByText("Cliente enviou os documentos pelo WhatsApp.")).toBeVisible();
+  await page.getByRole("link", { name: "Movimentações do tribunal" }).click();
   await expect(page.getByText("Registro interno").first()).toBeVisible();
   await expect(page.getByText("Processo judicial cadastrado no sistema")).toBeVisible();
   await page.goto(`${caseUrl}`);
+  await expect(page.getByLabel("Situação do processo")).toHaveCount(0);
+  await page.getByRole("button", { name: "Gerenciar" }).click();
   await page.getByLabel("Situação do processo").selectOption("SUSPENDED");
+  await expect(page.getByLabel("Situação do processo")).toHaveValue("SUSPENDED");
   await page.getByRole("navigation", { name: "Seções do processo" }).getByRole("link", { name: "Atividades e histórico", exact: true }).first().click();
   await page.getByRole("link", { name: "Movimentações do tribunal" }).click();
   await expect(page.getByText('Situação alterada para "Suspenso"')).toBeVisible();
-  // filtro por origem: nada foi importado de tribunal
-  await page.getByRole("link", { name: "Importados do tribunal" }).click();
-  await expect(page.getByText("Nenhum evento para este filtro.")).toBeVisible();
+  // lista única: sem separação por origem
+  await expect(page.getByRole("group", { name: "Filtrar por origem" })).toHaveCount(0);
 
   // ---- documento: tipo inválido recusado; PDF aceito e baixado ----
   await page.goto(`${caseUrl}?aba=documentos`);
