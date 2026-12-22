@@ -1,4 +1,5 @@
 import { parseCnj } from "@/lib/validation/br-documents";
+import { grauLabel } from "./labels";
 
 const UF = ["ac", "al", "ap", "am", "ba", "ce", "dft", "es", "go", "ma", "mt", "ms", "mg", "pa", "pb", "pr", "pe", "pi", "rj", "rn", "rs", "ro", "rr", "sc", "se", "sp", "to"];
 
@@ -24,6 +25,7 @@ export function datajudAlias(cnj: string): string | null {
 }
 
 export type DatajudMovement = { code: number | null; name: string; at: Date; complements: string[] };
+export type DatajudInstance = { grau: string | null; classe: string | null; orgaoJulgador: string | null; movements: number };
 export type DatajudResult = {
   alias: string;
   found: boolean;
@@ -33,37 +35,83 @@ export type DatajudResult = {
   assuntos: string[];
   ajuizadoEm: Date | null;
   movements: DatajudMovement[];
+  /** Um item por registro devolvido (1º grau, 2º grau, juizado…). */
+  instances?: DatajudInstance[];
+  /** Preenchido quando o CNJ devolveu só parte dos dados: o que veio vale, mas pode faltar andamento. */
+  warning?: string | null;
 };
 
 export type DatajudErrorCode = "TIMEOUT" | "NETWORK" | "AUTH" | "RATE_LIMIT" | "UNAVAILABLE" | "INVALID_RESPONSE" | "CONFIG";
 export class DatajudError extends Error {
-  constructor(message: string, readonly code: DatajudErrorCode = "CONFIG") { super(message); this.name = "DatajudError"; }
+  constructor(message: string, readonly code: DatajudErrorCode = "CONFIG", readonly retryable = false) { super(message); this.name = "DatajudError"; }
 }
+
+/** Tempos das consultas. O CNJ é lento e recusa consultas quando está cheio: vale esperar e tentar de novo. */
+export type DatajudRequestOptions = {
+  /** Teto da consulta inteira, somando tentativas e esperas. */
+  totalMs?: number;
+  /** Teto de cada tentativa. */
+  attemptMs?: number;
+  /** Espera antes de cada nova tentativa; o tamanho da lista define quantas novas tentativas existem. */
+  delaysMs?: number[];
+};
+const BACKGROUND: Required<DatajudRequestOptions> = { totalMs: 300_000, attemptMs: 150_000, delaysMs: [5_000, 15_000, 30_000, 60_000, 60_000] };
+
+const PARTIAL_WARNING = "O CNJ devolveu apenas parte dos dados desta consulta. O que chegou foi importado; o sistema vai consultar de novo para completar.";
+const BUSY = "O DataJud está sobrecarregado e recusou a consulta (fila cheia no CNJ).";
+
 /** Só mensagens fixas: respostas do provedor e credenciais nunca chegam à interface/auditoria. */
-async function requestDatajud(alias: string, key: string, body: object): Promise<unknown> {
+async function attemptDatajud(alias: string, key: string, body: object, timeoutMs: number, allowPartial: boolean): Promise<{ json: unknown; partial: boolean }> {
   try {
     const res = await fetch(`${baseUrl()}/api_publica_${alias}/_search`, {
       method: "POST", headers: { "content-type": "application/json", authorization: `APIKey ${key}` },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(30_000), cache: "no-store",
+      body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs), cache: "no-store",
     });
     if (res.status === 403) throw new DatajudError("O DataJud recusou o acesso à API. Confira a chave e as permissões de acesso do servidor.", "AUTH");
     if (res.status === 401) throw new DatajudError("O DataJud recusou a chave configurada. Confira a chave pública vigente do CNJ em Integrações.", "AUTH");
-    if (res.status === 429) throw new DatajudError("O DataJud limitou as consultas. Aguarde alguns minutos antes de tentar novamente.", "RATE_LIMIT");
-    if (!res.ok) throw new DatajudError(`O DataJud está indisponível para esta consulta (HTTP ${res.status}). Tente novamente mais tarde.`, "UNAVAILABLE");
+    if (res.status === 429) throw new DatajudError("O DataJud limitou as consultas (HTTP 429).", "RATE_LIMIT", true);
+    if (!res.ok) {
+      if ((await res.text().catch(() => "")).includes("es_rejected_execution_exception")) throw new DatajudError(BUSY, "UNAVAILABLE", true);
+      if (res.status === 504) throw new DatajudError("O servidor do CNJ demorou demais para responder (HTTP 504).", "TIMEOUT", true);
+      throw new DatajudError(`O DataJud está indisponível para esta consulta (HTTP ${res.status}).`, "UNAVAILABLE", res.status === 502 || res.status === 503);
+    }
     let json: unknown;
     try { json = await res.json(); }
     catch (e) {
       if (e instanceof Error && ["TimeoutError", "AbortError"].includes(e.name)) throw e;
       throw new DatajudError("O DataJud retornou uma resposta inválida. Nenhum andamento foi importado.", "INVALID_RESPONSE");
     }
-    const data = json as { hits?: { hits?: unknown }; timed_out?: boolean; _shards?: { failed?: number } } | null;
+    const data = json as { hits?: { hits?: unknown }; timed_out?: boolean; _shards?: { failed?: number; failures?: unknown } } | null;
     if (!data || !Array.isArray(data.hits?.hits)) throw new DatajudError("O DataJud retornou uma resposta inválida. Nenhum andamento foi importado.", "INVALID_RESPONSE");
-    if (data.timed_out || (data._shards?.failed ?? 0) > 0) throw new DatajudError("O DataJud retornou dados incompletos. Tente novamente; a consulta não foi concluída.", "UNAVAILABLE");
-    return json;
+    const partial = Boolean(data.timed_out) || (data._shards?.failed ?? 0) > 0;
+    // Parcial e vazio não prova que o processo não existe: é falha, não "não encontrado".
+    if (partial && (!allowPartial || data.hits.hits.length === 0)) {
+      if (JSON.stringify(data._shards?.failures ?? "").includes("es_rejected_execution_exception")) throw new DatajudError(BUSY, "UNAVAILABLE", true);
+      throw new DatajudError("O DataJud retornou dados incompletos; a consulta não foi concluída.", "UNAVAILABLE", true);
+    }
+    return { json, partial };
   } catch (e) {
     if (e instanceof DatajudError) throw e;
-    if (e instanceof Error && ["TimeoutError", "AbortError"].includes(e.name)) throw new DatajudError("O DataJud não respondeu em até 30 segundos. Tente novamente mais tarde.", "TIMEOUT");
-    throw new DatajudError("Não foi possível conectar ao DataJud. Confira a conexão do servidor com o CNJ e tente novamente.", "NETWORK");
+    if (e instanceof Error && ["TimeoutError", "AbortError"].includes(e.name)) throw new DatajudError("O DataJud não respondeu dentro do tempo de espera.", "TIMEOUT", true);
+    throw new DatajudError("Não foi possível conectar ao DataJud. Confira a conexão do servidor com o CNJ.", "NETWORK", true);
+  }
+}
+
+/** Repete falhas passageiras (tempo esgotado, rede, 429, 502, 503, 504, fila cheia) com espera crescente até o teto. */
+async function requestDatajud(alias: string, key: string, body: object, opts: DatajudRequestOptions = {}, allowPartial = false) {
+  const { totalMs, attemptMs, delaysMs } = { ...BACKGROUND, ...opts };
+  const deadline = Date.now() + totalMs;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await attemptDatajud(alias, key, body, Math.max(1, Math.min(attemptMs, deadline - Date.now())), allowPartial);
+    } catch (e) {
+      if (!(e instanceof DatajudError) || !e.retryable) throw e;
+      const wait = delaysMs[attempt];
+      if (wait === undefined || Date.now() + wait >= deadline) {
+        throw new DatajudError(attempt ? `${e.message} Foram ${attempt + 1} tentativas sem sucesso.` : e.message, e.code, true);
+      }
+      await new Promise((r) => setTimeout(r, wait));
+    }
   }
 }
 
@@ -86,10 +134,7 @@ const toDate = (v: unknown): Date | null => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
-/** Interpreta a resposta da API (função pura, testável). */
-export function parseDatajudResponse(alias: string, raw: unknown): DatajudResult {
-  const src = (raw as Raw)?.hits?.hits?.[0]?._source;
-  if (!src) return { alias, found: false, classe: null, orgaoJulgador: null, grau: null, assuntos: [], ajuizadoEm: null, movements: [] };
+function parseSource(src: Record<string, unknown>) {
   const movs = Array.isArray(src.movimentos) ? (src.movimentos as Record<string, unknown>[]) : [];
   const movements: DatajudMovement[] = [];
   for (const m of movs) {
@@ -99,29 +144,53 @@ export function parseDatajudResponse(alias: string, raw: unknown): DatajudResult
     const comps = Array.isArray(m.complementosTabelados) ? (m.complementosTabelados as Record<string, unknown>[]).map((c) => str(c.nome) ?? str(c.descricao)).filter((x): x is string => Boolean(x)) : [];
     movements.push({ code: typeof m.codigo === "number" ? m.codigo : null, name, at, complements: comps });
   }
-  const assuntos = Array.isArray(src.assuntos) ? (src.assuntos as Record<string, unknown>[]).map((a) => str(a.nome)).filter((x): x is string => Boolean(x)) : [];
   return {
-    alias,
-    found: true,
     classe: str((src.classe as Record<string, unknown> | undefined)?.nome),
     orgaoJulgador: str((src.orgaoJulgador as Record<string, unknown> | undefined)?.nome),
     grau: str(src.grau),
-    assuntos,
+    assuntos: Array.isArray(src.assuntos) ? (src.assuntos as Record<string, unknown>[]).map((a) => str(a.nome)).filter((x): x is string => Boolean(x)) : [],
     ajuizadoEm: toDate(src.dataAjuizamento),
     movements,
   };
 }
 
+/** Interpreta a resposta da API (função pura, testável). O mesmo número pode ter um registro por grau: lê todos. */
+export function parseDatajudResponse(alias: string, raw: unknown): DatajudResult {
+  const parsed = ((raw as Raw)?.hits?.hits ?? []).flatMap((h) => (h?._source ? [parseSource(h._source)] : []));
+  if (!parsed.length) return { alias, found: false, classe: null, orgaoJulgador: null, grau: null, assuntos: [], ajuizadoEm: null, movements: [], instances: [] };
+  // O registro com o andamento mais recente representa a situação atual do processo.
+  const latest = (p: (typeof parsed)[number]) => p.movements.reduce((max, m) => Math.max(max, m.at.getTime()), 0);
+  const main = parsed.reduce((best, p) => (latest(p) > latest(best) ? p : best));
+  const byKey = new Map<string, DatajudMovement>();
+  for (const p of parsed) {
+    for (const m of p.movements) {
+      const complements = parsed.length > 1 ? [grauLabel(p.grau), ...m.complements] : m.complements;
+      if (!byKey.has(movementKey(m))) byKey.set(movementKey(m), { ...m, complements });
+    }
+  }
+  return {
+    alias,
+    found: true,
+    classe: main.classe,
+    orgaoJulgador: main.orgaoJulgador,
+    grau: main.grau,
+    assuntos: [...new Set(parsed.flatMap((p) => p.assuntos))],
+    ajuizadoEm: parsed.map((p) => p.ajuizadoEm).filter((d): d is Date => Boolean(d)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null,
+    movements: [...byKey.values()],
+    instances: parsed.map((p) => ({ grau: p.grau, classe: p.classe, orgaoJulgador: p.orgaoJulgador, movements: p.movements.length })),
+  };
+}
+
 /** Consulta um processo na API pública do DataJud. Envia SOMENTE o número do processo. Nunca registra a chave. */
-export async function fetchDatajud(cnj: string, configuredKey?: string | null): Promise<DatajudResult> {
+export async function fetchDatajud(cnj: string, configuredKey?: string | null, opts?: DatajudRequestOptions): Promise<DatajudResult> {
   const key = configuredKey ?? datajudApiKey();
   if (!key) throw new DatajudError("A consulta ao DataJud não está configurada neste sistema (falta DATAJUD_API_KEY).");
   const alias = datajudAlias(cnj);
   const p = parseCnj(cnj);
   if (!alias || !p) throw new DatajudError("Este tribunal não é coberto pelo DataJud (ramos Estadual, Federal, Trabalho, Eleitoral, STJ e TST).");
   const digits = `${p.sequence}${p.check}${p.year}${p.segment}${p.court}${p.origin}`;
-  const json = await requestDatajud(alias, key, { size: 1, query: { match: { numeroProcesso: digits } } });
-  return parseDatajudResponse(alias, json);
+  const { json, partial } = await requestDatajud(alias, key, { size: 20, query: { match: { numeroProcesso: digits } } }, opts, true);
+  return { ...parseDatajudResponse(alias, json), warning: partial ? PARTIAL_WARNING : null };
 }
 
 /** Chave estável do andamento, para importar sem duplicar. */
@@ -129,7 +198,10 @@ export function movementKey(m: DatajudMovement): string {
   return `datajud:${m.code ?? "x"}:${m.at.toISOString()}:${m.name.toLowerCase()}`.slice(0, 200);
 }
 
-/** Testa autenticação sem consultar dados de qualquer processo. */
-export async function testDatajudKey(key: string): Promise<void> {
-  await requestDatajud("tjsp", key, { size: 0, query: { match_none: {} } });
+/** Índice pequeno para o teste de conexão: o do TJSP é enorme e costuma estourar o tempo mesmo com tudo certo. */
+export const DATAJUD_TEST_ALIAS = "tjrr";
+
+/** Testa autenticação sem consultar dados de qualquer processo. Curto, porque há alguém esperando na tela. */
+export async function testDatajudKey(key: string, opts: DatajudRequestOptions = { totalMs: 45_000, attemptMs: 30_000, delaysMs: [1_000] }): Promise<void> {
+  await requestDatajud(DATAJUD_TEST_ALIAS, key, { size: 0, query: { match_none: {} } }, opts);
 }

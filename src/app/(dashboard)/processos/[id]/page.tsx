@@ -36,8 +36,8 @@ import { DocumentsPanel } from "@/modules/documents/documents-panel";
 import { can } from "@/server/context";
 import { MniAutosButton, MniConsultButton } from "@/modules/mni/mni-ui";
 import { connectionForCase } from "@/server/services/mni.service";
-import { DatajudSyncButton } from "@/modules/cases/datajud-button";
-import { datajudStatus } from "@/server/services/datajud.service";
+import { DatajudStatusPanel } from "@/modules/cases/datajud-button";
+import { datajudCaseState, datajudStatus } from "@/server/services/datajud.service";
 import { CASE_EVENTS_MAX, CASE_EVENTS_PAGE, countCaseEvents, getCase, listAssignableMembers, listCaseEvents } from "@/server/services/case.service";
 import { listDocuments } from "@/server/services/document.service";
 import { SendClientCard } from "@/modules/whatsapp/send-client-card";
@@ -105,8 +105,8 @@ export default async function CaseDetailPage({
   if (!c) notFound();
 
   const canWrite = can(ctx, "cases:write");
-  const dj = canWrite && c.number && !c.confidential ? await datajudStatus(ctx) : null;
-  const showDatajud = Boolean(dj?.keyConfigured && dj.orgEnabled);
+  const dj = c.number && !c.confidential ? await datajudStatus(ctx) : null;
+  const datajudState = dj?.keyConfigured && dj.orgEnabled ? await datajudCaseState(ctx, c.id) : null;
   const mni = BOX_AVAILABLE && canWrite && c.number && !c.confidential ? await connectionForCase(ctx, c.id).catch(() => null) : null;
   const canDocs = can(ctx, "documents:read");
   const canTasks = can(ctx, "tasks:read");
@@ -184,7 +184,7 @@ export default async function CaseDetailPage({
             ) : null}
             {can(ctx, "finance:read") ? <Link href={`/financeiro/honorarios?processo=${c.id}`} className={buttonVariants({ variant: "secondary" })}>Honorários</Link> : null}
             {canSyncLegalMail ? <LegalMailHistoryButton caseId={c.id} /> : null}
-            {showDatajud ? <DatajudSyncButton caseId={c.id} /> : null}
+            {datajudState ? <DatajudStatusPanel caseId={c.id} initial={datajudState} canSync={canWrite} timeZone={organization.timezone} /> : null}
             {canWrite && (/\bTJSP\b/i.test(c.court ?? "") || (c.number ?? "").replace(/\D/g, "").slice(13, 16) === "826") ? <TjspEprocSyncButton caseId={c.id} /> : null}
             {c.datajudSyncedAt && (c.datajudClass || c.datajudCourtUnit) ? <p className="mt-2 text-xs text-muted">DataJud · {[c.datajudClass ? `Classe ${c.datajudClass}` : null, c.datajudCourtUnit].filter(Boolean).join(" · ")}</p> : null}
             {mni ? <MniConsultButton caseId={c.id} label={mni.label} /> : null}

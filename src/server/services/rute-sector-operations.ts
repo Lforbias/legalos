@@ -11,7 +11,7 @@ import { getClient } from "./client.service";
 import { loadChannelForMember } from "./cowork-channel.service";
 import { createMeeting, getMeeting, saveMinutes } from "./cowork-meeting.service";
 import { sendMessage } from "./cowork-message.service";
-import { syncCaseFromDatajud } from "./datajud.service";
+import { requestDatajudSync } from "./datajud.service";
 import { createClientPending, draftPortalUpdate, replyToClient, setPendingStatus } from "./portal-plus.service";
 
 /**
@@ -161,7 +161,7 @@ export async function executeSectorOperation(ctx: TenantContext, kind: SectorOpe
       return { type: "portal_message", id: r.id };
     }
     case "DATAJUD_SYNC": {
-      await syncCaseFromDatajud(ctx, p.caseId as string);
+      await requestDatajudSync(ctx, p.caseId as string);
       return { type: "case", id: p.caseId as string };
     }
   }
