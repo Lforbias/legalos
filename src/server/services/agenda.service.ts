@@ -15,7 +15,7 @@ function assertWrite(ctx: TenantContext) {
   if (!can(ctx, "deadlines:write") && !can(ctx, "tasks:write")) assertCan(ctx, "deadlines:write");
 }
 
-const visible = (ctx: TenantContext): Prisma.AgendaEventWhereInput => ({ OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] });
+export const visibleEvents = (ctx: TenantContext): Prisma.AgendaEventWhereInput => ({ OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] });
 
 function present<T extends { startsAt: Date; endsAt: Date | null }>(ctx: TenantContext, e: T) {
   const s = utcToZoned(e.startsAt, ctx.timezone);
@@ -30,7 +30,7 @@ export async function listEvents(ctx: TenantContext, fromYmd: string, toYmd: str
     where: {
       AND: [
         { organizationId: ctx.organizationId, deletedAt: null, startsAt: { gte: zonedToUtc(fromYmd, "00:00", ctx.timezone), lt: zonedToUtc(addDays(toYmd, 1), "00:00", ctx.timezone) } },
-        visible(ctx),
+        visibleEvents(ctx),
       ],
     },
     orderBy: [{ startsAt: "asc" }, { id: "asc" }],
@@ -43,7 +43,7 @@ export async function listEvents(ctx: TenantContext, fromYmd: string, toYmd: str
 export async function getEvent(ctx: TenantContext, id: string) {
   assertRead(ctx);
   const e = await db.agendaEvent.findFirst({
-    where: { AND: [{ id, organizationId: ctx.organizationId, deletedAt: null }, visible(ctx)] },
+    where: { AND: [{ id, organizationId: ctx.organizationId, deletedAt: null }, visibleEvents(ctx)] },
     include: { case: { select: { id: true, title: true } }, client: { select: { id: true, name: true } } },
   });
   if (!e) throw new NotFoundError("Compromisso não encontrado.");

@@ -5,6 +5,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import { createEvent, deleteEvent, updateEvent } from "@/server/services/agenda.service";
+import { findScheduleConflicts, type ScheduleConflict, type ConflictQuery } from "@/server/services/schedule-conflict.service";
 import { completeActivity, undoCompletion, type Completion } from "@/server/services/quick-complete.service";
 import { listCaseOptions } from "@/server/services/case.service";
 import { z } from "zod";
@@ -35,6 +36,14 @@ export async function updateEventAction(id: string, input: unknown): Promise<Act
     await updateEvent(ctx, parse(uuidSchema, id), parse(eventSchema, input));
     touch();
     return undefined;
+  });
+}
+
+/** Consulta feita pela tela antes de salvar; não grava nem bloqueia nada. */
+export async function scheduleConflictsAction(input: ConflictQuery): Promise<ActionState<ScheduleConflict[]>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    return findScheduleConflicts(ctx, input);
   });
 }
 

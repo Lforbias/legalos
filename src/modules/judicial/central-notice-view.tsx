@@ -9,6 +9,7 @@ import { calculateDeadline } from "@/lib/deadlines/calculator";
 import { DEADLINE_KINDS } from "@/modules/deadlines/schemas";
 import { useRun } from "@/modules/kanban/use-run";
 import { concludeCentralAction, discardCentralAction, reopenCentralAction } from "./central-actions";
+import { useConflictCheck } from "@/modules/agenda/conflict-check";
 import { addTreatmentAction, type TreatmentInput } from "./central-notice-actions";
 
 type Member = { id: string; name: string | null };
@@ -62,6 +63,7 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
   const [tab, setTab] = React.useState<TabKey>(hasCase ? "prazo" : "tarefa");
   const { run, pending, error, done } = useRun();
   const formRef = React.useRef<HTMLFormElement>(null);
+  const conflicts = useConflictCheck();
   const current = TABS.find((t) => t.key === tab)!;
   const blocked = current.needsCase && !hasCase;
 
@@ -88,7 +90,9 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
     else if (tab === "audiencia" || tab === "evento") input = { tipo: tab, title: v("title"), date: v("date"), allDay: f.get("allDay") === "on", startTime: v("startTime"), endTime: v("endTime"), location: v("location"), description: v("description"), assigneeId: v("assigneeId") };
     else if (tab === "historico") input = { tipo: "historico", title: v("title"), description: v("description"), occurredAt: v("occurredAt") };
     else input = { tipo: "comentario", body: v("body") };
-    run(() => addTreatmentAction(noticeId, input), `${current.label} registrado(a).`, () => { formRef.current?.reset(); setDays(""); setDue(null); });
+    const save = () => run(() => addTreatmentAction(noticeId, input), `${current.label} registrado(a).`, () => { formRef.current?.reset(); setDays(""); setDue(null); });
+    if (input.tipo !== "audiencia" && input.tipo !== "evento") return save();
+    void conflicts.confirm({ date: input.date ?? "", allDay: input.allDay ?? false, startTime: input.startTime ?? "", endTime: input.endTime ?? "", userIds: input.assigneeId ? [input.assigneeId] : [] }).then((ok) => { if (ok) save(); });
   };
 
   const memberSelect = (name: string, label: string) => (
@@ -102,6 +106,7 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
 
   return (
     <div className="space-y-3">
+      {conflicts.dialog}
       <div role="tablist" aria-label="Tipo de tratamento" className="flex flex-wrap gap-1.5">
         {TABS.map((t) => (
           <button key={t.key} role="tab" type="button" aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`rounded-lg border px-3 py-1.5 text-sm ${tab === t.key ? "border-primary bg-primary/10 font-medium text-primary-text" : "border-border hover:bg-surface-2"}`}>{t.label}</button>
