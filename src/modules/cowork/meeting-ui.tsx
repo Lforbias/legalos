@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { actionItemAction, attendanceAction, createMeetingAction, meetingStatusAction, minutesAction, participantsAction, respondMeetingAction } from "./actions";
 import { SharePicker } from "./composer";
+import { useConflictCheck } from "@/modules/agenda/conflict-check";
 import { ATTENDANCE_LABEL, RSVP_LABEL, WORK_PURPOSE_LABEL, WORK_PURPOSES, type WorkPurpose } from "./constants";
 import { PeoplePicker } from "./dialogs";
 import type { Person } from "./types";
@@ -28,12 +29,16 @@ export function MeetingForm({ people, meId, channels, defaultChannelId, canAgend
   const [requestKey] = React.useState(newNonce);
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
+  const conflicts = useConflictCheck();
   return (
+    <>
+    {conflicts.dialog}
     <form
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
         start(async () => {
+          if (addToAgenda && canAgenda && !(await conflicts.confirm({ date, allDay: false, startTime, endTime, userIds: [meId, ...participants.filter((p) => p !== meId)] }))) return;
           const r = await createMeetingAction({ title, description, date, startTime, endTime, participantIds: participants, channelId, caseId: caseRef?.id ?? "", addToAgenda, requestKey });
           // Carregamento completo: a página da reunião precisa da política de câmera/tela do próprio documento.
           // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa intencional (política de câmera do documento)
@@ -77,6 +82,7 @@ export function MeetingForm({ people, meId, channels, defaultChannelId, canAgend
       <div className="flex justify-end"><Button type="submit" loading={pending} data-testid="meeting-submit">Agendar reunião</Button></div>
       {pickCase ? <SharePicker kinds={["CASE"]} onClose={() => setPickCase(false)} onPick={(r) => { setCaseRef({ id: r.resourceId, title: r.title }); setPickCase(false); }} /> : null}
     </form>
+    </>
   );
 }
 

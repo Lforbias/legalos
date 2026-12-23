@@ -82,7 +82,7 @@ export async function fixAstreaParties(o: { organizationId: string; dir: string;
   let aplicados = 0;
   if (apply && reversal.items.length) {
     o.saveReversal!(reversal);
-    for (const part of chunks(reversal.items)) {
+    for (const part of chunks(reversal.items, 100)) {
       await db.$transaction(async (tx) => {
         for (const i of part) aplicados += (await tx.caseParty.updateMany({ where: { id: i.id, organizationId, ...i.before }, data: i.after })).count;
       }, { timeout: 60_000 });
@@ -96,7 +96,7 @@ export async function revertPartyFix(reversal: PartyReversal, o: { apply?: boole
   if (reversal.type !== "astrea-party-fix") throw new Error("Este arquivo não é uma reversão da correção de partes.");
   const { organizationId } = reversal;
   let revertiveis = 0, alterados = 0;
-  for (const part of chunks(reversal.items)) {
+  for (const part of chunks(reversal.items, 100)) {
     await db.$transaction(async (tx) => {
       for (const i of part) {
         const where = { id: i.id, organizationId, ...i.after };

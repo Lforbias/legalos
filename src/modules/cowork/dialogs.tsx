@@ -4,6 +4,7 @@ import { Check, Hash, Lock, UserMinus } from "lucide-react";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useConflictCheck } from "@/modules/agenda/conflict-check";
 import { addMembersAction, convertMessageAction, createChannelAction, createGroupAction, joinChannelAction, openDirectAction, removeMemberAction } from "./actions";
 import { COWORK_DEPARTMENT_LABEL, COWORK_DEPARTMENTS, WORK_PURPOSE_LABEL, WORK_PURPOSES, type WorkPurpose } from "./constants";
 import { SharePicker } from "./composer";
@@ -251,6 +252,7 @@ export function ConvertDialog({ message, people, perms, onClose, onDone }: { mes
   const [requestKey] = React.useState(newNonce);
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
+  const conflicts = useConflictCheck();
   if (!purposes.length) {
     return (
       <Modal title="Transformar em trabalho" onClose={onClose}>
@@ -266,6 +268,7 @@ export function ConvertDialog({ message, people, perms, onClose, onDone }: { mes
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
+            if (purpose === "APPOINTMENT" && !(await conflicts.confirm({ date: dueDate, allDay: !startTime, startTime, endTime, userIds: assigneeId ? [assigneeId] : [] }))) return;
             const r = await convertMessageAction(message.id, { purpose, title, description, assigneeId, dueDate, priority, caseId: caseRef?.id ?? "", clientId: "", startTime, endTime, requestKey });
             if (r.ok) onDone(purpose === "APPOINTMENT" ? "Compromisso criado na agenda." : `${WORK_PURPOSE_LABEL[purpose]} criada no módulo de tarefas.`);
             else setError(r.message ?? "Não foi possível criar.");
@@ -330,6 +333,7 @@ export function ConvertDialog({ message, people, perms, onClose, onDone }: { mes
         </div>
       </form>
       {pickCase ? <SharePicker kinds={["CASE"]} onClose={() => setPickCase(false)} onPick={(r) => { setCaseRef({ id: r.resourceId, title: r.title }); setPickCase(false); }} /> : null}
+      {conflicts.dialog}
     </Modal>
   );
 }

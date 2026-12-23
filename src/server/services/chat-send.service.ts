@@ -63,7 +63,7 @@ export async function clientMessageTarget(ctx: TenantContext, clientId: string, 
   return { clientId: cl.id, name: cl.name, blockedReason: await availability(ctx, cl.phone), suggested: kind === "birthday" ? birthdayText(cl.name, orgName) : `Olá, ${firstName(cl.name)}! Aqui é da equipe do ${orgName}. ` };
 }
 
-export type SendSource = "case" | "client" | "birthday" | "task";
+export type SendSource = "case" | "client" | "birthday" | "task" | "pending";
 
 export async function sendToClient(ctx: TenantContext, raw: unknown, source: SendSource = "client") {
   assertCan(ctx, "whatsapp:write");

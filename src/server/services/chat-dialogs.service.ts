@@ -184,7 +184,7 @@ export async function runDialogs(now = new Date()): Promise<Tally> {
         if (!cfg.success || hourIn(tz, now) < cfg.data.sendHour) continue;
         const target = addDays(today, cfg.data.daysBefore);
         const from = new Date(ymdToDate(target).getTime() - 24 * 3600_000), to = new Date(ymdToDate(target).getTime() + 48 * 3600_000);
-        const events = await db.agendaEvent.findMany({ where: { organizationId: d.organizationId, kind: "HEARING", deletedAt: null, clientId: { not: null }, startsAt: { gte: from, lte: to } }, select: { id: true, title: true, startsAt: true, location: true, client: { select: { id: true, name: true, phone: true, deletedAt: true } } }, take: 500 });
+        const events = await db.agendaEvent.findMany({ where: { organizationId: d.organizationId, kind: "HEARING", status: { notIn: ["DONE", "CANCELED"] }, deletedAt: null, clientId: { not: null }, startsAt: { gte: from, lte: to } }, select: { id: true, title: true, startsAt: true, location: true, client: { select: { id: true, name: true, phone: true, deletedAt: true } } }, take: 500 });
         for (const e of events) {
           if (!e.client || e.client.deletedAt) continue;
           const day = todayYmd(tz, e.startsAt);

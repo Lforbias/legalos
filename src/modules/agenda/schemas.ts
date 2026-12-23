@@ -29,3 +29,8 @@ export const eventSchema = z
 export type EventInput = z.infer<typeof eventSchema>;
 
 export const EMPTY_EVENT: EventInput = { title: "", kind: "MEETING", date: "", allDay: false, startTime: "09:00", endTime: "", location: "", description: "", caseId: "", clientId: "" };
+
+export const HEARING_OUTCOMES = ["HELD", "POSTPONED", "SETTLED"] as const;
+export const HEARING_OUTCOME_LABEL: Record<(typeof HEARING_OUTCOMES)[number], string> = { HELD: "Realizada", POSTPONED: "Adiada", SETTLED: "Houve acordo" };
+export const hearingOutcomeSchema = z.object({ outcome: z.enum(HEARING_OUTCOMES, "Escolha o que aconteceu."), note: text(1000) });
+export type HearingOutcomeInput = z.infer<typeof hearingOutcomeSchema>;

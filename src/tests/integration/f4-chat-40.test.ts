@@ -200,8 +200,10 @@ describe("4.0 — Chat: robô 2.0, campanhas, relatórios, segurança e módulos
     const startsAt = new Date(ymdToDate(todayYmd("America/Sao_Paulo")).getTime() + 15 * 3600_000); // meio-dia de hoje em Brasília, qualquer que seja a hora em que o teste rode
     await db.agendaEvent.create({ data: { organizationId: A.org.id, title: "Audiência de instrução", kind: "HEARING", startsAt, clientId: joseId } });
     await db.agendaEvent.create({ data: { organizationId: A.org.id, title: "Audiência da Maria", kind: "HEARING", startsAt, clientId: mariaId } });
+    const canceled = await db.agendaEvent.create({ data: { organizationId: A.org.id, title: "Audiência cancelada", kind: "HEARING", status: "CANCELED", startsAt, clientId: mariaId } });
     await db.whatsappBillingOptout.create({ data: { organizationId: A.org.id, waId: JOSE } });
     await runDialogs();
+    expect(await db.whatsappDialogRun.count({ where: { dialogId: hearing.id, key: `h:${canceled.id}:0` } })).toBe(0);
     const runs = await listDialogRuns(A.ctx, 20);
     expect(runs.some((r) => r.status === "SKIPPED" && /não receber/.test(r.message ?? ""))).toBe(true);
     await db.whatsappBillingOptout.delete({ where: { organizationId_waId: { organizationId: A.org.id, waId: JOSE } } });

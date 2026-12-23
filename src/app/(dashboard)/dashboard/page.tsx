@@ -10,6 +10,7 @@ import { formatMoneyBR } from "@/lib/validation/money";
 import { fromCents, toCents } from "@/lib/finance/money";
 import { getWelcomeActivationState } from "@/server/services/welcome-onboarding.service";
 import { ActivationChecklist } from "@/modules/welcome/activation-checklist";
+import { PendingHearings } from "@/modules/agenda/pending-hearings";
 import { AwaitingReplyCard } from "@/modules/whatsapp/awaiting-reply-card";
 import { can } from "@/server/context";
 import { getOfficeOverview } from "@/server/services/office-overview.service";
@@ -55,6 +56,8 @@ export default async function OverviewPage() {
       </div>
       {noModules ? <Card className="p-6 text-sm text-muted">Seu perfil ainda não tem acesso aos módulos desta visão geral. Peça à administração os acessos necessários para o seu trabalho.</Card> : null}
     </section>
+
+    <PendingHearings ctx={ctx} />
 
     <AwaitingReplyCard ctx={ctx} />
 

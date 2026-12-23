@@ -87,7 +87,7 @@ export function DeadlineForm({
 
       <Card>
         <CardHeader title="Identificação" />
-        <CardBody className="grid gap-4 md:grid-cols-2">
+        <CardBody className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {lockCase ? null : (
             <Field label="Cliente" htmlFor="clientId" hint="Opcional. Escolha para ver só os processos dele.">
               <ClientPicker
@@ -144,7 +144,7 @@ export function DeadlineForm({
 
       <Card>
         <CardHeader title="Contagem" description="Opcional: preencha para calcular a data sugerida. Você pode informar a data fatal diretamente." />
-        <CardBody className="grid gap-4 md:grid-cols-4">
+        <CardBody className="grid grid-cols-1 gap-4 md:grid-cols-4">
           <Field label="Ciência / publicação" htmlFor="startDate" error={err("startDate")} hint="O início da contagem é o primeiro dia útil seguinte.">
             <Input id="startDate" type="date" {...form.register("startDate")} />
           </Field>
@@ -174,7 +174,7 @@ export function DeadlineForm({
 
       <Card>
         <CardHeader title="Datas" />
-        <CardBody className="grid gap-4 md:grid-cols-2">
+        <CardBody className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Field label="Data fatal" htmlFor="dueDate" error={err("dueDate")}>
             <Input id="dueDate" type="date" aria-invalid={Boolean(err("dueDate"))} {...form.register("dueDate")} />
           </Field>

@@ -989,6 +989,12 @@ enum AgendaEventKind {
   OTHER
 }
 
+enum HearingOutcome {
+  HELD
+  POSTPONED
+  SETTLED
+}
+
 model Task {
   blockedBy      TaskDependency[] @relation("BlockedTask")
   unblocks       TaskDependency[] @relation("PredecessorTask")
@@ -1167,6 +1173,11 @@ model AgendaEvent {
   deletedAt      DateTime?       @map("deleted_at") @db.Timestamptz(3)
   /// Publicação da Central Judicial que originou o compromisso.
   sourceNoticeId String?         @map("source_notice_id") @db.Uuid
+  /// Audiência: o que aconteceu, registrado por uma pessoa depois dela.
+  outcome        HearingOutcome?
+  outcomeNote    String?         @map("outcome_note")
+  outcomeAt      DateTime?       @map("outcome_at") @db.Timestamptz(3)
+  outcomeById    String?         @map("outcome_by_id") @db.Uuid
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   case         Case?        @relation(fields: [caseId], references: [id], onDelete: Restrict)

@@ -143,6 +143,18 @@ describe("passagem de carteira: compromissos, publicações e cadeia", () => {
     expect(await db.caseMember.count({ where: { caseId: k.id } })).toBe(1);
   });
 
+  it("só há um responsável por processo: a volta mantém o substituto que já era da equipe", async () => {
+    const o = await office("ho-team");
+    const k = await kase(o.org.id, [o.a.user.id]);
+    await db.caseMember.create({ data: { organizationId: o.org.id, caseId: k.id, userId: o.b.user.id, role: "COLLABORATOR" } });
+    // o banco recusa um segundo responsável, então a volta nunca rebaixa um co-responsável
+    await expect(db.caseMember.update({ where: { caseId_userId: { caseId: k.id, userId: o.b.user.id } }, data: { role: "RESPONSIBLE" } })).rejects.toThrow(/Unique constraint/);
+    const h = await vacation(o, o.a, [{ type: "case", id: k.id, toUserId: o.b.user.id }]);
+    await returnCare(o.ctx, h);
+    expect(await responsible(k.id)).toEqual([o.a.user.id]);
+    expect((await db.caseMember.findUniqueOrThrow({ where: { caseId_userId: { caseId: k.id, userId: o.b.user.id } } })).role).toBe("COLLABORATOR");
+  });
+
 });
 
 describe("alerta de dinheiro", () => {

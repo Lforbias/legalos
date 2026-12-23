@@ -11,6 +11,7 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
+import { useConflictCheck } from "./conflict-check";
 import { createEventAction, deleteEventAction, updateEventAction } from "./actions";
 import { EVENT_KINDS, EVENT_KIND_LABEL, eventSchema, type EventInput } from "./schemas";
 
@@ -36,10 +37,13 @@ export function EventForm({
 }) {
   const router = useRouter();
   const [clientLabel, setClientLabel] = React.useState(initialClientLabel);
+  const conflicts = useConflictCheck();
   const { form, submit, pending, message } = useServerForm<EventInput, { id: string }>({
     schema: eventSchema,
     defaultValues: initial,
     action: async (v) => {
+      // mensagem vazia: a pessoa voltou para ajustar, não houve erro
+      if (!(await conflicts.confirm({ date: v.date, allDay: v.allDay, startTime: v.startTime, endTime: v.endTime, userIds: v.assigneeId ? [v.assigneeId] : [], eventId }))) return { ok: false, message: "" };
       if (eventId) {
         const res = await updateEventAction(eventId, v);
         return res.ok ? { ok: true, data: { id: eventId } } : { ok: false, message: res.message, fieldErrors: res.fieldErrors };
@@ -63,7 +67,7 @@ export function EventForm({
       <form onSubmit={submit} noValidate className="space-y-4">
         {message ? <Alert tone="error">{message}</Alert> : null}
         <Card>
-          <CardBody className="grid gap-4 md:grid-cols-2">
+          <CardBody className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="md:col-span-2">
               <Field label="Título" htmlFor="title" error={err("title")}>
                 <Input id="title" aria-invalid={Boolean(err("title"))} {...form.register("title")} />
@@ -157,6 +161,7 @@ export function EventForm({
           }}
         />
       ) : null}
+      {conflicts.dialog}
     </div>
   );
 }
