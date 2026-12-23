@@ -6,6 +6,7 @@ import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import { createEvent, deleteEvent, updateEvent } from "@/server/services/agenda.service";
 import { findScheduleConflicts, type ScheduleConflict, type ConflictQuery } from "@/server/services/schedule-conflict.service";
+import { recordHearingOutcome } from "@/server/services/hearing-outcome.service";
 import { completeActivity, undoCompletion, type Completion } from "@/server/services/quick-complete.service";
 import { listCaseOptions } from "@/server/services/case.service";
 import { z } from "zod";
@@ -14,7 +15,7 @@ import { listTaskLabels } from "@/server/services/task-extras.service";
 import { can } from "@/server/context";
 import { todayYmd } from "@/lib/dates/ymd";
 import { activityTypes } from "./activity-types";
-import { eventSchema } from "./schemas";
+import { eventSchema, hearingOutcomeSchema } from "./schemas";
 
 const touch = () => {
   revalidatePath("/agenda");
@@ -62,6 +63,17 @@ export async function newActivityOptionsAction() {
     const { ctx } = await requireTenant();
     const [members, cases, labels] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([]), can(ctx, "tasks:read") ? listTaskLabels(ctx) : Promise.resolve([])]);
     return { types: activityTypes(ctx), members: members.map((m) => ({ id: m.id, name: m.name })), cases, labels, userId: ctx.userId, today: todayYmd(ctx.timezone) };
+  });
+}
+
+export async function recordHearingOutcomeAction(id: string, input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await recordHearingOutcome(ctx, parse(uuidSchema, id), parse(hearingOutcomeSchema, input));
+    touch();
+    revalidatePath("/dashboard");
+    revalidatePath("/agenda/[id]", "page");
+    return undefined;
   });
 }
 

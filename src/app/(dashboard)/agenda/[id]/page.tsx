@@ -9,6 +9,9 @@ import { uuidSchema } from "@/lib/validation/common";
 import { Badge } from "@/components/ui/badge";
 import { QuickComplete, QuickCompleteProvider } from "@/modules/agenda/quick-complete";
 import { EventForm } from "@/modules/agenda/event-form";
+import { HEARING_OUTCOME_LABEL } from "@/modules/agenda/schemas";
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
 import { can } from "@/server/context";
 import { getEvent } from "@/server/services/agenda.service";
 import { listCaseOptions } from "@/server/services/case.service";
@@ -32,6 +35,12 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
     <QuickCompleteProvider>
     <div className="mx-auto max-w-3xl">
       <PageHeader title={editable?`Editar ${noun}`:e.title} actions={open ? (editable ? <QuickComplete kind="EVENT" id={e.id} title={e.title} size="button" /> : null) : <Badge>{e.status === "DONE" ? "Concluído" : "Cancelado"}</Badge>} />
+      {e.kind === "HEARING" && e.status !== "CANCELED" && e.startsAt <= new Date() && (e.outcome || editable) ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
+          <p className="min-w-0 break-words">{e.outcome ? <><span className="font-medium">Resultado: {HEARING_OUTCOME_LABEL[e.outcome]}</span>{e.outcomeNote ? <span className="text-muted"> · {e.outcomeNote}</span> : null}</> : "Esta audiência já passou. O que aconteceu?"}</p>
+          {editable ? <Link href={`/agenda/${e.id}/resultado`} className={buttonVariants({ variant: "secondary", size: "sm" })}>{e.outcome ? "Próximos passos" : "Registrar resultado"}</Link> : null}
+        </div>
+      ) : null}
       {editable ? <EventForm
         eventId={e.id}
         cases={cases}

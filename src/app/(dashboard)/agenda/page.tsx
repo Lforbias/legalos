@@ -11,6 +11,7 @@ import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
+import { PendingHearings } from "@/modules/agenda/pending-hearings";
 import { activityTypes } from "@/modules/agenda/activity-types";
 import { NewActivityDialog } from "@/modules/agenda/new-activity-dialog";
 import { listTaskLabels } from "@/server/services/task-extras.service";
@@ -146,6 +147,8 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
           {newTypes.length ? <NewActivityDialog plus types={newTypes} cases={caseOptions} date={selected} members={members.map((m) => ({ id: m.id, name: m.name }))} userId={ctx.userId} today={today} labels={newTypes.includes("tarefa") && can(ctx, "tasks:read") ? await listTaskLabels(ctx) : []} /> : null}
         </>
       } />
+
+      <PendingHearings ctx={ctx} />
 
       <FilterPanel label="Filtros da agenda" activeCount={[types.length ? "t" : "", sp.responsavel, status !== "open" ? "s" : ""].filter(Boolean).length}>
       <form method="get" className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[170px_1fr_1fr_1fr_auto]" role="search" aria-label="Filtrar agenda">

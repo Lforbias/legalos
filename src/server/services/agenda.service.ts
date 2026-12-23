@@ -86,10 +86,12 @@ export async function createEvent(ctx: TenantContext, raw: EventInput) {
 export async function updateEvent(ctx: TenantContext, id: string, raw: EventInput) {
   assertWrite(ctx);
   const data = toData(ctx, eventSchema.parse(raw));
-  await getEvent(ctx, id);
+  const current = await getEvent(ctx, id);
   await validateLinks(ctx, data);
+  // mudou a data ou o horário: o resultado registrado era da audiência anterior
+  const moved = current.startsAt.getTime() !== data.startsAt.getTime();
   await db.$transaction(async (tx) => {
-    await tx.agendaEvent.update({ where: { id }, data });
+    await tx.agendaEvent.update({ where: { id }, data: { ...data, ...(moved ? { outcome: null, outcomeNote: null, outcomeAt: null, outcomeById: null } : {}) } });
     await audit({ action: "agenda.update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "agenda_event", resourceId: id, meta: ctx.meta }, tx);
   });
 }
