@@ -90,8 +90,11 @@ export async function updateEvent(ctx: TenantContext, id: string, raw: EventInpu
   await validateLinks(ctx, data);
   // mudou a data ou o horário: o resultado registrado era da audiência anterior
   const moved = current.startsAt.getTime() !== data.startsAt.getTime();
+  // foi o resultado que encerrou: remarcada para o futuro, a audiência volta a ficar em aberto na agenda
+  const reopen = moved && current.outcome !== null && current.status === "DONE" && data.startsAt > new Date();
   await db.$transaction(async (tx) => {
-    await tx.agendaEvent.update({ where: { id }, data: { ...data, ...(moved ? { outcome: null, outcomeNote: null, outcomeAt: null, outcomeById: null } : {}) } });
+    await tx.agendaEvent.update({ where: { id }, data: { ...data, ...(moved ? { outcome: null, outcomeNote: null, outcomeAt: null, outcomeById: null } : {}), ...(reopen ? { status: "TODO", completedAt: null } : {}) } });
+    if (reopen) await audit({ action: "agenda.status", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "agenda_event", resourceId: id, metadata: { from: "DONE", to: "TODO" }, meta: ctx.meta }, tx);
     await audit({ action: "agenda.update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "agenda_event", resourceId: id, meta: ctx.meta }, tx);
   });
 }

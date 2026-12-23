@@ -31,7 +31,7 @@ describe("Agenda: resultado da audiência", () => {
 
     // remarcar a própria audiência apaga o resultado, que era da data anterior
     await updateEvent(a.ctx, recent.id, { title: "Recente", kind: "HEARING", date: "2031-01-10", allDay: false, startTime: "10:00", endTime: "", location: "", description: "", caseId: "", clientId: "" });
-    expect(await db.agendaEvent.findUniqueOrThrow({ where: { id: recent.id } })).toMatchObject({ outcome: null, outcomeNote: null });
+    expect(await db.agendaEvent.findUniqueOrThrow({ where: { id: recent.id } })).toMatchObject({ outcome: null, outcomeNote: null, status: "TODO", completedAt: null });
   });
 
   it("recusa futura, não audiência, sigiloso sem acesso e outro escritório", async () => {
