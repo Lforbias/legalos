@@ -89,7 +89,7 @@ export function GlobalSearch({ visibleKeys, idSuffix = "" }: { visibleKeys: stri
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
-        placeholder="Buscar clientes, processos, páginas…  (Ctrl/⌘ K)"
+        placeholder={idSuffix ? "Buscar clientes, processos, páginas…" : "Buscar clientes, processos, páginas…  (Ctrl/⌘ K)"}
         autoComplete="off"
         className="h-10 w-full rounded-lg border border-border/80 bg-bg/50 pl-10 pr-3 text-sm transition-colors placeholder:text-muted/70 focus:border-primary focus:bg-surface"
       />

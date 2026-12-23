@@ -60,7 +60,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         title="Relatórios e BI"
         description="Números calculados dos seus próprios dados, no fuso do escritório. Processos sigilosos só entram para quem tem acesso a eles."
         actions={
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex flex-wrap items-center gap-2">
             <a href={`${exportHref}&formato=xlsx`} className={cn(buttonVariants({ variant: "secondary" }), "gap-2")} data-testid="export-xlsx">
               <Download className="h-4 w-4" aria-hidden /> Exportar Excel
             </a>

@@ -43,7 +43,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Lançamentos" actions={<div className="flex flex-wrap items-center gap-2"><ExportLinks kind="lancamentos" />{can(ctx, "finance:write") ? <Link href="/financeiro/lancamentos/novo" className={bv({})}><Plus className="h-4 w-4" aria-hidden /> Novo lançamento</Link> : null}</div>} />
       <FinanceNav current="lancamentos" />
-      <form method="get" className="mb-4 grid gap-2 rounded-lg border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-6" aria-label="Filtros">
+      <form method="get" className="mb-4 grid gap-2 rounded-lg border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Filtros">
         <Input name="q" defaultValue={sp.q ?? ""} placeholder="Buscar descrição ou parte" aria-label="Buscar" className="lg:col-span-2" />
         <Select name="tipo" defaultValue={sp.tipo ?? ""} aria-label="Tipo">
           <option value="">A receber e a pagar</option>
@@ -61,11 +61,11 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
           <option value="">Todas as categorias</option>
           {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>
-        <div className="flex gap-2">
+        <div className="flex gap-2 lg:col-span-3">
           <Input type="date" name="de" defaultValue={sp.de ?? ""} aria-label="Vencimento de" />
           <Input type="date" name="ate" defaultValue={sp.ate ?? ""} aria-label="Vencimento até" />
         </div>
-        <div className="sm:col-span-2 lg:col-span-6"><Button type="submit" size="sm">Filtrar</Button></div>
+        <div className="sm:col-span-2 lg:col-span-4"><Button type="submit" size="sm">Filtrar</Button></div>
       </form>
 
       <Card>

@@ -103,7 +103,8 @@ describe("convites", () => {
     await acceptInvitation(guest.id, token, META);
     const m = await db.membership.findFirstOrThrow({ where: { userId: guest.id, organizationId: org.id }, include: { role: true } });
     expect(m.role.key).toBe("LAWYER");
-    expect((await db.user.findUniqueOrThrow({ where: { id: guest.id } })).emailVerifiedAt).not.toBeNull();
+    // o link foi mostrado na tela (sem envio de e-mail): o aceite não comprova posse do e-mail
+    expect((await db.user.findUniqueOrThrow({ where: { id: guest.id } })).emailVerifiedAt).toBeNull();
     await expect(acceptInvitation(guest.id, token, META)).rejects.toBeInstanceOf(ValidationError);
     expect(await previewInvitation(token)).toBeNull();
   });

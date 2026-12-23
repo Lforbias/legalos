@@ -10,7 +10,7 @@ import { getMailer, sendMailSafe } from "@/lib/mail/mailer";
 import { JOBS, lateAfterMs, type JobKey } from "@/server/job-runs";
 
 /** Rotinas que o agendador do servidor chama (scripts/server/install-cron.sh). As demais não são cobradas. */
-export const SCHEDULED_JOBS: JobKey[] = ["webhooks", "mail", "drive", "billing", "whatsapp-billing", "pix-itau", "itau-statement", "chat-sla", "chat-extras", "push-due", "judicial-alerts", "djen", "bpo", "audience", "assinaai", "assinatura-propria"];
+export const SCHEDULED_JOBS: JobKey[] = ["webhooks", "mail", "drive", "billing", "whatsapp-billing", "pix-itau", "itau-statement", "chat-sla", "chat-extras", "push-due", "judicial-alerts", "djen", "datajud", "bpo", "audience", "assinaai", "assinatura-propria"];
 /** Nestas, `errors > 0` no resultado significa pagamento ou extrato que não pôde ser conferido. */
 const SETTLEMENT_JOBS: JobKey[] = ["pix-itau", "itau-statement"];
 

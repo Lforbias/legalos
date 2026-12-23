@@ -303,6 +303,7 @@ model Organization {
   coworkMeetings          CoworkMeeting[]
   itauStatementConfig     ItauStatementConfig?
   careHandoffs            CareHandoff[]
+  datajudStates CaseDatajudState[]
 
   @@map("organizations")
 }
@@ -697,6 +698,7 @@ model Case {
   coworkChannels            CoworkChannel[]
   coworkMeetings            CoworkMeeting[]
   driveFolder               CaseDriveFolder?
+  datajudState              CaseDatajudState?
 
   @@index([organizationId, departmentId, nature])
   @@index([organizationId, archivedAt])
@@ -767,6 +769,34 @@ model CaseEvent {
   @@index([caseId, occurredAt(sort: Desc)])
   @@index([organizationId])
   @@map("case_events")
+}
+
+/// Fila e situação da consulta automática ao DataJud. Fica fora de `cases` para as consultas não mexerem em `updatedAt`.
+model CaseDatajudState {
+  caseId         String    @id @map("case_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  /// Pedido na tela: passa na frente da rotina.
+  queuedAt       DateTime? @map("queued_at") @db.Timestamptz(3)
+  queuedById     String?   @map("queued_by_id") @db.Uuid
+  /// Consulta em andamento (trava; vence sozinha se o servidor cair).
+  startedAt      DateTime? @map("started_at") @db.Timestamptz(3)
+  attemptedAt    DateTime? @map("attempted_at") @db.Timestamptz(3)
+  nextAt         DateTime? @map("next_at") @db.Timestamptz(3)
+  failures       Int       @default(0)
+  errorCode      String?   @map("error_code")
+  errorMessage   String?   @map("error_message")
+  /// Aviso de resultado parcial ou "não encontrado".
+  warning        String?
+  /// Um item por grau devolvido pelo CNJ.
+  instances      Json      @default("[]")
+
+  case         Case         @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([queuedAt])
+  @@index([nextAt])
+  @@map("case_datajud_states")
 }
 
 /// Receipts from read-only court syncs. Keeps document retrieval failures retryable without treating them as Documents.

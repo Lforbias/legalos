@@ -74,6 +74,8 @@ export async function createInvitation(ctx: TenantContext, rawInput: { email: st
       subject: `Convite para ${org.name} — ${product.name}`,
       text: `Você foi convidado(a) para ${org.name} como ${role.name}. Aceite em: ${invitationLink(token)}`,
     });
+    // Sem entrega de e-mail o link aparece na tela de quem convidou: o aceite deixa de comprovar o e-mail.
+    if (!sent.delivered) await db.invitation.updateMany({ where: { id: invitation.id, organizationId: ctx.organizationId }, data: { linkRevealedAt: new Date() } });
     await audit({
       action: "invitation.create",
       organizationId: ctx.organizationId,
@@ -83,8 +85,8 @@ export async function createInvitation(ctx: TenantContext, rawInput: { email: st
       metadata: { email: input.email, role: role.key },
       meta: ctx.meta,
     });
-    // O token em claro só existe agora; é devolvido uma única vez para exibição do link.
-    return { id: invitation.id, link: invitationLink(token), emailDelivered: sent.delivered };
+    // Com o e-mail entregue, o link vai só para o convidado (senão quem convida criaria a conta no lugar dele).
+    return { id: invitation.id, link: sent.delivered ? "" : invitationLink(token), emailDelivered: sent.delivered };
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
       throw new ConflictError("Já existe um convite pendente para este e-mail.");

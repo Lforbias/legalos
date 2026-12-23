@@ -242,7 +242,7 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
       for (const r of rows) items.push({ at: iso(r.occurredAt), source: r.source === "IMPORTED" ? "Andamento" : "Registro", title: r.title, detail: r.description ?? undefined });
     }),
     db.caseNote.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Anotação", title: r.title ?? "Anotação", detail: r.body.slice(0, 200) });
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Anotação", title: r.title ?? "Anotação", detail: r.body });
     }),
     db.caseAppeal.findMany({ where: { caseId, organizationId: org, deletedAt: null }, take }).then((rows) => {
       for (const r of rows) items.push({ at: iso(r.filedOn ?? r.createdAt), source: "Recurso", title: `${r.appealType} (${DEGREE_LABEL[r.degree as keyof typeof DEGREE_LABEL] ?? r.degree})`, detail: APPEAL_STATUS_LABEL[r.status as keyof typeof APPEAL_STATUS_LABEL] ?? r.status });
@@ -272,8 +272,9 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
       for (const r of rows) items.push({ at: iso(r.createdAt), source: "Documento", title: r.name, documentId: r.id, documentMimeType: r.mimeType, documentSizeBytes: r.sizeBytes });
     }));
   if (can(ctx, "finance:read"))
-    jobs.push(db.financeEntry.findMany({ where: { caseId, organizationId: org, status: { not: "CANCELED" } }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Financeiro", title: `${r.kind === "RECEIVABLE" ? "A receber" : "A pagar"}: ${r.description}`, href: `/financeiro/lancamentos/${r.id}` });
+    // cobranças (a receber, inclusive as geradas no Asaas) ficam só no Financeiro
+    jobs.push(db.financeEntry.findMany({ where: { caseId, organizationId: org, kind: "PAYABLE", status: { not: "CANCELED" } }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Financeiro", title: `A pagar: ${r.description}`, href: `/financeiro/lancamentos/${r.id}` });
     }));
   await Promise.all(jobs);
   return items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, take);

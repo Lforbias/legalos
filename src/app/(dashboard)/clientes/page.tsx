@@ -59,7 +59,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
             Buscar por nome, documento, e-mail ou telefone
           </label>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
-          <Input id="q" name="q" defaultValue={sp.q ?? ""} placeholder="Nome, CPF/CNPJ, e-mail ou telefone" className="pl-9" />
+          <Input id="q" name="q" defaultValue={sp.q ?? ""} placeholder="Nome, documento ou contato" className="pl-9" />
         </div>
         <button type="submit" className={buttonVariants({ variant: "secondary" })}>Buscar</button>
         {filtered ? <Link href="/clientes" className={buttonVariants({ variant: "ghost" })}>Limpar</Link> : null}

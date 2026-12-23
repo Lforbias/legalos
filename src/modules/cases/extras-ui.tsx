@@ -12,7 +12,6 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { formatDateTime } from "@/lib/dates/format";
 import {
-  addCaseNoteItemAction,
   addNoteAttachmentAction,
   deleteNoteAttachmentAction,
   updateNoteAction,
@@ -24,7 +23,7 @@ import {
   setAcervoAction,
   toggleCustomFieldAction,
 } from "./extras-actions";
-import { BULK_NOTE_MAX, CUSTOM_FIELD_TYPES, CUSTOM_FIELD_TYPE_LABEL, caseNoteSchema, customFieldDefSchema, type CaseNoteInput, type CustomFieldDefInput } from "./extras-schemas";
+import { BULK_NOTE_MAX, CUSTOM_FIELD_TYPES, CUSTOM_FIELD_TYPE_LABEL, customFieldDefSchema, type CustomFieldDefInput } from "./extras-schemas";
 
 // ---------- acervo ----------
 
@@ -172,42 +171,12 @@ export function NoteHistory({ events, tz }: { events: NoteEventRow[]; tz: string
   );
 }
 
-export function CaseNotesPanel({ caseId, notes, canWrite, tz, events = [] }: { caseId: string; notes: NoteRow[]; canWrite: boolean; tz: string; events?: NoteEventRow[] }) {
+export function CaseNotesPanel({ notes, canWrite, tz, events = [] }: { notes: NoteRow[]; canWrite: boolean; tz: string; events?: NoteEventRow[] }) {
   const [editing, setEditing] = React.useState<string | null>(null);
   const router = useRouter();
   const [pending, startTransition] = React.useTransition();
-  const { form, submit, pending: saving, message } = useServerForm<CaseNoteInput, undefined>({
-    schema: caseNoteSchema,
-    defaultValues: { title: "", body: "", pinned: false },
-    action: (v) => addCaseNoteItemAction(caseId, v),
-    onSuccess: (_d, f) => {
-      f.reset();
-      router.refresh();
-    },
-  });
-  const err = (n: keyof CaseNoteInput) => fieldError(form, n);
   return (
     <div className="space-y-4">
-      {canWrite ? (
-        <Card>
-          <CardHeader title="Nova nota" description="Nota interna do processo. Fixe as importantes para que fiquem no topo." />
-          <CardBody>
-            <form onSubmit={submit} noValidate className="space-y-3" aria-label="Nova nota do processo">
-              {message ? <Alert tone="error">{message}</Alert> : null}
-              <Field label="Título (opcional)" htmlFor="cn-title" error={err("title")}>
-                <Input id="cn-title" {...form.register("title")} />
-              </Field>
-              <Field label="Nota" htmlFor="cn-body" error={err("body")}>
-                <Textarea id="cn-body" rows={3} {...form.register("body")} />
-              </Field>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" {...form.register("pinned")} /> Fixar no topo
-              </label>
-              <Button type="submit" size="sm" loading={saving}>Salvar nota</Button>
-            </form>
-          </CardBody>
-        </Card>
-      ) : null}
       <Card>
         <CardHeader title="Notas do processo" />
         <CardBody>

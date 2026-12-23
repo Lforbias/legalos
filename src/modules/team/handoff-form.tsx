@@ -10,7 +10,7 @@ import { Field, Input, Select } from "@/components/ui/form";
 import { returnCareAction, transferCareAction } from "./actions";
 
 type Item = { id: string; title: string; detail: string; confidential: boolean };
-type Group = { type: "case" | "deadline" | "task"; label: string; items: Item[] };
+type Group = { type: "case" | "deadline" | "task" | "event" | "notice"; label: string; items: Item[] };
 
 export function HandoffForm({
   membershipId,

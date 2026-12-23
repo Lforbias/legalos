@@ -228,7 +228,7 @@ test("topo do processo e atalho do + Criar abrindo em janela", async ({ page }) 
   await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso ${id}` })).toBeVisible();
   const topo = page.getByTestId("case-facts");
-  await expect(topo).toContainText("Status:");
+  await expect(topo).not.toContainText("Status:");
   await expect(topo).toContainText(`Criado por:Dona topo${id}`);
 
   const url = page.url();

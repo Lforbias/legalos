@@ -1,4 +1,5 @@
 import { previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
+import { cleanSenderName, isTeamSignature, leadingBoldLine } from "@/lib/whatsapp/sender-name";
 import { archiveKey } from "@/lib/whatsapp/archive-key";
 import { humanReplyLifecycle, setServiceStatus } from "./chat-lifecycle.service";
 import { interactivePayload,interactiveSchema } from "@/lib/whatsapp/interactive";
@@ -355,17 +356,39 @@ async function deliver(run: () => Promise<string>): Promise<Delivery> {
   }
 }
 
+/**
+ * Texto escrito por uma PESSOA sai assinado com o nome do responsável da conversa (sem responsável: de quem envia).
+ * Robô, ausência, automações, campanhas e modelos da Meta não passam por aqui.
+ */
+export async function signHumanText(organizationId: string, conversationId: string, senderId: string | null, body: string): Promise<string> {
+  const c = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId }, select: { assignedToId: true } });
+  const id = c?.assignedToId ?? senderId;
+  if (!id) return body;
+  const member = await db.membership.findFirst({ where: { organizationId, userId: id }, select: { user: { select: { name: true } } } });
+  const name = cleanSenderName(member?.user.name);
+  if (!name) return body;
+  const first = leadingBoldLine(body);
+  // Já assinada (por este ou por outro membro da equipe, ex.: encaminhamento): não repete.
+  if (first) {
+    const team = await db.membership.findMany({ where: { organizationId }, select: { user: { select: { name: true } } }, take: 1000 });
+    if (isTeamSignature(first, team.map((m) => m.user.name))) return body;
+  }
+  return `*${name}*\n${body}`;
+}
+
 /** Mensagem de texto. A mensagem fica salva mesmo se a Meta recusar (status FALHOU, com o motivo), para o atendente ver e reenviar. */
-export async function sendMessage(ctx: TenantContext, conversationId: string, text: string) {
+/** `sign: false` só para conteúdo que o cliente copia inteiro (ex.: Pix Copia e Cola). */
+export async function sendMessage(ctx: TenantContext, conversationId: string, text: string, opts: { sign?: boolean } = {}) {
   assertCan(ctx, "whatsapp:write");
-  const body = cleanText(text);
+  const typed = cleanText(text);
   const c = await loadConversation(ctx, conversationId);
+  const body = opts.sign === false ? typed : cleanText(await signHumanText(ctx.organizationId, conversationId, ctx.userId, typed));
   await assertChatContactAllowed(ctx.organizationId,c.accountId,c.waId);
   assertWindow(await providerOf(ctx.organizationId, c.accountId), c.lastInboundAt);
   const tr = await getTransport(ctx.organizationId, c.accountId);
   const d = await deliver(() => tr.sendText(c.waId, body));
   const m = await saveOut({ organizationId: ctx.organizationId, conversationId, direction: "OUT", type: "text", body, status: d.status, error: d.error, waMessageId: d.waMessageId, authorId: ctx.userId });
-  await touch(conversationId, body, "text", m.createdAt);
+  await touch(conversationId, typed, "text", m.createdAt);
   if(d.status==="SENT")await humanReplyLifecycle(ctx.organizationId,conversationId);
   return { id: m.id, status: d.status, error: d.error };
 }

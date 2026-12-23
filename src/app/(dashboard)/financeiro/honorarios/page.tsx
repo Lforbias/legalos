@@ -98,7 +98,7 @@ async function Board({ ctx, q, page, canEdit }: { ctx: TenantContext; q: string;
   return (
     <div className="space-y-4">
       <form className="flex gap-2" action="/financeiro/honorarios">
-        <Input name="q" defaultValue={q} placeholder="Buscar por processo, número ou cliente…" aria-label="Buscar por processo, número ou cliente" />
+        <Input name="q" defaultValue={q} placeholder="Processo, número ou cliente…" aria-label="Buscar por processo, número ou cliente" />
         <Button type="submit" variant="secondary">Buscar</Button>
       </form>
       {data.cases.length === 0 ? <p className="text-sm text-muted">Nenhum honorário nem valor a receber de processo encontrado.</p> : null}

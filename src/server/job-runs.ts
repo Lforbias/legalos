@@ -7,6 +7,7 @@ export const JOBS = {
   mail: { label: "Fila de e-mails", everyMin: 5, manual: true },
   drive: { label: "Envio automático ao Google Drive", everyMin: 2, manual: true },
   djen: { label: "Captura do DJEN", everyMin: 30, manual: true },
+  datajud: { label: "Andamentos públicos do DataJud (automático)", everyMin: 5, manual: false },
   mni: { label: "Sincronização PJe/MNI", everyMin: 30, manual: true },
   billing: { label: "Rotina de assinaturas (cobrança da plataforma)", everyMin: 60, manual: false },
   "chat-sla": { label: "SLA de resposta do Chat (avisos internos)", everyMin: 5, manual: true },

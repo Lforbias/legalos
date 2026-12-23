@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { Field, Input, Select } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
 import { CasePicker } from "./case-picker";
 import { APPEAL_STATUSES, APPEAL_STATUS_LABEL, DEGREES, DEGREE_LABEL, FEE_KINDS, FEE_KIND_LABEL, LINK_KINDS, LINK_KIND_LABEL } from "./case-extras-schemas";
@@ -28,7 +28,6 @@ export function FeeForm({ caseId }: { caseId: string }) {
       <Field label="Descrição" htmlFor="fee-desc"><Input id="fee-desc" value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} maxLength={200} /></Field>
       <Field label="Valor fixo (R$)" htmlFor="fee-amount"><Input id="fee-amount" inputMode="decimal" placeholder="3.000,00" value={v.amount} onChange={(e) => setV({ ...v, amount: e.target.value })} /></Field>
       <Field label="ou percentual (%)" htmlFor="fee-pct"><Input id="fee-pct" inputMode="decimal" placeholder="30" value={v.percent} onChange={(e) => setV({ ...v, percent: e.target.value })} /></Field>
-      <div className="sm:col-span-2"><Field label="Observações" htmlFor="fee-notes"><Textarea id="fee-notes" rows={2} value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} maxLength={1000} /></Field></div>
       <div className="sm:col-span-2"><Button type="submit" size="sm" loading={pending}>Registrar honorário</Button></div>
     </form>
   );

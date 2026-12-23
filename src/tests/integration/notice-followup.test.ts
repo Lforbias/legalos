@@ -68,3 +68,21 @@ describe("intimação sem destino: cobrança das paradas e fechamento do dia", (
     expect((await db.organization.findUniqueOrThrow({ where: { id: A.org.id } })).settings).toEqual({ outra: 1, noticeEscalationDays: 0 });
   });
 });
+
+describe("publicação gêmea (Diário × PJe/eproc)", () => {
+  it("o destino de uma via vale para a outra, um a um", async () => {
+    const o = await makeOrgWithOwner("followup-twin");
+    const org = o.org.id;
+    const c = await db.case.create({ data: { organizationId: org, title: "Gêmeas" } });
+    let n = 0;
+    const notice = (sourceSystem: "djen" | "pje", day: string) =>
+      db.courtNotice.create({ data: { organizationId: org, caseId: c.id, source: "IMPORTED", sourceSystem, originKind: sourceSystem === "djen" ? "DJEN_PUBLICATION" : "PRIVATE_COMMUNICATION", title: `${sourceSystem} ${day}`, content: "x", publishedAt: new Date(`2026-03-${day}T00:00:00Z`), receivedAt: at(day), createdAt: at(day), contentHash: `tw-${Date.now()}-${++n}` } });
+    const djen = await notice("djen", "09");
+    await notice("pje", "09");
+    await notice("pje", "13"); // outro ato da mesma semana
+    await db.task.create({ data: { organizationId: org, title: "Responder", sourceNoticeId: djen.id, createdById: o.ctx.userId, createdAt: at("10") } });
+    const f = await noticeFollowup(o.ctx, at("17"));
+    expect(f).toMatchObject({ pending: 1, stalledTotal: 1 });
+    expect(f.stalled[0]!.title).toBe("pje 13");
+  });
+});

@@ -110,7 +110,9 @@ describe("mapeamentos", () => {
     const h = mapHearing({ Código: "a1", Nome: "Audiência de instrução", "Data de início": "2025-04-23", "Hora de início": "08:00", "Hora de fim": "09:00", Fórum: "Fórum Central", "Sala do Fórum": "12" })!;
     expect(h).toMatchObject({ kind: "HEARING", startHhmm: "08:00", endHhmm: "09:00", allDay: false });
     expect(h.location).toBe("Fórum Central — Sala 12");
-    expect(mapHearing({ Código: "a2", "Data de início": "2025-04-23", Status: "Cancelado" })!.canceled).toBe(true);
+    expect(mapHearing({ Código: "a2", "Data de início": "2025-04-23", Status: "Cancelado" })!.status).toBe("CANCELED");
+    expect(mapHearing({ Código: "a3", "Data de início": "2025-04-23", Status: "Feito" })!.status).toBe("DONE");
+    expect(mapHearing({ Código: "a4", "Data de início": "2025-04-23", Status: "Em progresso" })!.status).toBe("TODO");
     expect(mapEvent({ Código: "e1", "Data de início": "19/04/2024", "Dia inteiro": "Sim", Descrição: "Reunião" })!.allDay).toBe(true);
     expect(mapEvent({ Código: "e2", "Data de início": "19/04/2024", Descrição: "" })).toBeNull();
   });

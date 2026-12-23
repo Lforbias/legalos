@@ -157,7 +157,7 @@ describe("atendimento por WhatsApp (Meta simulada)", () => {
     expect(r.status).toBe("SENT");
     const req = out()[before]!;
     expect(req.auth).toBe(`Bearer ${WA_TOKEN}`);
-    expect(req.body).toMatchObject({ messaging_product: "whatsapp", to: MARIA, type: "text", text: { body: "Olá, Maria! Recebemos seus documentos." } });
+    expect(req.body).toMatchObject({ messaging_product: "whatsapp", to: MARIA, type: "text", text: { body: expect.stringMatching(/^\*.+\*\nOlá, Maria! Recebemos seus documentos\.$/) } });
     const wamid = (await db.whatsappMessage.findUniqueOrThrow({ where: { id: r.id } })).waMessageId!;
     expect(wamid).toMatch(/^wamid\.OUT/);
     await post(statusEvent(PNID, { id: wamid, status: "delivered", recipient: MARIA }));

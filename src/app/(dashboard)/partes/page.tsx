@@ -26,7 +26,7 @@ export default async function RegistryPage({ searchParams }: { searchParams: Pro
         <div className="relative flex-1">
           <label htmlFor="q" className="sr-only">Buscar por nome, documento ou profissão</label>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
-          <Input id="q" name="q" defaultValue={sp.q ?? ""} placeholder="Nome, documento ou profissão" className="pl-9" />
+          <Input id="q" name="q" defaultValue={sp.q ?? ""} placeholder="Nome, CPF ou profissão" className="pl-9" />
         </div>
         <button type="submit" className={buttonVariants({ variant: "secondary" })}>Buscar</button>
       </form>

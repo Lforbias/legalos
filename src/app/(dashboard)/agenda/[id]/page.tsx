@@ -6,6 +6,8 @@ import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { NotFoundError } from "@/lib/permissions/check";
 import { uuidSchema } from "@/lib/validation/common";
+import { Badge } from "@/components/ui/badge";
+import { QuickComplete, QuickCompleteProvider } from "@/modules/agenda/quick-complete";
 import { EventForm } from "@/modules/agenda/event-form";
 import { can } from "@/server/context";
 import { getEvent } from "@/server/services/agenda.service";
@@ -24,9 +26,12 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const editable = can(ctx,"deadlines:write") || can(ctx,"tasks:write");
   const members=await listActiveMembers(ctx);
   const cases = can(ctx, "cases:read") ? await listCaseOptions(ctx) : [];
+  const noun = e.kind === "HEARING" ? "audiência" : "evento";
+  const open = e.status !== "DONE" && e.status !== "CANCELED";
   return (
+    <QuickCompleteProvider>
     <div className="mx-auto max-w-3xl">
-      <PageHeader title={editable?"Editar evento":e.title} />
+      <PageHeader title={editable?`Editar ${noun}`:e.title} actions={open ? (editable ? <QuickComplete kind="EVENT" id={e.id} title={e.title} size="button" /> : null) : <Badge>{e.status === "DONE" ? "Concluído" : "Cancelado"}</Badge>} />
       {editable ? <EventForm
         eventId={e.id}
         cases={cases}
@@ -39,5 +44,6 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
       /> : <div className="space-y-2 text-sm"><p>{e.date} {e.startTime} — {e.location}</p><p className="whitespace-pre-wrap">{e.description}</p></div>}
       <ActivityDetailsSection ctx={ctx} kind="EVENT" id={e.id} />
     </div>
+    </QuickCompleteProvider>
   );
 }

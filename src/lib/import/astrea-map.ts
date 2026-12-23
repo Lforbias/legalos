@@ -321,8 +321,17 @@ export type EventDraft = {
   location: string | null;
   description: string | null;
   caseCode: string;
-  canceled: boolean;
+  status: "TODO" | "DONE" | "CANCELED";
 };
+
+/** Situação de audiência/atendimento no Astrea: "Feito" conclui, "Cancelado" cancela; o resto ("Em progresso") fica em aberto. */
+export function eventStatus(v: string | undefined): EventDraft["status"] {
+  const t = clean(v).toLowerCase();
+  return t === "feito" ? "DONE" : t === "cancelado" ? "CANCELED" : "TODO";
+}
+
+/** Qualificação de advogado não é cliente nem vincula cadastro. */
+export const isLawyerQualification = (name: string | undefined) => /advogad/i.test(clean(name));
 
 export function mapHearing(r: Row): EventDraft | null {
   const externalId = clean(r["Código"]);
@@ -342,7 +351,7 @@ export function mapHearing(r: Row): EventDraft | null {
     location: place ? truncate(place, 300) : null,
     description: clean(r["Comentários"]) ? truncate(clean(r["Comentários"]), 4000) : null,
     caseCode: clean(r["Processo"]),
-    canceled: clean(r["Status"]) === "Cancelado",
+    status: eventStatus(r["Status"]),
   };
 }
 
@@ -366,7 +375,7 @@ export function mapEvent(r: Row): EventDraft | null {
     location: null,
     description: truncate([desc.includes("\n") ? desc : "", clean(r["Detalhes"])].filter(Boolean).join("\n\n"), 4000) || null,
     caseCode: clean(r["Processo"]),
-    canceled: clean(r["Status"]) === "Cancelado",
+    status: eventStatus(r["Status"]),
   };
 }
 

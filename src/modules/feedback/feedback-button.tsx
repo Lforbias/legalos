@@ -171,11 +171,11 @@ export function FeedbackButton({ organizationName, userName, variant = "floating
           title="Reportar problema ou sugerir melhoria"
           data-testid="feedback-button"
           className={cn(
-            "fixed bottom-3 right-3 z-30 inline-flex h-10 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 text-sm text-muted shadow-lg backdrop-blur transition hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary motion-reduce:transition-none print:hidden sm:bottom-5 sm:right-5",
+            "fixed bottom-3 right-3 z-30 hidden h-10 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 text-sm text-muted shadow-lg backdrop-blur transition hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary motion-reduce:transition-none sm:bottom-5 sm:right-5 sm:inline-flex print:hidden",
           )}
         >
           <MessageSquareWarning className="h-4 w-4 shrink-0" aria-hidden />
-          <span className="sr-only sm:not-sr-only">Reportar problema</span>
+          <span className="sr-only 2xl:not-sr-only">Reportar problema</span>
         </button>
       )) : (
         <button type="button" onClick={open} aria-haspopup="dialog" data-testid="feedback-button" className="inline-flex items-center gap-2 text-xs text-muted transition hover:text-fg">
