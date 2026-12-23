@@ -65,6 +65,8 @@ export async function findScheduleConflicts(ctx: TenantContext, raw: ConflictQue
       ...(q.eventId ? { id: { not: q.eventId } } : {}),
       startsAt: { lt: end },
       AND: [
+        // processo excluído: o compromisso já não aparece na agenda de ninguém
+        { OR: [{ caseId: null }, { case: { deletedAt: null } }] },
         { OR: [{ endsAt: { gt: start } }, { startsAt: { gt: new Date(start.getTime() - DEFAULT_MS) } }] },
         { OR: [{ assigneeId: { in: ids } }, { id: { in: shared.map((s) => s.activityId) } }] },
       ],

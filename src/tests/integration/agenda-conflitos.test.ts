@@ -50,5 +50,8 @@ describe("Agenda: aviso de horário repetido", () => {
     expect(JSON.stringify(hit)).not.toContain("Segredo");
     expect(await findScheduleConflicts(a.ctx, query([lawyer.ctx.userId]))).toMatchObject([{ id: e.id, title: "Segredo absoluto" }]);
     expect(await findScheduleConflicts(b.ctx, query([a.ctx.userId]))).toEqual([]);
+    // processo excluído some da agenda: também não vira aviso
+    await db.case.update({ where: { id: secret.id }, data: { deletedAt: new Date() } });
+    expect(await findScheduleConflicts(a.ctx, query([a.ctx.userId]))).toEqual([]);
   });
 });
