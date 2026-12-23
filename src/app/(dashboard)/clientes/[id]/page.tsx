@@ -29,6 +29,7 @@ import { ClientWhatsappCard } from "@/modules/whatsapp/client-whatsapp-card";
 import { VaultPanel } from "@/modules/vault/vault-panel";
 import { listClientCredentials, VAULT_SYSTEMS } from "@/server/services/client-vault.service";
 import { ClientPendingsPanel } from "@/modules/portal/plus-ui";
+import { pendingCharges } from "@/server/services/pending-charge.service";
 import { listPendingsForClient } from "@/server/services/portal-plus.service";
 import { requireTenant } from "@/server/session";
 
@@ -160,12 +161,14 @@ export default async function ClientDetailPage({ params, searchParams }: { param
       {tab === "portal" ? await (async () => {
         const access = await listPortalAccess(ctx, client.id);
         const pend = await listPendingsForClient(ctx, client.id);
+        const charges = await pendingCharges(ctx, client.id, organization.name);
+        const when = new Intl.DateTimeFormat("pt-BR", { timeZone: tz, dateStyle: "short", timeStyle: "short" });
         return (
           <div className="space-y-6">
             <PortalPanel clientId={client.id} canManage accounts={access.accounts.map((a) => ({ id: a.id, name: a.name, email: a.email }))} invitations={access.invitations.map((i) => ({ id: i.id, email: i.email, hasLink: i.hasLink }))} />
             <div>
               <h2 className="mb-2 text-sm font-semibold">Pendências do cliente</h2>
-              <ClientPendingsPanel clientId={client.id} canWrite={can(ctx, "clients:write")} rows={pend.map((x) => ({ id: x.id, title: x.title, description: x.description, status: x.status, dueDate: x.dueDate ? x.dueDate.toISOString().slice(0, 10) : null, clientNote: x.clientNote }))} />
+              <ClientPendingsPanel clientId={client.id} canWrite={can(ctx, "clients:write")} rows={pend.map((x) => ({ id: x.id, title: x.title, description: x.description, status: x.status, dueDate: x.dueDate ? x.dueDate.toISOString().slice(0, 10) : null, clientNote: x.clientNote, chargeTarget: charges.get(x.id)?.target ?? null, lastCharge: charges.get(x.id)?.lastAt ? `${when.format(charges.get(x.id)!.lastAt!)}${charges.get(x.id)!.lastBy ? `, por ${charges.get(x.id)!.lastBy}` : ""}` : null }))} />
               <p className="mt-3 text-sm"><Link className="underline" href={`/portal-equipe/${client.id}`}>Abrir as mensagens deste cliente pelo portal</Link></p>
             </div>
           </div>

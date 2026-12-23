@@ -6,7 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
-import { approveUpdateAction, createPendingAction, discardUpdateAction, draftUpdateAction, markPendingDoneAction, replyClientAction, sendMyMessageAction, setPendingStatusAction } from "./plus-actions";
+import { SendToClient, type SendTarget } from "@/modules/whatsapp/send-to-client";
+import { approveUpdateAction, chargePendingAction, createPendingAction, discardUpdateAction, draftUpdateAction, markPendingDoneAction, replyClientAction, sendMyMessageAction, setPendingStatusAction } from "./plus-actions";
 
 export type UpdateRow = { id: string; originalText: string; plainText: string; status: string };
 
@@ -55,7 +56,7 @@ export function PlainUpdatesPanel({ caseId, rows, canWrite, shared }: { caseId: 
   );
 }
 
-export type PendingRow = { id: string; title: string; description: string | null; status: string; dueDate: string | null; clientNote: string | null };
+export type PendingRow = { id: string; title: string; description: string | null; status: string; dueDate: string | null; clientNote: string | null; chargeTarget?: SendTarget | null; lastCharge?: string | null };
 
 export function ClientPendingsPanel({ clientId, rows, canWrite }: { clientId: string; rows: PendingRow[]; canWrite: boolean }) {
   const { run, pending, error } = useRun();
@@ -84,10 +85,16 @@ export function ClientPendingsPanel({ clientId, rows, canWrite }: { clientId: st
         {rows.length === 0 ? <li className="py-2 text-sm text-muted">Nenhuma pendência.</li> : null}
         {rows.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-            <span>{r.title}{r.dueDate ? <span className="text-xs text-muted"> · até {r.dueDate.slice(8, 10)}/{r.dueDate.slice(5, 7)}</span> : null}{r.clientNote ? <span className="block text-xs text-muted">Cliente: {r.clientNote}</span> : null}</span>
-            <span className="flex items-center gap-2"><Badge tone={r.status === "DONE" ? "success" : r.status === "CLIENT_DONE" ? "warning" : "neutral"}>{label[r.status] ?? r.status}</Badge>
+            <span className="min-w-0 break-words">{r.title}{r.dueDate ? <span className="text-xs text-muted"> · até {r.dueDate.slice(8, 10)}/{r.dueDate.slice(5, 7)}</span> : null}{r.clientNote ? <span className="block text-xs text-muted">Cliente: {r.clientNote}</span> : null}</span>
+            <span className="flex flex-wrap items-center gap-2"><Badge tone={r.status === "DONE" ? "success" : r.status === "CLIENT_DONE" ? "warning" : "neutral"}>{label[r.status] ?? r.status}</Badge>
               {canWrite && r.status !== "DONE" ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => setPendingStatusAction(r.id, clientId, "DONE"))}>Concluir</Button> : null}
               {canWrite ? <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => setPendingStatusAction(r.id, clientId, "CANCELED"))}>Cancelar</Button> : null}</span>
+            {r.chargeTarget || r.lastCharge || r.status === "OPEN" ? (
+              <div className="w-full space-y-1">
+                <p className="text-xs text-muted">{r.lastCharge ? `Última cobrança: ${r.lastCharge}` : "Ainda não foi cobrado pelo WhatsApp."}</p>
+                {r.chargeTarget ? <SendToClient compact label="Cobrar pelo WhatsApp" target={r.chargeTarget} send={(text) => chargePendingAction(r.id, clientId, text)} /> : null}
+              </div>
+            ) : null}
           </li>
         ))}
       </ul>

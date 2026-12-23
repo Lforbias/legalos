@@ -17,7 +17,7 @@ export type SendTarget = { clientId: string; name: string; blockedReason: string
  * `ai` (movimentação ou tarefa): ao abrir, a IA prepara o texto. Só substitui o que a pessoa ainda não editou, e o botão
  * Enviar espera a preparação terminar para o texto não mudar na hora do clique. Falhou: fica o texto padrão.
  */
-export function SendToClient({ target, source, caseId, compact = false, ai }: { target: SendTarget; source: "case" | "client" | "birthday" | "task"; caseId?: string; compact?: boolean; ai?: { kind: "movement" | "task"; id: string } }) {
+export function SendToClient({ target, source, caseId, compact = false, ai, label, send: sendWith }: { target: SendTarget; source?: "case" | "client" | "birthday" | "task"; caseId?: string; compact?: boolean; ai?: { kind: "movement" | "task"; id: string }; label?: string; send?: (text: string) => ReturnType<typeof sendToClientAction> }) {
   const [open, setOpen] = React.useState(false);
   const [text, setText] = React.useState(target.suggested);
   const [msg, setMsg] = React.useState<{ tone: "error" | "success"; text: string } | null>(null);
@@ -48,7 +48,7 @@ export function SendToClient({ target, source, caseId, compact = false, ai }: { 
     })();
   };
   const send = () => start(async () => {
-    const r = await sendToClientAction({ clientId: target.clientId, caseId: caseId ?? null, text }, source);
+    const r = sendWith ? await sendWith(text) : await sendToClientAction({ clientId: target.clientId, caseId: caseId ?? null, text }, source!);
     if (r.ok && r.data && !r.data.error) { setMsg({ tone: "success", text: `Enviado para ${target.name}.` }); setOpen(false); }
     else setMsg({ tone: "error", text: r.ok && r.data?.error ? `Não foi entregue: ${r.data.error}` : (r.fieldErrors ? Object.values(r.fieldErrors).flat().filter(Boolean).join(" ") : "") || r.message || "Não foi possível enviar." });
   });
@@ -58,7 +58,7 @@ export function SendToClient({ target, source, caseId, compact = false, ai }: { 
       {target.blockedReason ? (
         <p className="text-xs text-muted" data-testid="send-client-blocked">{target.name}: {target.blockedReason}</p>
       ) : !open ? (
-        <Button size="sm" variant="secondary" onClick={openComposer} data-testid="send-client-open">Enviar por WhatsApp{compact ? "" : ` para ${target.name}`}</Button>
+        <Button size="sm" variant="secondary" onClick={openComposer} data-testid="send-client-open">{label ?? "Enviar por WhatsApp"}{compact ? "" : ` para ${target.name}`}</Button>
       ) : (
         <div className="space-y-2 rounded-md border border-border p-3">
           <p className="text-xs text-muted">Revise a mensagem para <strong>{target.name}</strong>. Ela só é enviada quando você clicar em Enviar.</p>
