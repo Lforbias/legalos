@@ -55,6 +55,7 @@ const SLOW_BUDGET_MS = 40 * 60_000;
 export type KzProgress = (message: string, level?: "INFO" | "SUCCESS" | "WARN" | "ERROR") => Promise<void>;
 
 export type KzAcervoSummary = {
+  caseResults?: Record<string, { ok: boolean; message: string; at: string }>;
   total: number;
   active: number;
   archived: number;
@@ -480,10 +481,13 @@ export async function syncPjeKzAcervo(opts: {
 
   const totals = { synced: 0, failed: 0, events: 0, docs: 0, pending: 0, blocked: 0 };
   let left = queue.length;
+  // resultado por processo: o painel de vinculação mostra o motivo de cada falha do PJe
+  const caseResults: Record<string, { ok: boolean; message: string; at: string }> = {};
   for (const { caseId, row } of queue) {
     if (Date.now() > deadline) break;
     try {
       const r = await syncOneCase({ client, ctx, organizationId: access.organizationId, target, caseId, kzId: row.id, number: row.numeroProcesso, jobId, deadline });
+      caseResults[caseId] = { ok: true, message: "", at: new Date().toISOString() };
       totals.synced += 1; totals.events += r.insertedEvents; totals.docs += r.saved; totals.pending += r.pending; totals.blocked += r.blocked;
       await onProgress(`${row.numeroProcesso}: ${r.insertedEvents} movimentação(ões) nova(s), ${r.saved} documento(s) salvo(s)${r.pending ? `, ${r.pending} na fila` : ""}${r.blocked ? `, ${r.blocked} de intimação em aberto (não aberto)` : ""}${r.enriched.length ? `; ficha completada (${r.enriched.join(", ")})` : ""}.`, "SUCCESS");
     } catch (error) {
@@ -493,6 +497,7 @@ export async function syncPjeKzAcervo(opts: {
         break;
       }
       totals.failed += 1;
+      caseResults[caseId] = { ok: false, message: (error instanceof Error ? error.message : "erro").replace(/[\r\n]+/g, " ").slice(0, 200), at: new Date().toISOString() };
       logger.warn("robot.pje_kz_case_failed", { jobId, error: sanitizeError(error) });
       await onProgress(`${row.numeroProcesso}: não foi possível sincronizar agora (${(error instanceof Error ? error.message : "erro").slice(0, 120)}).`, "WARN");
     }
@@ -507,7 +512,7 @@ export async function syncPjeKzAcervo(opts: {
     return {
       total: unique.length, active: acervo.rows.length, archived: 0, listComplete: acervo.complete, imported, linked: alreadyPresent,
       casesSynced: totals.synced, casesFailed: totals.failed, casesLeft, newEvents: totals.events, newDocuments: totals.docs,
-      pendingDocuments: totals.pending, blockedDocuments: totals.blocked, notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, message: msg.slice(0, 600),
+      pendingDocuments: totals.pending, blockedDocuments: totals.blocked, notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, caseResults, message: msg.slice(0, 600),
     };
   }
   const message = `Acervo ${courtCode}/PJe: ${unique.length} processo(s) (${acervo.rows.length} ativos, ${arquivados.rows.length} arquivados); ${imported} novo(s), ${alreadyPresent} vinculado(s). `
@@ -518,6 +523,6 @@ export async function syncPjeKzAcervo(opts: {
     total: unique.length, active: acervo.rows.length, archived: arquivados.rows.length, listComplete: acervo.complete && arquivados.complete,
     imported, linked: alreadyPresent, casesSynced: totals.synced, casesFailed: totals.failed, casesLeft,
     newEvents: totals.events, newDocuments: totals.docs, pendingDocuments: totals.pending, blockedDocuments: totals.blocked,
-    notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, message: message.slice(0, 600),
+    notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, caseResults, message: message.slice(0, 600),
   };
 }

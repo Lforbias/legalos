@@ -7,6 +7,9 @@ export const EVOLUTION_EPROC_SYSTEM = "eproc-portal";
 export const EVOLUTION_PJE_JOB_ORIGIN = "EVOLUTION_TJMG_PJE_LOGIN";
 export const EVOLUTION_EPROC_JOB_ORIGIN = "EVOLUTION_TJMG_EPROC_LOGIN";
 /** e-SAJ do TJSP: liga com o certificado da credencial única do PJe (login só por HTTP). */
+/** Um teste de login do e-SAJ pedido há mais que isto não roda mais: entrar no tribunal exige um clique recente. */
+export const ESAJ_JOB_TTL_MS = 30 * 60_000;
+export const ESAJ_JOB_EXPIRED = "O pedido de teste do e-SAJ expirou sem ser executado. Clique em “Testar de novo” se quiser entrar no tribunal.";
 export const ESAJ_SYSTEM = "esaj";
 export const ESAJ_TARGET_KEY = "tjsp";
 export const ESAJ_TARGET_LABEL = "TJSP — e-SAJ";

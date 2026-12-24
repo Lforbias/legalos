@@ -1,8 +1,12 @@
+import { ESAJ_SYSTEM } from "@/lib/evolution-judicial-login";
+import { REGIONAL_CONNECTOR_COURTS } from "@/lib/judicial/court-catalog";
 import { db } from "@/lib/db/client";
 import { UFS } from "@/lib/mni/tribunals";
-import { EPROC_PORTAL_TARGETS } from "@/lib/robots/eproc/targets";
+import { EPROC_CASE_SYNC_COURTS, EPROC_PORTAL_TARGETS } from "@/lib/robots/eproc/targets";
+import { isKzTarget } from "@/lib/robots/pje/kz-api";
 import { PJE_TARGETS } from "@/lib/robots/pje/targets";
 import { assertCan, type TenantContext } from "@/server/context";
+import { caseVisibility, hiddenCaseRedactor } from "./case.service";
 
 /**
  * Painel de vinculação com os tribunais: para cada tribunal onde o escritório tem processos, junta o que o sistema sabe
@@ -22,7 +26,7 @@ export function courtCodeOfCnj(cnj: string | null | undefined): string | null {
   if (seg === "3") return "STJ";
   if (seg === "1") return "STF";
   if (seg === "6") return tr === 0 ? "TSE" : `TRE-${UFS[tr - 1] ?? tr}`;
-  if (seg === "9") return `TJM-${UFS[tr - 1] ?? tr}`;
+  if (seg === "9") return `TJM${UFS[tr - 1] ?? tr}`;
   if (seg === "7") return "STM";
   return null;
 }
@@ -31,12 +35,19 @@ type Connector = { key: string; system: "pje" | "eproc"; degree: string; label: 
 const CONNECTORS = new Map<string, Connector[]>();
 for (const t of PJE_TARGETS) {
   const code = t.key.split("-")[0]!.toUpperCase();
+  if (!REGIONAL_CONNECTOR_COURTS.some((c) => c.code === code)) continue; // fora do recorte: não é oferecido
   CONNECTORS.set(code, [...(CONNECTORS.get(code) ?? []), { key: t.key, system: "pje", degree: t.key.endsWith("2g") ? "2" : "1", label: t.label }]);
 }
 for (const t of EPROC_PORTAL_TARGETS) CONNECTORS.set(t.courtCode, [...(CONNECTORS.get(t.courtCode) ?? []), { key: t.key, system: "eproc", degree: t.degree, label: t.label }]);
 
 export type LinkTone = "ok" | "warning" | "error" | "neutral";
 export type LinkCaseRow = { caseId: string; number: string; title: string; lastSyncAt: string | null; syncStatus: string | null; lastAttempt: { at: string; ok: boolean; reason: string } | null };
+/**
+ * O que o robô faz depois do login: "acervo" (PJe dos TRTs: botão de importar), "eproc" (busca os processos, também 1x por
+ * dia), "login" (só confirma o acesso) ou "none" (sem robô).
+ */
+export type CourtAutomation = "acervo" | "eproc" | "login" | "none";
+export type LinkAccessRow = { id: string; label: string; system: string; target: string; enabled: boolean; status: string; statusMessage: string | null; lastLoginAt: string | null; lastSyncAt: string | null; mine: boolean; ownerName: string };
 export type LinkCourtRow = {
   court: string;
   cases: number;
@@ -45,8 +56,13 @@ export type LinkCourtRow = {
   syncedRecently: number;
   failed: number;
   never: number;
+  /** Processos buscados alguma vez, mas sem atualização há mais de 7 dias. */
+  stale: number;
+  automation: CourtAutomation;
+  /** Há teste de login ou importação em andamento. */
+  inProgress: boolean;
   connectors: { system: string; degree: string; label: string }[];
-  accesses: { id: string; label: string; system: string; target: string; enabled: boolean; status: string; statusMessage: string | null; lastLoginAt: string | null; lastSyncAt: string | null }[];
+  accesses: LinkAccessRow[];
   lastJob: { kind: string; status: string; message: string | null; at: string; queuedFor: number | null } | null;
   diagnosis: { tone: LinkTone; title: string; detail: string };
   problemCases: LinkCaseRow[];
@@ -58,7 +74,8 @@ const STALL_MS = 15 * 60_000;
 
 /** Traduz a mensagem técnica do robô para o motivo que o escritório entende. */
 export function explainRobotMessage(message: string | null | undefined): string {
-  const m = (message ?? "").trim();
+  // o prefixo do robô ("Login validado; a ... falhou:") não é motivo: sem tirá-lo, toda falha vira "login recusado"
+  const m = (message ?? "").trim().replace(/^Login validado; a [^:]{0,80}falhou:\s*/i, "");
   if (!m) return "Sem detalhe registrado.";
   if (/aguardar o resultado do processo|waitForFunction|Timeout \d+ms/i.test(m)) return "O processo não apareceu no tribunal no tempo de espera. Provavelmente não está neste sistema (ex.: ainda no e-SAJ ou físico) ou o número está diferente.";
   if (/n[aã]o (foi )?encontrad|nenhum processo|inexistente/i.test(m)) return "O tribunal informou que o processo não foi encontrado neste sistema.";
@@ -70,45 +87,82 @@ export function explainRobotMessage(message: string | null | undefined): string 
   return m.length > 220 ? `${m.slice(0, 220)}…` : m;
 }
 
-function caseIdsOf(summary: unknown): { single: string | null; batch: string[]; results: Record<string, { ok: boolean; message: string; at: string }> } {
-  const s = summary && typeof summary === "object" && !Array.isArray(summary) ? (summary as Record<string, unknown>) : {};
-  const results: Record<string, { ok: boolean; message: string; at: string }> = {};
-  if (s.batchResults && typeof s.batchResults === "object") {
-    for (const [k, v] of Object.entries(s.batchResults as Record<string, unknown>)) {
-      if (v && typeof v === "object") {
-        const r = v as Record<string, unknown>;
-        results[k] = { ok: r.ok === true, message: typeof r.message === "string" ? r.message : "", at: typeof r.at === "string" ? r.at : "" };
-      }
-    }
+type Result = { ok: boolean; message: string; at: string };
+
+function resultsOf(value: unknown): Record<string, Result> {
+  const results: Record<string, Result> = {};
+  if (!value || typeof value !== "object") return results;
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (!v || typeof v !== "object") continue;
+    const r = v as Record<string, unknown>;
+    results[k] = { ok: r.ok === true, message: typeof r.message === "string" ? r.message : "", at: typeof r.at === "string" ? r.at : "" };
   }
-  return { single: typeof s.caseId === "string" && s.caseId ? s.caseId : null, batch: Array.isArray(s.caseIds) ? s.caseIds.filter((x): x is string => typeof x === "string") : [], results };
+  return results;
 }
+
+/** Processos citados no resumo de um trabalho: o individual (`caseId`), o lote (`batchResults`) e o PJe (`caseResults`). */
+function caseIdsOf(summary: unknown): { single: string | null; results: Record<string, Result> } {
+  const s = summary && typeof summary === "object" && !Array.isArray(summary) ? (summary as Record<string, unknown>) : {};
+  const pje = s.pjeAcervo && typeof s.pjeAcervo === "object" ? (s.pjeAcervo as Record<string, unknown>).caseResults : null;
+  return { single: typeof s.caseId === "string" && s.caseId ? s.caseId : null, results: { ...resultsOf(pje), ...resultsOf(s.batchResults) } };
+}
+
+const accessCourt = (a: { system: string; target: string }) =>
+  a.system === "pje" ? a.target.split("-")[0]!.toUpperCase()
+    : a.system === ESAJ_SYSTEM ? "TJSP"
+      : EPROC_PORTAL_TARGETS.find((t) => t.key === a.target)?.courtCode ?? a.target.split("-")[0]!.toUpperCase();
+
+/** Última busca bem-sucedida por processo: recibos que não falharam e leituras do e-SAJ sem novidade (que não geram recibo). */
+async function lastGoodSync(organizationId: string, caseIds: string[] | null): Promise<Map<string, Date>> {
+  const [syncs, esaj] = await Promise.all([
+    db.courtSync.groupBy({ by: ["caseId"], where: { organizationId, status: { not: "failed" }, ...(caseIds ? { caseId: { in: caseIds } } : {}) }, _max: { retrievedAt: true } }),
+    db.$queryRaw<{ case_id: string; at: Date }[]>`
+      SELECT case_id, (state->>'lastSyncAt')::timestamptz AS at FROM eproc_case_sync_states
+      WHERE organization_id = ${organizationId}::uuid AND target = 'esaj-tjsp-1g' AND state->>'lastStatus' = 'OK' AND state->>'lastSyncAt' IS NOT NULL`,
+  ]);
+  const out = new Map<string, Date>();
+  for (const s of syncs) if (s._max.retrievedAt) out.set(s.caseId, s._max.retrievedAt);
+  for (const e of esaj) if ((!caseIds || caseIds.includes(e.case_id)) && !(out.get(e.case_id)! >= e.at)) out.set(e.case_id, e.at);
+  return out;
+}
+
+type LastJob = { accessId: string; kind: string; status: string; message: string | null; caseId: string | null; createdAt: Date; startedAt: Date | null; finishedAt: Date | null; runAfter: Date };
 
 export async function linkageOverview(ctx: TenantContext, now: Date = new Date()): Promise<LinkageOverview> {
   assertCan(ctx, "integrations:manage");
   const org = ctx.organizationId;
-  const [cases, accesses, syncs, jobs] = await Promise.all([
-    db.case.findMany({ where: { organizationId: org, deletedAt: null, status: { not: "CLOSED" } }, select: { id: true, number: true, title: true, courtMonitoring: true } }),
-    db.portalAccess.findMany({ where: { organizationId: org }, select: { id: true, label: true, system: true, target: true, enabled: true, status: true, statusMessage: true, lastLoginAt: true, lastSyncAt: true } }),
+  const since = new Date(now.getTime() - 30 * 24 * 3600_000);
+  const [cases, accesses, lastSync, latestSyncs, lastJobs, attemptJobs, { hidden, redact }] = await Promise.all([
+    db.case.findMany({ where: { organizationId: org, deletedAt: null, status: { notIn: ["CLOSED", "ARCHIVED"] }, ...caseVisibility(ctx) }, select: { id: true, number: true, title: true, courtMonitoring: true } }),
+    db.portalAccess.findMany({ where: { organizationId: org }, select: { id: true, label: true, system: true, target: true, enabled: true, status: true, statusMessage: true, lastLoginAt: true, lastSyncAt: true, userId: true, user: { select: { name: true } } } }),
+    lastGoodSync(org, null),
     db.courtSync.findMany({ where: { organizationId: org }, orderBy: { retrievedAt: "desc" }, distinct: ["caseId"], select: { caseId: true, status: true, retrievedAt: true } }),
-    db.robotJob.findMany({ where: { organizationId: org, createdAt: { gte: new Date(now.getTime() - 30 * 24 * 3600_000) } }, orderBy: { createdAt: "desc" }, take: 400, select: { accessId: true, kind: true, status: true, message: true, summary: true, createdAt: true, startedAt: true, finishedAt: true, runAfter: true } }),
+    // o último trabalho de CADA acesso (um limite global escondia as falhas de quem roda menos)
+    db.$queryRaw<LastJob[]>`
+      SELECT DISTINCT ON (access_id) access_id AS "accessId", kind, status, message, summary->>'caseId' AS "caseId",
+             created_at AS "createdAt", started_at AS "startedAt", finished_at AS "finishedAt", run_after AS "runAfter"
+      FROM robot_jobs WHERE organization_id = ${org}::uuid ORDER BY access_id, created_at DESC`,
+    db.$queryRaw<{ kind: string; status: string; message: string | null; summary: unknown; createdAt: Date; finishedAt: Date | null }[]>`
+      SELECT kind, status, message, summary - 'terminalEvents' AS summary, created_at AS "createdAt", finished_at AS "finishedAt"
+      FROM robot_jobs WHERE organization_id = ${org}::uuid AND created_at >= ${since} AND status NOT IN ('QUEUED', 'RUNNING')
+        AND (kind = 'SYNC_CASE' OR summary->'pjeAcervo'->'caseResults' IS NOT NULL)
+      ORDER BY created_at DESC`,
+    // Mensagens do robô podem citar o número de um processo sigiloso que esta pessoa não vê.
+    hiddenCaseRedactor(ctx),
   ]);
-  const syncOf = new Map(syncs.map((s) => [s.caseId, s]));
-  // última tentativa do robô por processo (trabalho individual ou resultado dentro de um lote)
+  const latestSync = new Map(latestSyncs.map((s) => [s.caseId, s]));
+  // última tentativa do robô por processo
   const attempt = new Map<string, { at: string; ok: boolean; reason: string }>();
-  for (const j of jobs) {
-    if (j.kind !== "SYNC_CASE" || j.status === "QUEUED" || j.status === "RUNNING") continue;
+  for (const j of attemptJobs) {
     const at = (j.finishedAt ?? j.createdAt).toISOString();
     const ids = caseIdsOf(j.summary);
-    for (const [cid, r] of Object.entries(ids.results)) if (!attempt.has(cid)) attempt.set(cid, { at: r.at || at, ok: r.ok, reason: r.ok ? "Sincronizado." : explainRobotMessage(r.message) });
-    if (ids.single && !attempt.has(ids.single)) {
+    for (const [cid, r] of Object.entries(ids.results)) if (!attempt.has(cid)) attempt.set(cid, { at: r.at || at, ok: r.ok, reason: r.ok ? "Sincronizado." : explainRobotMessage(redact(r.message)) });
+    if (j.kind === "SYNC_CASE" && ids.single && !attempt.has(ids.single)) {
       const ok = j.status === "DONE" && !/falhou|failed/i.test(j.message ?? "");
-      attempt.set(ids.single, { at, ok, reason: ok ? "Sincronizado." : explainRobotMessage(j.message) });
+      attempt.set(ids.single, { at, ok, reason: ok ? "Sincronizado." : explainRobotMessage(redact(j.message)) });
     }
   }
-  const accessCourt = (a: { system: string; target: string }) => (a.system === "pje" ? a.target.split("-")[0]!.toUpperCase() : EPROC_PORTAL_TARGETS.find((t) => t.key === a.target)?.courtCode ?? a.target.split("-")[0]!.toUpperCase());
-  const lastJobOf = new Map<string, (typeof jobs)[number]>();
-  for (const j of jobs) if (!lastJobOf.has(j.accessId)) lastJobOf.set(j.accessId, j);
+  const lastJobOf = new Map(lastJobs.map((j) => [j.accessId, j]));
   let workerStalled = false;
 
   const byCourt = new Map<string, typeof cases>();
@@ -121,50 +175,83 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
   }
   for (const a of accesses) if (!byCourt.has(accessCourt(a))) byCourt.set(accessCourt(a), []);
 
+  const recentCut = now.getTime() - RECENT_MS;
+  const hours = (ms: number) => (ms < 3600_000 ? `${Math.max(1, Math.round(ms / 60_000))} min` : `${Math.round(ms / 3600_000)} h`);
+  const queuedFor = (j: LastJob) => (j.status === "QUEUED" && j.runAfter.getTime() < now.getTime() ? now.getTime() - j.runAfter.getTime() : null);
+
   const rows: LinkCourtRow[] = [];
   for (const [court, list] of byCourt) {
     const connectors = CONNECTORS.get(court) ?? [];
+    const automation: CourtAutomation = !connectors.length ? "none"
+      : connectors.some((x) => x.system === "pje" && isKzTarget(x.key)) ? "acervo"
+        : connectors.some((x) => x.system === "eproc") && EPROC_CASE_SYNC_COURTS.has(court) ? "eproc" : "login";
     const acc = accesses.filter((a) => accessCourt(a) === court);
     const monitored = list.filter((c) => c.courtMonitoring);
-    const recentCut = now.getTime() - RECENT_MS;
-    let synced = 0, syncedRecently = 0, failed = 0, never = 0;
+    let synced = 0, syncedRecently = 0, failed = 0, never = 0, stale = 0;
     const problems: LinkCaseRow[] = [];
     for (const c of monitored) {
-      const s = syncOf.get(c.id);
-      const at = attempt.get(c.id) ?? null;
-      if (s) { synced++; if (s.retrievedAt.getTime() >= recentCut) syncedRecently++; }
-      if (at && !at.ok) failed++;
-      if (!s && !at) never++;
-      if ((at && !at.ok) || !s) problems.push({ caseId: c.id, number: c.number ?? "", title: c.title, lastSyncAt: s?.retrievedAt.toISOString() ?? null, syncStatus: s?.status ?? null, lastAttempt: at });
+      const good = lastSync.get(c.id) ?? null;
+      const receipt = latestSync.get(c.id) ?? null;
+      let at = attempt.get(c.id) ?? null;
+      // recibo com falha mais novo que a tentativa conhecida; e sucesso posterior (ex.: consulta pública) apaga a falha
+      if (receipt?.status === "failed" && !(at && at.at > receipt.retrievedAt.toISOString()) && !(good && good > receipt.retrievedAt)) at = { at: receipt.retrievedAt.toISOString(), ok: false, reason: "A última sincronização falhou." };
+      const isFailed = Boolean(at && !at.ok && !(good && good.toISOString() > at.at));
+      const isStale = Boolean(good && good.getTime() < recentCut);
+      if (good) { synced++; if (!isStale) syncedRecently++; }
+      if (isFailed) failed++;
+      else if (isStale) stale++;
+      if (!good && !at) never++;
+      if (isFailed || isStale || !good) problems.push({ caseId: c.id, number: c.number ?? "", title: c.title, lastSyncAt: good?.toISOString() ?? null, syncStatus: receipt?.status ?? null, lastAttempt: at });
     }
-    // trabalho mais recente entre os acessos deste tribunal
-    const js = acc.map((a) => lastJobOf.get(a.id)).filter((j): j is (typeof jobs)[number] => Boolean(j)).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime());
-    const j = js[0] ?? null;
-    const queuedFor = j && j.status === "QUEUED" && j.runAfter.getTime() < now.getTime() ? now.getTime() - j.runAfter.getTime() : null;
-    if (queuedFor !== null && queuedFor > STALL_MS) workerStalled = true;
-    const lastJob = j ? { kind: j.kind, status: j.status, message: j.message, at: (j.finishedAt ?? j.startedAt ?? j.createdAt).toISOString(), queuedFor } : null;
 
     const on = acc.filter((a) => a.enabled);
-    const connected = on.filter((a) => a.status === "CONNECTED");
-    const hours = (ms: number) => (ms < 3600_000 ? `${Math.max(1, Math.round(ms / 60_000))} min` : `${Math.round(ms / 3600_000)} h`);
+    // o e-SAJ só testa o login: não conta como tribunal ligado nem decide o estado do tribunal
+    const working = on.filter((a) => a.system !== ESAJ_SYSTEM);
+    const connected = working.filter((a) => a.status === "CONNECTED");
+    const busy = working.filter((a) => ["PENDING", "CONNECTING", "SYNCING"].includes(a.status));
+    const broken = working.filter((a) => ["NEEDS_ACTION", "ERROR"].includes(a.status));
+    // o robô parado é global: um trabalho do e-SAJ preso também o denuncia
+    if (on.some((a) => { const j = lastJobOf.get(a.id); return j && (queuedFor(j) ?? 0) > STALL_MS; })) workerStalled = true;
+    const jobsOn = working.flatMap((a) => { const j = lastJobOf.get(a.id); return j ? [{ a, j }] : []; }).sort((x, y) => y.j.createdAt.getTime() - x.j.createdAt.getTime());
+    const stalled = jobsOn.map((x) => queuedFor(x.j) ?? 0).reduce((m, v) => Math.max(m, v), 0);
+    const failedJob = jobsOn.find((x) => x.j.status === "FAILED") ?? null;
+    const waiting = jobsOn.find((x) => x.j.status === "WAITING_PERSON") ?? null;
+    const anyJob = acc.flatMap((a) => lastJobOf.get(a.id) ?? []).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())[0] ?? null;
+    const messageOf = (j: LastJob) => (j.caseId && hidden.includes(j.caseId) ? "Processo restrito." : redact(j.message));
+    const lastJob = anyJob ? { kind: anyJob.kind, status: anyJob.status, message: messageOf(anyJob), at: (anyJob.finishedAt ?? anyJob.startedAt ?? anyJob.createdAt).toISOString(), queuedFor: queuedFor(anyJob) } : null;
+    const who = (a: { label: string }) => (working.length > 1 ? `${a.label}: ` : "");
+
+    const connectHint = "Ligue na aba “Acessos e credenciais”.";
+    const howToFetch = automation === "acervo" ? "Use “Importar e sincronizar acervo” na aba “Acessos e credenciais”."
+      : automation === "eproc" ? "A busca automática roda uma vez por dia neste tribunal."
+        : "Neste tribunal o robô só confirma o login; acompanhe os processos pelo Diário.";
+
     let diagnosis: LinkCourtRow["diagnosis"];
     if (!connectors.length) diagnosis = { tone: "neutral", title: "Sem robô para este tribunal", detail: "Os processos daqui são acompanhados só pelas publicações do Diário (DJEN). Não há conector automático para este tribunal ainda." };
-    else if (!acc.length) diagnosis = { tone: "warning", title: "Tribunal não ligado", detail: `Há conector (${[...new Set(connectors.map((x) => x.system === "pje" ? "PJe" : "eproc"))].join(" e ")}), mas o escritório não ligou o acesso. Ligue em “Tribunais disponíveis”.` };
-    else if (!on.length) diagnosis = { tone: "warning", title: "Acesso desligado", detail: "O acesso existe mas está desligado; o robô não trabalha neste tribunal." };
-    else if (queuedFor !== null && queuedFor > STALL_MS) diagnosis = { tone: "error", title: `Na fila há ${hours(queuedFor)}`, detail: "O trabalho foi pedido mas o robô do servidor não começou. O serviço do robô (worker) pode estar parado ou ocupado com outro tribunal." };
-    else if (!connected.length) diagnosis = { tone: "error", title: "Login não validado", detail: explainRobotMessage(on[0]?.statusMessage ?? j?.message) };
-    else if (j && j.status === "FAILED" && /^Login validado; a sincroniza[cç][aã]o do processo falhou/i.test(j.message ?? "")) diagnosis = { tone: "error", title: "Login ok, mas a busca do processo falhou", detail: explainRobotMessage(j.message) };
-    else if (j && j.status === "FAILED" && /^Login validado; a importa[cç][aã]o do acervo falhou/i.test(j.message ?? "")) diagnosis = { tone: "error", title: "Login ok, mas a leitura do acervo falhou", detail: explainRobotMessage(j.message) };
-    else if (j && j.status === "FAILED") diagnosis = { tone: "error", title: "Última rodada falhou", detail: explainRobotMessage(j.message) };
-    else if (j && j.status === "WAITING_PERSON") diagnosis = { tone: "warning", title: "Esperando uma pessoa", detail: j.message ?? "O tribunal pediu uma ação manual (ex.: código ou confirmação)." };
-    else if (monitored.length && never === monitored.length) diagnosis = { tone: "warning", title: "Nenhum processo sincronizado ainda", detail: `O login funciona, mas nenhum dos ${monitored.length} processo(s) foi buscado no tribunal. Use “Sincronizar todos os processos”.` };
+    else if (!acc.some((a) => a.system !== ESAJ_SYSTEM)) diagnosis = { tone: "warning", title: "Tribunal não ligado", detail: `Há conector (${[...new Set(connectors.map((x) => x.system === "pje" ? "PJe" : "eproc"))].join(" e ")}), mas o escritório não ligou o acesso. ${connectHint}` };
+    else if (!working.length) diagnosis = { tone: "warning", title: "Acesso desligado", detail: "O acesso existe mas está desligado; o robô não trabalha neste tribunal." };
+    else if (stalled > STALL_MS) diagnosis = { tone: "error", title: `Na fila há ${hours(stalled)}`, detail: "O trabalho foi pedido mas o robô do servidor não começou. O serviço do robô (worker) pode estar parado ou ocupado com outro tribunal." };
+    else if (broken.length) diagnosis = { tone: "error", title: connected.length || busy.length ? "Um dos acessos falhou" : "Login não validado", detail: `${who(broken[0]!)}${explainRobotMessage(redact(broken[0]!.statusMessage ?? lastJobOf.get(broken[0]!.id)?.message ?? null))}` };
+    else if (failedJob && !["QUEUED", "RUNNING"].includes(failedJob.j.status)) {
+      const msg = failedJob.j.message ?? "";
+      const title = /^Login validado; a sincroniza[cç][aã]o do processo falhou/i.test(msg) ? "Login ok, mas a busca do processo falhou" : /^Login validado; a importa[cç][aã]o do acervo falhou/i.test(msg) ? "Login ok, mas a leitura do acervo falhou" : "Última rodada falhou";
+      diagnosis = { tone: "error", title, detail: `${who(failedJob.a)}${explainRobotMessage(messageOf(failedJob.j))}` };
+    }
+    else if (waiting) diagnosis = { tone: "warning", title: "Esperando uma pessoa", detail: `${who(waiting.a)}${messageOf(waiting.j) ?? "O tribunal pediu uma ação manual (ex.: código ou confirmação)."}` };
+    else if (busy.length) diagnosis = busy.some((a) => a.status === "SYNCING")
+      ? { tone: "neutral", title: "Buscando processos", detail: "O robô está trazendo os processos. Pode sair desta tela." }
+      : { tone: "neutral", title: "Testando o acesso", detail: "O teste de login está na fila ou em andamento. Leva alguns minutos." };
+    else if (!connected.length) diagnosis = { tone: "error", title: "Login não validado", detail: explainRobotMessage(redact(working[0]?.statusMessage ?? null)) };
+    else if (!monitored.length) diagnosis = { tone: "neutral", title: "Ligado, sem processos", detail: "O acesso funciona, mas não há processo ativo deste tribunal para acompanhar." };
+    else if (never === monitored.length) diagnosis = { tone: "warning", title: "Nenhum processo sincronizado ainda", detail: `O login funciona, mas nenhum dos ${monitored.length} processo(s) foi buscado no tribunal. ${howToFetch}` };
     else if (failed || never) diagnosis = { tone: "warning", title: `${failed + never} processo(s) sem vínculo`, detail: `${failed} falharam na última tentativa e ${never} nunca foram buscados. Veja a lista abaixo.` };
+    else if (stale) diagnosis = { tone: "warning", title: "Dados parados", detail: `${stale} de ${monitored.length} processo(s) sem atualização há mais de 7 dias. ${howToFetch}` };
     else diagnosis = { tone: "ok", title: "Vinculação funcionando", detail: `${syncedRecently} de ${monitored.length} processo(s) atualizados nos últimos 7 dias.` };
 
     rows.push({
-      court, cases: list.length, monitored: monitored.length, synced, syncedRecently, failed, never,
+      court, cases: list.length, monitored: monitored.length, synced, syncedRecently, failed, never, stale, automation, inProgress: busy.length > 0,
       connectors: connectors.map((x) => ({ system: x.system, degree: x.degree, label: x.label })),
-      accesses: acc.map((a) => ({ id: a.id, label: a.label, system: a.system, target: a.target, enabled: a.enabled, status: a.status, statusMessage: a.statusMessage, lastLoginAt: a.lastLoginAt?.toISOString() ?? null, lastSyncAt: a.lastSyncAt?.toISOString() ?? null })),
+      accesses: acc.map((a) => ({ id: a.id, label: a.label, system: a.system, target: a.target, enabled: a.enabled, status: a.status, statusMessage: redact(a.statusMessage), lastLoginAt: a.lastLoginAt?.toISOString() ?? null, lastSyncAt: a.lastSyncAt?.toISOString() ?? null, mine: a.userId === ctx.userId, ownerName: a.user.name })),
       lastJob, diagnosis,
       problemCases: problems.sort((x, y) => Number(Boolean(y.lastAttempt && !y.lastAttempt.ok)) - Number(Boolean(x.lastAttempt && !x.lastAttempt.ok))).slice(0, 50),
     });
@@ -186,13 +273,49 @@ const DJEN_HEALTHY_MS = 36 * 3600_000;
 
 export type CoverageSource = { key: "tribunal" | "diario"; label: string; ok: boolean; detail: string };
 export type CaseCoverage = { caseId: string; number: string | null; title: string; court: string | null; covered: boolean; stale: boolean; lastNewsAt: string | null; sources: CoverageSource[]; reason: string | null };
-export type CoverageOverview = { total: number; covered: number; uncovered: CaseCoverage[]; stale: CaseCoverage[]; djenHealthy: boolean; djenMonitors: number };
+export type CoverageOverview = {
+  total: number; covered: number;
+  /** Listas limitadas a 200 itens; os totais abaixo são os verdadeiros. */
+  uncovered: CaseCoverage[]; stale: CaseCoverage[]; uncoveredTotal: number; staleTotal: number;
+  /** Processos sem nenhuma fonte, por sigla do tribunal (conta todos, não só os 200 listados). */
+  uncoveredByCourt: Record<string, number>;
+  /** True quando há monitoramento ligado e todos já rodaram com sucesso nas últimas 36 h. */
+  djenHealthy: boolean; djenMonitors: number; djenStalled: string[];
+  /** Criados há menos de 36 h e ainda sem a primeira busca: não estão parados, mas ainda não cobrem nada. */
+  djenPending: string[];
+};
+
+type Monitor = { id: string; label: string; kind: string; clientId: string | null; courts: string[]; oab: string | null; healthy: boolean; pending: boolean };
+/** O que liga um processo a um monitoramento: publicação já capturada por ele, quem atua no processo e o cliente. */
+type CaseDjen = { captured: Set<string>; memberOabs: string[]; clientIds: Set<string> };
 
 type CoverageInput = {
   c: { id: string; number: string | null; title: string; createdAt: Date };
   lastSync: Date | null; lastNotice: Date | null; lastMovement: Date | null; lastDjen: Date | null;
-  connectedCourts: Set<string>; djen: { healthy: boolean; count: number }; now: Date;
+  connectedCourts: Set<string>; monitors: Monitor[]; link: CaseDjen; now: Date;
 };
+
+/** Mesma inscrição, com ou sem zero à esquerda ou pontuação (o cadastro inicial não normaliza). */
+const oabKey = (uf: string | null, number: string) => `${(uf ?? "").trim().toUpperCase()} ${number.replace(/\D/g, "").replace(/^0+/, "")}`;
+
+/** O Diário só cobre um processo quando há um monitoramento que de fato o alcança. */
+function djenCoverage(court: string | null, monitors: Monitor[], link: CaseDjen): { ok: boolean; problem: string } {
+  if (!monitors.length) return { ok: false, problem: "Nenhum monitoramento do DJEN cadastrado." };
+  const inScope = monitors.filter((m) => !m.courts.length || (court !== null && m.courts.some((c) => c.toUpperCase() === court)));
+  if (!inScope.length) return { ok: false, problem: `Nenhum monitoramento do DJEN abrange ${court ?? "este processo"}.` };
+  const linked = inScope.filter((m) => link.captured.has(m.id) || (m.oab !== null && link.memberOabs.includes(m.oab)) || (m.clientId !== null && link.clientIds.has(m.clientId)));
+  const stalled = (list: Monitor[]) => list.map((m) => m.label).join(", ");
+  const notRunning = (list: Monitor[], subject: string) => list.every((m) => m.pending)
+    ? `${subject} (${stalled(list)}) ainda não fez a primeira busca.`
+    : `${subject} (${stalled(list.filter((m) => !m.pending))}) não roda com sucesso há mais de 36 h.`;
+  if (linked.length) return linked.some((m) => m.healthy) ? { ok: true, problem: "" } : { ok: false, problem: notRunning(linked, "O monitoramento deste processo") };
+  if (link.memberOabs.length) return { ok: false, problem: `A OAB de quem atua neste processo (${link.memberOabs.join(", ")}) não está sendo monitorada.` };
+  const byOab = inScope.filter((m) => m.kind === "OAB");
+  if (!byOab.length) return { ok: false, problem: "Os monitoramentos por nome ou documento só cobrem o cliente monitorado; cadastre a OAB de quem atua." };
+  // sem saber qual OAB atua no processo, só há garantia se todas estiverem rodando
+  const down = byOab.filter((m) => !m.healthy);
+  return down.length ? { ok: false, problem: notRunning(down, "O monitoramento do DJEN") } : { ok: true, problem: "" };
+}
 
 function computeCoverage(i: CoverageInput): CaseCoverage {
   const court = courtCodeOfCnj(i.c.number);
@@ -204,9 +327,10 @@ function computeCoverage(i: CoverageInput): CaseCoverage {
     key: "tribunal", label: "Tribunal (robô)", ok: recentSync,
     detail: !court ? "Sem número CNJ válido." : !hasConnector ? `Sem robô para ${court}.` : !connected ? `${court} não está ligado em Fontes e conexões.` : !i.lastSync ? "Ligado, mas este processo ainda não foi buscado." : recentSync ? `Atualizado há ${ago(i.lastSync)}.` : `Última busca há ${ago(i.lastSync)}.`,
   };
+  const djen = djenCoverage(court, i.monitors, i.link);
   const diario: CoverageSource = {
-    key: "diario", label: "Diário (DJEN)", ok: i.djen.healthy,
-    detail: !i.djen.count ? "Nenhum monitoramento do DJEN cadastrado." : !i.djen.healthy ? "O monitoramento do DJEN não roda com sucesso há mais de 36 h." : i.lastDjen ? `Monitorando; última publicação deste processo há ${ago(i.lastDjen)}.` : "Monitorando pela OAB/nome; nenhuma publicação deste processo ainda.",
+    key: "diario", label: "Diário (DJEN)", ok: djen.ok,
+    detail: !djen.ok ? djen.problem : i.lastDjen ? `Monitorando; última publicação deste processo há ${ago(i.lastDjen)}.` : "Monitorando pela OAB/nome; nenhuma publicação deste processo ainda.",
   };
   const covered = tribunal.ok || diario.ok;
   const last = [i.lastNotice, i.lastMovement].filter((d): d is Date => Boolean(d)).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
@@ -220,44 +344,66 @@ function computeCoverage(i: CoverageInput): CaseCoverage {
   return { caseId: i.c.id, number: i.c.number, title: i.c.title, court, covered, stale, lastNewsAt: last?.toISOString() ?? null, sources: [tribunal, diario], reason };
 }
 
-async function coverageInputs(organizationId: string, caseIds: string[] | null, now: Date) {
-  const caseWhere = { organizationId, deletedAt: null, status: { not: "CLOSED" as const }, courtMonitoring: true, number: { not: null }, ...(caseIds ? { id: { in: caseIds } } : {}) };
-  const [cases, syncs, notices, djenNotices, movements, accesses, monitors] = await Promise.all([
-    db.case.findMany({ where: caseWhere, select: { id: true, number: true, title: true, createdAt: true }, take: 5000 }),
-    db.courtSync.groupBy({ by: ["caseId"], where: { organizationId, ...(caseIds ? { caseId: { in: caseIds } } : {}) }, _max: { retrievedAt: true } }),
+async function coverageInputs(ctx: TenantContext, caseIds: string[] | null, now: Date) {
+  const organizationId = ctx.organizationId;
+  const byCase = caseIds ? { caseId: { in: caseIds } } : {};
+  const caseWhere = { organizationId, deletedAt: null, status: { notIn: ["CLOSED" as const, "ARCHIVED" as const] }, courtMonitoring: true, number: { not: null }, ...(caseIds ? { id: { in: caseIds } } : {}), ...caseVisibility(ctx) };
+  const [cases, sync, notices, djenNotices, movements, accesses, monitors, professionals, captured, members, parties] = await Promise.all([
+    db.case.findMany({ where: caseWhere, select: { id: true, number: true, title: true, createdAt: true } }),
+    lastGoodSync(organizationId, caseIds),
     db.courtNotice.groupBy({ by: ["caseId"], where: { organizationId, deletedAt: null, caseId: caseIds ? { in: caseIds } : { not: null } }, _max: { createdAt: true } }),
     db.courtNotice.groupBy({ by: ["caseId"], where: { organizationId, deletedAt: null, sourceSystem: "djen", caseId: caseIds ? { in: caseIds } : { not: null } }, _max: { createdAt: true } }),
-    db.caseEvent.groupBy({ by: ["caseId"], where: { organizationId, kind: "COURT_MOVEMENT", ...(caseIds ? { caseId: { in: caseIds } } : {}) }, _max: { occurredAt: true } }),
-    db.portalAccess.findMany({ where: { organizationId, enabled: true, status: { in: ["CONNECTED", "SYNCING"] } }, select: { system: true, target: true } }),
-    db.djenMonitor.findMany({ where: { organizationId, enabled: true }, select: { lastSuccessAt: true } }),
+    db.caseEvent.groupBy({ by: ["caseId"], where: { organizationId, kind: "COURT_MOVEMENT", ...byCase }, _max: { occurredAt: true } }),
+    db.portalAccess.findMany({ where: { organizationId, enabled: true, status: { in: ["CONNECTED", "SYNCING"] }, system: { not: ESAJ_SYSTEM } }, select: { system: true, target: true } }),
+    db.djenMonitor.findMany({ where: { organizationId, enabled: true }, select: { id: true, label: true, kind: true, clientId: true, courts: true, oabNumber: true, oabUf: true, lastSuccessAt: true, createdAt: true } }),
+    db.professionalIdentity.findMany({ where: { organizationId, active: true, userId: { not: null } }, select: { userId: true, oabNumber: true, oabUf: true } }),
+    db.courtNotice.groupBy({ by: ["caseId", "monitorId"], where: { organizationId, deletedAt: null, monitorId: { not: null }, caseId: caseIds ? { in: caseIds } : { not: null } } }),
+    db.caseMember.findMany({ where: { organizationId, ...byCase }, select: { caseId: true, userId: true } }),
+    db.caseParty.findMany({ where: { organizationId, clientId: { not: null }, ...byCase }, select: { caseId: true, clientId: true } }),
   ]);
   const m = <T extends { caseId: string | null }>(rows: T[], pick: (r: T) => Date | null | undefined) => new Map(rows.filter((r) => r.caseId).map((r) => [r.caseId!, pick(r) ?? null]));
-  const connectedCourts = new Set(accesses.map((a) => (a.system === "pje" ? a.target.split("-")[0]!.toUpperCase() : EPROC_PORTAL_TARGETS.find((t) => t.key === a.target)?.courtCode ?? a.target.split("-")[0]!.toUpperCase())));
-  const djen = { count: monitors.length, healthy: monitors.some((x) => x.lastSuccessAt && now.getTime() - x.lastSuccessAt.getTime() <= DJEN_HEALTHY_MS) };
-  return { cases, sync: m(syncs, (r) => r._max.retrievedAt), notice: m(notices, (r) => r._max.createdAt), djenN: m(djenNotices, (r) => r._max.createdAt), mov: m(movements, (r) => r._max.occurredAt), connectedCourts, djen };
+  const connectedCourts = new Set(accesses.map(accessCourt));
+  const links = new Map<string, CaseDjen>();
+  const linkOf = (caseId: string) => links.get(caseId) ?? links.set(caseId, { captured: new Set(), memberOabs: [], clientIds: new Set() }).get(caseId)!;
+  for (const n of captured) linkOf(n.caseId!).captured.add(n.monitorId!);
+  for (const p of parties) linkOf(p.caseId).clientIds.add(p.clientId!);
+  const oabsOf = new Map<string, string[]>();
+  for (const p of professionals) oabsOf.set(p.userId!, [...(oabsOf.get(p.userId!) ?? []), oabKey(p.oabUf, p.oabNumber)]);
+  for (const mb of members) linkOf(mb.caseId).memberOabs.push(...(oabsOf.get(mb.userId) ?? []));
+  const djen: Monitor[] = monitors.map((x) => ({ id: x.id, label: x.label, kind: x.kind, clientId: x.clientId, courts: x.courts, oab: x.kind === "OAB" && x.oabNumber ? oabKey(x.oabUf, x.oabNumber) : null, healthy: Boolean(x.lastSuccessAt && now.getTime() - x.lastSuccessAt.getTime() <= DJEN_HEALTHY_MS), pending: !x.lastSuccessAt && now.getTime() - x.createdAt.getTime() <= DJEN_HEALTHY_MS }));
+  const compute = (c: (typeof cases)[number]) => computeCoverage({ c, lastSync: sync.get(c.id) ?? null, lastNotice: noticeAt.get(c.id) ?? null, lastMovement: movAt.get(c.id) ?? null, lastDjen: djenAt.get(c.id) ?? null, connectedCourts, monitors: djen, link: linkOf(c.id), now });
+  const noticeAt = m(notices, (r) => r._max.createdAt), djenAt = m(djenNotices, (r) => r._max.createdAt), movAt = m(movements, (r) => r._max.occurredAt);
+  return { cases, compute, monitors: djen };
 }
 
 export async function coverageOverview(ctx: TenantContext, now: Date = new Date()): Promise<CoverageOverview> {
   assertCan(ctx, "integrations:manage");
-  const d = await coverageInputs(ctx.organizationId, null, now);
-  const all = d.cases.map((c) => computeCoverage({ c, lastSync: d.sync.get(c.id) ?? null, lastNotice: d.notice.get(c.id) ?? null, lastMovement: d.mov.get(c.id) ?? null, lastDjen: d.djenN.get(c.id) ?? null, connectedCourts: d.connectedCourts, djen: d.djen, now }));
+  const d = await coverageInputs(ctx, null, now);
+  const all = d.cases.map(d.compute);
+  const uncovered = all.filter((x) => !x.covered);
+  const stale = all.filter((x) => x.stale).sort((a, b) => (a.lastNewsAt ?? "").localeCompare(b.lastNewsAt ?? ""));
+  const stalled = d.monitors.filter((x) => !x.healthy && !x.pending).map((x) => x.label);
   return {
     total: all.length,
-    covered: all.filter((x) => x.covered).length,
-    uncovered: all.filter((x) => !x.covered).slice(0, 200),
-    stale: all.filter((x) => x.stale).sort((a, b) => (a.lastNewsAt ?? "").localeCompare(b.lastNewsAt ?? "")).slice(0, 200),
-    djenHealthy: d.djen.healthy,
-    djenMonitors: d.djen.count,
+    covered: all.length - uncovered.length,
+    uncovered: uncovered.slice(0, 200),
+    stale: stale.slice(0, 200),
+    uncoveredTotal: uncovered.length,
+    uncoveredByCourt: uncovered.reduce<Record<string, number>>((out, c) => (c.court ? { ...out, [c.court]: (out[c.court] ?? 0) + 1 } : out), {}),
+    staleTotal: stale.length,
+    djenHealthy: d.monitors.length > 0 && d.monitors.every((x) => x.healthy),
+    djenMonitors: d.monitors.length,
+    djenStalled: stalled,
+    djenPending: d.monitors.filter((x) => x.pending).map((x) => x.label),
   };
 }
 
 /** Cobertura de um processo (tela do processo). Só leitura; respeita quem pode ver o processo. */
 export async function caseCoverage(ctx: TenantContext, caseId: string, now: Date = new Date()): Promise<CaseCoverage | null> {
   assertCan(ctx, "cases:read");
-  const d = await coverageInputs(ctx.organizationId, [caseId], now);
+  const d = await coverageInputs(ctx, [caseId], now);
   const c = d.cases[0];
-  if (!c) return null;
-  return computeCoverage({ c, lastSync: d.sync.get(c.id) ?? null, lastNotice: d.notice.get(c.id) ?? null, lastMovement: d.mov.get(c.id) ?? null, lastDjen: d.djenN.get(c.id) ?? null, connectedCourts: d.connectedCourts, djen: d.djen, now });
+  return c ? d.compute(c) : null;
 }
 
 /* ───────────── Ligar de uma vez os PJe onde o escritório tem processos ───────────── */
@@ -269,7 +415,7 @@ export async function recommendedPjeTargets(ctx: TenantContext): Promise<Recomme
   assertCan(ctx, "integrations:manage");
   const { isRegionalPjeTarget } = await import("./portal-access.service");
   const [cases, mine] = await Promise.all([
-    db.case.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, status: { not: "CLOSED" }, courtMonitoring: true, number: { not: null } }, select: { number: true }, take: 5000 }),
+    db.case.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, status: { notIn: ["CLOSED", "ARCHIVED"] }, courtMonitoring: true, number: { not: null }, ...caseVisibility(ctx) }, select: { number: true }, take: 5000 }),
     db.portalAccess.findMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje" }, select: { target: true } }),
   ]);
   const count = new Map<string, number>();

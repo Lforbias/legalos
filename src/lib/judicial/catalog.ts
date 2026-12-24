@@ -45,7 +45,7 @@ export const CONNECTORS: readonly ConnectorDescriptor[] = [
     requiresAuthorization: true,
     capabilities: caps(
       { validateCredentials: yes("Teste de login por certificado A1 e chave obrigatória do autenticador nos destinos regionais PJe habilitados. O PJe pode exigir PJeOffice local; captcha e bloqueio param o robô.") },
-      "O robô só confirma o login. A leitura de intimações, autos e protocolo pelo portal ainda não foi implementada.",
+      "Nos TRTs o robô também importa o acervo e os andamentos; nos demais PJe, só confirma o login. Protocolo pelo portal ainda não foi implementado.",
     ),
     limitations: [
       "A leitura das intimações do painel só será liberada depois de validar a tela real de cada tribunal.",
@@ -82,7 +82,7 @@ export const CONNECTORS: readonly ConnectorDescriptor[] = [
     requiresAuthorization: true,
     capabilities: caps(
       { validateCredentials: yes("Teste de login por certificado A1 e chave do autenticador nos portais eproc regionais habilitados.") },
-      "O robô confirma apenas o login. Consulta de processos, publicações e protocolo pelo portal ainda não foi implementada.",
+      "No TJSP, TJMG e TRF2 o robô também busca processos; nos demais, só confirma o login. Protocolo pelo portal ainda não foi implementado.",
     ),
     limitations: [
       "Cada tribunal precisa ser validado com certificado autorizado antes de ser considerado operacional.",
@@ -104,7 +104,7 @@ export const CONNECTORS: readonly ConnectorDescriptor[] = [
     }),
     limitations: [
       "O eproc tem interface própria; instâncias MNI 3.0 e serviços proprietários não são suportados.",
-      "Sem robô de interface para o eproc (TRF2, TJSP etc.): ainda não implementado.",
+      "O acesso pelo portal do eproc é o conector separado \"eproc — acesso do advogado (portal)\".",
       "Nenhuma instância homologada em tribunal real.",
     ],
   },

@@ -1,4 +1,3 @@
-"use server";
 import { db } from "@/lib/db/client";
 import {
   COURT_CATALOG,
@@ -11,6 +10,8 @@ import {
   type CourtDegree,
   type IntegrationStatus,
 } from "@/lib/judicial/court-catalog";
+import { EPROC_CASE_SYNC_COURTS } from "@/lib/robots/eproc/targets";
+import { isKzTarget } from "@/lib/robots/pje/kz-api";
 import { deriveConnection, type AuthorizationState, type DerivedConnection } from "@/lib/judicial/connection-state";
 import { CONNECTORS } from "@/lib/judicial/catalog";
 import { MONITORING_CAPABILITIES, type Capability, type EvidenceEnvironment } from "@/lib/judicial/contracts";
@@ -80,6 +81,41 @@ export async function getCourtCatalogSummary(): Promise<CourtCatalogSummary> {
   };
 }
 
+type Access = { system: string; target: string; status: string; enabled: boolean };
+
+/**
+ * Estado do tribunal na aba "Catálogo". Vale o sistema que a pessoa de fato ligou (não o motor previsto no catálogo) e o
+ * pior caso entre os acessos ligados: com problema em um deles, o tribunal pede ação.
+ */
+function connectionOf(entry: CourtEntry, all: Access[], evidence: EvidenceRow[], now: Date): DerivedConnection | null {
+  const on = all.filter((a) => a.enabled);
+  const broken = on.find((a) => a.status === "NEEDS_ACTION" || a.status === "ERROR");
+  const connected = on.find((a) => a.status === "CONNECTED" || a.status === "SYNCING");
+  const pa = broken ?? connected ?? on[0] ?? null;
+  const connectorKey = pa ? (pa.system === "pje" ? "pje-portal" : "eproc-portal") : engineForCourt(entry.code);
+  const connector = connectorKey ? CONNECTORS.find((c) => c.key === connectorKey) : null;
+  if (!connector) return null;
+  // PROJUDI e e-SAJ por MNI não têm endereço nem tela de autorização: não há o que a pessoa autorizar.
+  if (connector.key === "projudi-mni" || connector.key === "esaj-mni") return null;
+
+  const portal = connector.accessMethod === "PORTAL_ROBOT";
+  const authorization: AuthorizationState = broken ? "REJECTED" : connected ? "GRANTED" : "MISSING";
+  const derived = deriveConnection({ connectorKey: connector.key, requiredOps: portal ? ["validateCredentials"] : MONITORING_CAPABILITIES, courtCode: entry.code, authorization: connector.requiresAuthorization ? authorization : "NOT_REQUIRED", evidence, now });
+  if (!portal) return derived;
+
+  if (!broken && !connected && pa) return { ...derived, state: "NOT_HOMOLOGATED", reason: "TESTING", headline: "Testando o acesso a este tribunal.", nextAction: null };
+  if (broken || !connected) return derived;
+  const fetches = pa!.system === "pje" ? isKzTarget(pa!.target) : EPROC_CASE_SYNC_COURTS.has(entry.code);
+  return {
+    ...derived,
+    // o login sozinho não é "operacional": o robô ainda pode não buscar processos neste tribunal
+    state: "PARTIAL",
+    reason: fetches ? "LOGIN_OK_SYNC" : "LOGIN_ONLY",
+    headline: fetches ? "Acesso validado; o robô busca os processos deste tribunal." : "Acesso validado; neste tribunal o robô só confirma o login.",
+    nextAction: fetches ? null : "Acompanhe as publicações pelo Diário (DJEN).",
+  };
+}
+
 export async function listCourtCatalog(ctx: TenantContext, filters?: { branch?: CourtBranch; search?: string }): Promise<CourtCatalogView[]> {
   assertCan(ctx, "integrations:manage");
 
@@ -100,11 +136,11 @@ export async function listCourtCatalog(ctx: TenantContext, filters?: { branch?: 
     }),
   ]);
 
-  const accessByCourt = new Map<string, { status: string; enabled: boolean }>();
+  const accessByCourt = new Map<string, Access[]>();
   for (const pa of portalAccesses) {
     const code = (pa.system === "eproc-portal" ? getEprocPortalTarget(pa.target)?.courtCode : pa.target.split("-")[0])?.toUpperCase();
     if (!code) continue;
-    if (!accessByCourt.has(code)) accessByCourt.set(code, { status: pa.status, enabled: pa.enabled });
+    accessByCourt.set(code, [...(accessByCourt.get(code) ?? []), pa]);
   }
 
   const evidence: EvidenceRow[] = evidenceRows.map((e) => ({
@@ -121,31 +157,8 @@ export async function listCourtCatalog(ctx: TenantContext, filters?: { branch?: 
 
   const now = new Date();
   return courts.map((entry) => {
-    const connectorKey = engineForCourt(entry.code);
-    const pa = accessByCourt.get(entry.code);
-    let authState: AuthorizationState = "MISSING";
-    if (pa) {
-      if (pa.status === "CONNECTED") authState = "GRANTED";
-      else if (pa.status === "ERROR" || pa.status === "FAILED") authState = "REJECTED";
-      else if (pa.status === "EXPIRED") authState = "EXPIRED";
-      else authState = "MISSING";
-    }
-
-    let connection: DerivedConnection | null = null;
-    if (connectorKey) {
-      const connector = CONNECTORS.find((c) => c.key === connectorKey);
-      if (connector) {
-        connection = deriveConnection({
-          connectorKey,
-          requiredOps: MONITORING_CAPABILITIES,
-          courtCode: entry.code,
-          authorization: connector.requiresAuthorization ? authState : "NOT_REQUIRED",
-          evidence,
-          now,
-        });
-      }
-    }
-
+    const all = accessByCourt.get(entry.code) ?? [];
+    const connection = connectionOf(entry, all, evidence, now);
     return {
       code: entry.code,
       name: entry.name,
@@ -161,7 +174,7 @@ export async function listCourtCatalog(ctx: TenantContext, filters?: { branch?: 
       verifiedAt: entry.verifiedAt,
       verifiedSource: entry.verifiedSource,
       connection,
-      hasPortalAccess: !!pa,
+      hasPortalAccess: all.length > 0,
     };
   });
 }
