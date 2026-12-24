@@ -7,6 +7,8 @@ import {
   ESAJ_SYSTEM,
   ESAJ_TARGET_KEY,
   ESAJ_TARGET_LABEL,
+  ESAJ_JOB_TTL_MS,
+  ESAJ_JOB_EXPIRED,
   EVOLUTION_ESAJ_JOB_ORIGIN,
   EVOLUTION_PJE_JOB_ORIGIN,
 } from "@/lib/evolution-judicial-login";
@@ -272,6 +274,8 @@ export async function enableEsaj(ctx: TenantContext, surface: PortalAccessSurfac
     update: data,
     select: { id: true },
   });
+  // um pedido velho (robô parado) expiraria logo depois: não serve para este clique
+  await db.robotJob.updateMany({ where: { accessId: row.id, status: "QUEUED", createdAt: { lt: new Date(Date.now() - ESAJ_JOB_TTL_MS) } }, data: { status: "FAILED", message: ESAJ_JOB_EXPIRED, finishedAt: new Date() } });
   const jobId = await enqueue(ctx.organizationId, row.id, "LOGIN_TEST", EVOLUTION_ESAJ_JOB_ORIGIN);
   await audit({ action: "portal_access.enable", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: row.id, metadata: { system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY, viaIdentity: true }, meta: ctx.meta });
   return { id: row.id, jobId };
@@ -389,7 +393,7 @@ export async function testPortalAccess(ctx: TenantContext, id: string, surface: 
   if (last && Date.now() - last.createdAt.getTime() < MIN_RETEST_MS) throw new ConflictError("Aguarde um minuto antes de testar de novo.");
   // senha recusada: repetir o mesmo login só agrava (pode bloquear a conta). A pessoa precisa corrigir os dados antes.
   const code = (last?.summary as { code?: string } | null)?.code;
-  if (a.status === "NEEDS_ACTION" && (code === "BAD_CREDENTIALS" || code === "OTP_REJECTED")) throw new ConflictError("O PJe recusou os dados deste acesso. Corrija a senha ou o 2º fator em \"Atualizar senha\" antes de testar de novo.");
+  if (a.status === "NEEDS_ACTION" && (code === "BAD_CREDENTIALS" || code === "OTP_REJECTED")) throw new ConflictError("O PJe recusou os dados deste acesso. Corrija a senha ou o 2º fator em \"Atualizar certificado e autenticador\" antes de testar de novo.");
   const origin = surface === "evolution" ? EVOLUTION_PJE_JOB_ORIGIN : surface === "evolution-eproc" ? EVOLUTION_EPROC_JOB_ORIGIN : undefined;
   const jobId = await enqueue(ctx.organizationId, id, "LOGIN_TEST", origin);
   await db.portalAccess.update({ where: { id }, data: { status: "CONNECTING", statusMessage: "Na fila para o teste de login.", statusAt: new Date() } });
@@ -397,10 +401,17 @@ export async function testPortalAccess(ctx: TenantContext, id: string, surface: 
   return { jobId };
 }
 
+/** Acessos que cada tela pode ligar, desligar ou remover. O e-SAJ usa a credencial do PJe e é gerido junto com ele. */
+function manageableBy(surface: PortalAccessSurface) {
+  if (surface === "evolution") return { OR: [{ system: "pje", target: { in: PJE_TARGETS.filter(isRegionalPjeTarget).map((t) => t.key) } }, { system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY }] };
+  if (surface === "evolution-eproc") return { system: EVOLUTION_EPROC_SYSTEM, target: { in: EPROC_PORTAL_TARGETS.map((t) => t.key) } };
+  return {};
+}
+
 export async function setPortalAccessEnabled(ctx: TenantContext, id: string, enabled: boolean, surface: PortalAccessSurface = "legacy") {
   assertPortalSurface(surface);
   assertCan(ctx, "cases:read");
-  const a = await db.portalAccess.findFirst({ where: { id, organizationId: ctx.organizationId, userId: ctx.userId, ...(surface === "evolution" ? { system: "pje", target: { in: PJE_TARGETS.filter(isRegionalPjeTarget).map((t) => t.key) } } : {}), ...(surface === "evolution-eproc" ? { system: EVOLUTION_EPROC_SYSTEM, target: { in: EPROC_PORTAL_TARGETS.map((t) => t.key) } } : {}) }, select: { id: true } });
+  const a = await db.portalAccess.findFirst({ where: { id, organizationId: ctx.organizationId, userId: ctx.userId, ...manageableBy(surface) }, select: { id: true } });
   if (!a) throw new NotFoundError("Acesso não encontrado.");
   await db.portalAccess.update({ where: { id }, data: { enabled } });
   await audit({ action: enabled ? "portal_access.enable" : "portal_access.disable", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: id, meta: ctx.meta });
@@ -411,7 +422,7 @@ export async function deletePortalAccess(ctx: TenantContext, id: string, surface
   // Revocation remains available while the Evolution pilot is off; deletion cannot
   // start a browser job or touch the retired BOX.
   if (surface === "legacy") assertBoxAvailable();
-  const a = await db.portalAccess.findFirst({ where: { id, organizationId: ctx.organizationId, ...(can(ctx, "integrations:manage") ? {} : { userId: ctx.userId }), ...(surface === "evolution" ? { system: "pje", target: { in: PJE_TARGETS.filter(isRegionalPjeTarget).map((t) => t.key) } } : {}), ...(surface === "evolution-eproc" ? { system: EVOLUTION_EPROC_SYSTEM, target: { in: EPROC_PORTAL_TARGETS.map((t) => t.key) } } : {}) }, select: { id: true, identityId: true } });
+  const a = await db.portalAccess.findFirst({ where: { id, organizationId: ctx.organizationId, ...(can(ctx, "integrations:manage") ? {} : { userId: ctx.userId }), ...manageableBy(surface) }, select: { id: true, identityId: true } });
   if (!a) throw new NotFoundError("Acesso não encontrado.");
   await db.portalAccess.delete({ where: { id: a.id } });
   // Removido o último tribunal que usava a credencial única, ela também é apagada (o botão promete apagar as credenciais).

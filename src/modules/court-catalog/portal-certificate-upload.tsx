@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import { uploadPortalCertificateAction } from "./connect-adapter-actions";
 
-export function PortalCertificateUpload({ onDone }: { onDone?: () => void }) {
+export function PortalCertificateUpload({ onDone, title = "Cadastrar certificado A1" }: { onDone?: () => void; title?: string }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [pending, start] = useTransition();
@@ -33,7 +33,7 @@ export function PortalCertificateUpload({ onDone }: { onDone?: () => void }) {
       });
     }}>
       <div>
-        <p className="text-sm font-medium">Cadastrar certificado A1</p>
+        <p className="text-sm font-medium">{title}</p>
         <p className="mt-1 text-xs text-muted">O arquivo é validado e guardado cifrado. A senha do .pfx/.p12 nunca é exibida novamente.</p>
       </div>
       <div className="grid gap-3 md:grid-cols-3">

@@ -9,6 +9,8 @@ import {
   EVOLUTION_ESAJ_JOB_ORIGIN,
   ESAJ_SYSTEM,
   ESAJ_TARGET_KEY,
+  ESAJ_JOB_TTL_MS,
+  ESAJ_JOB_EXPIRED,
 } from "@/lib/evolution-judicial-login";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
@@ -23,7 +25,7 @@ import { recordEvidence } from "@/server/judicial/evidence.service";
 import { probePjePanel } from "@/lib/robots/pje/panel";
 import { createA1Signer } from "@/lib/robots/pje/pjeoffice";
 import { getPjeTarget, PJE_TARGETS, type PjeTarget } from "@/lib/robots/pje/targets";
-import { EPROC_PORTAL_TARGETS, eprocAllowedOrigins, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
+import { EPROC_CASE_SYNC_COURTS, EPROC_PORTAL_TARGETS, eprocAllowedOrigins, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 import { openBytes, certKey } from "@/lib/security/pfx";
 import { audit } from "@/server/services/audit.service";
 import { sanitizeError } from "@/server/job-runs";
@@ -85,12 +87,45 @@ const BROWSER_CLOSED = /Target page, context or browser has been closed|Browser 
 
 type Claimed = { id: string };
 
+/** Estados em que a tela espera o robô: nenhum acesso pode ficar neles sem um trabalho na fila. */
+const BUSY_ACCESS = ["PENDING", "CONNECTING", "SYNCING"];
+const INTERRUPTED = "O trabalho foi interrompido várias vezes.";
+
 /** Volta para a fila (ou encerra com falha) o que ficou "rodando" tempo demais, p.ex. se o worker caiu no meio. */
 export async function recoverStuckJobs(now: Date = new Date()): Promise<number> {
   const before = new Date(now.getTime() - STUCK_AFTER_MS);
   const requeued = await db.$executeRaw`UPDATE robot_jobs SET status = 'QUEUED', message = 'Retomado depois de uma interrupção.' WHERE status = 'RUNNING' AND started_at < ${before} AND attempts < ${MAX_ATTEMPTS}`;
-  const failed = await db.$executeRaw`UPDATE robot_jobs SET status = 'FAILED', finished_at = ${now}, message = 'O trabalho foi interrompido várias vezes.' WHERE status = 'RUNNING' AND started_at < ${before} AND attempts >= ${MAX_ATTEMPTS}`;
-  return Number(requeued) + Number(failed);
+  const failed = await db.$queryRaw<{ access_id: string; kind: string }[]>`UPDATE robot_jobs SET status = 'FAILED', finished_at = ${now}, message = ${INTERRUPTED} WHERE status = 'RUNNING' AND started_at < ${before} AND attempts >= ${MAX_ATTEMPTS} RETURNING access_id, kind`;
+  for (const j of failed) await releaseAccess(j.access_id, j.kind, INTERRUPTED, now);
+  return Number(requeued) + failed.length;
+}
+
+/**
+ * Tira o acesso de "conectando/importando" quando o trabalho morre sem resultado do tribunal. Quem já tinha entrado e só
+ * não terminou uma leitura volta a "conectado" (continua na atualização automática); o resto vira erro.
+ */
+async function releaseAccess(accessId: string, kind: string, message: string, now: Date) {
+  const open = await db.robotJob.count({ where: { accessId, status: { in: ["QUEUED", "RUNNING"] } } });
+  if (open) return;
+  const access = await db.portalAccess.findUnique({ where: { id: accessId }, select: { status: true, lastLoginAt: true } });
+  if (!access || !BUSY_ACCESS.includes(access.status)) return;
+  const status = kind !== "LOGIN_TEST" && access.lastLoginAt ? "CONNECTED" : "ERROR";
+  await db.portalAccess.update({ where: { id: accessId }, data: { status, statusMessage: message, statusAt: now } });
+}
+
+/**
+ * Cancela os testes do e-SAJ esquecidos na fila (antes o robô nunca os pegava com o Box desligado). Sem isto, a primeira
+ * publicação faria um login real no TJSP com o certificado de quem clicou dias atrás.
+ */
+export async function expireStaleEsajJobs(now: Date = new Date()): Promise<number> {
+  const message = ESAJ_JOB_EXPIRED;
+  const expired = await db.$queryRaw<{ access_id: string; kind: string }[]>`
+    UPDATE robot_jobs j SET status = 'FAILED', finished_at = ${now}, message = ${message}
+    FROM portal_accesses pa
+    WHERE pa.id = j.access_id AND pa.system = ${ESAJ_SYSTEM} AND j.status = 'QUEUED' AND j.created_at < ${new Date(now.getTime() - ESAJ_JOB_TTL_MS)}
+    RETURNING j.access_id, j.kind`;
+  for (const j of expired) await releaseAccess(j.access_id, j.kind, message, now);
+  return expired.length;
 }
 
 /** Trabalhos que rodam só com HTTP (sessão guardada), sem Chromium. O resto precisa de navegador. */
@@ -117,6 +152,7 @@ export async function claimNextJob(now: Date = new Date(), opts: { jobClass?: Jo
   const orgId = opts.organizationId ?? null;
   const loginOnly = !BOX_AVAILABLE && evolutionJudicialLoginEnabled();
   if (!BOX_AVAILABLE && !loginOnly) return null;
+  await expireStaleEsajJobs(now);
   const regionalPjeKeys = PJE_TARGETS.filter(isRegionalPjeTarget).map((target) => target.key);
   const eprocKeys = EPROC_PORTAL_TARGETS.map((target) => target.key);
   const jobClass = opts.jobClass ?? "any";
@@ -132,7 +168,7 @@ export async function claimNextJob(now: Date = new Date(), opts: { jobClass?: Jo
           AND (SELECT count(*) FROM robot_jobs r JOIN portal_accesses ra ON ra.id = r.access_id
                WHERE r.status = 'RUNNING' AND ra.system = pa.system AND ra.target = pa.target AND (r.kind = 'CHECK_UPDATES') = (j.kind = 'CHECK_UPDATES'))
               < CASE WHEN j.kind = 'CHECK_UPDATES' THEN ${MAX_HTTP_PER_TRIBUNAL}::int ELSE ${MAX_BROWSER_PER_TRIBUNAL}::int END
-          AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','CHECK_UPDATES') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)}))))
+          AND (${loginOnly} = false OR ((j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','CHECK_UPDATES') AND j.summary ->> 'origin' = ${EVOLUTION_PJE_JOB_ORIGIN} AND pa.system = 'pje' AND pa.target IN (${Prisma.join(regionalPjeKeys)})) OR (j.kind IN ('LOGIN_TEST','SYNC_PORTFOLIO','SYNC_CASE') AND j.summary ->> 'origin' = ${EVOLUTION_EPROC_JOB_ORIGIN} AND pa.system = ${EVOLUTION_EPROC_SYSTEM} AND pa.target IN (${Prisma.join(eprocKeys)})) OR (j.kind = 'LOGIN_TEST' AND j.summary ->> 'origin' = ${EVOLUTION_ESAJ_JOB_ORIGIN} AND pa.system = ${ESAJ_SYSTEM} AND pa.target = ${ESAJ_TARGET_KEY})))
         ORDER BY (SELECT count(*) FROM robot_jobs r WHERE r.status = 'RUNNING' AND r.organization_id = j.organization_id), j.run_after, j.created_at
         FOR UPDATE OF j SKIP LOCKED LIMIT 1)
       RETURNING id`;
@@ -203,6 +239,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
   }
   if (!isEsaj && ((job.access.system === EVOLUTION_EPROC_SYSTEM && (!isEvolutionEproc || !allowedEvolutionEprocJob)) || (!BOX_AVAILABLE && (!isEvolutionPilot || (isEvolutionEproc ? !allowedEvolutionEprocJob : !allowedEvolutionPjeJob))))) {
     await db.robotJob.update({ where: { id: job.id }, data: { status: "FAILED", message: "Este trabalho não pertence ao piloto judicial autorizado da Evolution.", finishedAt: now() } });
+    await releaseAccess(job.accessId, job.kind, "Este trabalho não pertence ao piloto judicial autorizado da Evolution.", now());
     return { status: "SKIPPED" };
   }
   const access = job.access;
@@ -216,6 +253,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
 
   if (!access.enabled) {
     await finishJob("FAILED", "Este acesso está desligado.");
+    await releaseAccess(access.id, job.kind, "Este acesso está desligado.", now());
     return { status: "FAILED" };
   }
   const target = isEvolutionEproc ? null : accessPjeTarget;
@@ -725,7 +763,7 @@ async function enqueueDueEprocCaseBatches(now: Date): Promise<number> {
     const last = await db.robotJob.findFirst({ where: { accessId: a.id, kind: "SYNC_CASE", summary: { path: ["batch"], equals: true } }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
     if (last && last.createdAt.getTime() > now.getTime() - EPROC_CASE_SYNC_INTERVAL_MS) continue;
     const target = EPROC_PORTAL_TARGETS.find((t) => t.key === a.target);
-    if (!target) continue;
+    if (!target || !EPROC_CASE_SYNC_COURTS.has(target.courtCode)) continue;
     const all = await eprocCaseIds(a.organizationId, target.courtCode, target.key, target.degree);
     // Quem falhou no último lote (ex.: processo ainda no e-SAJ) vai para o fim: o lote começa pelos que respondem no eproc.
     const misses = await recentEprocMisses(a.id, new Date(now.getTime() - 7 * 86_400_000));

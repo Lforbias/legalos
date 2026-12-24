@@ -48,6 +48,21 @@ export async function hiddenCaseIds(ctx: TenantContext, client: Tx | typeof db =
   return (await client.case.findMany({ where: { organizationId: ctx.organizationId, NOT: vis }, select: { id: true } })).map((c) => c.id);
 }
 
+/**
+ * Apaga de textos livres (mensagens e registro do robô) o número dos processos sigilosos que esta pessoa não vê,
+ * em qualquer máscara. Devolve também os ids escondidos.
+ */
+export async function hiddenCaseRedactor(ctx: TenantContext) {
+  const hidden = await hiddenCaseIds(ctx);
+  const rows = hidden.length ? await db.case.findMany({ where: { organizationId: ctx.organizationId, id: { in: hidden } }, select: { id: true, number: true } }) : [];
+  const patterns = rows.flatMap((c) => {
+    const digits = (c.number ?? "").replace(/\D/g, "");
+    return [new RegExp(c.id, "g"), ...(digits.length >= 10 ? [new RegExp(digits.split("").join("[.\\-]?"), "g")] : [])];
+  });
+  const redact = <T extends string | null>(text: T): T => (text === null ? text : patterns.reduce<string>((t, p) => t.replace(p, "(processo restrito)"), text) as T);
+  return { hidden, redact };
+}
+
 /** Garante que o processo existe NESTE escritório, não foi excluído e é visível ao usuário. Caso contrário, "não encontrado". */
 export async function assertCaseVisible(ctx: TenantContext, caseId: string, client: Tx | typeof db = db) {
   const found = await client.case.findFirst({

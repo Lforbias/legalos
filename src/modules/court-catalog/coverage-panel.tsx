@@ -37,7 +37,7 @@ export function CoveragePanel({ data, timezone }: { data: CoverageOverview; time
             <div className="text-2xl font-semibold">{data.covered} de {data.total}</div>
             <div className="text-xs text-muted">processos monitorados com fonte ativa</div>
           </div>
-          <div className="ml-auto text-xs text-muted">Diário (DJEN): {data.djenMonitors ? (data.djenHealthy ? `${data.djenMonitors} monitoramento(s) rodando` : "monitoramento sem rodar há mais de 36 h") : "nenhum monitoramento cadastrado"}</div>
+          <div className="ml-auto text-xs text-muted">Diário (DJEN): {data.djenMonitors ? (data.djenStalled.length ? "monitoramento sem rodar há mais de 36 h" : data.djenPending.length ? "aguardando primeira busca" : `${data.djenMonitors} monitoramento(s) rodando`) : "nenhum monitoramento cadastrado"}</div>
         </div>
         {!data.djenMonitors ? <Alert tone="warning">Cadastre a OAB de cada advogado em <Link className="underline" href="/integracoes">DJEN — monitoramento de publicações</Link>: é a rede de segurança que cobre todos os tribunais, mesmo os sem robô.</Alert> : null}
         {data.uncovered.length ? (

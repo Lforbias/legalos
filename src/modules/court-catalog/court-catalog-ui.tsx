@@ -49,7 +49,7 @@ function connectionBadge(state: ConnectionState) {
 
 const BRANCH_ORDER: CourtBranch[] = ["ESTADUAL", "FEDERAL", "TRABALHO"];
 
-function CourtRow({ court }: { court: CourtCatalogView }) {
+function CourtRow({ court, timezone }: { court: CourtCatalogView; timezone: string }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="border-b border-border last:border-b-0">
@@ -74,11 +74,11 @@ function CourtRow({ court }: { court: CourtCatalogView }) {
         <div className="space-y-3 border-t border-border/50 bg-surface-2/50 px-4 py-3 pl-11">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div>
-              <p className="text-xs font-medium text-muted">Motor identificado</p>
+              <p className="text-xs font-medium text-muted">Sistema do tribunal</p>
               <p className="text-sm">{court.engineLabel ?? "Desconhecido"}</p>
             </div>
             <div>
-              <p className="text-xs font-medium text-muted">Status da integração</p>
+              <p className="text-xs font-medium text-muted">Atendimento</p>
               <p className="text-sm">{court.integrationStatusLabel}</p>
             </div>
             <div>
@@ -91,7 +91,7 @@ function CourtRow({ court }: { court: CourtCatalogView }) {
             </div>
             <div>
               <p className="text-xs font-medium text-muted">Fonte da identificação</p>
-              <p className="text-sm">{court.engineSource ?? "Motor não identificado"}</p>
+              <p className="text-sm">{court.engineSource ?? "Sistema não identificado"}</p>
             </div>
             <div>
               <p className="text-xs font-medium text-muted">Fonte/data do catálogo</p>
@@ -110,26 +110,26 @@ function CourtRow({ court }: { court: CourtCatalogView }) {
                 <p className="text-xs text-muted">Ação necessária: {court.connection.nextAction}</p>
               )}
               {court.connection.lastEvidenceAt && (
-                <p className="text-xs text-muted">Última verificação: {new Date(court.connection.lastEvidenceAt).toLocaleDateString("pt-BR")}</p>
+                <p className="text-xs text-muted">Última verificação: {new Date(court.connection.lastEvidenceAt).toLocaleDateString("pt-BR", { timeZone: timezone })}</p>
               )}
             </div>
           )}
 
           {!court.connection && (
             <div className="rounded-lg border border-dashed border-border p-3">
-              <p className="text-sm text-muted">Este tribunal ainda não tem adaptador configurado no LegalOS. O login e a consulta serão habilitados quando o adaptador estiver pronto e autorizado.</p>
+              <p className="text-sm text-muted">Este tribunal ainda não tem ligação direta no LegalOS. As publicações chegam pelo Diário de Justiça.</p>
             </div>
           )}
 
           <div className="flex flex-wrap items-center gap-3">
             {court.hasPortalAccess && (
-              <Link href="/integracoes" className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-surface-2">
+              <Link href="/escritorio/juridico/fontes?aba=acessos" className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-surface-2">
                 <Plug className="h-3.5 w-3.5" />
-                Gerenciar conexão
+                Gerenciar acesso
               </Link>
             )}
-            {!court.hasPortalAccess && court.integrationStatus === "PILOT" && (
-              <Link href="/integracoes" className="inline-flex items-center gap-1.5 rounded-lg border border-primary-text/30 bg-primary-text/5 px-3 py-1.5 text-sm text-primary-text hover:bg-primary-text/10">
+            {!court.hasPortalAccess && ["PILOT", "ADAPTER_READY", "ADAPTER_WIP"].includes(court.integrationStatus) && (
+              <Link href={`/escritorio/juridico/fontes?aba=acessos&tribunal=${court.code}`} className="inline-flex items-center gap-1.5 rounded-lg border border-primary-text/30 bg-primary-text/5 px-3 py-1.5 text-sm text-primary-text hover:bg-primary-text/10">
                 <Plug className="h-3.5 w-3.5" />
                 Configurar acesso
               </Link>
@@ -147,7 +147,7 @@ function CourtRow({ court }: { court: CourtCatalogView }) {
   );
 }
 
-export function CourtCatalogList({ courts, summary }: { courts: CourtCatalogView[]; summary: CourtCatalogSummary }) {
+export function CourtCatalogList({ courts, summary, timezone }: { courts: CourtCatalogView[]; summary: CourtCatalogSummary; timezone: string }) {
   const [search, setSearch] = useState("");
   const [branchFilter, setBranchFilter] = useState<CourtBranch | "">("");
 
@@ -176,8 +176,8 @@ export function CourtCatalogList({ courts, summary }: { courts: CourtCatalogView
           <p className="text-xs text-muted">Tribunais jurisdicionais</p>
         </div>
         <div className="rounded-xl border border-border bg-surface p-4">
-          <p className="text-2xl font-semibold">{summary.byStatus.find((s) => s.status === "PILOT")?.count ?? 0}</p>
-          <p className="text-xs text-muted">Em piloto controlado</p>
+          <p className="text-2xl font-semibold">{summary.byStatus.find((s) => s.status === "ADAPTER_WIP")?.count ?? 0}</p>
+          <p className="text-xs text-muted">Ligação em desenvolvimento</p>
         </div>
         <div className="rounded-xl border border-border bg-surface p-4">
           <p className="text-2xl font-semibold">{summary.byEngine.find((e) => e.engine === "PJE")?.count ?? 0}</p>
@@ -191,11 +191,11 @@ export function CourtCatalogList({ courts, summary }: { courts: CourtCatalogView
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1">
+        <div className="relative min-w-48 flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <Input className="pl-9" placeholder="Buscar por sigla, nome ou UF…" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <select className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" value={branchFilter} onChange={(e) => setBranchFilter(e.target.value as CourtBranch | "")}>
+        <select aria-label="Filtrar por ramo da Justiça" className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" value={branchFilter} onChange={(e) => setBranchFilter(e.target.value as CourtBranch | "")}>
           <option value="">Todos os ramos</option>
           {BRANCH_ORDER.map((b) => <option key={b} value={b}>{BRANCH_LABEL[b]}</option>)}
         </select>
@@ -214,15 +214,15 @@ export function CourtCatalogList({ courts, summary }: { courts: CourtCatalogView
               <h3 className="text-sm font-semibold">{BRANCH_LABEL[branch]}</h3>
               <span className="text-xs text-muted">{grouped.get(branch)!.length} tribunal(is)</span>
             </div>
-            {grouped.get(branch)!.map((c) => <CourtRow key={c.code} court={c} />)}
+            {grouped.get(branch)!.map((c) => <CourtRow key={c.code} court={c} timezone={timezone} />)}
           </div>
         ))
       )}
 
       {/* Disclaimer */}
       <div className="rounded-xl border border-dashed border-border p-4 text-xs text-muted space-y-1">
-        <p>Este recorte contém {summary.total} tribunais estaduais, federais e trabalhistas que atendem ES, MG, RJ, SP, PR, RS e SC.</p>
-        <p>O motor identificado é informativo; só considere um acesso conectado depois da validação real do certificado e do autenticador. Consulta de processos e protocolo exigem implementação e homologação próprias.</p>
+        <p>Este recorte contém {summary.total} tribunais estaduais, federais e trabalhistas com atendimento previsto no LegalOS.</p>
+        <p>Entrar com sucesso confirma só o acesso. A busca de processos depende do tribunal.</p>
         <p>Fonte: Catálogo oficial do CNJ e portais oficiais dos tribunais.</p>
       </div>
     </div>

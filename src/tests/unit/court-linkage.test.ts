@@ -21,4 +21,8 @@ describe("painel de vinculação", () => {
     expect(cnjLikeForCourt("XYZ")).toBeNull();
     expect("0532100-26.2014.8.26.0271".length).toBe(cnjLikeForCourt("TJSP")!.length);
   });
+  it("falha depois do login não vira 'o tribunal recusou o login'", () => {
+    expect(explainRobotMessage("Login validado; a importação do acervo falhou: a gravação falhou no plano.")).toBe("a gravação falhou no plano.");
+    expect(explainRobotMessage("Login validado; a sincronização do processo falhou: Novo login recusado pelo tribunal: senha inválida")).toMatch(/recusou o login/);
+  });
 });
