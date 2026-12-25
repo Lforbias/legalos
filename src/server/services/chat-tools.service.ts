@@ -1,3 +1,5 @@
+import { currentText } from "@/lib/whatsapp/message-text";
+import { conversationVisibility, usersWithConversationAccess } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
@@ -74,7 +76,9 @@ export function findMentions(text: string, members: { id: string; name: string }
 export async function notifyMentions(ctx: TenantContext, conversationId: string, text: string): Promise<number> {
   if (!text.includes("@")) return 0;
   const rows = await db.membership.findMany({ where: { organizationId: ctx.organizationId, status: "ACTIVE", user: { disabledAt: null }, role: { permissions: { has: "whatsapp:read" } } }, select: { userId: true, user: { select: { name: true } } } });
-  const ids = findMentions(text, rows.map((r) => ({ id: r.userId, name: r.user.name }))).filter((id) => id !== ctx.userId);
+  const mentioned = findMentions(text, rows.map((r) => ({ id: r.userId, name: r.user.name }))).filter((id) => id !== ctx.userId);
+  // Menção não dá acesso: quem não vê o processo sigiloso não recebe o texto.
+  const ids = await usersWithConversationAccess(ctx.organizationId, conversationId, mentioned);
   if (!ids.length) return 0;
   const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { contactName: true, client: { select: { name: true } } } });
   const who = conv?.client?.name ?? conv?.contactName ?? "uma conversa";
@@ -99,17 +103,19 @@ export async function forwardMessage(ctx: TenantContext, messageId: string, targ
   const ids = [...new Set(targetIds)];
   if (ids.length === 0) throw new ValidationError("Escolha ao menos uma conversa.", { targets: ["Escolha ao menos uma conversa."] });
   if (ids.length > MAX_FORWARD) throw new ValidationError(`Encaminhe para no máximo ${MAX_FORWARD} conversas de cada vez.`, { targets: [`No máximo ${MAX_FORWARD} conversas.`] });
-  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, organizationId: ctx.organizationId, direction: { in: ["IN", "OUT"] } }, select: { id: true, conversationId: true, body: true, mediaKey: true, mediaName: true } });
+  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, organizationId: ctx.organizationId, direction: { in: ["IN", "OUT"] }, conversation: conversationVisibility(ctx) }, select: { id: true, conversationId: true, body: true, editedBody: true, deletedAt: true, mediaKey: true, mediaName: true } });
   if (!m) throw new NotFoundError("Mensagem não encontrada.");
+  if (m.deletedAt) throw new ValidationError("Esta mensagem foi apagada por quem enviou; não pode ser encaminhada.");
   if (!m.body && !m.mediaKey) throw new ValidationError("Esta mensagem não tem conteúdo para encaminhar.");
-  const valid = await db.whatsappConversation.findMany({ where: { id: { in: ids }, organizationId: ctx.organizationId }, select: { id: true } });
+  const text = m.editedBody ?? m.body;
+  const valid = await db.whatsappConversation.findMany({ where: { AND: [{ id: { in: ids }, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true } });
   const ok = new Set(valid.map((v) => v.id));
   const buf = m.mediaKey ? await readAll(m.mediaKey) : null;
   const out: ForwardResult[] = [];
   for (const id of ids) {
     if (!ok.has(id) || id === m.conversationId) { out.push({ conversationId: id, ok: false, error: id === m.conversationId ? "É a própria conversa." : "Conversa não encontrada." }); continue; }
     try {
-      const r = buf ? await sendFile(ctx, id, { name: m.mediaName ?? "arquivo", buffer: buf }, m.body) : await sendMessage(ctx, id, m.body!);
+      const r = buf ? await sendFile(ctx, id, { name: m.mediaName ?? "arquivo", buffer: buf }, text, { keepUnread: true }) : await sendMessage(ctx, id, text!, { keepUnread: true });
       out.push({ conversationId: id, ok: r.status === "SENT", error: r.status === "SENT" ? null : r.error ?? "O WhatsApp recusou o envio." });
     } catch (e) {
       out.push({ conversationId: id, ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Falha ao enviar." });
@@ -130,7 +136,7 @@ export type CoworkForwardInput = { conversationId: string; messageId?: string | 
  */
 export async function forwardToCowork(ctx: TenantContext, input: CoworkForwardInput): Promise<{ channelId: string; messageId: string; attached: boolean }> {
   assertCan(ctx, "whatsapp:read");
-  const conv = await db.whatsappConversation.findFirst({ where: { id: input.conversationId, organizationId: ctx.organizationId }, select: { id: true, waId: true, contactName: true, client: { select: { name: true } } } });
+  const conv = await db.whatsappConversation.findFirst({ where: { AND: [{ id: input.conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true, waId: true, contactName: true, client: { select: { name: true } } } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
   const who = conv.client?.name ?? conv.contactName ?? (conv.waId.startsWith("lid:") ? "Contato do WhatsApp" : formatWaId(conv.waId));
   const comment = (input.comment ?? "").replace(/\r\n/g, "\n").trim();
@@ -142,7 +148,7 @@ export async function forwardToCowork(ctx: TenantContext, input: CoworkForwardIn
   if (input.messageId) {
     const m = await db.whatsappMessage.findFirst({
       where: { id: input.messageId, conversationId: conv.id, organizationId: ctx.organizationId, direction: { in: ["IN", "OUT"] } },
-      select: { id: true, direction: true, type: true, body: true, mediaKey: true, mediaName: true, mediaMime: true, mediaSize: true, createdAt: true, author: { select: { name: true } } },
+      select: { id: true, direction: true, type: true, body: true, editedBody: true, deletedAt: true, mediaKey: true, mediaName: true, mediaMime: true, mediaSize: true, createdAt: true, author: { select: { name: true } } },
     });
     if (!m) throw new NotFoundError("Mensagem não encontrada.");
     if (!m.body && !m.mediaKey) throw new ValidationError("Esta mensagem não tem conteúdo para encaminhar.");
@@ -150,7 +156,8 @@ export async function forwardToCowork(ctx: TenantContext, input: CoworkForwardIn
     const from = m.direction === "IN" ? who : (m.author?.name ?? "Equipe");
     const kind = m.mediaKey ? (TYPE_LABEL[m.type] ?? "Arquivo") : null;
     const lines = [`Mensagem do WhatsApp — ${from}, ${formatYmd(z.ymd)} às ${z.hhmm}:`];
-    if (m.body) lines.push(`“${m.body.trim()}”`);
+    const current = currentText(m);
+    if (current) lines.push(`“${current.trim()}”`);
     if (m.mediaKey) {
       const fits = (m.mediaSize ?? 0) <= ATTACHMENT_MAX_BYTES;
       if (fits) {
@@ -301,7 +308,7 @@ export async function setChatStatus(ctx: TenantContext, conversationId: string, 
     const s = await db.whatsappChatStatus.findFirst({ where: { id: statusId, organizationId: ctx.organizationId }, select: { id: true } });
     if (!s) throw new NotFoundError("Status não encontrado.");
   }
-  const r = await db.whatsappConversation.updateMany({ where: { id: conversationId, organizationId: ctx.organizationId }, data: { chatStatusId: statusId } });
+  const r = await db.whatsappConversation.updateMany({ where: { AND: [{ id: conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, data: { chatStatusId: statusId } });
   if (r.count !== 1) throw new NotFoundError("Conversa não encontrada.");
 }
 

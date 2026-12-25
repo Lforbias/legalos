@@ -101,7 +101,7 @@ const ALL_MODULES: ModuleShot[] = [
 
 export const SPACES = [
   { name: "Gestão do escritório", tone: "#7C8CFF", text: "A gestão do escritório: clientes, processos, tarefas, prazos, agenda, documentos, financeiro, CRM e relatórios.", items: ["Clientes e processos", "Tarefas, prazos e agenda", "Financeiro e relatórios", "Portal do cliente"] },
-  { name: "Atendimento", tone: "#e0a800", text: "WhatsApp ligado à rotina jurídica e caixa de e-mail compartilhada, com configuração por escritório.", items: ["Filas, etiquetas, macros e listas salvas", "Copiloto com revisão humana", "Campanhas com aprovação e agendamento", "E-mail IMAP/SMTP e respostas em texto"] },
+  { name: "Atendimento", tone: "#e0a800", text: "WhatsApp ligado à rotina jurídica e caixa de e-mail compartilhada, com configuração por escritório.", items: ["Filas, etiquetas, macros e listas salvas", "Copiloto pós-atendimento com revisão humana", "Campanhas com aprovação e agendamento", "E-mail IMAP/SMTP e respostas em texto"] },
 ] as const;
 
 /** A RUTE já está disponível (6.0). Nasce desligada em cada escritório. */

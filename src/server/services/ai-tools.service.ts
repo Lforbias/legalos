@@ -1,3 +1,5 @@
+import { currentText } from "@/lib/whatsapp/message-text";
+import { conversationVisibility } from "./chat-visibility";
 import { officeAiProvider } from "./office-ai-provider.service";
 import { db } from "@/lib/db/client";
 import { aiMonthlyTokenLimit, AiProviderError } from "@/lib/ai/provider";
@@ -54,13 +56,13 @@ const SUMMARY_MESSAGES = 80;
 export async function summarizeConversation(ctx: TenantContext, conversationId: string): Promise<{ summary: string; messages: number; tokens: number }> {
   assertCan(ctx, "whatsapp:read");
   assertCan(ctx, "ai:use");
-  const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { id: true } });
+  const conv = await db.whatsappConversation.findFirst({ where: { AND: [{ id: conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
   const sw = await db.whatsappExtrasSettings.findUnique({ where: { organizationId: ctx.organizationId }, select: { aiSummaryEnabled: true } });
   if (!sw?.aiSummaryEnabled) throw new ConflictError("O resumo de conversa por IA está desligado. Quem administra o Chat liga em Configurações.");
-  const rows = await db.whatsappMessage.findMany({ where: { organizationId: ctx.organizationId, conversationId, direction: { in: ["IN", "OUT"] }, body: { not: null } }, orderBy: { createdAt: "desc" }, take: SUMMARY_MESSAGES, select: { direction: true, body: true, createdAt: true, automatic: true } });
+  const rows = await db.whatsappMessage.findMany({ where: { organizationId: ctx.organizationId, conversationId, direction: { in: ["IN", "OUT"] }, body: { not: null } }, orderBy: { createdAt: "desc" }, take: SUMMARY_MESSAGES, select: { direction: true, body: true, editedBody: true, deletedAt: true, createdAt: true, automatic: true } });
   if (rows.length < 3) throw new ValidationError("A conversa ainda é curta demais para resumir.");
-  const text = rows.reverse().map((m) => `${m.createdAt.toISOString().slice(0, 16).replace("T", " ")} ${m.direction === "IN" ? "CLIENTE" : m.automatic ? "SISTEMA" : "EQUIPE"}: ${maskSensitive((m.body ?? "").replace(/\s+/g, " ").slice(0, 600))}`).join("\n");
+  const text = rows.reverse().map((m) => `${m.createdAt.toISOString().slice(0, 16).replace("T", " ")} ${m.direction === "IN" ? "CLIENTE" : m.automatic ? "SISTEMA" : "EQUIPE"}: ${maskSensitive((currentText(m) ?? "").replace(/\s+/g, " ").slice(0, 600))}`).join("\n");
   const system = `Você resume conversas de WhatsApp de um escritório de advocacia brasileiro para quem vai assumir o atendimento.\n${SAFETY}\nFormato: (1) Assunto em uma frase; (2) O que o cliente pediu; (3) O que a equipe já respondeu ou combinou; (4) Pendências e próximos passos. No máximo 150 palavras. Não dê conselho jurídico.`;
   const c = await aiRun(ctx, "chat_summary", null, system, `<conversa>\n${text}\n</conversa>`, 600);
   await audit({ action: "ai.summarize_chat", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, meta: ctx.meta });

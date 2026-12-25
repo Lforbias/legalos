@@ -1,4 +1,7 @@
-import { previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
+import type { Reactions } from "./chat-message-events.service";
+import { assertConversationVisible } from "./chat-visibility";
+import { conversationVisibility, conversationVisibilitySql, usersWithConversationAccess } from "./chat-visibility";
+import { FAILED_PREFIX, previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
 import { cleanSenderName, isTeamSignature, leadingBoldLine } from "@/lib/whatsapp/sender-name";
 import { archiveKey } from "@/lib/whatsapp/archive-key";
 import { humanReplyLifecycle, setServiceStatus } from "./chat-lifecycle.service";
@@ -6,20 +9,20 @@ import { interactivePayload,interactiveSchema } from "@/lib/whatsapp/interactive
 import { sendInteractive } from "@/lib/whatsapp/client";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { assertChatContactAllowed } from "./chat-contact-control.service";
+import { assertChatContactAllowed, chatContactBlocked } from "./chat-contact-control.service";
 import { emitChatEvent } from "./chat-workbench.service";
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
-import { deleteObject, putObject } from "@/lib/storage/local-storage";
+import { deleteObject, getObjectStream, putObject } from "@/lib/storage/local-storage";
 import { markAsRead, sendTemplate as apiSendTemplate, WhatsappApiError, type OutKind } from "@/lib/whatsapp/client";
-import { isWindowOpen, MAX_TEXT, windowClosesAt } from "@/lib/whatsapp/constants";
+import { isWindowOpen, MAX_TEXT, TYPE_LABEL, windowClosesAt } from "@/lib/whatsapp/constants";
 import { normalizeWaId, phoneCandidates } from "@/lib/whatsapp/phone";
-import { assertCan, type TenantContext } from "@/server/context";
+import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { isUniqueViolation } from "./db-errors";
 import { loadAuth } from "./whatsapp-auth";
 import { getTransport } from "./whatsapp-transport";
-import { findContactConversation } from "./whatsapp-ingest.service";
+import { applyEarlyStatus, findContactConversation } from "./whatsapp-ingest.service";
 import { assertStorageAvailable } from "./plan.service";
 import { sanitizeFileName } from "./document.service";
 
@@ -51,6 +54,8 @@ export async function listConversations(ctx: TenantContext, filter: Conversation
   if (accountId) where.accountId = accountId;
   if (labelId) where.labels = { some: { labelId } };
   const q = search?.trim().slice(0, 80);
+  // Sigilo de processo (vale para os dois caminhos abaixo).
+  where.AND = [...(Array.isArray(where.AND) ? where.AND : []), conversationVisibility(ctx)];
   if (filter === "waiting") {
     const waiting = await listConversationsAwaitingReply(ctx, { search: q, queueId, labelId, accountId, serviceStatus, limit: 200 });
     if (!waiting.length) return [];
@@ -78,12 +83,12 @@ export async function listConversations(ctx: TenantContext, filter: Conversation
 
 export async function unreadTotal(ctx: TenantContext): Promise<number> {
   assertCan(ctx, "whatsapp:read");
-  const r = await db.whatsappConversation.aggregate({ where: { organizationId: ctx.organizationId, status: "OPEN" }, _sum: { unreadCount: true } });
+  const r = await db.whatsappConversation.aggregate({ where: { AND: [{ organizationId: ctx.organizationId, status: "OPEN" }, conversationVisibility(ctx)] }, _sum: { unreadCount: true } });
   return r._sum.unreadCount ?? 0;
 }
 
 async function loadConversation(ctx: TenantContext, id: string) {
-  const c = await db.whatsappConversation.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { ...listSelect, accountId: true } });
+  const c = await db.whatsappConversation.findFirst({ where: { AND: [{ id, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { ...listSelect, accountId: true } });
   if (!c) throw new NotFoundError("Conversa não encontrada.");
   return { ...c, lastPreview: safeChatPreview(c.lastPreview) };
 }
@@ -91,6 +96,7 @@ async function loadConversation(ctx: TenantContext, id: string) {
 const messageSelect = {
   id: true, direction: true, type: true, body: true, mediaMime: true, mediaName: true, mediaKey: true,
   status: true, error: true, automatic: true, historical: true, createdAt: true, author: { select: { name: true } },
+  waMessageId: true, replyToWaId: true, editedBody: true, editedAt: true, deletedAt: true, reactions: true,
 } satisfies Prisma.WhatsappMessageSelect;
 
 async function readConversationPage(ctx: TenantContext, id: string, limit: number, before?: { id: string; createdAt: Date }) {
@@ -113,34 +119,54 @@ async function readConversationPage(ctx: TenantContext, id: string, limit: numbe
   const archived = clientId
     ? new Set((await db.document.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, externalKey: { in: withMedia.map((mid) => archiveKey(mid, { clientId })) } }, select: { externalKey: true } })).map((d) => d.externalKey!.split(":")[1]!))
     : new Set<string>();
+  const quotedIds = [...new Set(messages.flatMap((m) => (m.replyToWaId ? [m.replyToWaId] : [])))];
+  const quoted = quotedIds.length ? await db.whatsappMessage.findMany({ where: { conversationId: id, organizationId: ctx.organizationId, waMessageId: { in: quotedIds } }, select: { id: true, waMessageId: true, direction: true, type: true, body: true, editedBody: true, deletedAt: true } }) : [];
+  const byWaId = new Map(quoted.map((q) => [q.waMessageId, q]));
   return {
     historyCursor: hasMore ? messages.at(-1)?.id ?? null : null,
-    messages: messages.reverse().map(({ mediaKey, ...m }) => ({ ...m, hasMedia: !!mediaKey, archived: archived.has(m.id) })),
+    messages: messages.reverse().map(({ mediaKey, waMessageId: _wa, replyToWaId, editedAt, deletedAt, reactions, ...m }) => {
+      const q = replyToWaId ? byWaId.get(replyToWaId) : undefined;
+      const r = reactions as Reactions | null;
+      return {
+        ...m, hasMedia: !!mediaKey, archived: archived.has(m.id),
+        editedAt: editedAt?.toISOString() ?? null,
+        deletedAt: deletedAt?.toISOString() ?? null,
+        reactions: r?.contact?.emoji || r?.team?.emoji ? { contact: r.contact?.emoji || null, team: r.team?.emoji || null } : null,
+        replyTo: replyToWaId
+          ? { id: q?.id ?? null, direction: (q?.direction as "IN" | "OUT" | undefined) ?? null, text: q ? (safeChatPreview(q.editedBody ?? q.body) ?? `[${TYPE_LABEL[q.type] ?? "Mensagem"}]`).slice(0, 300) : null, deleted: !!q?.deletedAt }
+          : null,
+      };
+    }),
   };
 }
 
 export async function readOlderMessages(ctx: TenantContext, id: string, beforeId: string) {
   assertCan(ctx, "whatsapp:read");
   const before = await db.whatsappMessage.findFirst({
-    where: { id: beforeId, conversationId: id, organizationId: ctx.organizationId },
+    where: { id: beforeId, conversationId: id, organizationId: ctx.organizationId, conversation: conversationVisibility(ctx) },
     select: { id: true, createdAt: true },
   });
   if (!before) throw new NotFoundError("Mensagem não encontrada.");
   return readConversationPage(ctx, id, 100, before);
 }
 
-/** Abre a conversa: devolve as últimas 300 mensagens e zera o contador de não lidas (e avisa a Meta, em melhor esforço). */
-export async function openConversation(ctx: TenantContext, id: string) {
+/**
+ * Abre a conversa: devolve as últimas 300 mensagens, zera o contador de não lidas e, só na Meta, avisa a leitura (melhor esforço).
+ * Só marca como lida para quem pode atender (`whatsapp:write`) e quando a tela não pede o contrário (`markRead: false`, ex.: ficha do cliente).
+ */
+export async function openConversation(ctx: TenantContext, id: string, opts: { markRead?: boolean } = {}) {
   assertCan(ctx, "whatsapp:read");
   const c = await loadConversation(ctx, id);
   const qr = c.account.provider === "QR";
   const page = await readConversationPage(ctx, id, 300);
-  if (c.unreadCount > 0) {
+  const markRead = opts.markRead !== false && can(ctx, "whatsapp:write");
+  if (markRead && c.unreadCount > 0) {
     await db.whatsappConversation.updateMany({ where: { id, organizationId: ctx.organizationId }, data: { unreadCount: 0 } });
     void markLastInboundRead(ctx.organizationId, id);
   }
+  const blocked = await chatContactBlocked(ctx.organizationId, c.accountId, c.waId);
   return {
-    conversation: { ...c, unreadCount: 0, windowOpen: qr || isWindowOpen(c.lastInboundAt), windowClosesAt: qr ? null : windowClosesAt(c.lastInboundAt) },
+    conversation: { ...c, blocked, unreadCount: markRead ? 0 : c.unreadCount, windowOpen: qr || isWindowOpen(c.lastInboundAt), windowClosesAt: qr ? null : windowClosesAt(c.lastInboundAt) },
     ...page,
   };
 }
@@ -155,13 +181,13 @@ export async function findContactWhatsapp(ctx: TenantContext, owner: { clientId:
   assertCan(ctx, owner.leadId ? "crm:read" : "clients:read");
   assertCan(ctx, "whatsapp:read");
   const waId = phone ? normalizeWaId(phone) : null;
-  if (!waId) return { waId, account: null, conversation: null, blocked: false };
+  if (!waId) return { waId, account: null, conversation: null, blocked: false, restricted: false };
 
   const account = await db.whatsappAccount.findFirst({
     where: { organizationId: ctx.organizationId, isPrimary: true },
     select: { id: true, enabled: true, displayPhone: true, label: true },
   });
-  if (!account) return { waId, account, conversation: null, blocked: false };
+  if (!account) return { waId, account, conversation: null, blocked: false, restricted: false };
 
   const matches = await db.whatsappConversation.findMany({
     where: { organizationId: ctx.organizationId, accountId: account.id, waId: { in: phoneCandidates(waId) } },
@@ -173,7 +199,9 @@ export async function findContactWhatsapp(ctx: TenantContext, owner: { clientId:
     (!!match.clientId && match.clientId !== owner.clientId)
     || (!!owner.leadId && !!match.leadId && match.leadId !== owner.leadId)
   );
-  return { waId, account, conversation: blocked ? null : match ?? null, blocked };
+  // Conversa de processo sigiloso: a ficha não a mostra nem deixa iniciar outra por cima.
+  const restricted = !!match && !(await db.whatsappConversation.findFirst({ where: { AND: [{ id: match.id }, conversationVisibility(ctx)] }, select: { id: true } }));
+  return { waId, account, conversation: blocked || restricted ? null : match ?? null, blocked: blocked || restricted, restricted };
 }
 
 /** Prepara a conversa na ficha para envio de texto ou de um modelo aprovado. */
@@ -186,9 +214,10 @@ export async function startClientWhatsapp(ctx: TenantContext, clientId: string) 
   });
   if (!client) throw new NotFoundError("Cliente não encontrado.");
 
-  const { waId, account, conversation, blocked } = await findClientWhatsapp(ctx, clientId, client.phone);
+  const { waId, account, conversation, blocked, restricted } = await findClientWhatsapp(ctx, clientId, client.phone);
   if (!waId) throw new ConflictError("Cadastre um número de WhatsApp válido para o cliente.");
   if (!account?.enabled) throw new ConflictError("Conecte o WhatsApp principal do escritório.");
+  if (restricted) throw new ConflictError("A conversa deste número é de um processo sigiloso.");
   if (blocked) throw new ConflictError("O número está vinculado à conversa de outro cliente.");
   await linkContactWhatsapp(ctx, account.id, conversation?.waId ?? waId, { clientId, leadId: null });
 }
@@ -208,9 +237,10 @@ export async function startLeadWhatsapp(ctx: TenantContext, leadId: string) {
   }) : null;
   if (lead.clientId && !client) throw new NotFoundError("Cliente não encontrado.");
   const owner = { leadId, clientId: lead.clientId };
-  const { waId, account, conversation, blocked } = await findContactWhatsapp(ctx, owner, client ? client.phone : lead.phone);
+  const { waId, account, conversation, blocked, restricted } = await findContactWhatsapp(ctx, owner, client ? client.phone : lead.phone);
   if (!waId) throw new ConflictError("Cadastre um número de WhatsApp válido para o contato.");
   if (!account?.enabled) throw new ConflictError("Conecte o WhatsApp principal do escritório.");
+  if (restricted) throw new ConflictError("A conversa deste número é de um processo sigiloso.");
   if (blocked) throw new ConflictError("O número está vinculado à conversa de outro contato.");
 
   await linkContactWhatsapp(ctx, account.id, conversation?.waId ?? waId, owner);
@@ -281,6 +311,8 @@ export async function listConversationsAwaitingReply(ctx: TenantContext, options
     WHERE c.organization_id = ${ctx.organizationId}::uuid AND c.status = 'OPEN'
       AND c.last_inbound_at IS NOT NULL AND pending.since IS NOT NULL
       ${scope}
+      ${conversationVisibilitySql(ctx)}
+      AND NOT EXISTS (SELECT 1 FROM chat_contact_controls b WHERE b.organization_id = c.organization_id AND b.account_id = c.account_id AND b.wa_id = c.wa_id AND b.blocked)
       ${matches}
       ${queueId ? Prisma.sql`AND c.queue_id = ${queueId}::uuid` : Prisma.empty}
       ${accountId ? Prisma.sql`AND c.account_id = ${accountId}::uuid` : Prisma.empty}
@@ -294,21 +326,27 @@ export async function listConversationsAwaitingReply(ctx: TenantContext, options
   `;
 }
 
+/** Só na API da Meta. Na conexão por QR-Code a LegalOS zera as próprias não lidas e NÃO manda "lida" ao cliente. */
 async function markLastInboundRead(organizationId: string, conversationId: string) {
   try {
-    const last = await db.whatsappMessage.findFirst({ where: { conversationId, organizationId, direction: "IN", waMessageId: { not: null } }, orderBy: { createdAt: "desc" }, select: { waMessageId: true } });
+    const last = await db.whatsappMessage.findFirst({ where: { conversationId, organizationId, direction: "IN", waMessageId: { not: null } }, orderBy: { createdAt: "desc" }, select: { waMessageId: true, conversation: { select: { accountId: true } } } });
     if (!last?.waMessageId || last.waMessageId.startsWith("qr:")) return;
-    const { auth, cfg } = await loadAuth(organizationId);
+    const { auth, cfg } = await loadAuth(organizationId, last.conversation.accountId);
     await markAsRead(cfg, auth, last.waMessageId);
   } catch {
     /* melhor esforço: não atrapalha a leitura */
   }
 }
 
-const preview = (body: string | null, type: string) => (body ? previewLine(safeChatPreview(body)!) : `[${type}]`);
+const preview = (body: string | null, type: string, failed = false) => `${failed ? FAILED_PREFIX : ""}${body ? previewLine(safeChatPreview(body)!) : `[${type}]`}`;
 
-async function touch(conversationId: string, text: string | null, type: string, at: Date) {
-  await db.whatsappConversation.update({ where: { id: conversationId }, data: { lastMessageAt: at, lastPreview: preview(text, type) } });
+async function touch(conversationId: string, text: string | null, type: string, at: Date, status: string) {
+  await db.whatsappConversation.update({ where: { id: conversationId }, data: { lastMessageAt: at, lastPreview: preview(text, type, status === "FAILED") } });
+}
+
+/** Resposta aceita pelo WhatsApp: quem respondeu viu o que o cliente tinha mandado até então (não o que chegou durante o envio). */
+async function markAnswered(organizationId: string, conversationId: string, since: Date) {
+  await db.whatsappConversation.updateMany({ where: { id: conversationId, organizationId, unreadCount: { gt: 0 }, OR: [{ lastInboundAt: null }, { lastInboundAt: { lte: since } }] }, data: { unreadCount: 0 } });
 }
 
 function cleanText(raw: string): string {
@@ -341,6 +379,7 @@ async function saveOut(data: Prisma.WhatsappMessageUncheckedCreateInput) {
     if (!ex) throw e;
     m = await db.whatsappMessage.update({ where: { id: ex.id }, data: { authorId: data.authorId, automatic: data.automatic ?? false, historical: false, body: data.body, mediaKey: data.mediaKey, mediaMime: data.mediaMime, mediaName: data.mediaName, mediaSize: data.mediaSize, status: data.status, error: data.error } });
   }
+  await applyEarlyStatus(data.organizationId, data.waMessageId);
   await emitChatEvent(data.organizationId,"chat.message.sent",{conversationId:data.conversationId,messageId:m.id,status:m.status}).catch(()=>0);
   return m;
 }
@@ -378,7 +417,8 @@ export async function signHumanText(organizationId: string, conversationId: stri
 
 /** Mensagem de texto. A mensagem fica salva mesmo se a Meta recusar (status FALHOU, com o motivo), para o atendente ver e reenviar. */
 /** `sign: false` só para conteúdo que o cliente copia inteiro (ex.: Pix Copia e Cola). */
-export async function sendMessage(ctx: TenantContext, conversationId: string, text: string, opts: { sign?: boolean } = {}) {
+/** `keepUnread`: encaminhamento, em que a pessoa não está olhando a conversa de destino. */
+export async function sendMessage(ctx: TenantContext, conversationId: string, text: string, opts: { sign?: boolean; keepUnread?: boolean } = {}) {
   assertCan(ctx, "whatsapp:write");
   const typed = cleanText(text);
   const c = await loadConversation(ctx, conversationId);
@@ -386,9 +426,11 @@ export async function sendMessage(ctx: TenantContext, conversationId: string, te
   await assertChatContactAllowed(ctx.organizationId,c.accountId,c.waId);
   assertWindow(await providerOf(ctx.organizationId, c.accountId), c.lastInboundAt);
   const tr = await getTransport(ctx.organizationId, c.accountId);
+  const startedAt = new Date();
   const d = await deliver(() => tr.sendText(c.waId, body));
+  if (d.status === "SENT" && !opts.keepUnread) await markAnswered(ctx.organizationId, conversationId, startedAt);
   const m = await saveOut({ organizationId: ctx.organizationId, conversationId, direction: "OUT", type: "text", body, status: d.status, error: d.error, waMessageId: d.waMessageId, authorId: ctx.userId });
-  await touch(conversationId, typed, "text", m.createdAt);
+  await touch(conversationId, typed, "text", m.createdAt, d.status);
   if(d.status==="SENT")await humanReplyLifecycle(ctx.organizationId,conversationId);
   return { id: m.id, status: d.status, error: d.error };
 }
@@ -404,17 +446,18 @@ export async function systemSendInteractive(organizationId:string,conversationId
     const r=await systemSendText(organizationId,conversationId,body);
     if(authorId) {
       await db.whatsappMessage.update({where:{id:r.id},data:{authorId,automatic:false}});
-      if(r.status==="SENT")await humanReplyLifecycle(organizationId,conversationId);
+      if(r.status==="SENT"){await markAnswered(organizationId,conversationId,new Date());await humanReplyLifecycle(organizationId,conversationId);}
     }
     return r;
   }
   assertWindow("META",c.lastInboundAt);
+  const startedAt=new Date();
   const {auth,cfg}=await loadAuth(organizationId,c.accountId);
   const result=await deliver(()=>sendInteractive(cfg,auth,c.waId,interactivePayload(d)));
   const body=`${d.body}\n${d.options.map(o=>o.title).join(" · ")}`;
   const m=await saveOut({organizationId,conversationId,direction:"OUT",type:"interactive",body,status:result.status,error:result.error,waMessageId:result.waMessageId,automatic:!authorId,authorId});
-  await touch(conversationId,body,"interactive",m.createdAt);
-  if(authorId&&result.status==="SENT")await humanReplyLifecycle(organizationId,conversationId);
+  await touch(conversationId,body,"interactive",m.createdAt,result.status);
+  if(authorId&&result.status==="SENT"){await markAnswered(organizationId,conversationId,startedAt);await humanReplyLifecycle(organizationId,conversationId);}
   return {id:m.id,status:result.status,error:result.error};
 }
 
@@ -436,7 +479,7 @@ function sniffOk(mime: string, b: Buffer): boolean {
 
 /** Envia um arquivo. O tipo é decidido pela EXTENSÃO e conferido pelo conteúdo; só formatos aceitos pelo WhatsApp. */
 /** `voice`: áudio gravado na plataforma (Ogg/Opus) — chega ao cliente como mensagem de voz, não como arquivo. */
-export async function sendFile(ctx: TenantContext, conversationId: string, file: { name: string; buffer: Buffer }, caption?: string | null, opts: { voice?: boolean } = {}) {
+export async function sendFile(ctx: TenantContext, conversationId: string, file: { name: string; buffer: Buffer }, caption?: string | null, opts: { voice?: boolean; keepUnread?: boolean } = {}) {
   assertCan(ctx, "whatsapp:write");
   const c = await loadConversation(ctx, conversationId);
   await assertChatContactAllowed(ctx.organizationId,c.accountId,c.waId);
@@ -458,15 +501,77 @@ export async function sendFile(ctx: TenantContext, conversationId: string, file:
   const key = `${ctx.organizationId}/${randomUUID()}`;
   await putObject(key, file.buffer);
   try {
+    const startedAt = new Date();
     const d = await deliver(() => tr.sendFile(c.waId, { kind, buffer: file.buffer, mime, name, caption: cap, voice }));
     const m = await saveOut({ organizationId: ctx.organizationId, conversationId, direction: "OUT", type: kind, body: cap, mediaKey: key, mediaMime: mime, mediaName: name, mediaSize: file.buffer.length, status: d.status, error: d.error, waMessageId: d.waMessageId, authorId: ctx.userId });
-    await touch(conversationId, cap, voice ? "Mensagem de voz" : name, m.createdAt);
+    await touch(conversationId, cap, voice ? "Mensagem de voz" : name, m.createdAt, d.status);
+    if (d.status === "SENT" && !opts.keepUnread) await markAnswered(ctx.organizationId, conversationId, startedAt);
   if(d.status==="SENT")await humanReplyLifecycle(ctx.organizationId,conversationId);
     return { id: m.id, status: d.status, error: d.error };
   } catch (e) {
     await deleteObject(key);
     throw e;
   }
+}
+
+const RESENDABLE = new Set(["text", "image", "document", "audio", "video"]);
+
+/**
+ * Reenvio MANUAL de uma mensagem que falhou. A passagem FAILED → PENDING é atômica: clique duplo (ou duas pessoas)
+ * gera um envio só. A mesma linha é atualizada. Nada aqui reenvia sozinho.
+ */
+export async function resendMessage(ctx: TenantContext, messageId: string) {
+  assertCan(ctx, "whatsapp:write");
+  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, organizationId: ctx.organizationId, direction: "OUT", conversation: conversationVisibility(ctx) } });
+  if (!m) throw new NotFoundError("Mensagem não encontrada.");
+  if (m.status !== "FAILED") throw new ConflictError("Esta mensagem não está com falha (ou já está sendo reenviada).");
+  if (m.automatic || m.historical || !RESENDABLE.has(m.type)) throw new ConflictError("Este tipo de mensagem não pode ser reenviado. Envie novamente pela conversa.");
+  if (m.type === "text" ? !m.body : !m.mediaKey) throw new ConflictError("Esta mensagem não tem conteúdo para reenviar.");
+  const c = await loadConversation(ctx, m.conversationId);
+  await assertChatContactAllowed(ctx.organizationId, c.accountId, c.waId);
+  assertWindow(await providerOf(ctx.organizationId, c.accountId), c.lastInboundAt);
+  const tr = await getTransport(ctx.organizationId, c.accountId);
+  let buffer: Buffer | null = null;
+  if (m.type !== "text") {
+    const chunks: Uint8Array[] = [];
+    const reader = (await getObjectStream(m.mediaKey!)).getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+    }
+    buffer = Buffer.concat(chunks);
+  }
+  const claimed = await db.whatsappMessage.updateMany({ where: { id: m.id, status: "FAILED" }, data: { status: "PENDING", error: null } });
+  if (claimed.count !== 1) throw new ConflictError("Esta mensagem já está sendo reenviada.");
+  const startedAt = new Date();
+  let d: Delivery;
+  try {
+    d = await deliver(() => m.type === "text"
+      ? tr.sendText(c.waId, m.body!)
+      : tr.sendFile(c.waId, { kind: m.type as OutKind, buffer: buffer!, mime: m.mediaMime!, name: m.mediaName ?? "arquivo", caption: m.body, voice: m.mediaMime === "audio/ogg" && !!m.mediaName?.startsWith("mensagem-de-voz.") }));
+  } catch (e) {
+    await db.whatsappMessage.update({ where: { id: m.id }, data: { status: "FAILED", error: "O reenvio foi interrompido. Confira no celular antes de tentar de novo." } });
+    throw e;
+  }
+  const data = { status: d.status, error: d.error, ...(d.status === "SENT" ? { waMessageId: d.waMessageId, createdAt: startedAt } : {}) };
+  try {
+    await db.whatsappMessage.update({ where: { id: m.id }, data });
+  } catch (e) {
+    // O eco do QR gravou a mesma mensagem antes: fica a linha original.
+    if (!isUniqueViolation(e)) throw e;
+    await db.whatsappMessage.deleteMany({ where: { waMessageId: d.waMessageId, organizationId: ctx.organizationId, id: { not: m.id } } });
+    await db.whatsappMessage.update({ where: { id: m.id }, data });
+  }
+  if (d.status === "SENT") {
+    await applyEarlyStatus(ctx.organizationId, d.waMessageId);
+    await markAnswered(ctx.organizationId, m.conversationId, startedAt);
+    await touch(m.conversationId, m.body, m.type === "text" ? "text" : (m.mediaName ?? m.type), startedAt, d.status);
+    await humanReplyLifecycle(ctx.organizationId, m.conversationId);
+  }
+  await emitChatEvent(ctx.organizationId, "chat.message.sent", { conversationId: m.conversationId, messageId: m.id, status: d.status }).catch(() => 0);
+  await audit({ action: "whatsapp.resend", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_message", resourceId: m.id, metadata: { status: d.status }, meta: ctx.meta });
+  return { id: m.id, status: d.status, error: d.error };
 }
 
 function fillTemplate(body: string, params: string[]): string {
@@ -485,10 +590,13 @@ export async function sendTemplateMessage(ctx: TenantContext, conversationId: st
   const params = rawParams.map((p) => p.replace(/\s+/g, " ").trim());
   if (params.length !== t.variableCount || params.some((p) => !p || p.length > 500)) throw new ValidationError("Preencha todas as variáveis do modelo.", { params: [`Este modelo usa ${t.variableCount} variável(is), de até 500 caracteres cada.`] });
   const { auth, cfg } = await loadAuth(ctx.organizationId, c.accountId);
+  const startedAt = new Date();
   const d = await deliver(() => apiSendTemplate(cfg, auth, c.waId, { name: t.name, language: t.language, params }));
+  if (d.status === "SENT") await markAnswered(ctx.organizationId, conversationId, startedAt);
   const text = fillTemplate(t.body, params);
   const m = await db.whatsappMessage.create({ data: { organizationId: ctx.organizationId, conversationId, direction: "OUT", type: "template", body: text, status: d.status, error: d.error, waMessageId: d.waMessageId, authorId: ctx.userId } });
-  await touch(conversationId, text, "template", m.createdAt);
+  await applyEarlyStatus(ctx.organizationId, d.waMessageId);
+  await touch(conversationId, text, "template", m.createdAt, d.status);
   if(d.status==="SENT")await humanReplyLifecycle(ctx.organizationId,conversationId);
   return { id: m.id, status: d.status, error: d.error };
 }
@@ -509,6 +617,7 @@ export async function assignConversation(ctx: TenantContext, conversationId: str
   if (userId) {
     const m = await db.membership.findFirst({ where: { organizationId: ctx.organizationId, userId, status: "ACTIVE", user: { disabledAt: null } }, select: { role: { select: { permissions: true } } } });
     if (!m || !m.role.permissions.includes("whatsapp:read")) throw new ValidationError("Essa pessoa não tem acesso ao atendimento por WhatsApp.", { userId: ["Escolha alguém com acesso ao WhatsApp."] });
+    if (!(await usersWithConversationAccess(ctx.organizationId, conversationId, [userId])).length) throw new ValidationError("Essa pessoa não participa do processo sigiloso desta conversa.", { userId: ["Escolha alguém da equipe do processo."] });
   }
   await db.whatsappConversation.update({ where: { id: conversationId }, data: { assignedToId: userId, assignedAt: userId ? new Date() : null } });
   await audit({ action: "whatsapp.assign", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { assignedTo: userId }, meta: ctx.meta });
@@ -562,6 +671,7 @@ export async function startConversation(ctx: TenantContext, input: { phone: stri
   }
   // Já existe conversa deste número com/sem o nono dígito: usa ela, sem criar outra.
   const existing = await findContactConversation(account.id, waId);
+  if (existing) await assertConversationVisible(ctx, existing.id);
   const c = await db.whatsappConversation.upsert({
     where: { accountId_waId: { accountId: account.id, waId: existing?.waId ?? waId } },
     create: { organizationId: ctx.organizationId, accountId: account.id, waId, clientId, assignedToId: ctx.userId, status: "OPEN" },
@@ -574,7 +684,7 @@ export async function startConversation(ctx: TenantContext, input: { phone: stri
 /** Arquivo de uma mensagem, para a rota autenticada de download. */
 export async function getMessageMedia(ctx: TenantContext, messageId: string) {
   assertCan(ctx, "whatsapp:read");
-  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, organizationId: ctx.organizationId, mediaKey: { not: null } }, select: { mediaKey: true, mediaMime: true, mediaName: true, mediaSize: true } });
+  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, organizationId: ctx.organizationId, mediaKey: { not: null }, conversation: conversationVisibility(ctx) }, select: { mediaKey: true, mediaMime: true, mediaName: true, mediaSize: true } });
   if (!m?.mediaKey) throw new NotFoundError("Arquivo não encontrado.");
   return { key: m.mediaKey, mime: m.mediaMime ?? "application/octet-stream", name: m.mediaName ?? "arquivo", size: m.mediaSize };
 }
@@ -594,9 +704,9 @@ export async function windowAllowsText(organizationId: string, conversationId: s
   return (await providerOf(organizationId, c.accountId)) === "QR" || isWindowOpen(c.lastInboundAt);
 }
 
-async function afterSystemSend(conversationId: string, text: string, type: string, at: Date) {
+async function afterSystemSend(conversationId: string, text: string, type: string, at: Date, status: string) {
   // Não reabre nem muda de responsável: conversa encerrada continua encerrada até o cliente responder.
-  await db.whatsappConversation.update({ where: { id: conversationId }, data: { lastMessageAt: at, lastPreview: preview(text, type) } });
+  await db.whatsappConversation.update({ where: { id: conversationId }, data: { lastMessageAt: at, lastPreview: preview(text, type, status === "FAILED") } });
 }
 
 /** Texto enviado pelo sistema (marcado como automático). Respeita a janela de 24 h da Meta. */
@@ -609,7 +719,7 @@ export async function systemSendText(organizationId: string, conversationId: str
   const tr = await getTransport(organizationId, c.accountId);
   const d = await deliver(() => tr.sendText(c.waId, body));
   const m = await saveOut({ organizationId, conversationId, direction: "OUT", type: "text", body, status: d.status, error: d.error, waMessageId: d.waMessageId, automatic: true });
-  await afterSystemSend(conversationId, body, "text", m.createdAt);
+  await afterSystemSend(conversationId, body, "text", m.createdAt, d.status);
   return { id: m.id, status: d.status, error: d.error };
 }
 
@@ -627,6 +737,6 @@ export async function systemSendTemplate(organizationId: string, conversationId:
   const d = await deliver(() => apiSendTemplate(cfg, auth, c.waId, { name: t.name, language: t.language, params }));
   const text = fillTemplate(t.body, params);
   const m = await saveOut({ organizationId, conversationId, direction: "OUT", type: "template", body: text, status: d.status, error: d.error, waMessageId: d.waMessageId, automatic: true });
-  await afterSystemSend(conversationId, text, "template", m.createdAt);
+  await afterSystemSend(conversationId, text, "template", m.createdAt, d.status);
   return { id: m.id, status: d.status, error: d.error };
 }

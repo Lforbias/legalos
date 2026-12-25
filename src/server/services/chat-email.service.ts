@@ -116,6 +116,19 @@ export async function updateEmailConversation(ctx:TenantContext,id:string,raw:un
  await db.$executeRaw`UPDATE chat_email_conversations SET status=${d.status},blocked=${d.blocked},assigned_to_id=${d.assignedToId}::uuid,queue_id=${d.queueId}::uuid,updated_at=now() WHERE organization_id=${ctx.organizationId}::uuid AND id=${id}::uuid`;
  await audit({action:"chat.email.update",organizationId:ctx.organizationId,userId:ctx.userId,resourceType:"chat_email_conversation",resourceId:id,meta:ctx.meta});
 }
+/** E-mail novo para o endereço do cadastro do cliente; o atendimento fica registrado como qualquer outro. */
+export async function sendClientEmail(ctx:TenantContext,input:{clientId:string;subject:string;text:string}) {
+ assertCan(ctx,"whatsapp:write");assertCan(ctx,"clients:read");
+ const cl=await db.client.findFirst({where:{id:input.clientId,organizationId:ctx.organizationId,deletedAt:null},select:{email:true}});
+ if(!cl)throw new NotFoundError("Cliente não encontrado.");
+ const to=cl.email?.trim().toLowerCase();
+ if(!to||!z.email().safeParse(to).success)throw new ConflictError("O cliente não tem e-mail válido no cadastro.");
+ const a=await accountFor(ctx.organizationId);if(!a?.enabled)throw new ConflictError("Caixa de e-mail desligada.");
+ if((await db.$queryRaw<{id:string}[]>`SELECT id FROM chat_email_conversations WHERE organization_id=${ctx.organizationId}::uuid AND contact_email=${to} AND blocked=true LIMIT 1`).length)throw new ConflictError("Este contato está bloqueado para envios.");
+ const id=randomUUID();
+ await db.$executeRaw`INSERT INTO chat_email_conversations(id,organization_id,account_id,contact_email,subject,queue_id,assigned_to_id) VALUES(${id}::uuid,${ctx.organizationId}::uuid,${a.id}::uuid,${to},${input.subject.replace(/[\r\n]+/g," ")},${a.queue_id}::uuid,${ctx.userId}::uuid)`;
+ return sendEmailReply(ctx,id,{text:input.text,key:randomUUID(),approvedByHuman:true});
+}
 export async function sendEmailReply(ctx:TenantContext,id:string,raw:unknown) {
  assertCan(ctx,"whatsapp:write");const d=z.object({text:z.string().trim().min(1).max(20000),key:z.uuid(),approvedByHuman:z.literal(true)}).parse(raw);
  const {conversation:c}=await emailThread(ctx,id);if(c.blocked)throw new ConflictError("Atendimento bloqueado para envios.");
@@ -125,7 +138,7 @@ export async function sendEmailReply(ctx:TenantContext,id:string,raw:unknown) {
  if(!inserted){const old=(await db.$queryRaw<{id:string;status:string;request_hash:string}[]>`SELECT id,status,request_hash FROM chat_email_messages WHERE account_id=${a.id}::uuid AND send_key=${d.key}`)[0];if(old?.request_hash!==hash)throw new ConflictError("Esta tentativa já foi usada para outro conteúdo.");if(old.status==="SENT")return {id:old.id,status:"SENT"};throw new ConflictError("Envio em andamento ou incerto. Confira o provedor antes de repetir.");}
  try {
   const last=(await db.$queryRaw<{provider_id:string}[]>`SELECT provider_id FROM chat_email_messages WHERE organization_id=${ctx.organizationId}::uuid AND conversation_id=${id}::uuid AND direction='IN' ORDER BY created_at DESC LIMIT 1`)[0];
-  await chatEmailDriver().send(configFor(a),{to:c.contact_email,subject:/^re:/i.test(c.subject)?c.subject:`Re: ${c.subject}`,text:d.text,messageId:providerId,inReplyTo:last?.provider_id,references:last?[last.provider_id]:[]});
+  await chatEmailDriver().send(configFor(a),{to:c.contact_email,subject:!last||/^re:/i.test(c.subject)?c.subject:`Re: ${c.subject}`,text:d.text,messageId:providerId,inReplyTo:last?.provider_id,references:last?[last.provider_id]:[]});
   await db.$executeRaw`UPDATE chat_email_messages SET status='SENT' WHERE id=${mid}::uuid`;
   await db.$executeRaw`UPDATE chat_email_conversations SET updated_at=now() WHERE id=${id}::uuid`;
  }catch{
@@ -140,7 +153,7 @@ export async function sendEmailReply(ctx:TenantContext,id:string,raw:unknown) {
 export async function assistEmailReply(ctx:TenantContext,id:string,raw:unknown) {
  assertCan(ctx,"ai:use");const thread=await emailThread(ctx,id);
  const input=z.object({mode:z.enum(["reply","rewrite","translate"]),text:z.string().max(20000).default(""),language:z.string().trim().min(2).max(40).default("Português")}).parse(raw);
- if(!await chatAssistEnabled(ctx))throw new ConflictError("O copiloto do Chat está desligado.");
+ if(!await chatAssistEnabled(ctx))throw new ConflictError("As sugestões de IA do Chat estão desligadas.");
  if(!aiLimit.check(`${ctx.organizationId}:${ctx.userId}`))throw new ConflictError("Limite de seis sugestões por minuto. Aguarde.");
  if(input.mode!=="reply"&&!input.text.trim())throw new ConflictError("Escreva o texto para reescrever ou traduzir.");
  const knowledge=(await listChatResources(ctx)).filter(r=>r.kind==="KNOWLEDGE").slice(0,20);

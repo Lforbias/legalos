@@ -1,0 +1,8 @@
+.env.local
+.google-token.json
+dados/
+voz/.venv/
+voz/*.onnx
+voz/*.bin
+voz/amostras/
+__pycache__/

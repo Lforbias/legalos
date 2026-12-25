@@ -1,5 +1,6 @@
+import { applyEarlyEvents } from "./chat-message-events.service";
 import { Prisma } from "@prisma/client";
-import { previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
+import { FAILED_PREFIX, previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
 import { chatContactBlocked } from "./chat-contact-control.service";
 import { emitChatEvent } from "./chat-workbench.service";
 import { applyInboundLifecycle, humanReplyLifecycle } from "./chat-lifecycle.service";
@@ -25,6 +26,8 @@ export type IngestMessage = {
   /** Já com o prefixo do meio (QR) quando for o caso: é o que vai para `wa_message_id`. */
   waMessageId: string;
   referral?: {source:string;adId:string;campaign:string};
+  /** `wa_message_id` da mensagem citada. */
+  replyTo?: string | null;
   waId: string;
   contactName: string | null;
   type: string;
@@ -34,11 +37,13 @@ export type IngestMessage = {
   fromMe: boolean;
   /** Mensagem atrasada (ex.: chegou com a sessão caída): conta como não lida, mas não dispara resposta automática. */
   noAutoReply?: boolean;
+  /** Recuperada do histórico depois de uma queda: não é anunciada a integrações como mensagem recém-chegada. */
+  recovered?: boolean;
   media: { mime: string | null; filename: string | null; fetch: () => Promise<{ buffer: Buffer; mime: string }> } | null;
 };
 
 async function matchClient(organizationId: string, waId: string, client: Pick<Prisma.TransactionClient, "$queryRaw"> = db): Promise<string | null> {
-  if (waId.startsWith("lid:")) return null;
+  if (waId.startsWith("lid:") || waId.startsWith("bsuid:")) return null;
   const cands = phoneCandidates(waId);
   const rows = await client.$queryRaw<{ id: string }[]>`
     SELECT id FROM clients
@@ -99,6 +104,17 @@ export async function ensureHistoricalConversation(account: Pick<IngestAccount, 
   return { id: conv.id, created: r.count > 0 };
 }
 
+const isNotForChat = async (waMessageId: string) => Boolean(await db.whatsappOffchatSend.findUnique({ where: { waMessageId }, select: { waMessageId: true } }));
+
+/** Eco de um envio do sistema que não pertence ao Chat (código de assinatura, aviso ao advogado, assistente). */
+export async function isOffChatEcho(waMessageId: string): Promise<boolean> {
+  if (await isNotForChat(waMessageId)) return true;
+  const notice = await import("./notice-whatsapp.service");
+  if (await notice.isNoticeAskEcho(waMessageId)) return true;
+  const agent = await import("./whatsapp-agent.service");
+  return agent.isAgentEcho(waMessageId);
+}
+
 /** Opções da importação de histórico por planilha: autor da equipe, mensagem automática (robô) e anotação interna. */
 export type HistoricalExtra = { authorId?: string | null; automatic?: boolean; note?: boolean };
 
@@ -109,6 +125,7 @@ export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" 
   const key = { accountId: account.id, waId: m.waId };
   const label = TYPE_LABEL[m.type] ?? "Mensagem";
   if (await db.whatsappMessage.findFirst({ where: { waMessageId: m.waMessageId }, select: { id: true } })) return false;
+  if (!extra.note && (await (m.fromMe ? isOffChatEcho(m.waMessageId) : isNotForChat(m.waMessageId)))) return false;
   // Mídia antiga: baixada fora da transação (pode demorar); se o WhatsApp não a tiver mais, fica só o rótulo.
   const media = m.media ? await storeMedia(organizationId, m.media) : null;
   const stored = media && "key" in media ? media : null;
@@ -133,7 +150,7 @@ export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" 
       data: {
         organizationId, conversationId: conversation.id, waMessageId: m.waMessageId, historical: true,
         direction: extra.note ? "NOTE" : m.fromMe ? "OUT" : "IN", status: extra.note ? "NOTE" : m.fromMe ? "SENT" : "RECEIVED",
-        type: m.type, body, createdAt: m.timestamp, authorId: extra.authorId ?? null, automatic: extra.automatic ?? false,
+        type: m.type, body, createdAt: m.timestamp, replyToWaId: m.replyTo ?? null, authorId: extra.authorId ?? null, automatic: extra.automatic ?? false,
         mediaKey: stored?.key ?? null, mediaMime: stored?.mime ?? m.media?.mime ?? null, mediaName: m.media?.filename ?? null, mediaSize: stored?.size ?? null,
       },
       skipDuplicates: true,
@@ -147,12 +164,13 @@ export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" 
     return result.count > 0;
   });
   if (!saved && stored?.key) await deleteObject(stored.key).catch(() => undefined);
+  if (saved) await applyEarlyEvents(account, m.waMessageId);
   return saved;
 }
 
 const CLAIM_MS = 2 * 60_000;
 /** O que já foi feito depois de gravar a mensagem, para o reenvio não repetir. */
-type Pending = { created: boolean; reopened: boolean; reassign?: boolean; counted?: boolean; announced?: boolean; bot?: boolean };
+type Pending = { created: boolean; reopened: boolean; late?: boolean; reassign?: boolean; counted?: boolean; announced?: boolean; bot?: boolean };
 
 /** Grava uma mensagem recebida (ou enviada pelo próprio aparelho) uma única vez. */
 export async function ingestMessage(account: IngestAccount, m: IngestMessage): Promise<void> {
@@ -167,11 +185,19 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
     return;
   }
 
-  // Publicações pelo WhatsApp: o eco do aviso enviado ao advogado e a resposta "OK <código>" não viram conversa no Chat.
+  // Envios do sistema que voltam como eco não viram conversa (se a consulta falhar, o erro sobe: melhor repetir do que expor um código).
+  if (m.fromMe && (await isOffChatEcho(m.waMessageId))) return;
+  // Publicações pelo WhatsApp: a resposta "OK <código>" não vira conversa no Chat.
   {
     const nw = await import("./notice-whatsapp.service");
-    if (m.fromMe && (await nw.isNoticeAskEcho(m.waMessageId).catch(() => false))) return;
-    if (!m.fromMe && m.text && (await nw.handleNoticeReply(account.organizationId, account.id, m.waId, m.text).catch((e) => { logger.warn("notice_whatsapp.reply_error", { error: e instanceof Error ? e.message : String(e) }); return false; }))) return;
+    if (!m.fromMe && m.text) {
+      // Resposta já tratada que volta pela sincronização: não pode valer para outro pedido.
+      if (await isNotForChat(m.waMessageId)) return;
+      if (await nw.handleNoticeReply(account.organizationId, account.id, m.waId, m.text, new Date(), m.timestamp, m.noAutoReply).catch((e) => { logger.warn("notice_whatsapp.reply_error", { error: e instanceof Error ? e.message : String(e) }); return false; })) {
+        await db.whatsappOffchatSend.createMany({ data: { waMessageId: m.waMessageId, organizationId: account.organizationId }, skipDuplicates: true });
+        return;
+      }
+    }
   }
   // Assistente do LegalOS: mensagem de alguém da equipe (celular cadastrado, recurso ligado) vai para o assistente, não para o Chat.
   {
@@ -208,7 +234,7 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
       data: {
         organizationId: account.organizationId, conversationId: conv.id, direction: m.fromMe ? "OUT" : "IN", waMessageId: m.waMessageId, type: m.type, body,
         mediaKey: stored?.key ?? null, mediaMime: stored?.mime ?? m.media?.mime ?? null, mediaName: m.media?.filename ?? null, mediaSize: stored?.size ?? null,
-        status: m.fromMe ? "SENT" : "RECEIVED", error: mediaError, createdAt: m.timestamp,
+        status: m.fromMe ? "SENT" : "RECEIVED", error: mediaError, createdAt: m.timestamp, replyToWaId: m.replyTo ?? null,
         ingestPending: pending, ingestClaimedAt: new Date(),
       },
       select: { id: true },
@@ -218,7 +244,10 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
     if (isUniqueViolation(e)) return;
     throw e;
   }
+  // Hora em que ESTE sistema recebeu (serve para perceber que um número parou de receber).
+  if (!m.fromMe) await db.whatsappAccount.updateMany({ where: { id: account.id }, data: { lastReceivedAt: new Date() } });
   await finishIngest(account, m, conv.id, messageId, pending);
+  await applyEarlyEvents(account, m.waMessageId);
 }
 
 const RESUME_WINDOW_MS = 7 * 86_400_000;
@@ -273,6 +302,12 @@ async function finishIngest(account: IngestAccount, m: IngestMessage, conversati
   }
 }
 
+/** Bloqueio conferido ANTES de contar e reabrir. */
+async function mutedBeforeCount(organizationId: string, accountId: string, waId: string) {
+  const rows = await db.$queryRaw<{ blocked: boolean }[]>`SELECT blocked FROM chat_contact_controls WHERE organization_id=${organizationId}::uuid AND account_id=${accountId}::uuid AND wa_id=${waId}`;
+  return rows[0]?.blocked ?? false;
+}
+
 async function applyIngestEffects(account: IngestAccount, m: IngestMessage, conversationId: string, messageId: string, state: Pending) {
   const conv = await db.whatsappConversation.findUniqueOrThrow({ where: { id: conversationId }, select: { id: true, waId: true, lastAwayAt: true, assignedToId: true, lastMessageAt: true, botPaused: true } });
   const label = TYPE_LABEL[m.type] ?? "Mensagem";
@@ -280,18 +315,28 @@ async function applyIngestEffects(account: IngestAccount, m: IngestMessage, conv
   const preview = previewLine(safeChatPreview(body) ?? `[${label}]`);
   const save = (patch: Partial<Pending>) => db.whatsappMessage.update({ where: { id: messageId }, data: { ingestPending: Object.assign(state, patch) } });
   if (m.fromMe) {
+    // Quem respondeu pelo celular já leu o que o cliente mandou até ali.
+    await db.whatsappConversation.updateMany({ where: { id: conv.id, unreadCount: { gt: 0 }, OR: [{ lastInboundAt: null }, { lastInboundAt: { lte: m.timestamp } }] }, data: { unreadCount: 0 } });
     if (conv.lastMessageAt && m.timestamp < conv.lastMessageAt) return;
     await humanReplyLifecycle(account.organizationId, conv.id);
     await db.whatsappConversation.update({ where: { id: conv.id }, data: { lastMessageAt: m.timestamp, lastPreview: preview } });
     return;
   }
   const { created } = state;
+  // Só avança prévia e horários: uma mensagem atrasada não passa na frente do que já é mais novo.
+  const newer = { id: conv.id, OR: [{ lastMessageAt: null }, { lastMessageAt: { lte: m.timestamp } }] };
+  // Contato bloqueado: a mensagem fica guardada, sem reabrir, contar como não lida, distribuir ou responder.
+  if (!state.announced && !state.counted && (await mutedBeforeCount(account.organizationId, account.id, conv.waId))) {
+    await handleBillingReply(account.organizationId, conv.id, conv.waId, m.text, true); // "PARAR" continua valendo, sem resposta
+    await db.whatsappConversation.updateMany({ where: newer, data: { lastMessageAt: m.timestamp, lastPreview: preview } });
+    return;
+  }
   if (!state.counted) {
     // Cobrança: "PARAR" em resposta a um lembrete só registra a saída da lista; não reabre nem aciona robô/automações.
     if (!created) {
-      await db.whatsappConversation.update({ where: { id: conv.id }, data: { lastInboundAt: m.timestamp } }); // abre a janela de 24 h para a confirmação
-      if (await handleBillingReply(account.organizationId, conv.id, conv.waId, m.text)) {
-        await db.whatsappConversation.update({ where: { id: conv.id }, data: { lastMessageAt: m.timestamp, lastPreview: preview } });
+      await db.whatsappConversation.updateMany({ where: { id: conv.id, OR: [{ lastInboundAt: null }, { lastInboundAt: { lt: m.timestamp } }] }, data: { lastInboundAt: m.timestamp } }); // abre a janela de 24 h para a confirmação
+      if (await handleBillingReply(account.organizationId, conv.id, conv.waId, m.text, m.noAutoReply)) {
+        await db.whatsappConversation.updateMany({ where: newer, data: { lastMessageAt: m.timestamp, lastPreview: preview } });
         return;
       }
     }
@@ -299,19 +344,20 @@ async function applyIngestEffects(account: IngestAccount, m: IngestMessage, conv
     if (transition.stale) return;
     // A não lida e a marca de "já contada" entram juntas, para o reenvio não somar de novo.
     await db.$transaction([
-      db.whatsappConversation.update({
-        where: { id: conv.id },
-        data: { unreadCount: { increment: 1 }, lastInboundAt: m.timestamp, lastMessageAt: m.timestamp, lastPreview: preview, ...(m.contactName ? { contactName: m.contactName } : {}) },
-      }),
-      save({ counted: true, reassign: transition.reassign }),
+      db.whatsappConversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, ...(m.contactName && !transition.late ? { contactName: m.contactName } : {}) } }),
+      db.whatsappConversation.updateMany({ where: { id: conv.id, OR: [{ lastInboundAt: null }, { lastInboundAt: { lt: m.timestamp } }] }, data: { lastInboundAt: m.timestamp } }),
+      db.whatsappConversation.updateMany({ where: newer, data: { lastMessageAt: m.timestamp, lastPreview: preview } }),
+      save({ counted: true, reassign: transition.reassign, late: transition.late }),
     ]);
   }
+  // Fora de ordem: conta como não lida, mas robô, automações e ausência não respondem a ela.
+  if (state.late) m = { ...m, noAutoReply: true };
   if (!state.announced) {
     if(m.referral)await db.$executeRaw`INSERT INTO chat_contact_events(id,organization_id,conversation_id,kind,payload) VALUES(${randomUUID()}::uuid,${account.organizationId}::uuid,${conv.id}::uuid,'ATTRIBUTION',${JSON.stringify(m.referral)}::jsonb)`;
-    await emitChatEvent(account.organizationId,"chat.message.received",{conversationId:conv.id,providerMessageId:m.waMessageId,type:m.type}).catch(()=>0);
+    if(!m.recovered)await emitChatEvent(account.organizationId,"chat.message.received",{conversationId:conv.id,providerMessageId:m.waMessageId,type:m.type}).catch(()=>0);
     await save({ announced: true });
   }
-  if(await chatContactBlocked(account.organizationId,account.id,conv.waId))return;
+  if(await chatContactBlocked(account.organizationId,account.id,conv.waId))return; // bloqueado enquanto era processada
   // Pesquisa de satisfação: resposta só com nota (0 a 10) fica registrada e não aciona robô nem automações.
   if (!created && (await recordSurveyAnswer(account.organizationId, conv.id, m.text).catch(() => false))) return;
   // LegalOS Chat: conversa nova, reaberta ou sem responsável entra na fila e é distribuída.
@@ -349,13 +395,47 @@ async function maybeAway(account: IngestAccount, conversationId: string, lastAwa
 
 const RANK = { SENT: 1, DELIVERED: 2, READ: 3 } as const;
 
+type Status = "sent" | "delivered" | "read" | "failed";
+/** O aviso de entrega pode chegar antes de o envio ser gravado: espera alguns minutos, em memória, deste processo. */
+const EARLY_TTL_MS = 10 * 60_000;
+const early = new Map<string, { at: number; list: { status: Status; error: string | null }[] }>();
+function holdStatus(organizationId: string, waMessageId: string, status: Status, error: string | null) {
+  const key = `${organizationId}:${waMessageId}`;
+  for (const [k, v] of early) {
+    if (early.size < 1000 && Date.now() - v.at < EARLY_TTL_MS) break;
+    early.delete(k);
+  }
+  const entry = early.get(key) ?? { at: Date.now(), list: [] };
+  entry.list.push({ status, error });
+  early.set(key, entry);
+}
+/** Chamado logo depois de gravar uma mensagem enviada. */
+export async function applyEarlyStatus(organizationId: string, waMessageId: string | null | undefined): Promise<void> {
+  const key = `${organizationId}:${waMessageId}`;
+  const entry = early.get(key);
+  if (!waMessageId || !entry) return;
+  early.delete(key);
+  for (const s of entry.list) await applyStatusUpdate(organizationId, waMessageId, s.status, s.error);
+}
+
 /** Aviso de entrega: só avança (enviada → entregue → lida); falha sempre registra o motivo. Ignora mensagens de outro escritório ou desconhecidas. */
 export async function applyStatusUpdate(organizationId: string, waMessageId: string, status: "sent" | "delivered" | "read" | "failed", error: string | null): Promise<void> {
   const m = await db.whatsappMessage.findFirst({ where: { waMessageId, organizationId }, select: { id: true, status: true, conversationId:true } });
-  if (!m) return;
+  if (!m) return holdStatus(organizationId, waMessageId, status, error);
   const next = status.toUpperCase();
   // A late sent/delivered/failed event cannot undo a read receipt.
   const eligible=status==="failed"?["PENDING","SENT"]:Object.keys(RANK).filter(k=>RANK[k as keyof typeof RANK]<RANK[next as keyof typeof RANK]).concat(["PENDING","FAILED"]);
   const changed=await db.whatsappMessage.updateMany({where:{id:m.id,organizationId,status:{in:eligible}},data:{status:next,error:status==="failed"?error??"O WhatsApp informou falha na entrega.":null}});
+  if(changed.count&&(next==="FAILED"||m.status==="FAILED"))await markPreview(m.conversationId,m.id,next==="FAILED");
   if(changed.count)await emitChatEvent(organizationId,"chat.message.status",{conversationId:m.conversationId,messageId:m.id,status:next}).catch(()=>0);
+}
+
+/** Falha (ou entrega depois da falha) informada mais tarde: a prévia da lista só muda se for a última mensagem da conversa. */
+async function markPreview(conversationId: string, messageId: string, failed: boolean) {
+  const last = await db.whatsappMessage.findFirst({ where: { conversationId, direction: { in: ["IN", "OUT"] } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true } });
+  if (last?.id !== messageId) return;
+  const c = await db.whatsappConversation.findUnique({ where: { id: conversationId }, select: { lastPreview: true } });
+  if (!c?.lastPreview) return;
+  const plain = c.lastPreview.startsWith(FAILED_PREFIX) ? c.lastPreview.slice(FAILED_PREFIX.length) : c.lastPreview;
+  await db.whatsappConversation.update({ where: { id: conversationId }, data: { lastPreview: failed ? `${FAILED_PREFIX}${plain}` : plain } });
 }

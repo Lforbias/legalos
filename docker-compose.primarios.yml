@@ -1,0 +1,13 @@
+# Primários (opcional). Só o LegalOS fala com ele, pela rede interna: nenhuma porta é publicada.
+#   docker compose -f docker-compose.yml -f docker-compose.primarios.yml up -d --build primarios
+# As chaves ficam em .env.primarios, separado, para o Primários não enxergar os segredos do LegalOS.
+services:
+  primarios:
+    build: { context: ., dockerfile: primarios/Dockerfile }
+    restart: unless-stopped
+    env_file: .env.primarios
+    volumes:
+      - primarios:/data
+    mem_limit: 1500m
+volumes:
+  primarios:

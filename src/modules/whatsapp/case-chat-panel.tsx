@@ -8,6 +8,7 @@ import { can, type TenantContext } from "@/server/context";
 import { getAccount, listQuickReplies, listTemplatesLocal } from "@/server/services/whatsapp-account.service";
 import { conversationsOfCase } from "@/server/services/chat-links.service";
 import { openConversation } from "@/server/services/whatsapp.service";
+import { AutoRefresh } from "./auto-refresh";
 import { ChatPane } from "./chat-pane";
 import { LinkProcessButton } from "./link-process-button";
 
@@ -16,7 +17,8 @@ export async function CaseChatPanel({
 }: { ctx: TenantContext; caseId: string; selectedConversationId?: string }) {
   const rows = await conversationsOfCase(ctx, caseId);
   const selected = rows.find((row) => row.id === selectedConversationId) ?? null;
-  const opened = selected ? await openConversation(ctx, selected.id).catch(() => null) : null;
+  // A aba do processo se atualiza sozinha: olhar aqui não zera as não lidas nem manda "visualizado". Responder zera.
+  const opened = selected ? await openConversation(ctx, selected.id, { markRead: false }).catch(() => null) : null;
   const account = opened ? await getAccount(ctx) : null;
   const canWrite = Boolean(account?.enabled && can(ctx, "whatsapp:write"));
   const [quick, templates] = opened && canWrite
@@ -66,6 +68,7 @@ export async function CaseChatPanel({
       <Card className="min-w-0 overflow-hidden">
         {opened ? (
           <div className="h-[min(72vh,52rem)] min-h-[34rem]">
+            <AutoRefresh />
             {!opened.conversation.caseLinks.some(({ case: linkedCase }) => linkedCase.id === caseId) && opened.conversation.case?.id !== caseId ? (
               <LinkProcessButton conversationId={opened.conversation.id} caseId={caseId} />
             ) : null}
@@ -73,6 +76,7 @@ export async function CaseChatPanel({
               key={opened.conversation.id}
               historyCursor={opened.historyCursor}
               embedded
+              timeZone={ctx.timezone}
               chat={{
                 id: opened.conversation.id,
                 profilePhoto: opened.conversation.account.provider === "QR",
@@ -93,6 +97,7 @@ export async function CaseChatPanel({
                 },
                 assignedToId: opened.conversation.assignedTo?.id ?? null,
                 queueId: opened.conversation.queue?.id ?? null,
+                blocked: opened.conversation.blocked,
                 windowOpen: opened.conversation.windowOpen,
                 windowClosesAt: opened.conversation.windowClosesAt?.toISOString() ?? null,
                 canWrite,
@@ -105,6 +110,7 @@ export async function CaseChatPanel({
                 hasMedia: message.hasMedia, archived: message.archived, status: message.status, error: message.error,
                 automatic: message.automatic, historical: message.historical,
                 createdAt: message.createdAt.toISOString(), authorName: message.author?.name ?? null,
+                editedBody: message.editedBody, editedAt: message.editedAt, deletedAt: message.deletedAt, reactions: message.reactions, replyTo: message.replyTo,
               }))}
               team={[]}
               quick={quick}

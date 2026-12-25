@@ -10,6 +10,7 @@ import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { autoAssign } from "./chat-queue.service";
 import { isUniqueViolation } from "./db-errors";
+import { confidentialCasesOf, conversationVisibility, usersWithConversationAccess } from "./chat-visibility";
 import { notify } from "./notification.service";
 import { getTransport } from "./whatsapp-transport";
 
@@ -39,7 +40,7 @@ export async function listAutomations(ctx: TenantContext) {
 
 export async function listAutomationRuns(ctx: TenantContext, limit = 30) {
   assertCan(ctx, "whatsapp:manage");
-  return db.whatsappAutomationRun.findMany({ where: { organizationId: ctx.organizationId }, orderBy: { createdAt: "desc" }, take: limit, select: { id: true, status: true, message: true, createdAt: true, conversationId: true, automation: { select: { name: true } }, conversation: { select: { contactName: true, waId: true, client: { select: { name: true } } } } } });
+  return db.whatsappAutomationRun.findMany({ where: { organizationId: ctx.organizationId, conversation: conversationVisibility(ctx) }, orderBy: { createdAt: "desc" }, take: limit, select: { id: true, status: true, message: true, createdAt: true, conversationId: true, automation: { select: { name: true } }, conversation: { select: { contactName: true, waId: true, client: { select: { name: true } } } } } });
 }
 
 export async function validateRefs(ctx: TenantContext, trigger: ChatTrigger, actions: ChatAction[]) {
@@ -116,7 +117,12 @@ type Conv = { id: string; accountId: string; waId: string; contactName: string |
 
 async function runActions(organizationId: string, conv: Conv, ruleName: string, ruleId: string, ev: ChatEvent, actions: ChatAction[]) {
   const who = conv.clientName ?? conv.contactName ?? formatWaId(conv.waId);
-  const subst = (t: string) => t.replaceAll("{{contato}}", who).replaceAll("{{mensagem}}", (ev.text ?? "").replace(/\s+/g, " ").slice(0, 100));
+  const fill = (t: string, name: string, message: string) => t.replaceAll("{{contato}}", name).replaceAll("{{mensagem}}", message);
+  const excerpt = (ev.text ?? "").replace(/\s+/g, " ").slice(0, 100);
+  // Processo sigiloso: o que sai da conversa (tarefa, aviso, atribuição) não leva nome nem texto, e só vai para quem a vê.
+  const secret = await confidentialCasesOf(organizationId, conv.id);
+  const allowed = async (userId: string) => !secret.length || (await usersWithConversationAccess(organizationId, conv.id, [userId])).length > 0;
+  const outsider = "essa pessoa não participa do processo sigiloso";
   const done: string[] = [];
   const failed: string[] = [];
   for (const a of actions) {
@@ -135,6 +141,7 @@ async function runActions(organizationId: string, conv: Conv, ruleName: string, 
       } else if (a.type === "ASSIGN") {
         const m = await db.membership.findFirst({ where: { organizationId, userId: a.userId, status: "ACTIVE", user: { disabledAt: null }, role: { permissions: { has: "whatsapp:write" } } }, select: { user: { select: { name: true } } } });
         if (!m) throw new Error("atendente indisponível");
+        if (!(await allowed(a.userId))) throw new Error(outsider);
         await db.whatsappConversation.update({ where: { id: conv.id }, data: { assignedToId: a.userId, assignedAt: new Date() } });
         await notify({ organizationId, userId: a.userId, kind: "chat.assigned", title: "Nova conversa para você", body: `Automação “${ruleName}”.`, link: `/atendimento?c=${conv.id}`, dedupeKey: `chat.assigned:${conv.id}:${a.userId}:${ruleId}` }).catch(() => 0);
         done.push(`atribuída a ${m.user.name}`);
@@ -143,12 +150,17 @@ async function runActions(organizationId: string, conv: Conv, ruleName: string, 
         let assigneeId = a.assigneeId;
         if (!assigneeId) assigneeId = (await db.whatsappConversation.findUnique({ where: { id: conv.id }, select: { assignedToId: true } }))?.assignedToId ?? null;
         if (assigneeId && !(await db.membership.findFirst({ where: { organizationId, userId: assigneeId, status: "ACTIVE" }, select: { id: true } }))) assigneeId = null;
-        const title = subst(a.title).slice(0, 200);
+        if (assigneeId && !(await allowed(assigneeId))) assigneeId = null;
+        const title = (secret.length ? fill(a.title, "contato de processo sigiloso", "") : fill(a.title, who, excerpt)).trim().slice(0, 200);
+        // A tarefa fica dentro do processo sigiloso (excluído não serve: ninguém a veria).
+        const caseId = secret.length ? ((secret.find((k) => k.id === conv.caseId && !k.deletedAt) ?? secret.find((k) => !k.deletedAt))?.id ?? null) : conv.caseId;
+        const origin = secret.length ? "conversa de WhatsApp ligada a processo sigiloso" : `conversa de WhatsApp com ${who}`;
+        const quote = !secret.length && ev.text ? `\nMensagem: “${ev.text.replace(/\s+/g, " ").slice(0, 300)}”` : "";
         const t = await db.task.create({
           data: {
             organizationId, title,
-            description: `Criada automaticamente pela automação “${ruleName}”.\nOrigem: conversa de WhatsApp com ${who} (/atendimento?c=${conv.id}).${ev.text ? `\nMensagem: “${ev.text.replace(/\s+/g, " ").slice(0, 300)}”` : ""}`.slice(0, 4000),
-            dueDate: ymdToDate(addDays(todayYmd(org.timezone), a.dueDays)), assigneeId, clientId: conv.clientId, caseId: conv.caseId,
+            description: `Criada automaticamente pela automação “${ruleName}”.\nOrigem: ${origin} (/atendimento?c=${conv.id}).${quote}`.slice(0, 4000),
+            dueDate: ymdToDate(addDays(todayYmd(org.timezone), a.dueDays)), assigneeId, clientId: secret.length && !caseId ? null : conv.clientId, caseId,
           },
         });
         if (assigneeId) await notify({ organizationId, userId: assigneeId, kind: "task.assigned", title: "Nova tarefa automática", body: t.title, link: `/tarefas/${t.id}`, dedupeKey: `task.assigned:${t.id}` }).catch(() => 0);
@@ -156,7 +168,7 @@ async function runActions(organizationId: string, conv: Conv, ruleName: string, 
       } else if (a.type === "SEND_REPLY") {
         const recent = await db.whatsappMessage.count({ where: { conversationId: conv.id, organizationId, direction: "OUT", automatic: true, createdAt: { gt: new Date(Date.now() - REPLY_WINDOW_MS) } } });
         if (recent >= REPLY_CAP) throw new Error("limite de respostas automáticas atingido (proteção contra repetição)");
-        const text = subst(a.text);
+        const text = fill(a.text, who, excerpt); // vai para o próprio contato e fica dentro da conversa
         const t = await getTransport(organizationId, conv.accountId);
         const id = await t.sendText(conv.waId, text);
         await db.whatsappMessage.create({ data: { organizationId, conversationId: conv.id, direction: "OUT", type: "text", body: text, status: "SENT", waMessageId: id, automatic: true } });
@@ -164,6 +176,7 @@ async function runActions(organizationId: string, conv: Conv, ruleName: string, 
       } else if (a.type === "NOTIFY") {
         const m = await db.membership.findFirst({ where: { organizationId, userId: a.userId, status: "ACTIVE", user: { disabledAt: null } }, select: { user: { select: { name: true } } } });
         if (!m) throw new Error("membro indisponível");
+        if (!(await allowed(a.userId))) throw new Error(outsider);
         await notify({ organizationId, userId: a.userId, kind: "chat.automation", title: `Automação “${ruleName}”`, body: `Conversa com ${who}.`, link: `/atendimento?c=${conv.id}`, dedupeKey: `chat.automation:${ruleId}:${conv.id}:${ev.eventKey}` });
         done.push(`aviso para ${m.user.name}`);
       }

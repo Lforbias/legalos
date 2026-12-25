@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import type { ActionState } from "@/lib/validation/common";
 import { useRun } from "@/modules/kanban/use-run";
 import { setExtrasSettingsAction } from "./extras-actions";
 import { campaignClientOptionsAction, approveCampaignAction, cancelCampaignAction, campaignReportAction, createCampaignAction, deleteChatStatusAction, deleteChecklistAction, deleteDialogAction, deleteIntentAction, deleteLibraryFileAction, forwardMessageAction, forwardToCoworkAction, pauseCampaignAction, presetLabelsAction, saveChatStatusAction, saveChecklistAction, saveDialogAction, saveIntentAction, saveReportScheduleAction, saveSecurityAction, revokeOrgSessionAction, sendChecklistAction, sendLibraryFileAction, setChatStatusAction, setDialogActiveAction, setIntentActiveAction, testIntentsAction, transcribeAction } from "./tools-actions";
@@ -360,6 +361,12 @@ export type ConvToolsData = {
   cowork: { channels: { id: string; name: string }[]; messages: { id: string; label: string }[] } | null;
 };
 
+/** O envio pode voltar "ok" com a mensagem gravada como falha: a tela não pode confirmar que saiu. */
+function failedAsError<T>(r: ActionState<T>, notSent: string): ActionState<T> {
+  const failed = r.ok && (r.data as { status?: string } | undefined)?.status === "FAILED";
+  return failed ? { ...r, ok: false, message: `${notSent} Veja o balão com falha na conversa e confira a conexão do WhatsApp.` } : r;
+}
+
 export function ConversationTools({ d }: { d: ConvToolsData }) {
   const { run, pending, error, done } = useRun();
   const [lib, setLib] = React.useState("");
@@ -383,14 +390,14 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
         <section className="space-y-1">
           <h4 className="font-semibold uppercase tracking-wide text-primary-text">Enviar arquivo da biblioteca</h4>
           <Select aria-label="Arquivo da biblioteca" value={lib} onChange={(e) => setLib(e.target.value)}><option value="">Escolha…</option>{d.library.map((f) => <option key={f.id} value={f.id}>{f.title}</option>)}</Select>
-          <Button size="sm" loading={pending} disabled={!lib} onClick={() => run(() => sendLibraryFileAction(d.conversationId, lib), "Arquivo enviado.", () => setLib(""))}>Enviar</Button>
+          <Button size="sm" loading={pending} disabled={!lib} onClick={() => run(async () => failedAsError(await sendLibraryFileAction(d.conversationId, lib), "O arquivo não foi enviado."), "Arquivo enviado.", () => setLib(""))}>Enviar</Button>
         </section>
       ) : null}
       {d.canWrite && d.checklists.length ? (
         <section className="space-y-1">
           <h4 className="font-semibold uppercase tracking-wide text-primary-text">Enviar checklist</h4>
           <Select aria-label="Checklist" value={ck} onChange={(e) => setCk(e.target.value)}><option value="">Escolha…</option>{d.checklists.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</Select>
-          <Button size="sm" loading={pending} disabled={!ck} onClick={() => run(() => sendChecklistAction(d.conversationId, ck), "Checklist enviada.", () => setCk(""))}>Enviar</Button>
+          <Button size="sm" loading={pending} disabled={!ck} onClick={() => run(async () => failedAsError(await sendChecklistAction(d.conversationId, ck), "A checklist não foi enviada."), "Checklist enviada.", () => setCk(""))}>Enviar</Button>
         </section>
       ) : null}
       {d.cowork && d.cowork.channels.length ? <ForwardToCowork conversationId={d.conversationId} data={d.cowork} /> : null}

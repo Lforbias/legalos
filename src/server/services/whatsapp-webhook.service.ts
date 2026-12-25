@@ -1,3 +1,4 @@
+import { applyMessageEvent } from "./chat-message-events.service";
 import { timingSafeEqual } from "node:crypto";
 import { db } from "@/lib/db/client";
 import { downloadMedia } from "@/lib/whatsapp/client";
@@ -26,16 +27,17 @@ export function verifyChallenge(mode: string | null, token: string | null, chall
 type Account = IngestAccount;
 
 async function processInbound(account: Account, m: InboundMessage): Promise<void> {
-  const waId = onlyDigits(m.from); // a Meta já manda com DDI: acrescentar 55 estragaria número estrangeiro
+  // a Meta já manda com DDI: acrescentar 55 estragaria número estrangeiro. Sem telefone, vem só o identificador do usuário.
+  const waId = m.from.startsWith("bsuid:") ? m.from : onlyDigits(m.from);
   if (!waId) return;
   const media = m.media;
   await ingestMessage(account, {
-    waMessageId: m.id, waId, contactName: m.contactName, type: m.type, text: m.text, timestamp: m.timestamp, fromMe: false, referral:m.referral,
+    waMessageId: m.id, waId, contactName: m.contactName, type: m.type, text: m.text, timestamp: m.timestamp, fromMe: false, referral:m.referral, replyTo: m.replyTo ?? null,
     media: media
       ? {
           mime: media.mime, filename: media.filename,
           fetch: async () => {
-            const { auth, cfg } = await loadAuth(account.organizationId);
+            const { auth, cfg } = await loadAuth(account.organizationId, account.id);
             return downloadMedia(cfg, auth.token, media.id);
           },
         }
@@ -76,6 +78,14 @@ export async function handleWebhook(rawBody: string, signature: string | null): 
       try {
         await processInbound(account, m);
         nm++;
+      } catch (e) {
+        failure ??= e;
+      }
+    }
+    for (const a of change.actions) {
+      try {
+        const waId = a.from.startsWith("bsuid:") ? a.from : onlyDigits(a.from);
+        await applyMessageEvent(account, { kind: a.kind, target: a.target, value: a.value, at: a.timestamp, fromMe: false, waId });
       } catch (e) {
         failure ??= e;
       }

@@ -8,7 +8,7 @@ import { AudioPlayer } from "./audio-player";
 import { MediaViewerProvider, useOpenMedia, type ViewerItem } from "./media-viewer";
 import { ArrowLeft, Check, CheckCheck, Bot, ChevronDown, Clock, Download, FileText, FolderCheck, FolderInput, History, PanelRight, Paperclip, Phone, Play, SendHorizontal, TriangleAlert, X, Zap } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -23,9 +23,15 @@ import { ConversationTools, TranscribeButton, type ConvToolsData } from "./tools
 import { MetaPanel, type FieldOpt, type LabelOpt } from "./meta-panel";
 import { WaText, isJumboEmoji } from "./wa-format";
 import { ChatActions, MessageActions, type Can, type Links, type Panel } from "./links-panel";
+import { BlockContact } from "./block-contact";
+import { ResendButton } from "./resend-button";
+import { canResend, currentText, draftKey, loadDraft, saveDraft } from "./message-view";
 import { addNoteAction, assignAction, attachToDocumentsAction, setConversationBotAction, linkClientAction, readOlderMessagesAction, requestOlderFromPhoneAction, searchClientsAction, sendMessageAction, sendTemplateAction, setStatusAction, transferQueueAction } from "./actions";
 
-export type MessageView = { id: string; direction: "IN" | "OUT" | "NOTE"; type: string; body: string | null; mediaMime: string | null; mediaName: string | null; hasMedia: boolean; status: string; error: string | null; automatic: boolean; historical?: boolean; archived?: boolean; createdAt: string; authorName: string | null };
+export type MessageView = { id: string; direction: "IN" | "OUT" | "NOTE"; type: string; body: string | null; mediaMime: string | null; mediaName: string | null; hasMedia: boolean; status: string; error: string | null; automatic: boolean; historical?: boolean; archived?: boolean; createdAt: string; authorName: string | null;
+  editedBody?: string | null; editedAt?: string | null; deletedAt?: string | null;
+  reactions?: { contact: string | null; team: string | null } | null;
+  replyTo?: { id: string | null; direction: "IN" | "OUT" | null; text: string | null; deleted: boolean } | null };
 export type TemplateView = { id: string; name: string; language: string; body: string; variableCount: number };
 export type ChatView = {
   backHref?: string;
@@ -34,23 +40,29 @@ export type ChatView = {
   case: Links["case"]; cases: Links["cases"]; actionCaseId?: string; lead: Links["lead"]; can: Can;
   windowOpen: boolean; windowClosesAt: string | null; canWrite: boolean; canLinkClient: boolean; me: string;
   queueId: string | null;
+  /** O número desta conversa está desligado: não há como enviar (nota interna continua). */
+  numberOff?: boolean;
+  /** Contato bloqueado na LegalOS: nada é enviado a ele (nota interna continua). */
+  blocked?: boolean;
   /** Chatbot nesta conversa (on) e se o escritório tem alguma resposta automática ligada (office). */
   bot?: { on: boolean; office: boolean };
 };
 
 const STATUS_LABEL: Record<string, string> = { PENDING: "Enviando…", SENT: "Enviada", DELIVERED: "Entregue", READ: "Lida", FAILED: "Falhou" };
-const hm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-const fmt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-const dayKey = (iso: string) => new Date(iso).toLocaleDateString("pt-BR");
-function dayLabel(iso: string): string {
-  const d = new Date(iso);
-  const t = new Date();
-  const y = new Date(Date.now() - 86400_000);
-  if (d.toDateString() === t.toDateString()) return "Hoje";
-  if (d.toDateString() === y.toDateString()) return "Ontem";
-  const days = (new Date(t.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400_000;
-  if (days < 7) { const w = d.toLocaleDateString("pt-BR", { weekday: "long" }); return w.charAt(0).toUpperCase() + w.slice(1); }
-  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+/** Fuso do escritório: servidor e navegador formatam igual as horas e os separadores de dia. */
+const TimeZoneContext = React.createContext<string | undefined>(undefined);
+const hm = (iso: string, timeZone?: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone });
+const fmt = (iso: string, timeZone?: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone });
+const dayKey = (iso: string, timeZone?: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone });
+/** Data do calendário (dd/mm/aaaa) como número de dias, para contar a diferença sem depender do fuso de quem renderiza. */
+const dayNumber = (key: string) => { const [d, m, y] = key.split("/").map(Number); return Date.UTC(y!, m! - 1, d) / 86400_000; };
+function dayLabel(iso: string, timeZone?: string): string {
+  const key = dayKey(iso, timeZone);
+  const days = dayNumber(dayKey(new Date().toISOString(), timeZone)) - dayNumber(key);
+  if (days === 0) return "Hoje";
+  if (days === 1) return "Ontem";
+  if (days < 7) { const w = new Date(iso).toLocaleDateString("pt-BR", { weekday: "long", timeZone }); return w.charAt(0).toUpperCase() + w.slice(1); }
+  return key;
 }
 /** Mensagens da mesma pessoa em sequência (até 10 min) formam um bloco: só a primeira leva o rabicho. */
 const sameRun = (a: MessageView | undefined, b: MessageView) =>
@@ -64,10 +76,11 @@ function Ticks({ status }: { status: string }) {
 }
 
 function Meta({ m, overlay }: { m: MessageView; overlay?: boolean }) {
+  const tz = React.useContext(TimeZoneContext);
   const mine = m.direction === "OUT";
   return (
     <span className={`pointer-events-none absolute bottom-1 right-2 flex items-center gap-1 whitespace-nowrap text-[11px] leading-none ${overlay ? "rounded-full bg-black/40 px-1.5 py-1 text-white" : "text-[var(--wa-meta)]"}`} title={m.historical ? "Mensagem importada do histórico" : undefined}>
-      <time dateTime={m.createdAt}>{hm(m.createdAt)}</time>
+      <time dateTime={m.createdAt}>{hm(m.createdAt, tz)}</time>
       {mine ? <span className="inline-flex items-center" title={STATUS_LABEL[m.status] ?? m.status}><Ticks status={m.status} /><span className="sr-only">{STATUS_LABEL[m.status] ?? m.status}</span></span> : null}
     </span>
   );
@@ -76,6 +89,12 @@ function Meta({ m, overlay }: { m: MessageView; overlay?: boolean }) {
 /** "Chatbot: Sim/Não" da conversa (como no ChatGuru). */
 function BotSwitch({ conversationId, initial, office, onMsg }: { conversationId: string; initial: boolean; office: boolean; onMsg: (m: { tone: "error" | "success"; text: string }) => void }) {
   const [on, setOn] = React.useState(initial);
+  // Outra pessoa (ou automação) pode mudar o chatbot: quando o servidor manda um valor novo, ele vale.
+  const [seen, setSeen] = React.useState(initial);
+  if (seen !== initial) {
+    setSeen(initial);
+    setOn(initial);
+  }
   const [pending, start] = React.useTransition();
   const router = useRouter();
   const toggle = () => {
@@ -110,7 +129,9 @@ export type ArchiveOpts = { client: { id: string; name: string } | null; onDone:
 
 /** Botão no balão: guarda a foto, o áudio, o vídeo ou o arquivo nos documentos do cliente vinculado. */
 function ArchiveButton({ m, opts }: { m: MessageView; opts: ArchiveOpts }) {
-  const [done, setDone] = React.useState(!!m.archived);
+  // Arquivar pelo menu da mensagem também muda o rótulo do balão: a informação do servidor vale.
+  const [archivedHere, setDone] = React.useState(false);
+  const done = !!m.archived || archivedHere;
   const [pending, start] = React.useTransition();
   const router = useRouter();
   const cls = "inline-flex items-center gap-1 text-[12px] font-medium";
@@ -150,14 +171,15 @@ function ArchiveButton({ m, opts }: { m: MessageView; opts: ArchiveOpts }) {
   );
 }
 
-function Bubble({ m, first, actions, transcript, canTranscribe, contact, archive }: { m: MessageView; first: boolean; actions?: React.ReactNode; transcript?: string | null; canTranscribe?: boolean; contact: { name: string; photoId?: string }; archive?: ArchiveOpts }) {
+function Bubble({ m, first, actions, transcript, canTranscribe, contact, archive, resend }: { resend?: React.ReactNode; m: MessageView; first: boolean; actions?: React.ReactNode; transcript?: string | null; canTranscribe?: boolean; contact: { name: string; photoId?: string }; archive?: ArchiveOpts }) {
   const mine = m.direction === "OUT";
   const openMedia = useOpenMedia();
+  const tz = React.useContext(TimeZoneContext);
   if (m.direction === "NOTE") {
     return (
       <div className="group relative mx-auto my-2 w-fit max-w-[85%] rounded-lg border border-warning/40 bg-warning-bg px-3 py-1.5 text-sm text-warning shadow-sm" data-testid="wa-msg-note">
-        {actions ? <div className="absolute right-1 top-1 z-10 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">{actions}</div> : null}
-        <div className="mb-0.5 text-[11px] font-semibold">Nota interna · {m.authorName ?? "—"} · {hm(m.createdAt)}</div>
+        {actions ? <div className="absolute right-1 top-1 z-10 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">{actions}</div> : null}
+        <div className="mb-0.5 text-[11px] font-semibold">Nota interna · {m.authorName ?? "—"} · {hm(m.createdAt, tz)}</div>
         {m.body ? <p className="whitespace-pre-wrap break-words"><WaText text={m.body} /></p> : null}
       </div>
     );
@@ -168,9 +190,10 @@ function Bubble({ m, first, actions, transcript, canTranscribe, contact, archive
   const isVideo = m.hasMedia && (m.type === "video" || !!m.mediaMime?.startsWith("video/"));
   const isAudio = m.hasMedia && m.type === "audio";
   const isDoc = m.hasMedia && !isImage && !isSticker && !isVideo && !isAudio;
-  const jumbo = !m.hasMedia && isJumboEmoji(m.body);
+  const body = currentText(m);
+  const jumbo = !m.hasMedia && isJumboEmoji(body);
   const showArchive = !!archive && m.direction === "IN" && m.hasMedia && !isSticker;
-  const visualOnly = (isImage || isVideo || isSticker) && !m.body && !showArchive;
+  const visualOnly = (isImage || isVideo || isSticker) && !body && !showArchive;
   const bare = isSticker || jumbo;
   const box = bare
     ? ""
@@ -179,25 +202,32 @@ function Bubble({ m, first, actions, transcript, canTranscribe, contact, archive
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"} ${first ? "mt-2.5" : "mt-0.5"}`}>
       <div className={`group relative w-fit max-w-[min(85%,560px)] rounded-lg text-[14.2px] leading-[19px] ${box} ${visualOnly || bare ? "p-1" : "px-2 pb-2 pt-1.5"}`} data-testid={`wa-msg-${m.direction.toLowerCase()}`}>
-        {actions ? <div className="absolute right-1 top-1 z-10 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">{actions}</div> : null}
+        {actions ? <div className="absolute right-1 top-1 z-10 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">{actions}</div> : null}
         {mine && first && m.automatic ? <div className={`mb-0.5 text-[12px] font-medium italic opacity-75 ${visualOnly ? "px-1" : ""}`}>Mensagem automática</div> : null}
         {mine && first && m.authorName && !m.automatic ? <div className={`mb-0.5 text-[12.5px] font-semibold text-primary-text ${visualOnly ? "px-1" : ""}`}>{m.authorName}</div> : null}
+        {m.deletedAt ? <p className="mb-1 text-[12px] font-medium italic text-warning" data-testid="wa-deleted">Apagada no WhatsApp (conteúdo mantido aqui) · <time dateTime={m.deletedAt}>{fmt(m.deletedAt, tz)}</time></p> : null}
+        {m.replyTo ? (
+          <div className="mb-1 rounded-md border-l-4 border-primary/60 bg-black/5 px-2 py-1 text-[12.5px] leading-4 dark:bg-white/5" data-testid="wa-quote">
+            <span className="block font-semibold text-primary-text">{m.replyTo.direction === "IN" ? contact.name : m.replyTo.direction === "OUT" ? "Equipe" : "Mensagem citada"}{m.replyTo.deleted ? " · apagada" : ""}</span>
+            <span className="line-clamp-2 break-words opacity-80">{m.replyTo.id === null ? "Mensagem anterior que não está guardada aqui." : m.replyTo.text}</span>
+          </div>
+        ) : null}
         {isImage ? (
           <button type="button" className="block cursor-zoom-in" aria-label="Abrir imagem" onClick={() => (openMedia ? openMedia(m.id) : window.open(src, "_blank", "noopener"))} data-testid="wa-open-image">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={src} alt={m.mediaName ?? "Imagem"} loading="lazy" className={`max-h-[330px] min-w-[120px] max-w-full rounded-md object-cover ${m.body ? "mb-1" : ""}`} />
+            <img src={src} alt={m.mediaName ?? "Imagem"} loading="lazy" className={`max-h-[330px] min-w-[120px] max-w-full rounded-md object-cover ${body ? "mb-1" : ""}`} />
           </button>
         ) : isSticker ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={src} alt="Figurinha" loading="lazy" className="h-36 w-36 object-contain" />
         ) : isVideo ? (
           openMedia ? (
-            <button type="button" className={`relative block overflow-hidden rounded-md bg-black ${m.body ? "mb-1" : ""}`} aria-label="Abrir vídeo" onClick={() => openMedia(m.id)} data-testid="wa-open-video">
+            <button type="button" className={`relative block overflow-hidden rounded-md bg-black ${body ? "mb-1" : ""}`} aria-label="Abrir vídeo" onClick={() => openMedia(m.id)} data-testid="wa-open-video">
               <video preload="metadata" muted playsInline src={`${src}#t=0.1`} className="max-h-[330px] min-h-[120px] min-w-[200px] max-w-full" aria-hidden tabIndex={-1} />
               <span className="absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white"><Play className="ml-0.5 h-6 w-6 fill-current" aria-hidden /></span>
             </button>
           ) : (
-            <video controls preload="metadata" src={src} className={`max-h-[330px] max-w-full rounded-md bg-black ${m.body ? "mb-1" : ""}`} aria-label="Vídeo" />
+            <video controls preload="metadata" src={src} className={`max-h-[330px] max-w-full rounded-md bg-black ${body ? "mb-1" : ""}`} aria-label="Vídeo" />
           )
         ) : isAudio ? (
           <AudioPlayer
@@ -219,27 +249,39 @@ function Bubble({ m, first, actions, transcript, canTranscribe, contact, archive
         ) : null}
         {showArchive && !isAudio ? <div className={`mb-1 ${isImage || isVideo ? "px-1" : ""}`}><ArchiveButton m={m} opts={archive!} /></div> : null}
         {m.type === "call" ? <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold"><Phone className="h-3.5 w-3.5" aria-hidden />Ligação · {m.automatic ? "evento do aparelho" : "registro manual"}</p> : null}
-        {m.body ? (
+        {body ? (
           <p className={`whitespace-pre-wrap break-words ${jumbo ? "px-1 text-[40px] leading-[48px]" : ""} ${isImage || isVideo ? "px-1" : ""}`}>
-            <WaText text={m.body} />
+            <WaText text={body} />
             <span aria-hidden className={`inline-block h-3 ${metaW}`} />
           </p>
         ) : !visualOnly && !bare ? <span aria-hidden className={`inline-block h-3 ${metaW}`} /> : null}
         {m.direction === "IN" && m.error ? <p className="mt-1 text-[11px] text-warning">{m.error}</p> : null}
         {mine && m.status === "FAILED" && m.error ? <p className="mt-1 text-[11px] font-medium text-danger">{m.error}</p> : null}
+        {resend ? <div className="mb-3.5">{resend}</div> : null}
+        {m.editedAt ? <span className="block pr-20 text-[11px] italic opacity-60" data-testid="wa-edited" title={`Editada em ${fmt(m.editedAt, tz)}`}>editada</span> : null}
         <Meta m={m} overlay={visualOnly || bare} />
+        {m.reactions ? (
+          <div className="mb-4 mt-1 flex flex-wrap gap-1" data-testid="wa-reactions">
+            {m.reactions.contact ? <span className="rounded-full border border-border bg-surface px-1.5 py-0.5 text-[13px] leading-4 text-fg" title={`Reação de ${contact.name}`}>{m.reactions.contact}<span className="sr-only"> reação de {contact.name}</span></span> : null}
+            {m.reactions.team ? <span className="rounded-full border border-border bg-surface px-1.5 py-0.5 text-[13px] leading-4 text-fg" title="Reação da equipe">{m.reactions.team}<span className="sr-only"> reação da equipe</span></span> : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
 }
 
-export function ChatPane({ chat, messages, team, queues = [], meta, quick, templates, side, extras, tools, transcripts, canTranscribe, historyCursor, embedded = false }: { historyCursor?: string | null; chat: ChatView; messages: MessageView[]; team: { id: string; name: string }[]; queues?: { id: string; name: string }[]; meta?: { labels: LabelOpt[]; selected: string[]; fields: FieldOpt[]; values: Record<string, string> }; quick: { id: string; shortcut: string; title: string; body: string }[]; templates: TemplateView[]; side?: PanelView; extras?: ConversationExtrasData; tools?: ConvToolsData; transcripts?: Record<string, string>; canTranscribe?: boolean; embedded?: boolean }) {
+export function ChatPane({ chat, messages, team, queues = [], meta, quick, templates, side, extras, tools, transcripts, canTranscribe, historyCursor, embedded = false, timeZone }: { timeZone?: string; historyCursor?: string | null; chat: ChatView; messages: MessageView[]; team: { id: string; name: string }[]; queues?: { id: string; name: string }[]; meta?: { labels: LabelOpt[]; selected: string[]; fields: FieldOpt[]; values: Record<string, string> }; quick: { id: string; shortcut: string; title: string; body: string }[]; templates: TemplateView[]; side?: PanelView; extras?: ConversationExtrasData; tools?: ConvToolsData; transcripts?: Record<string, string>; canTranscribe?: boolean; embedded?: boolean }) {
   const router = useRouter();
   const [history, setHistory] = React.useState<{ messages: MessageView[]; cursor: string | null }>();
   const [loadingHistory, loadHistory] = React.useTransition();
   const cursor = history ? history.cursor : historyCursor;
-  const [text, setText] = React.useState("");
-  const [note, setNote] = React.useState(false);
+  const draft = draftKey(chat.me, chat.id);
+  const [text, setText] = React.useState(() => loadDraft(draft, embedded).text);
+  const [note, setNote] = React.useState(() => loadDraft(draft, embedded).note);
+  React.useEffect(() => saveDraft(draft, { text, note }, embedded), [draft, text, note, embedded]);
+  const alive = React.useRef(true);
+  React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [msg, setMsg] = React.useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [pending, start] = React.useTransition();
   const historyRef = React.useRef<HTMLDivElement>(null);
@@ -279,7 +321,8 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
   const [found, setFound] = React.useState<{ id: string; name: string }[]>([]);
 
   const lastMessageId = messages.at(-1)?.id;
-  const lastMine = messages.at(-1)?.direction !== "IN";
+  // Nota automática no fim da conversa não puxa a tela de quem está lendo o histórico.
+  const lastMine = messages.at(-1)?.direction === "OUT";
   const [atBottom, setAtBottom] = React.useState(true);
   const [unseen, setUnseen] = React.useState(0);
   const firstScroll = React.useRef(true);
@@ -307,13 +350,22 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
     setUnseen(0);
   };
 
-  const run = (fn: () => Promise<{ ok: boolean; message?: string }>, after?: () => void) =>
+  const run = (fn: () => Promise<{ ok: boolean; message?: string }>, after?: () => void, onFail?: () => void) =>
     start(async () => {
-      const r = await fn();
-      if (!r.ok) setMsg({ tone: "error", text: r.message ?? "Não foi possível concluir." });
-      else {
-        setMsg(null);
-        after?.();
+      try {
+        const r = await fn();
+        if (!r.ok) {
+          onFail?.();
+          setMsg({ tone: "error", text: r.message ?? "Não foi possível concluir." });
+        } else {
+          setMsg(null);
+          after?.();
+        }
+      } catch (e) {
+        unstable_rethrow(e);
+        onFail?.();
+        setMsg({ tone: "error", text: "Falha de comunicação. Confira na conversa se saiu antes de tentar de novo." });
+        return;
       }
       router.refresh();
     });
@@ -321,35 +373,64 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
   const quickMatch = text.startsWith("/") ? quick.filter((r) => r.shortcut.startsWith(text.slice(1).toLowerCase())).slice(0, 5) : [];
   const selTpl = templates.find((t) => t.id === tpl);
 
+  /** Devolve à caixa o que não saiu, sem apagar o que foi digitado enquanto isso. */
+  const restoreText = (sent: string) => {
+    const join = (now: string) => (now ? `${sent}\n${now}` : sent);
+    // Falhou depois que a pessoa trocou de conversa: o texto volta pelo rascunho.
+    if (!alive.current) saveDraft(draft, { text: join(loadDraft(draft, embedded).text), note }, embedded);
+    else setText(join);
+  };
+  /** Quem enviou o erro: a sessão por QR-Code não passa pela Meta. */
+  const carrier = chat.profilePhoto ? "O WhatsApp" : "A Meta";
+
   function submit() {
     const body = text.trim();
     if (!body || pending) return;
-    if (note) run(() => addNoteAction(chat.id, body), () => setText(""));
-    else
+    // A caixa é limpa já no clique: o que for digitado durante o envio é a próxima mensagem.
+    setText("");
+    const restore = () => restoreText(body);
+    if (note) {
+      setAtBottom(true);
+      run(() => addNoteAction(chat.id, body), undefined, restore);
+    } else
       run(async () => {
         const r = await sendMessageAction(chat.id, body);
-        if (r.ok && r.data?.status === "FAILED") return { ok: false, message: `A Meta não aceitou a mensagem: ${r.data.error ?? "sem detalhe"}` };
-        if (r.ok) setText("");
+        if (r.ok && r.data?.status === "FAILED") return { ok: false, message: `${carrier} não aceitou a mensagem: ${r.data.error ?? "sem detalhe"}` };
         return r;
-      });
+      }, undefined, restore);
   }
 
   async function upload(file: File, recorded = false, voice = false) {
     const fd = new FormData();
     fd.set("file", file);
     if (voice) fd.set("voice", "1");
-    if (!recorded && text.trim()) fd.set("caption", text.trim());
+    // Áudio não leva legenda no WhatsApp: o texto digitado fica na caixa.
+    const audio = /\.(mp3|m4a|ogg|aac|amr)$/i.test(file.name);
+    const caption = recorded || audio ? "" : text.trim();
+    const keptText = !recorded && audio && !!text.trim();
+    if (caption) {
+      fd.set("caption", caption);
+      setText("");
+    }
+    const restore = () => { if (caption) restoreText(caption); };
     start(async () => {
-      const res = await fetch(`/api/whatsapp/conversations/${chat.id}/file`, { method: "POST", body: fd });
-      const j = (await res.json().catch(() => ({}))) as { error?: string; status?: string; fieldErrors?: Record<string, string[]> };
-      if (!res.ok) setMsg({ tone: "error", text: j.fieldErrors?.file?.[0] ?? j.error ?? "Não foi possível enviar o arquivo." });
-      else if (j.status === "FAILED") setMsg({ tone: "error", text: `A Meta não aceitou o arquivo: ${j.error ?? "sem detalhe"}` });
-      else {
-        setMsg(null);
-        if (!recorded) setText("");
+      try {
+        const res = await fetch(`/api/whatsapp/conversations/${chat.id}/file`, { method: "POST", body: fd });
+        const j = (await res.json().catch(() => ({}))) as { error?: string; status?: string; fieldErrors?: Record<string, string[]> };
+        if (!res.ok) {
+          restore();
+          setMsg({ tone: "error", text: j.fieldErrors?.file?.[0] ?? j.error ?? "Não foi possível enviar o arquivo." });
+        } else if (j.status === "FAILED") {
+          restore();
+          setMsg({ tone: "error", text: `${carrier} não aceitou o arquivo: ${j.error ?? "sem detalhe"}` });
+        } else setMsg(keptText ? { tone: "success", text: "Áudio enviado sem legenda (o WhatsApp não aceita). O texto continua na caixa." } : null);
+        router.refresh();
+      } catch {
+        restore();
+        setMsg({ tone: "error", text: "Falha de comunicação ao enviar o arquivo. Confira na conversa se saiu antes de tentar de novo." });
+      } finally {
+        if (fileRef.current) fileRef.current.value = "";
       }
-      if (fileRef.current) fileRef.current.value = "";
-      router.refresh();
     });
   }
 
@@ -417,13 +498,15 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
 
   const visibleMessages = history
     ? Array.from(new Map([...history.messages, ...messages].map((message) => [message.id, message])).values())
+        // Mensagens antigas vindas do celular depois do histórico carregado entram na ordem certa.
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     : messages;
   const oldestVisible = visibleMessages[0]?.id ?? null;
   React.useEffect(() => { oldestRef.current = oldestVisible; }, [oldestVisible]);
   const viewerItems: ViewerItem[] = visibleMessages.flatMap((m) => {
     if (!m.hasMedia || m.direction === "NOTE" || m.type === "sticker") return [];
     const kind = m.type === "image" || m.mediaMime?.startsWith("image/") ? "image" : m.type === "video" || m.mediaMime?.startsWith("video/") ? "video" : null;
-    return kind ? [{ id: m.id, kind, src: `/api/whatsapp/media/${m.id}`, name: m.mediaName, caption: m.body, author: m.direction === "OUT" ? m.authorName ?? "Você" : chat.title, at: m.createdAt }] : [];
+    return kind ? [{ id: m.id, kind, src: `/api/whatsapp/media/${m.id}`, name: m.mediaName, caption: currentText(m), author: m.direction === "OUT" ? m.authorName ?? "Você" : chat.title, at: m.createdAt }] : [];
   });
   const contact = { name: chat.title, photoId: chat.profilePhoto ? chat.id : undefined };
   const archiveOpts: ArchiveOpts | undefined = chat.canWrite && chat.can.documents ? { client: chat.client, onDone: setMsg } : undefined;
@@ -431,10 +514,10 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
   const grouped: { key: string; label: string; items: MessageView[] }[] = [];
   for (const m of visibleMessages) {
     if (embedded && m.direction === "NOTE") continue;
-    const k = dayKey(m.createdAt);
+    const k = dayKey(m.createdAt, timeZone);
     const last = grouped[grouped.length - 1];
     if (last && last.key === k) last.items.push(m);
-    else grouped.push({ key: k, label: dayLabel(m.createdAt), items: [m] });
+    else grouped.push({ key: k, label: dayLabel(m.createdAt, timeZone), items: [m] });
   }
   const taRef = React.useRef<HTMLTextAreaElement>(null);
   const autosize = () => { const el = taRef.current; if (!el) return; el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 160)}px`; };
@@ -448,6 +531,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
       <Select aria-label="Situação do atendimento" value={chat.serviceStatus??chat.status} disabled={pending} onChange={e=>run(()=>serviceStatusAction(chat.id,e.target.value))}>{SERVICE_STATUSES.map(s=><option key={s} value={s}>{SERVICE_STATUS_LABEL[s]}</option>)}</Select>
       {chat.bot ? <BotSwitch conversationId={chat.id} initial={chat.bot.on} office={chat.bot.office} onMsg={setMsg} /> : null}
       <ManualCallForm conversationId={chat.id}/>
+      <BlockContact key={String(!!chat.blocked)} conversationId={chat.id} blocked={!!chat.blocked} onMsg={setMsg} />
       <h3 className="text-xs font-semibold uppercase tracking-wide text-primary-text">Responsável</h3>
       <div className="grid grid-cols-1 gap-2">
         <Select aria-label="Responsável" value={chat.assignedToId ?? ""} disabled={pending} onChange={(e) => run(() => assignAction(chat.id, e.target.value || null))} className="h-9 text-sm">
@@ -482,6 +566,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
   ) : null;
 
   return (
+    <TimeZoneContext.Provider value={timeZone}>
     <div className="relative flex h-full min-h-0 min-w-0 flex-1" data-testid="wa-chat-wrap">
       <div className={`h-full min-h-0 min-w-0 flex-1 flex-col ${detailsOpen && side ? "hidden xl:flex" : "flex"}`} data-testid="wa-chat">
         <div className="flex min-h-[60px] shrink-0 items-center gap-2 border-b border-border bg-[var(--wa-bar)] px-3 py-2 sm:gap-3 sm:px-4">
@@ -553,7 +638,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
           {grouped.map((g) => (
             <div key={g.key}>
               <div className="sticky top-1 z-[2] flex justify-center py-2"><span className="rounded-lg bg-[var(--wa-chip)] px-3 py-1 text-[12.5px] text-muted shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]">{g.label}</span></div>
-              {g.items.map((m, i) => <Bubble key={m.id} m={m} contact={contact} archive={archiveOpts} first={!sameRun(g.items[i - 1], m)} transcript={transcripts?.[m.id]} canTranscribe={canTranscribe} actions={(!embedded || chat.can.documents) && chat.canWrite && m.direction !== "NOTE" ? <MessageActions messageId={m.id} excerpt={m.body ?? ""} hasMedia={m.hasMedia} links={links} targetCaseId={targetCaseId} can={chat.can} onPanel={openPanel} onDone={setMsg} /> : undefined} />)}
+              {g.items.map((m, i) => <Bubble key={m.id} m={m} contact={contact} archive={archiveOpts} first={!sameRun(g.items[i - 1], m)} transcript={transcripts?.[m.id]} canTranscribe={canTranscribe} resend={chat.canWrite && !chat.numberOff && !chat.blocked && chat.windowOpen && canResend(m) ? <ResendButton messageId={m.id} carrier={carrier} onMsg={setMsg} /> : undefined} actions={(!embedded || chat.can.documents) && chat.canWrite && m.direction !== "NOTE" ? <MessageActions messageId={m.id} excerpt={currentText(m) ?? ""} hasMedia={m.hasMedia} links={links} targetCaseId={targetCaseId} can={chat.can} onPanel={openPanel} onDone={setMsg} /> : undefined} />)}
             </div>
           ))}
           <div className="h-2" />
@@ -571,7 +656,9 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
 
         {chat.canWrite ? (
           <div className={`space-y-2 bg-[var(--wa-bar)] px-3 py-2.5 sm:px-4 ${embedded && !chat.windowOpen ? "max-h-[55%] overflow-y-auto" : ""}`}>
-            {!chat.windowOpen && !note ? (
+            {chat.blocked && !note ? <p className="rounded-md border border-warning/40 bg-warning-bg p-3 text-sm text-warning" data-testid="wa-blocked">Contato bloqueado: nada é enviado a ele. Para desbloquear, use “Desbloquear contato” nos detalhes da conversa, na tela de Atendimento.</p> : null}
+            {chat.numberOff && !note ? <p className="rounded-md border border-warning/40 bg-warning-bg p-3 text-sm text-warning" data-testid="wa-number-off">Este número está desligado: não é possível enviar mensagens por ele.</p> : null}
+            {!chat.windowOpen && !note && !chat.numberOff && !chat.blocked ? (
               <div className="space-y-2 rounded-md border border-warning/40 bg-warning-bg p-3 text-sm text-warning" data-testid="wa-window-closed">
                 <p>A janela de 24 horas está fechada: só é possível enviar um modelo aprovado pela Meta.</p>
                 {templates.length === 0 ? <p>Nenhum modelo aprovado sincronizado (Configurações do Chat → Sincronizar modelos).</p> : (
@@ -591,14 +678,14 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
                 )}
               </div>
             ) : null}
-            {chat.windowOpen && chat.windowClosesAt ? <p className="text-[11px] text-muted">Janela de resposta aberta até {fmt(chat.windowClosesAt)}.</p> : null}
+            {chat.windowOpen && chat.windowClosesAt && !chat.blocked ? <p className="text-[11px] text-muted">Janela de resposta aberta até {fmt(chat.windowClosesAt, timeZone)}.</p> : null}
             {quickMatch.length ? (
               <div className="flex flex-wrap gap-2">
                 {quickMatch.map((r) => <button key={r.id} type="button" className="rounded-md border border-border px-2 py-1 text-xs hover:bg-surface-2" onClick={() => setText(r.body)}>/{r.shortcut} — {r.title}</button>)}
               </div>
             ) : null}
             {!embedded ? <label className="flex w-fit items-center gap-2 rounded-full border border-border px-2.5 py-0.5 text-xs"><input type="checkbox" checked={note} onChange={(e) => setNote(e.target.checked)} /> Nota interna</label> : null}
-            {(chat.windowOpen || note) ? (
+            {((chat.windowOpen && !chat.numberOff && !chat.blocked) || note) ? (
               <div className="flex items-end gap-1">
                 {!recording ? <>
                 <EmojiPicker onPick={addEmoji} disabled={pending} />
@@ -652,6 +739,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
         </div>
       ) : null}
     </div>
+    </TimeZoneContext.Provider>
   );
 }
 

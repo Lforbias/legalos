@@ -23,6 +23,10 @@ import { getAccount, listQuickReplies, listTemplatesLocal } from "@/server/servi
 import { CONVERSATIONS_PAGE, listConversations, openConversation, teamForAssignment, type ConversationDrill, type ConversationFilter } from "@/server/services/whatsapp.service";
 import { listQueues, myAvailability } from "@/server/services/chat-queue.service";
 import { AvailabilityButton } from "@/modules/whatsapp/availability-button";
+import { connectionOverview } from "@/server/services/whatsapp-connection.service";
+import { ConnectionStatus } from "@/modules/whatsapp/connection-status";
+import { MessageSearch } from "@/modules/whatsapp/message-search";
+import { currentText } from "@/modules/whatsapp/message-view";
 import { conversationMeta, listFields, listLabels } from "@/server/services/chat-meta.service";
 import { Avatar } from "@/modules/whatsapp/avatar";
 import { labelStyle } from "@/modules/whatsapp/label-style";
@@ -96,6 +100,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   const writer = can(ctx, "whatsapp:write");
   const available = writer ? await myAvailability(ctx) : true;
   const numbers = await listNumbers(ctx);
+  const connections = await connectionOverview(ctx);
   const multi = numbers.length > 1;
   const numId = sp.num && UUID.test(sp.num) && numbers.some((n) => n.id === sp.num) ? sp.num : undefined;
   const unresolvedSet = ["OPEN", "IN_SERVICE", "WAITING"];
@@ -139,16 +144,16 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
     const audioIds = opened.messages.filter((m) => m.type === "audio" && m.direction !== "NOTE").map((m) => m.id);
     transcripts = audioIds.length ? await transcriptsFor(ctx, audioIds).catch(() => ({})) : {};
     canTranscribe = st.transcribeEnabled && can(ctx, "ai:use") && getTranscriber() !== null;
-    const fwd = opened.messages.filter((m) => m.direction !== "NOTE" && (m.body ?? "").trim()).slice(-8).reverse().map((m) => ({ id: m.id, label: `${m.direction === "IN" ? "Cliente" : "Equipe"}: ${(m.body ?? "").replace(/\s+/g, " ").slice(0, 50)}` }));
+    const fwd = opened.messages.filter((m) => m.direction !== "NOTE" && !m.deletedAt && (currentText(m) ?? "").trim()).slice(-8).reverse().map((m) => ({ id: m.id, label: `${m.direction === "IN" ? "Cliente" : "Equipe"}: ${(currentText(m) ?? "").replace(/\s+/g, " ").slice(0, 50)}` }));
     // Encaminhar ao Cowork: só quem escreve e compartilha no Cowork; conversas arquivadas ficam de fora.
     const coworkOk = can(ctx, "cowork:write") && can(ctx, "cowork:share");
     const channels = coworkOk ? await ensureWorkspace(ctx).then(() => listMyChannels(ctx)).catch(() => []) : [];
     const coworkMsgs = opened.messages
-      .filter((m) => m.direction !== "NOTE" && ((m.body ?? "").trim() || m.hasMedia))
+      .filter((m) => m.direction !== "NOTE" && !m.deletedAt && ((currentText(m) ?? "").trim() || m.hasMedia))
       .slice(-15).reverse()
       .map((m) => {
         const kind = m.hasMedia ? `[${TYPE_LABEL[m.type] ?? "Arquivo"}] ` : "";
-        return { id: m.id, label: `${m.direction === "IN" ? "Cliente" : "Equipe"}: ${kind}${(m.body ?? "").replace(/\s+/g, " ").slice(0, 50)}`.trim() };
+        return { id: m.id, label: `${m.direction === "IN" ? "Cliente" : "Equipe"}: ${kind}${(currentText(m) ?? "").replace(/\s+/g, " ").slice(0, 50)}`.trim() };
       });
     tools = {
       cowork: coworkOk ? { channels: channels.map((c) => ({ id: c.id, name: c.kind === "CHANNEL" ? `#${c.name}` : c.name })), messages: coworkMsgs } : null,
@@ -190,13 +195,14 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
           <details className="group relative">
             <summary aria-label="Ferramentas do atendimento" className="flex cursor-pointer list-none items-center rounded-lg p-2 text-muted hover:bg-surface-2 [&::-webkit-details-marker]:hidden"><MoreHorizontal className="h-5 w-5" aria-hidden /></summary>
             <nav aria-label="Ferramentas do atendimento" className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-border bg-surface p-1.5 text-sm shadow-xl">
-              {writer ? <Link href="/atendimento/operacoes" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><SlidersHorizontal className="h-4 w-4 text-muted" aria-hidden />Operações e copiloto</Link> : null}
+              {writer ? <Link href="/atendimento/operacoes" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><SlidersHorizontal className="h-4 w-4 text-muted" aria-hidden />Operações</Link> : null}
               {manage ? <><Link href="/atendimento/painel" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><Gauge className="h-4 w-4 text-muted" aria-hidden />Painel de controle</Link><Link href="/atendimento/relatorios" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><BarChart3 className="h-4 w-4 text-muted" aria-hidden />Relatórios</Link><Link href="/atendimento/configuracoes" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-2"><Settings2 className="h-4 w-4 text-muted" aria-hidden />Configurações</Link></> : null}
             </nav>
           </details>
         </div>
       </header>
       {!account.enabled ? <Alert tone="warning" className="m-2">O atendimento está desligado: mensagens novas não estão sendo recebidas.</Alert> : null}
+      <ConnectionStatus numbers={connections} timeZone={ctx.timezone} manage={manage} chatOpen={!!opened} />
       <div className="flex min-h-0 flex-1">
         <section className={`${chat ? "hidden lg:flex" : "flex"} chat-inbox-column min-h-0 w-full flex-col border-r border-border bg-surface lg:shrink-0`} aria-label="Conversas">
           {savedViews.length>0&&<nav aria-label="Listas salvas" className="flex flex-wrap gap-2 border-b border-border p-3 text-xs">{savedViews.map(v=><Link className="rounded-full border border-border px-2 py-1" key={v.id} href={viewHref(v.payload)}>{v.name}</Link>)}</nav>}
@@ -212,6 +218,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
             </div>
             <details className="mt-3"><summary className="cursor-pointer text-xs text-muted">Situação do atendimento{pendingOnly ? " · Não resolvidas" : serviceStatus ? ` · ${SERVICE_STATUS_LABEL[serviceStatus]}` : ""}</summary><div className="mt-2 flex items-center gap-2"><Select name="s" aria-label="Filtrar situação do atendimento" defaultValue={sValue??""} className="h-9 min-w-0 flex-1 text-xs"><option value="">Todas as situações</option><option value="pendentes">Não resolvidas</option>{SERVICE_STATUSES.map(s=><option key={s} value={s}>{SERVICE_STATUS_LABEL[s]}</option>)}</Select><button type="submit" className="h-9 rounded-lg border border-border px-3 text-xs hover:bg-surface-2">Aplicar</button></div></details>
           </form>
+          <MessageSearch accountId={numId} timeZone={ctx.timezone} />
           <nav aria-label="Caixas de conversa" className="flex flex-wrap gap-1.5 border-b border-border px-4 pb-3">
             {FILTERS.map((f) => (
               <Link key={f.key} aria-current={f.key === filter ? "page" : undefined} href={qs({ f: f.key, q: sp.q, fila: queueId, etq: labelId, num: numId })} className={`rounded-full border px-2.5 py-1.5 text-xs ${f.key === filter ? "border-primary/20 bg-primary/10 font-semibold text-primary-text" : "border-transparent text-muted hover:bg-surface-2 hover:text-fg"}`}>{f.label}</Link>
@@ -260,18 +267,20 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
             {list.length === 0 ? <li className="px-5 py-12 text-center"><Search className="mx-auto mb-3 h-6 w-6 text-muted" aria-hidden /><p className="text-sm font-medium">Nenhuma conversa encontrada</p><p className="mt-1 text-xs text-muted">{filter === "waiting" ? "Nenhum atendimento sem resposta com estes filtros." : "Tente outro nome ou ajuste os filtros."}</p></li> : null}
             {list.map((c) => {
               const name = c.client?.name ?? c.contactName ?? formatWaId(c.waId);
+              // A lista é lida antes de a conversa ser aberta (e zerada): a que está aberta não aparece como não lida.
+              const unread = c.id === opened?.conversation.id ? 0 : c.unreadCount;
               return (
                 <li key={c.id}>
                   <Link aria-current={c.id === selectedId ? "page" : undefined} href={qs({ f: filter, q: sp.q, fila: queueId, etq: labelId, num: numId, c: c.id, n: limit > CONVERSATIONS_PAGE ? String(limit) : undefined })} className={`flex gap-3 rounded-lg border-l-2 px-3 py-3 text-sm transition-colors ${c.id === selectedId ? "border-primary bg-primary/10" : "border-transparent hover:bg-surface-2"}`}>
                     <Avatar name={name} size={36} conversationId={c.account.provider === "QR" ? c.id : undefined} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className={`truncate ${c.unreadCount > 0 ? "font-semibold" : "font-medium"}`}>{name}</span>
-                        <span className={`shrink-0 text-[11px] ${c.unreadCount > 0 ? "font-semibold text-primary-text" : "text-muted"}`}>{listTime(c.lastMessageAt, ctx.timezone)}</span>
+                        <span className={`truncate ${unread > 0 ? "font-semibold" : "font-medium"}`}>{name}</span>
+                        <span className={`shrink-0 text-[11px] ${unread > 0 ? "font-semibold text-primary-text" : "text-muted"}`}>{listTime(c.lastMessageAt, ctx.timezone)}</span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-xs text-muted">{c.lastPreview ?? "—"}</span>
-                        {c.unreadCount > 0 ? <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-fg" aria-label={`${c.unreadCount} não lidas`}>{c.unreadCount}</span> : null}
+                        {unread > 0 ? <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-fg" aria-label={`${unread} não lidas`}>{unread}</span> : null}
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
                         <span className={`rounded px-1.5 py-0.5 font-medium ${c.status === "OPEN" ? "bg-primary/10 text-primary-text" : "bg-surface-2 text-muted"}`}>{SERVICE_STATUS_LABEL[c.serviceStatus as ServiceStatus] ?? (c.status === "OPEN" ? "Aberto" : "Fechado")}</span>
@@ -285,7 +294,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 </li>
               );
             })}
-            {list.length >= limit && limit < 2000 ? (
+            {filter !== "waiting" && list.length >= limit && limit < 2000 ? (
               <li className="p-2 text-center">
                 <Link data-testid="wa-more" href={qs({ f: filter, q: sp.q, fila: queueId, etq: labelId, num: numId, c: selectedId ?? undefined, n: String(limit + CONVERSATIONS_PAGE) })} className="inline-block rounded-md border border-border px-3 py-1.5 text-xs font-medium text-primary-text hover:bg-surface-2">Mostrar mais conversas</Link>
               </li>
@@ -296,6 +305,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
           {opened ? (
             <ChatPane
               key={opened.conversation.id}
+              timeZone={ctx.timezone}
               historyCursor={opened.historyCursor}
               chat={{
                 id: opened.conversation.id,
@@ -317,8 +327,10 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 canLinkClient: can(ctx, "clients:read"),
                 me: ctx.userId,
                 queueId: opened.conversation.queue?.id ?? null,
+                numberOff: numbers.some((n) => n.id === opened.conversation.accountId && !n.enabled),
+                blocked: opened.conversation.blocked,
               }}
-              messages={opened.messages.map((m) => ({ id: m.id, direction: m.direction as "IN" | "OUT" | "NOTE", type: m.type, body: m.body, mediaMime: m.mediaMime, mediaName: m.mediaName, hasMedia: m.hasMedia, archived: m.archived, status: m.status, error: m.error, automatic: m.automatic, historical: m.historical, createdAt: m.createdAt.toISOString(), authorName: m.author?.name ?? null }))}
+              messages={opened.messages.map((m) => ({ id: m.id, direction: m.direction as "IN" | "OUT" | "NOTE", type: m.type, body: m.body, mediaMime: m.mediaMime, mediaName: m.mediaName, hasMedia: m.hasMedia, archived: m.archived, status: m.status, error: m.error, automatic: m.automatic, historical: m.historical, createdAt: m.createdAt.toISOString(), authorName: m.author?.name ?? null, editedBody: m.editedBody, editedAt: m.editedAt, deletedAt: m.deletedAt, reactions: m.reactions, replyTo: m.replyTo }))}
               team={team}
               meta={{ labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })), selected: cmeta.labelIds, fields: fields.map((f) => ({ id: f.id, name: f.name, kind: f.kind, options: f.options })), values: cmeta.values }}
               queues={queues.filter((x) => x.active).map((x) => ({ id: x.id, name: x.name }))}

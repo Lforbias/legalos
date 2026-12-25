@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { NotFoundError } from "@/lib/permissions/check";
 import { todayYmd } from "@/lib/dates/ymd";
@@ -45,7 +46,7 @@ const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 export async function conversationPanel(ctx: TenantContext, conversationId: string): Promise<PanelData> {
   assertCan(ctx, "whatsapp:read");
   const org = ctx.organizationId;
-  const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: org }, select: { id: true, createdAt: true, lastInboundAt: true, clientId: true, caseId: true, caseLinks: { select: { caseId: true } }, leadId: true } });
+  const conv = await db.whatsappConversation.findFirst({ where: { AND: [{ id: conversationId, organizationId: org }, conversationVisibility(ctx)] }, select: { id: true, createdAt: true, lastInboundAt: true, clientId: true, caseId: true, caseLinks: { select: { caseId: true } }, leadId: true } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
   const today = todayYmd(ctx.timezone);
   const todayDate = new Date(`${today}T00:00:00Z`);
@@ -56,7 +57,7 @@ export async function conversationPanel(ctx: TenantContext, conversationId: stri
     db.whatsappMessage.findFirst({ where: { conversationId, organizationId: org, direction: "IN" }, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
     conv.clientId && can(ctx, "clients:read") ? db.client.findFirst({ where: { id: conv.clientId, organizationId: org, deletedAt: null }, select: { id: true, name: true, type: true, status: true, document: true, email: true, phone: true } }) : null,
     conv.leadId && can(ctx, "crm:read") ? db.lead.findFirst({ where: { id: conv.leadId, organizationId: org, deletedAt: null }, select: { id: true, name: true, stage: true, interest: true, estimatedValue: true, nextActionDate: true } }) : null,
-    conv.clientId ? db.whatsappConversation.findMany({ where: { organizationId: org, clientId: conv.clientId, id: { not: conversationId } }, orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 5, select: { id: true, waId: true, status: true, lastMessageAt: true } }) : [],
+    conv.clientId ? db.whatsappConversation.findMany({ where: { AND: [{ organizationId: org, clientId: conv.clientId, id: { not: conversationId } }, conversationVisibility(ctx)] }, orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 5, select: { id: true, waId: true, status: true, lastMessageAt: true } }) : [],
     can(ctx, "cases:read") && (linkedCaseIds.length > 0 || conv.clientId) ? db.case.findMany({
       where: {
         AND: [

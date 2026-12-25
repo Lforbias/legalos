@@ -16,9 +16,12 @@ export class WhatsappApiError extends Error {
 
 export type WaConfig = { baseUrl: string; version: string };
 
+/** Versão vigente da Graph API (lançada em 04/11/2026). Conferir em developers.facebook.com/docs/graph-api/changelog antes de trocar. */
+export const DEFAULT_GRAPH_VERSION = "v27.0";
+
 export function waConfigFromEnv(env: Record<string, string | undefined> = process.env): WaConfig {
   const override = env.WHATSAPP_API_URL?.trim();
-  return { baseUrl: (override || "https://graph.facebook.com").replace(/\/$/, ""), version: env.WHATSAPP_API_VERSION?.trim() || "v21.0" };
+  return { baseUrl: (override || "https://graph.facebook.com").replace(/\/$/, ""), version: env.WHATSAPP_API_VERSION?.trim() || DEFAULT_GRAPH_VERSION };
 }
 
 export type WaAuth = { phoneNumberId: string; token: string };
@@ -60,6 +63,12 @@ export async function getPhoneInfo(cfg: WaConfig, a: WaAuth): Promise<PhoneInfo>
   return { displayPhone: r.display_phone_number ?? null, verifiedName: r.verified_name ?? null };
 }
 
+/** Contato que só informou o identificador de usuário: o envio por esse identificador ainda não é suportado. */
+function recipient(to: string): string {
+  if (to.startsWith("bsuid:")) throw new WhatsappApiError("Este contato não informou o telefone; ainda não é possível responder por aqui.");
+  return to;
+}
+
 function firstMessageId(r: { messages?: { id?: string }[] }): string {
   const id = r.messages?.[0]?.id;
   if (!id) throw new WhatsappApiError("A Meta não devolveu o identificador da mensagem.");
@@ -67,11 +76,11 @@ function firstMessageId(r: { messages?: { id?: string }[] }): string {
 }
 
 export async function sendText(cfg: WaConfig, a: WaAuth, to: string, body: string): Promise<string> {
-  return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to, type: "text", text: { body, preview_url: false } }));
+  return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to: recipient(to), type: "text", text: { body, preview_url: false } }));
 }
 
 export async function sendInteractive(cfg: WaConfig,a:WaAuth,to:string,interactive:unknown):Promise<string> {
-  return firstMessageId(await call(cfg,a.token,"POST",`/${a.phoneNumberId}/messages`,{messaging_product:"whatsapp",recipient_type:"individual",to,type:"interactive",interactive}));
+  return firstMessageId(await call(cfg,a.token,"POST",`/${a.phoneNumberId}/messages`,{messaging_product:"whatsapp",recipient_type:"individual",to:recipient(to),type:"interactive",interactive}));
 }
 export async function createMessageTemplate(cfg:WaConfig,token:string,wabaId:string,input:{name:string;language:string;category:string;body:string}) {
   return call<{id:string;status?:string;category?:string}>(cfg,token,"POST",`/${encodeURIComponent(wabaId)}/message_templates`,{name:input.name,language:input.language,category:input.category,components:[{type:"BODY",text:input.body}]});
@@ -93,14 +102,14 @@ export async function sendMedia(cfg: WaConfig, a: WaAuth, to: string, m: { kind:
   if (m.kind === "audio" && m.voice) payload.voice = true; // mensagem de voz (Ogg/Opus)
   if (m.caption && (m.kind === "image" || m.kind === "document" || m.kind === "video")) payload.caption = m.caption;
   if (m.kind === "document" && m.filename) payload.filename = m.filename;
-  return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to, type: m.kind, [m.kind]: payload }));
+  return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to: recipient(to), type: m.kind, [m.kind]: payload }));
 }
 
 export async function sendTemplate(cfg: WaConfig, a: WaAuth, to: string, t: { name: string; language: string; params: string[]; /** modelo de AUTENTICAÇÃO: o mesmo código também vai no botão "copiar código" */ otp?: string }): Promise<string> {
   const components: unknown[] = [];
   if (t.params.length) components.push({ type: "body", parameters: t.params.map((text) => ({ type: "text", text })) });
   if (t.otp) components.push({ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: t.otp }] });
-  return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", to, type: "template", template: { name: t.name, language: { code: t.language }, ...(components.length ? { components } : {}) } }));
+  return firstMessageId(await call(cfg, a.token, "POST", `/${a.phoneNumberId}/messages`, { messaging_product: "whatsapp", to: recipient(to), type: "template", template: { name: t.name, language: { code: t.language }, ...(components.length ? { components } : {}) } }));
 }
 
 /** Cria um modelo com componentes livres (usado pelos modelos de assinatura, inclusive o de autenticação). Fica PENDENTE até a Meta aprovar. */

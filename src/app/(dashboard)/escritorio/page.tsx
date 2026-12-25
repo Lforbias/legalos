@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import { ArrowRight, Bot, Briefcase, CalendarClock, CheckSquare, Clock, FilePlus2, MessageCircle, MessagesSquare, UserPlus, Wallet } from "lucide-react";
 import { DEPARTMENTS, departmentItems, type Department } from "@/config/evolution-navigation";
 import { COWORK_AREA } from "@/config/office-map";
+import { primariosAccess } from "@/lib/primarios/gate";
 import { DataError } from "@/components/evolution/data-error";
 import { firstName, greetingFor } from "@/modules/auth/login-intro";
 import { requireTenant } from "@/server/session";
@@ -64,9 +65,14 @@ export default async function EvolutionLobby() {
           <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.035em] sm:text-[34px]">{greetingFor(hour)}{name ? `, ${name}` : ""}</h1>
           <p className="mt-1 text-sm text-muted">{organization.name} · {date}</p>
         </div>
+        <div className="flex items-center gap-2">
+        {/* carga completa de propósito: é uma rota que devolve outra aplicação */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        {primariosAccess({ ctx }) ? <a href="/primarios" className="inline-flex h-8 items-center rounded-full border border-border px-3 text-xs font-medium text-muted transition hover:bg-surface-2">Primários</a> : null}
         <Link href="/escritorio/juridico" className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-fg transition hover:bg-primary-hover">
           Abrir meu dia <ArrowRight className="h-4 w-4" aria-hidden />
         </Link>
+        </div>
       </header>
 
       <section aria-labelledby="lobby-today" className="mb-8">

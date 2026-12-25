@@ -1,3 +1,5 @@
+import { currentText } from "@/lib/whatsapp/message-text";
+import { conversationVisibility } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
@@ -97,18 +99,18 @@ function csvCell(v: unknown): string {
 
 const HEADER = ["data_hora", "numero", "conversa", "contato", "direcao", "automatica", "tipo", "texto"];
 
-type ExportMsg = { createdAt: Date; direction: string; automatic: boolean; type: string; body: string | null; conversation: { id: string; waId: string; contactName: string | null; account: { label: string } } };
+type ExportMsg = { createdAt: Date; direction: string; automatic: boolean; type: string; body: string | null; editedBody: string | null; deletedAt: Date | null; conversation: { id: string; waId: string; contactName: string | null; account: { label: string } } };
 function toCsv(rows: ExportMsg[]): string {
   const lines = [HEADER.join(";")];
-  for (const m of rows) lines.push([m.createdAt, m.conversation.account.label, m.conversation.id, m.conversation.contactName ?? m.conversation.waId, m.direction === "IN" ? "cliente" : "equipe", m.automatic ? "sim" : "não", m.type, m.body ?? ""].map(csvCell).join(";"));
+  for (const m of rows) lines.push([m.createdAt, m.conversation.account.label, m.conversation.id, m.conversation.contactName ?? m.conversation.waId, m.direction === "IN" ? "cliente" : "equipe", m.automatic ? "sim" : "não", m.type, currentText(m) ?? ""].map(csvCell).join(";"));
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
-const SEL = { createdAt: true, direction: true, automatic: true, type: true, body: true, conversation: { select: { id: true, waId: true, contactName: true, account: { select: { label: true } } } } } as const;
+const SEL = { createdAt: true, direction: true, automatic: true, type: true, body: true, editedBody: true, deletedAt: true, conversation: { select: { id: true, waId: true, contactName: true, account: { select: { label: true } } } } } as const;
 
 /** Uma conversa (quem pode ler o Chat). Registra auditoria. */
 export async function exportConversationCsv(ctx: TenantContext, conversationId: string): Promise<{ filename: string; csv: string; count: number }> {
   assertCan(ctx, "whatsapp:read");
-  const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { id: true } });
+  const conv = await db.whatsappConversation.findFirst({ where: { AND: [{ id: conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true } });
   if (!conv) throw new ValidationError("Conversa não encontrada.");
   const rows = await db.whatsappMessage.findMany({ where: { organizationId: ctx.organizationId, conversationId }, orderBy: { createdAt: "asc" }, select: SEL, take: MAX_EXPORT_MESSAGES });
   await audit({ action: "whatsapp.export_conversation", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { messages: rows.length }, meta: ctx.meta });
@@ -119,7 +121,7 @@ export async function exportConversationCsv(ctx: TenantContext, conversationId: 
 export async function exportAllCsv(ctx: TenantContext, range: ChatReportRange, accountId?: string | null): Promise<{ filename: string; csv: string; count: number }> {
   assertCan(ctx, "whatsapp:manage");
   checkRange(range);
-  const where = { organizationId: ctx.organizationId, createdAt: { gte: range.from, lt: range.to }, ...(accountId ? { conversation: { accountId } } : {}) };
+  const where = { organizationId: ctx.organizationId, createdAt: { gte: range.from, lt: range.to }, conversation: { AND: [conversationVisibility(ctx), accountId ? { accountId } : {}] } };
   const total = await db.whatsappMessage.count({ where });
   if (total > MAX_EXPORT_MESSAGES) throw new ValidationError(`Este período tem ${total} mensagens (limite de ${MAX_EXPORT_MESSAGES}). Escolha um período menor.`, { to: ["Período grande demais."] });
   const rows = await db.whatsappMessage.findMany({ where, orderBy: { createdAt: "asc" }, select: SEL });

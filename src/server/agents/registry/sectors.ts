@@ -108,6 +108,7 @@ export const TOOL_SECTOR: Readonly<Record<string, SectorKey>> = {
   // atendimento_whatsapp
   listar_conversas_chat: "atendimento_whatsapp",
   ler_conversa_chat: "atendimento_whatsapp",
+  atendimento_ao_cliente: "atendimento_whatsapp",
   dados_atendimento_chat: "atendimento_whatsapp",
   recursos_chat: "atendimento_whatsapp",
   sugerir_atendimento_chat: "atendimento_whatsapp",

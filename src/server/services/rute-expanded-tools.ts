@@ -1,3 +1,5 @@
+import { currentText } from "@/lib/whatsapp/message-text";
+import { conversationVisibility as linkedCaseVisibility } from "./chat-visibility";
 import {z} from "zod";
 import {db} from "@/lib/db/client";
 import {isYmd} from "@/lib/dates/ymd";
@@ -19,7 +21,7 @@ const date=z.string().refine(isYmd,"Use AAAA-MM-DD.");
 const range={from:date.optional(),to:date.optional()};
 const rangeProperties={from:str("Data inicial AAAA-MM-DD"),to:str("Data final AAAA-MM-DD; máximo 366 dias")};
 const activityTarget=z.object({kind:z.enum(["TASK","EVENT","DEADLINE"]),id:z.uuid()});
-const conversationVisibility=(ctx:Parameters<typeof caseVisibility>[0])=>({OR:[{caseId:null},{case:{AND:[{deletedAt:null},caseVisibility(ctx)]}}]});
+const conversationVisibility=(ctx:Parameters<typeof caseVisibility>[0])=>({OR:[{caseId:null},{case:{AND:[{deletedAt:null},caseVisibility(ctx)]}}],AND:[linkedCaseVisibility(ctx)]});
 /** Extensões do catálogo único: retornam dados, nunca consomem mensagens nem executam ações externas. */
 export const EXPANDED_TOOLS:ToolDef[]=[
  {name:"listar_atividades",title:"Atividades da agenda e gestão",scope:"read",permission:"ai:use",description:"Consulta tarefas, compromissos e prazos nos registros originais usados pela agenda e quadro. Filtra período, tipo, responsável e processo; declara limite de 300. Sem data inicial/final inclui tarefas sem data.",input:{type:"object",properties:{...rangeProperties,kind:str("TASK, EVENT ou DEADLINE"),assigneeId:str("UUID do responsável"),caseId:str("UUID do processo"),clientId:str("UUID do cliente; inclui atividades diretamente vinculadas e dos processos em que é parte"),q:str("Título"),includeClosed:{type:"boolean"}}},schema:activityFilterSchema,run:async(ctx,a)=>listActivities(ctx,a)},
@@ -74,9 +76,9 @@ export const EXPANDED_TOOLS:ToolDef[]=[
    const where = {organizationId: ctx.organizationId, conversationId: c.id, ...(a.direction !== "ALL" ? {direction: a.direction as string} : {})};
    const [total, rows] = await Promise.all([
     db.whatsappMessage.count({where}),
-    db.whatsappMessage.findMany({where, orderBy: [{createdAt: "desc"}, {id: "desc"}], take: limit, skip: (page - 1) * limit, select: {id: true, direction: true, type: true, body: true, status: true, createdAt: true}}),
+    db.whatsappMessage.findMany({where, orderBy: [{createdAt: "desc"}, {id: "desc"}], take: limit, skip: (page - 1) * limit, select: {id: true, direction: true, type: true, body: true, editedBody: true, deletedAt: true, status: true, createdAt: true}}),
    ]);
-   return {conversa: c, mensagens: rows.reverse(), total, direction: a.direction, page, pages: Math.ceil(total / limit), limit, limitado: total > rows.length, tem_mais: page * limit < total};
+   return {conversa: c, mensagens: rows.reverse().map(({editedBody, deletedAt, ...m}) => ({...m, body: currentText({body: m.body, editedBody, deletedAt})})), total, direction: a.direction, page, pages: Math.ceil(total / limit), limit, limitado: total > rows.length, tem_mais: page * limit < total};
   },
  },
  {name:"listar_pacotes_workflow",title:"Pacotes e regras de workflow",scope:"read",permission:"tasks:read",description:"Lista pacotes com etapas, datas relativas, contagem, dependências e seleção de responsável. Não executa o pacote.",input:{type:"object",properties:{}},schema:z.object({}),run:async ctx=>(await listPackages(ctx)).map(p=>({id:p.id,nome:p.name,ativo:p.active,etapas:p.steps.map(s=>({id:s.id,titulo:s.title,pergunta:s.ask,descricao:s.description,dias:s.dueDays,contagem:s.countType,referencia:s.relativeTo,aguardar_anterior:s.waitForPrevious,responsavel:s.assigneeMode,usuario:s.assigneeId}))}))},

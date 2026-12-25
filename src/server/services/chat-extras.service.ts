@@ -1,3 +1,4 @@
+import { conversationVisibility, usersWithConversationAccess } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
@@ -58,7 +59,7 @@ export async function setExtrasSettings(ctx: TenantContext, v: Partial<Record<Ex
 }
 
 async function conv(ctx: TenantContext, id: string) {
-  const c = await db.whatsappConversation.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { id: true, waId: true, accountId: true } });
+  const c = await db.whatsappConversation.findFirst({ where: { AND: [{ id, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true, waId: true, accountId: true } });
   if (!c) throw new NotFoundError("Conversa não encontrada.");
   return c;
 }
@@ -84,14 +85,14 @@ export async function addFollowUp(ctx: TenantContext, conversationId: string, in
 
 export async function completeFollowUp(ctx: TenantContext, id: string) {
   assertCan(ctx, "whatsapp:write");
-  const r = await db.whatsappFollowUp.updateMany({ where: { id, organizationId: ctx.organizationId, doneAt: null }, data: { doneAt: new Date() } });
+  const r = await db.whatsappFollowUp.updateMany({ where: { id, organizationId: ctx.organizationId, doneAt: null, conversation: conversationVisibility(ctx) }, data: { doneAt: new Date() } });
   if (r.count !== 1) throw new NotFoundError("Lembrete não encontrado ou já concluído.");
 }
 
 export async function listFollowUps(ctx: TenantContext, opts: { conversationId?: string; mine?: boolean } = {}) {
   assertCan(ctx, "whatsapp:read");
   return db.whatsappFollowUp.findMany({
-    where: { organizationId: ctx.organizationId, doneAt: null, ...(opts.conversationId ? { conversationId: opts.conversationId } : {}), ...(opts.mine ? { assigneeId: ctx.userId } : {}) },
+    where: { conversation: conversationVisibility(ctx), organizationId: ctx.organizationId, doneAt: null, ...(opts.conversationId ? { conversationId: opts.conversationId } : {}), ...(opts.mine ? { assigneeId: ctx.userId } : {}) },
     orderBy: { dueAt: "asc" },
     take: 100,
     select: { id: true, conversationId: true, dueAt: true, note: true, assigneeId: true, conversation: { select: { contactName: true, waId: true, client: { select: { name: true } } } } },
@@ -105,6 +106,7 @@ export async function runFollowUpReminders(now = new Date()) {
   for (const f of due) {
     const claimed = await db.whatsappFollowUp.updateMany({ where: { id: f.id, notifiedAt: null }, data: { notifiedAt: now } });
     if (claimed.count !== 1 || !f.assigneeId) continue;
+    if (!(await usersWithConversationAccess(f.organizationId, f.conversationId, [f.assigneeId])).length) continue;
     const who = f.conversation.client?.name ?? f.conversation.contactName ?? "um contato";
     notified += await notify({ organizationId: f.organizationId, userId: f.assigneeId, kind: "chat.followup", title: "Retorno combinado no WhatsApp", body: `${who}: ${f.note}`.slice(0, 300), link: `/atendimento?c=${f.conversationId}`, dedupeKey: `chat.followup:${f.id}` }).catch(() => 0);
   }
@@ -133,18 +135,23 @@ export async function scheduleMessage(ctx: TenantContext, conversationId: string
 
 export async function cancelScheduled(ctx: TenantContext, id: string) {
   assertCan(ctx, "whatsapp:write");
+  const m = await db.whatsappScheduledMessage.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { conversationId: true } });
+  if (!m || !(await db.whatsappConversation.count({ where: { AND: [{ id: m.conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] } }))) throw new NotFoundError("Mensagem agendada não encontrada ou já processada.");
   const r = await db.whatsappScheduledMessage.updateMany({ where: { id, organizationId: ctx.organizationId, status: "PENDING" }, data: { status: "CANCELED", processedAt: new Date() } });
   if (r.count !== 1) throw new NotFoundError("Mensagem agendada não encontrada ou já processada.");
 }
 
 export async function listScheduled(ctx: TenantContext, conversationId?: string) {
   assertCan(ctx, "whatsapp:read");
-  return db.whatsappScheduledMessage.findMany({
+  // Sem relação no modelo: filtra pelos ids visíveis (a lista é curta).
+  const rows = await db.whatsappScheduledMessage.findMany({
     where: { organizationId: ctx.organizationId, ...(conversationId ? { conversationId } : { status: "PENDING" }) },
     orderBy: { sendAt: conversationId ? "desc" : "asc" },
     take: 100,
     select: { id: true, conversationId: true, body: true, sendAt: true, status: true, error: true, createdById: true },
   });
+  const visible = new Set((await db.whatsappConversation.findMany({ where: { AND: [{ organizationId: ctx.organizationId, id: { in: rows.map((r) => r.conversationId) } }, conversationVisibility(ctx)] }, select: { id: true } })).map((c) => c.id));
+  return rows.filter((r) => visible.has(r.conversationId));
 }
 
 /** Rotina agendada (a cada minuto): envia o que está no horário. Chave desligada = cancela com motivo (não envia). */
