@@ -29,7 +29,8 @@ export async function POST(req: Request) {
     return rpcError(403, -32002, e instanceof ConflictError ? e.message : "RUTE indisponível.");
   }
   // Opt-in por conexão: a URL configurada no cliente de IA escolhe o modo (ex.: /api/mcp?modo=setores).
-  const mode: McpMode = new URL(req.url).searchParams.get("modo") === "setores" ? "setores" : "lista";
+  const asked = new URL(req.url).searchParams.get("modo");
+  const mode: McpMode = asked === "setores" || asked === "escritorio" ? asked : "lista";
   const text = await req.text();
   if (text.length > MAX_BODY) return rpcError(413, -32600, "Corpo grande demais.");
   let parsed: unknown;

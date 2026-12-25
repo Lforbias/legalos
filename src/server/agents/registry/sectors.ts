@@ -221,6 +221,15 @@ export const TOOL_SECTOR: Readonly<Record<string, SectorKey>> = {
   diagnostico_operacional: "infra_seguranca",
   configuracao_seguranca: "infra_seguranca",
   sessoes_ativas: "infra_seguranca",
+  // rotina do escritório (rute-office-tools)
+  propor_atualizacao_processo: "processos_casos",
+  propor_parte_processo: "processos_casos",
+  link_para_anexar: "documentos_modelos",
+  listar_assinaturas: "documentos_modelos",
+  propor_assinatura: "documentos_modelos",
+  audiencias_sem_resultado: "prazos_tarefas_agenda",
+  propor_resultado_audiencia: "prazos_tarefas_agenda",
+  como_usar_o_sistema: "ia_rute",
   // portal_publico (fontes públicas)
   situacao_datajud: "portal_publico",
   consultar_datajud: "portal_publico",

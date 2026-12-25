@@ -5,16 +5,24 @@ import { callMetaTool, META_INSTRUCTIONS, META_TOOL_SPECS } from "@/server/agent
 import type { GatewaySession } from "@/server/agents/registry/types";
 import { getPrompt, listPrompts, PromptError } from "@/server/agents/gateway/prompts";
 import { gatewayScopes } from "@/server/agents/registry/sector-registry";
+import { OFFICE_PROFILE } from "@/lib/mcp/office-profile";
 import { GATEWAY_EXCLUDED, TOOL_SECTOR } from "@/server/agents/registry/sectors";
 
 /**
  * "lista": modo original, todas as ferramentas permitidas de uma vez (padrão, mantém as conexões existentes).
  * "setores": MCP Central — só as 3 meta-ferramentas; schemas por setor sob demanda; escrita sempre vira proposta.
+ * "escritorio": catálogo curto da rotina (OFFICE_PROFILE), só leitura e proposta.
  */
-export type McpMode = "lista" | "setores";
+export type McpMode = "lista" | "setores" | "escritorio";
+
+const officeTools = (p: McpPrincipal) => toolList(p.ctx, p.scopes).filter((t) => t.scope !== "execute" && OFFICE_PROFILE.has(t.name));
+/** Consultam ou gastam fora do LegalOS: não são leitura inofensiva. */
+const EXTERNAL = new Set(["consultar_datajud"]);
+const SPENDS = new Set(["transcrever_audio_chat", "sugerir_atendimento_chat"]);
 
 /** Ferramentas que o modelo consegue chamar nesta conexão (no modo setores, só leitura/proposta com setor). */
 function availableTools(p: McpPrincipal, mode: McpMode): Set<string> {
+  if (mode === "escritorio") return new Set(officeTools(p).map((t) => t.name));
   if (mode === "lista") return new Set(toolList(p.ctx, p.scopes).map((t) => t.name));
   return new Set(toolList(p.ctx, gatewayScopes(p)).filter((t) => t.scope !== "execute" && !GATEWAY_EXCLUDED.has(t.name) && TOOL_SECTOR[t.name]).map((t) => t.name));
 }
@@ -58,12 +66,12 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
       return ok(id, {});
     case "tools/list": {
       if (mode === "setores") return ok(id, { tools: META_TOOL_SPECS });
-      const tools = toolList(p.ctx, p.scopes).map((t) => ({
+      const tools = (mode === "escritorio" ? officeTools(p) : toolList(p.ctx, p.scopes)).map((t) => ({
         name: t.name,
         title: t.title,
         description: t.description,
         inputSchema: t.scope === "read" ? t.input : { ...t.input, properties: { ...t.input.properties, idempotencyKey: IDEMPOTENCY_SCHEMA }, required: [...(t.input.required ?? []), "idempotencyKey"] },
-        annotations: { readOnlyHint: t.scope === "read", destructiveHint: t.scope === "execute", idempotentHint: true, openWorldHint: false },
+        annotations: { readOnlyHint: t.scope === "read" && !SPENDS.has(t.name), destructiveHint: t.scope === "execute", idempotentHint: true, openWorldHint: EXTERNAL.has(t.name) },
       }));
       return ok(id, { tools });
     }
@@ -74,6 +82,7 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
         const r = await callMetaTool(sessionOf(p), name, params.arguments);
         return ok(id, { content: [{ type: "text", text: r.text }], isError: !r.ok, _meta: r.code ? { "legalos/error-code": r.code } : {} });
       }
+      if (mode === "escritorio" && !availableTools(p, mode).has(name)) return ok(id, { content: [{ type: "text", text: "Esta ferramenta não faz parte do perfil escritório." }], isError: true, _meta: { "legalos/error-code": "not_found" } });
       const raw = params.arguments;
       const args = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw as Record<string, unknown> } : raw;
       const meta = params._meta && typeof params._meta === "object" ? params._meta as Record<string, unknown> : {};
@@ -92,7 +101,7 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
       return ok(id, { prompts: listPrompts(availableTools(p, mode)) });
     case "prompts/get":
       try {
-        return ok(id, getPrompt(availableTools(p, mode), mode, params.name, params.arguments));
+        return ok(id, getPrompt(availableTools(p, mode), mode === "escritorio" ? "lista" : mode, params.name, params.arguments));
       } catch (e) {
         if (e instanceof PromptError) return err(id, e.code, e.message);
         throw e;

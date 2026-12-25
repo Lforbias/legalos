@@ -1,0 +1,1111 @@
+[
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Meu Escritório",
+  "tela": "/escritorio",
+  "paraQue": "Tela de entrada com seu resumo do dia, os departamentos e atalhos.",
+  "passos": [
+   "Veja tarefas, prazos e mensagens não lidas",
+   "Clique em um departamento",
+   "Use Abrir meu dia ou os Atalhos"
+  ],
+  "observacao": "Os cartões dependem das suas permissões. No menu, esta tela chama-se Lobby."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Visão geral",
+  "tela": "/dashboard",
+  "paraQue": "Retrato do escritório: o que precisa de atenção, financeiro, prazos, agenda e equipe.",
+  "passos": [
+   "Comece por O que precisa da sua atenção",
+   "Clique em um cartão para abrir a lista",
+   "Desça para ver agenda, equipe e carteira"
+  ],
+  "observacao": "No menu, chama-se Resumo do escritório. O financeiro considera só o que foi lançado."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Cowork",
+  "tela": "/cowork",
+  "paraQue": "Conversa interna da equipe em canais, conversas diretas e grupos.",
+  "passos": [
+   "Escolha uma conversa ou use Nova conversa / Novo canal",
+   "Escreva e clique em Enviar; use @ para mencionar",
+   "Use Transformar em trabalho para criar tarefa de uma mensagem"
+  ],
+  "observacao": "Exige a permissão Usar o Cowork."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Reuniões",
+  "tela": "/cowork/reunioes",
+  "paraQue": "Ver as reuniões internas, próximas e passadas.",
+  "passos": [
+   "Alterne entre Próximas e Histórico",
+   "Abra uma reunião para responder, registrar ata e encaminhamentos"
+  ],
+  "observacao": "Vídeo só funciona com o serviço LiveKit configurado no servidor."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Nova reunião",
+  "tela": "/cowork/reunioes/nova",
+  "paraQue": "Agendar uma reunião interna e convidar a equipe.",
+  "passos": [
+   "Preencha Título, Data e Início",
+   "Escolha os participantes",
+   "Clique em Agendar reunião"
+  ],
+  "observacao": "Exige permissão para criar reuniões."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Painel do trabalho",
+  "tela": "/cowork/painel",
+  "paraQue": "Acompanhar entregas, atrasos, horas e reuniões da equipe.",
+  "passos": [
+   "Escolha período, pessoa ou departamento",
+   "Clique em Filtrar; use Limpar para voltar"
+  ],
+  "observacao": "Exige permissão do painel. Mensagens não entram nos números."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Configurações do Cowork",
+  "tela": "/cowork/configuracoes",
+  "paraQue": "Definir como você aparece para a equipe; administradores ajustam o escritório.",
+  "passos": [
+   "Preencha nome, cargo e disponibilidade",
+   "Clique em Salvar perfil"
+  ],
+  "observacao": "Opções do escritório aparecem só para quem administra o Cowork."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Notificações",
+  "tela": "/notificacoes",
+  "paraQue": "Avisos de prazos, tarefas e atribuições para você.",
+  "passos": [
+   "Abra pelo sino no topo e clique em Ver todas",
+   "Clique no título do aviso para abrir o item",
+   "Use Marcar todas como lidas"
+  ],
+  "observacao": "Mostra os 100 avisos mais recentes."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Ajuda",
+  "tela": "/ajuda",
+  "paraQue": "Guias passo a passo de como usar cada área.",
+  "passos": [
+   "Busque por tarefa ou assunto, ou escolha uma área",
+   "Abra o guia e use os botões para ir à tela"
+  ]
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "RUTE",
+  "tela": "/rute",
+  "paraQue": "Pedir tarefas a um agente de IA e aprovar o que ele quer criar ou alterar.",
+  "passos": [
+   "Escreva o pedido e clique em Planejar e executar",
+   "Acompanhe em Execuções",
+   "Aprove ou recuse em Aguardando a sua decisão"
+  ],
+  "observacao": "No print a RUTE aparece desligada, que é o padrão. Ligar depende do servidor; o agente interno exige chave de IA."
+ },
+ {
+  "departamento": "Meu Escritório e Cowork",
+  "funcionalidade": "Busca global",
+  "tela": "/escritorio",
+  "paraQue": "Achar páginas, clientes, processos e pessoas pela barra do topo.",
+  "passos": [
+   "Clique na barra ou tecle Ctrl/⌘ K",
+   "Digite ao menos 2 letras",
+   "Clique no resultado"
+  ],
+  "observacao": "Ainda não busca documentos nem tarefas."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Visão geral do Jurídico",
+  "tela": "/escritorio/juridico",
+  "paraQue": "Números do dia: tarefas, prazos, processos, publicações e pendências.",
+  "passos": [
+   "Escolha Meus ou Escritório no alto.",
+   "Clique em um cartão para abrir a lista exata.",
+   "Use as Estações de trabalho para ir a cada módulo."
+  ]
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Agenda",
+  "tela": "/agenda",
+  "paraQue": "Tarefas, prazos, audiências e eventos do escritório em um só lugar.",
+  "passos": [
+   "Escolha a visão: Dia, Semana, Mês ou Lista.",
+   "Filtre em Exibir, Status e Responsável e clique Aplicar filtros.",
+   "Use as setas ou o botão Hoje para mudar de data."
+  ],
+  "observacao": "A Lista separa os Atrasados e os itens Sem data."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Nova atividade",
+  "tela": "/agenda/novo",
+  "paraQue": "Criar tarefa, prazo, audiência ou evento.",
+  "passos": [
+   "Escolha Tarefa, Prazo, Audiência ou Evento.",
+   "Preencha os campos e, se quiser, escolha o processo.",
+   "Salve (em evento ou audiência, clique Agendar)."
+  ],
+  "observacao": "Só aparecem os tipos que o seu perfil pode criar."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Nova tarefa",
+  "tela": "/tarefas/nova",
+  "paraQue": "Criar uma tarefa com responsável, prioridade e vencimento.",
+  "passos": [
+   "Escreva Título e, se quiser, Descrição.",
+   "Defina Prioridade, Vencimento e Responsável.",
+   "Clique Criar tarefa."
+  ],
+  "observacao": "A lista de tarefas fica na Agenda; o endereço /tarefas leva para lá."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Área de Trabalho",
+  "tela": "/area-de-trabalho",
+  "paraQue": "Achar a pasta de um cliente por nome, CPF ou processo.",
+  "passos": [
+   "Digite o nome do cliente, CPF ou número do processo.",
+   "Pressione Enter.",
+   "Clique na pasta encontrada."
+  ]
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Processos e casos",
+  "tela": "/processos",
+  "paraQue": "Ver, filtrar e abrir todos os casos e processos.",
+  "passos": [
+   "Busque por número, título, parte ou cliente e clique Filtrar.",
+   "Troque entre Tabela e Quadro, ou entre Ativa e Acervo.",
+   "No menu Ações: partes, importar, nota em lote e exportar."
+  ],
+  "observacao": "Processo sigiloso aparece com cadeado e só para quem tem acesso."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Novo caso ou processo",
+  "tela": "/processos/novo",
+  "paraQue": "Cadastrar um caso ou processo judicial.",
+  "passos": [
+   "Preencha Título, Natureza e Área.",
+   "Informe o Número CNJ (só processo judicial) e o Cliente.",
+   "Clique Cadastrar caso ou processo."
+  ],
+  "observacao": "Um caso pode virar processo depois sem perder o histórico."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Importar por número",
+  "tela": "/processos/importar",
+  "paraQue": "Cadastrar vários processos de uma vez pelo número CNJ.",
+  "passos": [
+   "Cole os números CNJ (ou carregue um arquivo CSV ou Excel).",
+   "Clique em Revisar importação e confira a lista.",
+   "Clique em Confirmar e importar."
+  ],
+  "observacao": "A busca de dados depende de serviço externo e das fontes ligadas."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Prazos",
+  "tela": "/prazos",
+  "paraQue": "Acompanhar vencimentos e a validação dos prazos.",
+  "passos": [
+   "Veja os cartões Vencidos, Vencem hoje e Aguardam validação.",
+   "Filtre por Situação, Responsável ou Só vencidos.",
+   "Abra o prazo para revisar a contagem e validar."
+  ]
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Novo prazo",
+  "tela": "/prazos/novo",
+  "paraQue": "Cadastrar um prazo e calcular a data sugerida.",
+  "passos": [
+   "Escolha o Processo e escreva o Título.",
+   "Informe Ciência / publicação, Dias e clique Calcular sugestão.",
+   "Confira a Data fatal e clique Cadastrar prazo."
+  ],
+  "observacao": "A data calculada é só sugestão: confira antes de usar."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Documentos",
+  "tela": "/documentos",
+  "paraQue": "Achar documentos pelo nome ou pelo conteúdo.",
+  "passos": [
+   "Busque pelo nome, Categoria ou Origem e clique Filtrar.",
+   "Para procurar dentro do texto, use Buscar no conteúdo.",
+   "Para enviar arquivo, abra o processo ou o cliente."
+  ],
+  "observacao": "A busca no conteúdo só vê documentos com texto extraído."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Modelos e geração",
+  "tela": "/documentos/modelos",
+  "paraQue": "Criar modelos e gerar documentos preenchidos.",
+  "passos": [
+   "Se a lista estiver vazia, clique em Novo modelo.",
+   "Abra o modelo e clique em Gerar documento.",
+   "Escolha os dados pedidos e clique em Gerar documento (.docx)."
+  ],
+  "observacao": "Também há Autotextos e Timbrados nesta tela."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Classificar com IA",
+  "tela": "/documentos/classificar",
+  "paraQue": "A IA sugere a categoria dos documentos; você aceita ou corrige.",
+  "passos": [
+   "Peça sugestões para os documentos.",
+   "Confira cada sugestão.",
+   "Aceite ou corrija a categoria."
+  ],
+  "observacao": "Precisa de IA já configurada com chave (o cadastro da chave está desativado nesta versão). Nada muda sem você aceitar."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Assinaturas",
+  "tela": "/assinaturas",
+  "paraQue": "Enviar documentos para assinar e cobrar quem não assinou.",
+  "passos": [
+   "Filtre: Aguardando, Atrasadas, Assinadas, Recusadas, Canceladas.",
+   "Envie em Assinatura LegalOS ou pelo Assina AI.",
+   "Enviou por fora? Clique Registrar envio para assinatura."
+  ],
+  "observacao": "Envio por e-mail, WhatsApp ou Assina AI depende de configuração. O aviso amarelo do print é sobre o modelo da Meta."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Cálculos",
+  "tela": "/calculos",
+  "paraQue": "Calculadoras do escritório com planilha pronta.",
+  "passos": [
+   "Escolha a calculadora.",
+   "Preencha os dados e clique Calcular.",
+   "Clique Salvar cálculo e depois Abrir e baixar a planilha."
+  ],
+  "observacao": "Trabalhista só aparece se ligado no servidor. Confira sempre com a decisão."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Índices dos cálculos",
+  "tela": "/calculos/indices",
+  "paraQue": "Ver e lançar os índices usados nas contas.",
+  "passos": [
+   "Confira até que mês cada índice vai.",
+   "Lance os índices manuais informando a fonte.",
+   "Volte aos cálculos."
+  ],
+  "observacao": "INPC, IPCA e SELIC vêm do Banco Central. No print ainda não há índices (aparece \"último null\")."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Inteligência artificial",
+  "tela": "/ia",
+  "paraQue": "Perguntar sobre um processo, com fontes citadas.",
+  "passos": [
+   "Escolha o Processo.",
+   "Escreva a Pergunta e clique Perguntar.",
+   "Confira a resposta nas fontes."
+  ],
+  "observacao": "A tela de cadastro de provedor e chave de IA está desativada nesta versão. Sem IA já configurada e ligada, não há resposta."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Central de alertas",
+  "tela": "/alertas",
+  "paraQue": "Tudo que pede atenção, com atalho para resolver.",
+  "passos": [
+   "Escolha a aba: Publicações, Prazos, Tarefas etc.",
+   "Leia o item.",
+   "Clique no link de ação à direita."
+  ]
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Caixa de entrada",
+  "tela": "/caixa-de-entrada/entrada",
+  "paraQue": "Ver intimações recebidas e ainda não encerradas.",
+  "passos": [
+   "Pesquise por título, número ou processo.",
+   "Escolha a Ordenação e clique Buscar.",
+   "Clique na intimação para tratar."
+  ],
+  "observacao": "Prévia: só abre em ambiente de desenvolvimento com a opção ligada."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Acervo judicial",
+  "tela": "/caixa-de-entrada/arquivo",
+  "paraQue": "Consultar processos arquivados.",
+  "passos": [
+   "Pesquise pelo processo.",
+   "Escolha a Ordenação e clique Buscar.",
+   "Clique para abrir o processo."
+  ],
+  "observacao": "Prévia: só abre em ambiente de desenvolvimento com a opção ligada."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Central Judicial",
+  "tela": "/escritorio/juridico/publicacoes",
+  "paraQue": "Publicações dos diários e intimações dos tribunais num só lugar.",
+  "passos": [
+   "Escolha Não tratadas e use os filtros.",
+   "Clique Abrir e tratar em uma publicação.",
+   "Use Concluir ou Descartar; baixe em Excel."
+  ],
+  "observacao": "DJEN depende da OAB cadastrada; PJe e eproc dependem do robô e do seu acesso."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Fontes e conexões",
+  "tela": "/escritorio/juridico/fontes",
+  "paraQue": "Ver de onde vêm os processos e se cada fonte funciona.",
+  "passos": [
+   "Na aba Início, siga os passos de configuração.",
+   "Em Certificado e autenticador, cadastre seu acesso.",
+   "Em Meus tribunais, clique Testar acesso ou Buscar meus processos."
+  ],
+  "observacao": "Depende de certificado A1, autenticador, robô e dos sites dos tribunais."
+ },
+ {
+  "departamento": "Jurídico",
+  "funcionalidade": "Clientes informados",
+  "tela": "/escritorio/juridico/clientes-informados",
+  "paraQue": "Avisar o cliente das novidades do processo em linguagem simples.",
+  "passos": [
+   "Leia a mensagem pronta.",
+   "Revise o texto.",
+   "Clique Enviar pelo WhatsApp ou dispense."
+  ],
+  "observacao": "Depende do WhatsApp do escritório configurado; nada sai sem aprovação."
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "Página do departamento",
+  "tela": "/escritorio/atendimento",
+  "paraQue": "Resumo do atendimento: não lidas, fila, conversas recentes e atalhos.",
+  "passos": [
+   "Veja os cartões no topo",
+   "Clique em uma fila ou conversa recente",
+   "Use \"Abrir central de conversas\""
+  ]
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "Conversas do WhatsApp",
+  "tela": "/atendimento",
+  "paraQue": "Ler e responder mensagens dos clientes, com os dados do caso ao lado.",
+  "passos": [
+   "Escolha a caixa ou use \"Buscar conversa…\"",
+   "Abra o contato, escreva e clique em \"Enviar\"",
+   "Use \"Encerrar\" ao terminar"
+  ],
+  "observacao": "Precisa de número conectado (Meta ou QR-Code). Na Meta, após 24 h só modelo aprovado."
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "E-mail do escritório",
+  "tela": "/atendimento/email",
+  "paraQue": "Caixa de e-mail compartilhada, com responsável, fila e histórico.",
+  "passos": [
+   "Clique em um atendimento",
+   "Escolha responsável e fila",
+   "Escreva e clique em \"Enviar e-mail\""
+  ],
+  "observacao": "Exige caixa IMAP/SMTP; contas com OAuth não funcionam."
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "Operações do Chat",
+  "tela": "/atendimento/operacoes",
+  "paraQue": "Copiloto, base do escritório, macros, listas salvas e configuração do e-mail.",
+  "passos": [
+   "Preencha e clique em \"Salvar recurso\"",
+   "No e-mail, clique em \"Salvar configuração\"",
+   "Clique em \"Testar conexão e ligar\""
+  ]
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "Painel do Chat",
+  "tela": "/atendimento/painel",
+  "paraQue": "Acompanhar conversas não resolvidas, status, horários e tempos.",
+  "passos": [
+   "Escolha 7, 15 ou 30 dias",
+   "Clique em um número para abrir as conversas"
+  ],
+  "observacao": "Só para quem gerencia o Chat."
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "Relatórios do Chat",
+  "tela": "/atendimento/relatorios",
+  "paraQue": "Números do período por atendente e número, satisfação e exportação.",
+  "passos": [
+   "Preencha \"De\" e \"Até\"",
+   "Clique em \"Atualizar\"",
+   "Clique em \"Exportar tudo (CSV)\""
+  ],
+  "observacao": "Só para quem gerencia o Chat."
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "Configurações do Chat",
+  "tela": "/atendimento/configuracoes",
+  "paraQue": "Conectar o número e definir filas, respostas rápidas e automações.",
+  "passos": [
+   "Clique em \"Conectar número\" ou \"Gerar QR-Code\"",
+   "Ajuste expediente, filas e etiquetas",
+   "Ligue só as automações desejadas"
+  ],
+  "observacao": "Depende de chaves no servidor (o aviso amarelo do print mostra que faltam). QR-Code não é oficial e traz risco de banimento."
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "Clientes",
+  "tela": "/clientes",
+  "paraQue": "Cadastro de pessoas físicas e jurídicas do escritório.",
+  "passos": [
+   "Busque por nome, documento ou contato",
+   "Clique em \"Novo cliente\"",
+   "Clique no nome para abrir a ficha"
+  ]
+ },
+ {
+  "departamento": "WhatsApp (Atendimento)",
+  "funcionalidade": "Copiloto de atendimento",
+  "tela": "/copiloto",
+  "paraQue": "Transforma a transcrição do atendimento em resumo, tarefas e documentos sugeridos.",
+  "passos": [
+   "Cole a transcrição e clique em \"Salvar atendimento\"",
+   "Abra e clique em \"Analisar com IA\"",
+   "Revise e crie as tarefas marcadas"
+  ],
+  "observacao": "Depende de serviço de IA. Tudo é rascunho."
+ },
+ {
+  "departamento": "Comercial",
+  "funcionalidade": "Visão geral do Comercial",
+  "tela": "/escritorio/comercial",
+  "paraQue": "Ver o resumo do funil e os leads atualizados recentemente.",
+  "passos": [
+   "Abra Comercial no menu e clique em Visão geral",
+   "Confira os quadros de leads, propostas e convertidos",
+   "Use Novo lead ou Abrir funil"
+  ]
+ },
+ {
+  "departamento": "Comercial",
+  "funcionalidade": "Funil do CRM",
+  "tela": "/crm",
+  "paraQue": "Acompanhar cada possível cliente por etapa, com a soma dos valores estimados.",
+  "passos": [
+   "Busque e escolha o responsável, depois clique em Filtrar",
+   "Mude a etapa na lista dentro do cartão",
+   "Clique no nome para abrir a ficha"
+  ],
+  "observacao": "Ganho só pela conversão; Perdido só com motivo. Valores são estimativas."
+ },
+ {
+  "departamento": "Comercial",
+  "funcionalidade": "Cadastrar lead",
+  "tela": "/crm/novo",
+  "paraQue": "Registrar um possível cliente com contato, interesse, responsável e próximo contato.",
+  "passos": [
+   "Preencha Nome e Tipo",
+   "Complete contato, interesse, valor e próximo contato",
+   "Clique em Cadastrar lead"
+  ],
+  "observacao": "Sem responsável escolhido, o lead fica com quem cadastrou."
+ },
+ {
+  "departamento": "Comercial",
+  "funcionalidade": "Ficha e histórico de contatos",
+  "tela": "/crm",
+  "paraQue": "Guardar os dados do lead e tudo o que foi conversado.",
+  "passos": [
+   "No funil, clique no nome do lead",
+   "Em Histórico de contatos, escolha o tipo e escreva",
+   "Clique em Registrar contato"
+  ],
+  "observacao": "Só registra. O quadro de WhatsApp depende de um número conectado."
+ },
+ {
+  "departamento": "Comercial",
+  "funcionalidade": "Propostas",
+  "tela": "/crm",
+  "paraQue": "Registrar valor, validade e condições oferecidas e acompanhar a resposta.",
+  "passos": [
+   "Abra o lead e clique em Nova proposta",
+   "Preencha título e valor e clique em Criar proposta",
+   "Depois de entregar, clique em Marcar como enviada",
+   "Na resposta, clique em Aceita ou Recusada"
+  ],
+  "observacao": "O sistema não envia a proposta ao cliente; o botão apenas registra."
+ },
+ {
+  "departamento": "Comercial",
+  "funcionalidade": "Converter em cliente ou marcar perdido",
+  "tela": "/crm",
+  "paraQue": "Encerrar o lead: virar cliente, com caso opcional, ou registrar a perda.",
+  "passos": [
+   "Abra o lead e informe CPF/CNPJ, se tiver",
+   "Se quiser, marque Abrir caso pré-processual",
+   "Clique em Converter em cliente",
+   "Para perda, escreva o motivo e clique em Marcar como perdido"
+  ],
+  "observacao": "Depende das permissões de clientes e casos. Lead perdido pode ser reaberto."
+ },
+ {
+  "departamento": "Comercial",
+  "funcionalidade": "Mensagens do portal",
+  "tela": "/portal-equipe",
+  "paraQue": "Ler e responder as mensagens que os clientes mandam pelo portal.",
+  "passos": [
+   "Abra Mensagens do portal",
+   "Clique no nome do cliente",
+   "Escreva e clique em Enviar pelo portal"
+  ],
+  "observacao": "O cliente precisa ter acesso ao portal. É separado do WhatsApp."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Painel do departamento",
+  "tela": "/escritorio/financeiro",
+  "paraQue": "Ver de relance o que há a receber e a pagar, atrasos e a previsão dos próximos meses.",
+  "passos": [
+   "Abra “Financeiro & Contábil” no menu",
+   "Veja os cartões e o “Fluxo de caixa previsto”",
+   "Em “Estações de trabalho”, clique em “Lançamentos”"
+  ],
+  "observacao": "Sem permissão de ver o financeiro, aparece “Sem acesso ao Financeiro”."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Visão geral",
+  "tela": "/financeiro",
+  "paraQue": "Resumo do caixa: totais, atrasos por faixa, fluxo de caixa, saldo das contas e próximos vencimentos.",
+  "passos": [
+   "Confira os cartões no topo",
+   "Clique em “A receber” ou “A pagar” na tabela de atrasos",
+   "Use “Novo lançamento” ou “Ver todos”"
+  ],
+  "observacao": "As abas no topo levam às demais telas do Financeiro."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Lançamentos",
+  "tela": "/financeiro/lancamentos",
+  "paraQue": "Lista de contas a receber e a pagar, com busca, filtros e exportação.",
+  "passos": [
+   "Preencha a busca e os filtros e clique em “Filtrar”",
+   "Clique na descrição para abrir o lançamento",
+   "No lançamento, preencha a baixa e clique em “Registrar baixa”",
+   "Para baixar a lista, clique em “Exportar Excel” ou “CSV”"
+  ],
+  "observacao": "Estornar baixa e cancelar lançamento exigem permissão de gestão do financeiro."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Novo lançamento",
+  "tela": "/financeiro/lancamentos/novo",
+  "paraQue": "Cadastrar uma conta a receber ou a pagar, inclusive parcelada.",
+  "passos": [
+   "Escolha o “Tipo de lançamento” e a “Natureza”",
+   "Preencha “Descrição”, “Valor”, “Emissão” e “Vencimento”",
+   "Se quiser, informe parcelas, cliente, processo e categoria",
+   "Clique em “Criar lançamento”"
+  ],
+  "observacao": "Precisa de permissão para lançar no financeiro."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Honorários",
+  "tela": "/financeiro/honorarios",
+  "paraQue": "Honorários contratados e cobranças em aberto, organizados por processo e cliente.",
+  "passos": [
+   "Busque por processo, número ou cliente e clique em “Buscar”",
+   "Clique em “Abrir” para ver um processo",
+   "Em “Registrar honorário”, preencha e salve"
+  ],
+  "observacao": "“Cobrar no Pix” só aparece com o Pix Itaú configurado e ligado."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Contratos de êxito",
+  "tela": "/financeiro/exito",
+  "paraQue": "Controlar honorários que só entram quando o processo der resultado, com previsão.",
+  "passos": [
+   "Preencha cliente, título e percentual ou valor fixo",
+   "Clique em “Cadastrar contrato”",
+   "Quando ganhar, clique em “O êxito ocorreu: gerar honorário”"
+  ],
+  "observacao": "A previsão é uma estimativa pelos andamentos, não garantia de recebimento."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Faturas",
+  "tela": "/financeiro/faturas",
+  "paraQue": "Juntar honorários a receber de um cliente em uma fatura e acompanhar o pagamento.",
+  "passos": [
+   "Em “A faturar”, marque os itens de um cliente",
+   "Clique em “Emitir fatura”",
+   "Para desfazer, use “Cancelar fatura” e informe o motivo"
+  ],
+  "observacao": "Só fatura não paga pode ser cancelada."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Cobrança por Pix e boleto",
+  "tela": "/financeiro/cobranca",
+  "paraQue": "Configurar Pix e boleto do Itaú ou do Asaas para cobrar honorários.",
+  "passos": [
+   "Preencha os dados do banco ou a chave de API e salve",
+   "Clique em “Testar conexão” e depois em “Ligar”",
+   "No lançamento, clique em “Gerar Pix” ou “Gerar boleto”"
+  ],
+  "observacao": "Depende de conta, credenciais e certificado do Itaú ou chave do Asaas; só gestores do financeiro."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "A resolver",
+  "tela": "/financeiro/resolver",
+  "paraQue": "Ver dinheiro recebido que não tem título onde ser aplicado.",
+  "passos": [
+   "Leia o motivo e o valor de cada item",
+   "Resolva no banco ou no próprio título",
+   "Escreva como foi e clique em “Marcar como resolvido”"
+  ],
+  "observacao": "O sistema não devolve nem transfere dinheiro."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Assistente BPO",
+  "tela": "/financeiro/assistente",
+  "paraQue": "Conferir pendências: atrasos, falta de dados, duplicidades, risco de caixa e estimativa de imposto.",
+  "passos": [
+   "Clique em “Rodar rotina diária”, “Semanal” ou “Mensal”",
+   "Na “Fila de revisão”, leia a proposta de cada item",
+   "Aprove, corrija ou clique em “Dispensar”"
+  ],
+  "observacao": "Nada é lançado, cancelado ou cobrado sem sua decisão. O imposto é só estimativa."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Contabilidade",
+  "tela": "/financeiro/contabil",
+  "paraQue": "Balancete, DRE, balanço, rentabilidade, razão e plano de contas do escritório.",
+  "passos": [
+   "Escolha o relatório nas abas, como “DRE”",
+   "Ajuste o período e clique em “Consultar”",
+   "Em “Plano de contas”, ligue categorias às contas"
+  ],
+  "observacao": "Não substitui o contador."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Fechamento do mês",
+  "tela": "/financeiro/fechamento",
+  "paraQue": "Conferir as pendências, travar o mês e baixar o pacote do contador.",
+  "passos": [
+   "Escolha o mês na lista “Meses”",
+   "Resolva os itens em vermelho pelo link “Resolver”",
+   "Clique em “Fechar” seguido do mês",
+   "Clique em “Baixar pacote do contador”"
+  ],
+  "observacao": "Mês fechado não pode ser alterado; reabrir exige motivo e permissão de gestão."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Dinheiro de terceiros",
+  "tela": "/financeiro/terceiros",
+  "paraQue": "Separar do resultado do escritório o dinheiro que é do cliente, como alvarás e depósitos.",
+  "passos": [
+   "Escolha “Recebi dinheiro do cliente”, “Repassar” ou “Reter honorários”",
+   "Informe cliente, valor, data e descrição",
+   "Clique em “Registrar”"
+  ],
+  "observacao": "Só registra o movimento; não faz transferência bancária."
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Resultado por centro de custo",
+  "tela": "/financeiro/resultado",
+  "paraQue": "Comparar, por centro de custo, o que foi lançado no mês com o que entrou e saiu do caixa.",
+  "passos": [
+   "Escolha o “Mês”",
+   "Clique em “Consultar”",
+   "Compare “Resultado lançado” e “Resultado de caixa”"
+  ]
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Fluxo anual",
+  "tela": "/financeiro/anual",
+  "paraQue": "Ver o ano inteiro por categoria, mês a mês, e o saldo de cada conta em um dia.",
+  "passos": [
+   "Troque o ano pelas setas no topo",
+   "Em “Ver outro dia”, escolha a data e clique em “Ver”",
+   "Leia as tabelas “A receber” e “A pagar”"
+  ]
+ },
+ {
+  "departamento": "Financeiro & Contábil",
+  "funcionalidade": "Cadastros financeiros",
+  "tela": "/financeiro/cadastros",
+  "paraQue": "Cadastrar contas, categorias e centros de custo usados nos lançamentos.",
+  "passos": [
+   "Preencha a conta e clique em “Adicionar conta”",
+   "Use “Adicionar categoria” e “Adicionar centro de custo”",
+   "Use “Desativar” ou “Reativar” quando precisar"
+  ],
+  "observacao": "Itens em uso são desativados, nunca apagados."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Painel de Administração & Gestão",
+  "tela": "/escritorio/administracao",
+  "paraQue": "Ver o resumo de atrasos e abrir as ferramentas de gestão do escritório.",
+  "passos": [
+   "Abra Administração & Gestão no menu lateral.",
+   "Confira os cartões de processos ativos e itens atrasados.",
+   "Em Estações de trabalho, clique no cartão desejado."
+  ],
+  "observacao": "Os cartões e atalhos variam conforme o seu perfil."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Indicadores",
+  "tela": "/indicadores",
+  "paraQue": "Acompanhar seus números, atrasos, andamento dos processos e crescimento da carteira.",
+  "passos": [
+   "Veja o quadro Os seus números e clique em um número para abrir a lista.",
+   "Em Atrasados por tipo, clique em Ver.",
+   "Clique em Central de alertas para ver os detalhes."
+  ],
+  "observacao": "Só aparece o que o seu perfil permite ver."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Equipe e produtividade",
+  "tela": "/equipe",
+  "paraQue": "Ver a carga de trabalho de cada pessoa e registrar horas trabalhadas.",
+  "passos": [
+   "Veja a tabela Carga de trabalho; clique no nome para abrir as tarefas.",
+   "Em Registrar horas, preencha Data, Duração e Atividade.",
+   "Clique em Registrar horas; para apagar, use Excluir em Minhas horas."
+  ],
+  "observacao": "Cada pessoa registra e apaga só as próprias horas."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Metas e carga por peso",
+  "tela": "/equipe/metas",
+  "paraQue": "Definir metas mensais e repartir tarefas sem responsável.",
+  "passos": [
+   "Escolha o Mês e clique em Ver.",
+   "Preencha Para quem, Medida e Meta do mês; clique em Salvar meta.",
+   "Em Distribuir tarefas sem responsável, confira e confirme a sugestão."
+  ],
+  "observacao": "Só quem administra o escritório define metas."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Google Drive / Docs",
+  "tela": "/integracoes",
+  "paraQue": "Enviar documentos ao Drive do escritório e editar no Google Docs.",
+  "passos": [
+   "Preencha Client ID, Client Secret e Pasta; clique em Guardar credenciais.",
+   "Clique no botão de conectar ao Google e autorize.",
+   "Clique em Ligar o Drive neste escritório.",
+   "Se quiser, clique em Ligar envio automático."
+  ],
+  "observacao": "Depende de conta Google e credenciais próprias do escritório."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "DataJud (CNJ)",
+  "tela": "/integracoes",
+  "paraQue": "Importar andamentos públicos de um processo pelo número CNJ.",
+  "passos": [
+   "No cartão DataJud, clique em Testar DataJud.",
+   "Se estiver desligado, clique em Ligar DataJud neste escritório (ligado, o botão vira Desligar)."
+  ],
+  "observacao": "Depende de chave do DataJud no servidor e do serviço do CNJ."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Monitoramento de publicações (DJEN)",
+  "tela": "/integracoes",
+  "paraQue": "Acompanhar publicações do Diário de Justiça por OAB, nome ou CPF/CNPJ.",
+  "passos": [
+   "Escolha Por OAB, Por Nome ou Por CPF/CNPJ.",
+   "Preencha os campos e clique em Monitorar.",
+   "Use Verificar agora ou Configurar para ajustar filtros e avisos."
+  ],
+  "observacao": "Depende do serviço público do DJEN; a verificação automática usa o agendador do servidor."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Chaves da API",
+  "tela": "/integracoes",
+  "paraQue": "Permitir que outros sistemas leiam processos, clientes e prazos.",
+  "passos": [
+   "No cartão API do LegalOS, informe o Nome e a Validade.",
+   "Marque os acessos e clique em Criar chave de API.",
+   "Copie a chave na hora; use Revogar para desativar."
+  ],
+  "observacao": "A chave tem as mesmas permissões de quem a criou. Guarde como senha."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Webhooks",
+  "tela": "/integracoes",
+  "paraQue": "Avisar outro sistema quando algo acontece no LegalOS.",
+  "passos": [
+   "Informe o nome e o endereço https que receberá os avisos.",
+   "Marque os eventos e clique em Criar webhook.",
+   "Use Enviar teste; em entregas com falha, clique em Reenviar."
+  ],
+  "observacao": "Depende da chave de cifra e do agendador (CRON_SECRET) configurados no servidor."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Conectar IA via MCP",
+  "tela": "/integracoes/mcp",
+  "paraQue": "Ligar o Claude ao escritório e controlar quem tem acesso.",
+  "passos": [
+   "Em Integrações, clique em Configurar MCP.",
+   "Ligue o acesso externo e siga o quadro Conectar uma IA.",
+   "Para cortar um acesso, clique em Revogar na lista de conexões."
+  ],
+  "observacao": "No print o acesso externo está desligado. Depende de o MCP estar ativo no servidor e de uma IA externa."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Diagnóstico operacional",
+  "tela": "/integracoes/diagnostico",
+  "paraQue": "Conferir a situação do WhatsApp e da migração de dados do Astrea.",
+  "passos": [
+   "Abra o endereço /integracoes/diagnostico.",
+   "Leia o próximo passo de cada conta de WhatsApp.",
+   "Atualize a página para consultar de novo."
+  ],
+  "observacao": "Só consulta: não envia mensagens nem altera registros."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Automações",
+  "tela": "/automacoes",
+  "paraQue": "Ver e controlar as regras que criam tarefas sozinhas.",
+  "passos": [
+   "Veja a lista Regras e as Execuções recentes.",
+   "Use Desativar ou Ativar para pausar uma regra.",
+   "Use Excluir para remover; clique no nome para editar."
+  ],
+  "observacao": "Tarefas já criadas continuam quando a regra é excluída."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Nova regra de automação",
+  "tela": "/automacoes/nova",
+  "paraQue": "Criar uma tarefa automaticamente quando algo acontece.",
+  "passos": [
+   "Preencha Nome da regra, Gatilho e Título da tarefa criada.",
+   "Informe prazo, Prioridade e Responsável pela tarefa.",
+   "Se quiser, clique em Adicionar condição e depois em Criar regra."
+  ],
+  "observacao": "Gatilhos: processo, prazo validado, lead ganho, tarefa concluída e documento enviado."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Relatórios e BI",
+  "tela": "/relatorios",
+  "paraQue": "Analisar prazos, processos, equipe e financeiro por período e exportar.",
+  "passos": [
+   "Escolha a aba do relatório.",
+   "Informe as datas De e Até e clique em Aplicar período.",
+   "Clique em Exportar Excel ou Exportar planilha (CSV)."
+  ],
+  "observacao": "Período de até 366 dias. As abas dependem das permissões."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Configurações",
+  "tela": "/configuracoes",
+  "paraQue": "Encontrar os ajustes do escritório, da equipe e das ferramentas.",
+  "passos": [
+   "Abra Configurações no menu.",
+   "Escolha o grupo e clique no item desejado."
+  ],
+  "observacao": "Itens sem permissão ficam escondidos."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Implantação do escritório",
+  "tela": "/configuracoes/implantacao",
+  "paraQue": "Acompanhar o que falta configurar, em três etapas.",
+  "passos": [
+   "Veja o selo: Configurado, Pendente ou Conferir com a equipe.",
+   "Clique no link Abrir de cada item pendente."
+  ],
+  "observacao": "Não atesta backups nem substitui teste real das integrações."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Dados do escritório",
+  "tela": "/configuracoes/escritorio",
+  "paraQue": "Informar nome, razão social, documento e fuso horário.",
+  "passos": [
+   "Preencha Nome do escritório, Razão social e CNPJ / documento.",
+   "Escolha o Fuso horário e clique em Salvar alterações."
+  ],
+  "observacao": "Só quem administra o escritório edita."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Equipe e convites",
+  "tela": "/configuracoes/equipe",
+  "paraQue": "Convidar pessoas e controlar o acesso de cada uma.",
+  "passos": [
+   "Clique em Convidar usuário.",
+   "Informe E-mail e Perfil e clique em Gerar convite.",
+   "No menu da pessoa: Suspender acesso, Passar carteira ou férias, Remover."
+  ],
+  "observacao": "O convite vale 7 dias. Sem e-mail configurado, copie o link e envie você mesmo."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Perfis de acesso",
+  "tela": "/configuracoes/perfis",
+  "paraQue": "Definir o que cada função pode ver e fazer.",
+  "passos": [
+   "Clique em Novo perfil personalizado.",
+   "Dê um Nome, marque as permissões e clique em Salvar perfil.",
+   "Use Editar ou Excluir nos perfis existentes."
+  ],
+  "observacao": "Você só concede permissões que também possui."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Minha conta",
+  "tela": "/conta",
+  "paraQue": "Ajustar seus dados, senha, verificação em duas etapas, avisos e sessões.",
+  "passos": [
+   "Atualize Perfil e preferências ou Alterar senha.",
+   "Ative a Verificação em duas etapas.",
+   "Em Sessões ativas, encerre aparelhos que não reconhecer."
+  ],
+  "observacao": "Avisos no celular e WhatsApp dependem de configuração do servidor e do escritório."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Campos personalizados",
+  "tela": "/configuracoes/campos",
+  "paraQue": "Criar informações extras na ficha dos processos.",
+  "passos": [
+   "Em Novo campo, informe o Nome do campo e o Tipo.",
+   "Clique em Criar campo; para esconder, use Desativar."
+  ],
+  "observacao": "Desativar esconde o campo, mas guarda os valores."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Tipos e etiquetas de tarefas",
+  "tela": "/configuracoes/tarefas",
+  "paraQue": "Classificar tarefas com tipos (com pontos) e etiquetas coloridas.",
+  "passos": [
+   "Clique em Novo tipo, informe nome e Pontos e clique em Cadastrar tipo.",
+   "Em Etiquetas, crie uma nova, escolha a Cor e cadastre."
+  ],
+  "observacao": "Os pontos entram na carga por peso em Metas."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Etapas de tarefas",
+  "tela": "/tarefas/etapas",
+  "paraQue": "Criar etapas do quadro, como Aguardando protocolo.",
+  "passos": [
+   "Preencha os dados da nova etapa e salve.",
+   "Escolha o status-base: aberta, concluída ou cancelada."
+  ],
+  "observacao": "Requer permissão de administrador."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Pacotes de tarefas",
+  "tela": "/configuracoes/pacotes",
+  "paraQue": "Montar sequências de tarefas prontas para reutilizar.",
+  "passos": [
+   "Clique em Novo pacote e informe o nome.",
+   "Use Adicionar tarefa, com Prazo (dias) e Quem assume.",
+   "Clique em Criar pacote."
+  ],
+  "observacao": "Até 20 tarefas por pacote. Excluir não apaga tarefas já criadas."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Segurança",
+  "tela": "/configuracoes/seguranca",
+  "paraQue": "Exigir verificação em duas etapas, restringir endereços e encerrar sessões.",
+  "passos": [
+   "Em Exigir 2FA de todos, clique em Ligar.",
+   "Informe IPs e minutos de inatividade e clique em Salvar segurança.",
+   "Em Sessões ativas da equipe, clique em Encerrar."
+  ],
+  "observacao": "Para ligar o bloqueio por IP, seu endereço precisa estar na lista."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Auditoria",
+  "tela": "/configuracoes/auditoria",
+  "paraQue": "Ver quem fez o quê e quando no escritório.",
+  "passos": [
+   "Digite o começo da ação (ex.: member) e clique em Filtrar.",
+   "Use Anterior e Próxima para navegar."
+  ],
+  "observacao": "Requer permissão de auditoria."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Plano e uso",
+  "tela": "/configuracoes/plano",
+  "paraQue": "Acompanhar limites, assinatura e faturas.",
+  "passos": [
+   "Confira Plano, Situação e as barras de uso.",
+   "Veja o quadro Assinatura e faturas.",
+   "Se a cobrança automática estiver ativada, salve os dados e contrate só se quiser."
+  ],
+  "observacao": "No print a cobrança automática não está ativada: o plano é combinado com a administração da plataforma."
+ },
+ {
+  "departamento": "Administração & Gestão",
+  "funcionalidade": "Créditos",
+  "tela": "/configuracoes/creditos",
+  "paraQue": "Ver saldo, custo por ação e extrato de consumo.",
+  "passos": [
+   "Confira o Saldo e os vencimentos.",
+   "Informe Avisar quando o saldo chegar a e clique em Salvar."
+  ],
+  "observacao": "No print a cobrança por créditos está desligada. Só o administrador do sistema liga."
+ }
+]
