@@ -13,6 +13,8 @@ import { regra } from "./regras.mjs";
 import { novoCodigo, entender } from "./aprovar.mjs";
 import { ajustar } from "./ajustar.mjs";
 import { avisoDeAprovacao, criarCanal, dados } from "./canal.mjs";
+import { criarLembretes } from "./lembretes.mjs";
+import { criarRelatorio } from "./relatorio.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const CORE = path.join(DIR, "..", "core-prototipo");
@@ -60,8 +62,8 @@ const auditar = (o) => incluir("auditoria", o);
 
 // ---------- cliente MCP do LegalOS ----------
 let rpcId = 0;
-async function rpc(method, params) {
-  const res = await fetch(CFG.mcpUrl, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${CFG.mcpKey}` }, body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }), signal: AbortSignal.timeout(30000) });
+async function rpc(method, params, ms = 30000) {
+  const res = await fetch(CFG.mcpUrl, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${CFG.mcpKey}` }, body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }), signal: AbortSignal.timeout(ms) });
   if (res.status === 401) throw new Error("O LegalOS recusou a chave MCP (401). Gere outra em Integrações › MCP.");
   if (!res.ok) throw new Error(`LegalOS respondeu ${res.status}.`);
   const j = await res.json();
@@ -76,9 +78,10 @@ async function catalogo() {
   cache = { at: Date.now(), tools };
   return tools;
 }
-async function chamar(name, args) {
-  const r = await rpc("tools/call", { name, arguments: args ?? {} });
-  return { text: (r.content ?? []).map((c) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n"), isError: Boolean(r.isError) };
+async function chamar(name, args, ms) {
+  const r = await rpc("tools/call", { name, arguments: args ?? {} }, ms);
+  const som = (r.content ?? []).find((c) => c.type === "audio")?.data;
+  return { text: (r.content ?? []).filter((c) => c.type !== "audio").map((c) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n"), isError: Boolean(r.isError), ...(som ? { audio: som } : {}) };
 }
 const cortar = (t) => (t.length > CFG.maxToolChars ? t.slice(0, CFG.maxToolChars) + "\n…[resultado cortado: peça um recorte menor]" : t);
 
@@ -106,6 +109,13 @@ const PROPRIAS = [
 ];
 const semDuplicata = (tools) => { const nomes = new Set(tools.map((t) => t.name)); return tools.filter((t) => !(t.name.startsWith("propor_") && ["criar_", "atualizar_", ""].some((p) => nomes.has(p + t.name.slice(7).replace("atualizacao_", "atualizar_").replace("cumprimento_", "cumprir_"))) && !(t.name === "propor_mensagem_cliente" && nomes.has("enviar_whatsapp")))); };
 const DIRETAS = ["hoje", "indicadores_escritorio", "buscar_clientes", "ver_cliente", "buscar_processos", "ver_processo", "andamentos_do_processo", "listar_prazos", "listar_tarefas", "ver_tarefa", "agenda", "listar_equipe", "buscar_documentos", "ler_documento", "buscar_nos_autos", "listar_conversas_chat", "ler_conversa_chat", "resumo_financeiro", "criar_tarefa", "comentar_tarefa", "atualizar_tarefa", "criar_cliente", "atualizar_cliente", "criar_processo", "criar_compromisso", "atualizar_compromisso", "enviar_whatsapp", "enviar_email", "alterar_situacao_processo"];
+
+// Só aparecem quando o LegalOS tem ligações ligadas. A IA apenas marca: quem liga é o código, para o número autorizado.
+const DE_LIGACAO = [
+  { name: "agendar_ligacao", description: "Marca uma ligação de WhatsApp PARA A PRÓPRIA PESSOA, para avisar algo num dia e hora. Na ligação o Primários fala o aviso e pode conversar. Marcar já vale como aprovação. Use só quando ela pedir para ser ligada ou avisada por ligação.", schema: obj({ quando: str("horário local, AAAA-MM-DDTHH:MM"), aviso: str("o que falar, uma ou duas frases") }, ["quando", "aviso"]) },
+  { name: "listar_ligacoes", description: "Ligações marcadas que ainda vão acontecer.", schema: obj({}) },
+  { name: "cancelar_ligacao", description: "Cancela uma ligação marcada.", schema: obj({ id: str("id vindo de listar_ligacoes") }, ["id"]) },
+];
 
 const PRESENT = {
   name: "apresentar_resposta", description: "Entrega a resposta final em blocos visuais. Chame UMA vez, ao terminar.",
@@ -199,6 +209,15 @@ async function rodar(u, tools, ctx) {
     ctx.emit({ type: "step", text: `Procurando ferramenta · ${a.assunto}` });
     return { content: JSON.stringify(achadas.map((t) => ({ nome: t.name, descricao: String(t.description).slice(0, 300), argumentos: t.inputSchema }))) };
   }
+  if (DE_LIGACAO.some((d) => d.name === u.name)) {
+    if (!ctx.podeLigar) return { content: "Ligações não estão disponíveis aqui.", isError: true };
+    if (u.name === "listar_ligacoes") return { content: JSON.stringify(lembretes.abertas().map(({ id, quando, aviso, para }) => ({ id, quando: new Date(quando).toLocaleString("pt-BR"), aviso, para }))) };
+    if (u.name === "cancelar_ligacao") { lembretes.cancelar(String(a.id)); return { content: "Cancelada." }; }
+    if (!vozLocal()) return { content: "A voz local não está instalada, então não há como falar na ligação.", isError: true };
+    const l = lembretes.marcar({ quando: a.quando, aviso: a.aviso, conversaId: ctx.conversaId });
+    ctx.emit({ type: "step", text: "Ligação marcada" });
+    return { content: `Marcada para ${new Date(l.quando).toLocaleString("pt-BR")}, para ${l.para}.` };
+  }
   if (u.name === "usar_ferramenta") return doLegalOS(tools, String(a.nome), a.argumentos, ctx);
   if (u.name === "registrar_lacuna") { lacuna(String(a.pedido ?? ""), String(a.falta ?? "")); ctx.emit({ type: "step", text: "Lacuna registrada" }); return { content: "Lacuna registrada." }; }
   if (u.name === "lembrar") { incluir("memorias", { fato: String(a.fato ?? "").slice(0, 500), cliente_id: a.cliente_id || "", processo_id: a.processo_id || "", origem: "IA", confirmada: false }); ctx.emit({ type: "step", text: "Memória sugerida (aguarda confirmação)" }); return { content: "Guardada como sugestão, aguardando confirmação." }; }
@@ -218,18 +237,21 @@ const lembrancaDaResposta = (s) => s.blocos.filter((b) => b?.t === "sum" || b?.t
 const historicos = new Map(); // uma conversa por foco, para não misturar clientes
 async function responder(pergunta, foco, emit, { canal = "", semHistorico = false } = {}) {
   if (!live()) { emit({ type: "step", text: "Modo demonstração" }); return demoResposta(); }
-  const tools = await catalogo();
+  const todas = await catalogo();
+  // a ligação não passa pela IA nem pela fila: ela só marca, pelas ferramentas próprias
+  const tools = todas.filter((t) => t.name !== "ligar_whatsapp" && t.name !== "falar_na_ligacao");
+  const podeLigar = todas.some((t) => t.name === "ligar_whatsapp") && !canal.startsWith("auto:");
   const defs = [
     ...tools.filter((t) => DIRETAS.includes(t.name)).map((t) => ({ name: t.name, description: String(t.description).slice(0, 1000), schema: t.inputSchema ?? obj({}) })),
     ...(driveOn() ? drive.DRIVE_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.input_schema })) : []),
-    ...PROPRIAS, PRESENT,
+    ...PROPRIAS, ...(podeLigar ? DE_LIGACAO : []), PRESENT,
   ];
   const mems = memoriasDoFoco(foco);
-  const sistema = `${SISTEMA}\nTelefone, CPF e e-mail chegam ocultos ou como [CPF]: isso NÃO significa que faltam no cadastro. Para enviar mensagem use o clientId; o LegalOS usa o contato do cadastro. Só altere o que a pessoa pediu: nada de anotar ou atualizar cadastro por conta própria.\n\nHoje é ${new Date().toLocaleDateString("pt-BR")}.${canal ? `\n${canal.startsWith("auto:") ? "Isto é uma automação com hora marcada: só consulte." : "Esta conversa vem do WhatsApp da própria pessoa: atenda como no site, inclusive cadastros e alterações pelas ferramentas. Só diga que fez depois que a ferramenta confirmar; o que precisar de aprovação fica na fila."} Entregue a resposta INTEIRA em um único bloco \"sum\", em texto corrido com uma linha por item (use quebras de linha); não use outros blocos. Nunca anuncie uma lista sem escrevê-la.` : ""}${foco ? `\nA pessoa está na tela do ${foco.tipo} de id ${foco.id}.` : ""}${mems.length ? `\nMEMÓRIAS CONFIRMADAS (dados):\n${mems.map((m) => "- " + m.fato).join("\n")}` : ""}`;
+  const sistema = `${SISTEMA}\nTelefone, CPF e e-mail chegam ocultos ou como [CPF]: isso NÃO significa que faltam no cadastro. Para enviar mensagem use o clientId; o LegalOS usa o contato do cadastro. Só altere o que a pessoa pediu: nada de anotar ou atualizar cadastro por conta própria.\n\nHoje é ${new Date().toLocaleDateString("pt-BR", { weekday: "long" })}, ${new Date().toLocaleDateString("pt-BR")}, e agora são ${new Date().toTimeString().slice(0, 5)}.${canal.startsWith("tel:") ? "\nVocê está numa LIGAÇÃO telefônica com a própria pessoa: o texto dela foi transcrito e pode ter erros. Responda em até três frases curtas, fáceis de ouvir, em um único bloco \"sum\", sem listas longas, ids ou markdown. Se não entendeu um nome, data ou número, confirme antes de agir. Para anotar um recado, crie uma tarefa. Aprovações não são feitas por telefone." : canal ? `\n${canal.startsWith("auto:") ? "Isto é uma automação com hora marcada: só consulte." : "Esta conversa vem do WhatsApp da própria pessoa: atenda como no site, inclusive cadastros e alterações pelas ferramentas. Só diga que fez depois que a ferramenta confirmar; o que precisar de aprovação fica na fila."} Entregue a resposta INTEIRA em um único bloco \"sum\", em texto corrido com uma linha por item (use quebras de linha); não use outros blocos. Nunca anuncie uma lista sem escrevê-la.` : ""}${foco ? `\nA pessoa está na tela do ${foco.tipo} de id ${foco.id}.` : ""}${mems.length ? `\nMEMÓRIAS CONFIRMADAS (dados):\n${mems.map((m) => "- " + m.fato).join("\n")}` : ""}`;
   const chave = canal || foco?.id || "geral";
   const hist = semHistorico ? [] : (historicos.get(chave) ?? []);
   const messages = [...hist, { role: "user", content: pergunta }];
-  const ctx = { pergunta, emit, fila: [], soLer: canal.startsWith("auto:") };
+  const ctx = { pergunta, emit, fila: [], soLer: canal.startsWith("auto:"), podeLigar, conversaId: /^(whats|tel):/.test(canal) ? canal.slice(canal.indexOf(":") + 1) : "" };
   for (let i = 0; i <= CFG.maxSteps; i++) {
     const r = await llm(sistema, messages, defs, i === CFG.maxSteps);
     messages.push(r.msg);
@@ -246,7 +268,7 @@ async function responder(pergunta, foco, emit, { canal = "", semHistorico = fals
     if (saida) {
       if (ctx.fila.length) saida.fala = [saida.fala.trim(), /aguard/i.test(saida.fala) ? "" : "Ficou aguardando.", temCodigo() ? "Para autorizar, diga aprovar e o seu código, ou use o botão." : "Aprove pelo botão, ou crie um código em Aprovações para autorizar por voz."].filter(Boolean).join(" ");
       // no WhatsApp só o texto dos blocos vai: o aviso de aprovação precisa estar neles
-      if (ctx.fila.length && canal) saida.blocos = [...saida.blocos, { t: "sum", html: avisoDeAprovacao(ctx.fila, ler("aprovacoes").filter((p) => p.situacao === "pendente"), temCodigo()) }];
+      if (ctx.fila.length && canal && !canal.startsWith("tel:")) saida.blocos = [...saida.blocos, { t: "sum", html: avisoDeAprovacao(ctx.fila, ler("aprovacoes").filter((p) => p.situacao === "pendente"), temCodigo()) }];
       historicos.set(chave, [...hist, { role: "user", content: pergunta }, { role: "assistant", content: lembrancaDaResposta(saida) }].slice(-20));
       return saida;
     }
@@ -309,25 +331,29 @@ async function aprovacaoPorFrase(frase) {
 // Com a Kokoro instalada em voz/, a fala é gerada neste computador, sem limite. Senão, usa o Gemini.
 const PY = path.join(DIR, "voz", ".venv", "bin", "python");
 const vozLocal = () => E.PRIMARIOS_VOZ !== "gemini" && existsSync(PY) && existsSync(path.join(DIR, "voz", "kokoro-v1.0.onnx"));
-let motor = null;
-function ligarMotor() {
-  if (motor) return motor;
-  const p = spawn(PY, [path.join(DIR, "voz", "falar.py")], { stdio: ["pipe", "pipe", "inherit"] });
-  const m = { p, pendentes: new Map(), n: 0 };
-  const cair = () => { if (motor === m) motor = null; for (const x of m.pendentes.values()) x.reject(new Error("A voz local parou. A resposta está escrita na tela.")); m.pendentes.clear(); };
-  createInterface({ input: p.stdout }).on("line", (l) => {
-    let r; try { r = JSON.parse(l); } catch { return; }
-    const x = m.pendentes.get(r.id); if (!x) return; m.pendentes.delete(r.id);
-    if (r.wav) x.resolve(Buffer.from(r.wav, "base64")); else x.reject(new Error("Não consegui gerar a voz desta frase."));
-  });
-  p.on("exit", cair); p.on("error", cair); p.stdin.on("error", cair);
-  return (motor = m);
+// Um processo Python por serviço (fala e transcrição): um pedido JSON por linha.
+function criarMotor(script, campo) {
+  let atual = null;
+  const ligar = () => {
+    if (atual) return atual;
+    const p = spawn(PY, [path.join(DIR, "voz", script)], { stdio: ["pipe", "pipe", "inherit"] });
+    const m = { p, pendentes: new Map(), n: 0 };
+    const cair = () => { if (atual === m) atual = null; for (const x of m.pendentes.values()) x.reject(new Error("A voz local parou. A resposta está escrita na tela.")); m.pendentes.clear(); };
+    createInterface({ input: p.stdout }).on("line", (l) => {
+      let r; try { r = JSON.parse(l); } catch { return; }
+      const x = m.pendentes.get(r.id); if (!x) return; m.pendentes.delete(r.id);
+      if (typeof r[campo] === "string") x.resolve(r[campo]); else x.reject(new Error("Não consegui processar o áudio desta frase."));
+    });
+    p.on("exit", cair); p.on("error", cair); p.stdin.on("error", cair);
+    return (atual = m);
+  };
+  process.on("exit", () => atual?.p.kill());
+  return (pedido) => { const m = ligar(), id = ++m.n; return new Promise((resolve, reject) => { m.pendentes.set(id, { resolve, reject }); m.p.stdin.write(JSON.stringify({ id, ...pedido }) + "\n"); }); };
 }
-function falarLocal(texto, voz) {
-  const m = ligarMotor(), id = ++m.n;
-  return new Promise((resolve, reject) => { m.pendentes.set(id, { resolve, reject }); m.p.stdin.write(JSON.stringify({ id, texto, voz }) + "\n"); });
-}
-process.on("exit", () => motor?.p.kill());
+const pedirFala = criarMotor("falar.py", "wav"), pedirTexto = criarMotor("ouvir.py", "texto");
+const falarLocal = async (texto, voz) => Buffer.from(await pedirFala({ texto, voz }), "base64");
+const ouvidoLocal = () => existsSync(PY) && existsSync(path.join(DIR, "voz", "whisper-small", "model.bin"));
+const transcrever = (pcm) => pedirTexto({ pcm });
 // Duas vozes com nome próprio. Cada uma é sempre a mesma voz do Gemini, para não mudar no meio da conversa.
 const VOZES = { primarias: { nome: "Primárias", gemini: "Sulafat" }, primarios: { nome: "Primários", gemini: "Charon" } };
 function wav(pcm, hz = 24000) {
@@ -373,6 +399,19 @@ async function responderCliente(pergunta, liberado) {
 }
 const canalWhats = criarCanal({ responderCliente, ler, gravar, auditar, chamar, ativoNoServidor: live, // o código de aprovação é conferido aqui no servidor e nunca vai para a IA
   perguntar: async (q, chave, semHistorico) => (chave.startsWith("whats:") && (await aprovacaoPorFrase(q))) || responder(q, null, () => {}, { canal: chave, semHistorico }) });
+/** Um turno da ligação: as mesmas regras e ferramentas do site; devolve o que será falado. */
+async function responderNaLigacao(texto, conversaId) {
+  const s = await responder(texto, null, () => {}, { canal: `tel:${conversaId}` });
+  const escrito = s.blocos.filter((b) => b?.t === "sum").map((b) => String(b.html).replace(/<[^>]+>|\*/g, "")).join(" ").trim();
+  return (escrito || s.fala).slice(0, 450);
+}
+const lembretes = criarLembretes({ ler, gravar, auditar, chamar, ativoNoServidor: live, falar: (t) => falarLocal(t, "primarios"), transcrever: ouvidoLocal() ? transcrever : null, responder: responderNaLigacao, autorizadas: () => canalWhats.estado().conversas ?? [] });
+const relatorio = criarRelatorio({ ler, gravar, auditar, chamar, ativoNoServidor: live, autorizadas: () => canalWhats.estado().conversas ?? [],
+  ligar: (fala, conversaId) => {
+    if (!vozLocal()) throw new Error("a voz local não está instalada");
+    const d = new Date(), local = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    lembretes.marcar({ quando: local, aviso: "Resumo do seu dia", conversaId, fala });
+  } });
 async function conversasDisponiveis() {
   if (!live()) return { conversas: [], envio: false };
   const r = await chamar("listar_conversas_chat", { status: "ALL", limit: 50 });
@@ -410,6 +449,8 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname.startsWith("/api/consulta/")) return send(res, 200, { dados: await consulta(url.pathname.slice(14), Object.fromEntries([...url.searchParams].map(([k, v]) => [k, k === "limit" ? Number(v) : v]))) });
       if (url.pathname === "/api/canal") return send(res, 200, { ...canalWhats.estado(), ...(await conversasDisponiveis()) });
       if (url.pathname === "/api/automacoes") return send(res, 200, canalWhats.listar());
+      if (url.pathname === "/api/lembretes") return send(res, 200, lembretes.listar());
+      if (url.pathname === "/api/relatorio") return send(res, 200, relatorio.config());
       const lista = /^\/api\/(aprovacoes|lacunas|memorias)$/.exec(url.pathname)?.[1];
       if (lista) return send(res, 200, { itens: ler(lista).reverse() });
       if (url.pathname === "/oauth/google/start" && drive.driveConfigured()) {
@@ -467,6 +508,17 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, b.acao === "rodar" ? await canalWhats.rodar(String(b.id), false) : canalWhats.mudar(b));
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
+    if (req.method === "POST" && url.pathname === "/api/lembretes") {
+      const b = await corpo(req);
+      try { lembretes.cancelar(String(b.id)); return send(res, 200, lembretes.listar()); } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (req.method === "POST" && url.pathname === "/api/relatorio") {
+      const b = await corpo(req);
+      try {
+        const c = relatorio.salvar(b);
+        return send(res, 200, b.acao === "agora" ? await relatorio.enviar() : c);
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
     if (req.method === "POST" && url.pathname === "/api/lacunas") {
       const b = await corpo(req);
       if (b.id) { const v = ler("lacunas"); const l = v.find((x) => x.id === b.id); if (l) l.situacao = "resolvida"; gravar("lacunas", v); return send(res, 200, l ?? {}); }
@@ -483,6 +535,9 @@ const server = http.createServer(async (req, res) => {
     send(res, 404, { error: "não encontrado" });
   } catch (e) { console.error(e.message); if (!res.headersSent) send(res, 500, { error: e.message }); else res.end(); }
 });
-if (vozLocal()) ligarMotor();
+if (vozLocal()) pedirFala({ texto: "pronto", voz: "primarios" }).catch(() => {}); // carrega o modelo antes da primeira frase
 setInterval(() => canalWhats.ciclo(), 6000).unref();
+// separado: uma ligação demora e não pode segurar as respostas
+setInterval(() => lembretes.ciclo(), 10_000).unref();
+setInterval(() => relatorio.ciclo(), 20_000).unref();
 server.listen(CFG.port, HOST, () => console.log(`PRIMÁRIOS em http://localhost:${CFG.port} · ${live() ? "AO VIVO (" + provider() + ")" : "DEMONSTRAÇÃO"}`));

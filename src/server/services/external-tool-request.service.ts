@@ -33,7 +33,7 @@ export async function callExternalTool(ctx: TenantContext, scopes: ReadonlySet<T
   try {
     const result = await callTool(ctx, scopes, origin, name, args);
     const state = !result.ok && (result.status ?? 500) >= 500 ? "UNKNOWN" : "DONE";
-    await db.$executeRaw`UPDATE external_tool_requests SET state=${state},result=${JSON.stringify(result)}::jsonb
+    await db.$executeRaw`UPDATE external_tool_requests SET state=${state},result=${JSON.stringify({ ...result, audio: undefined })}::jsonb
       WHERE organization_id=${ctx.organizationId}::uuid AND user_id=${ctx.userId}::uuid AND channel=${origin.via}
       AND principal_id=${principalId} AND idempotency_key=${key}`;
     return { ...result, replayed: false };

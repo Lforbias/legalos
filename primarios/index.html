@@ -253,6 +253,19 @@ function blocoWhats(w){
     :`<div class="sub" style="margin-bottom:8px">Marque só o seu número. Quem estiver marcado pode perguntar sobre o escritório inteiro. Pelo WhatsApp valem as mesmas regras do site: o que precisa de aprovação fica aguardando.</div>
       <form id="fwhats">${w.conversas.map(c=>`<div>${marca('conversa',c.id,c.nome+(c.numero?' · '+c.numero:''),marcadas.has(c.id))}</div>`).join('')}<div style="margin-top:10px">${marca('ativo','1','Responder mensagens',w.ativo)}</div><div style="margin-top:10px">${marca('clientes','1','Atender clientes vinculados',w.clientes)}<div class="sub">O cliente vinculado à conversa recebe resposta só sobre o processo dele, se o processo estiver compartilhado no Portal do Cliente. Responde sem passar pela sua aprovação.</div></div><div style="margin-top:10px"><button class="forte">Salvar</button></div></form>`;
   return bloco('WhatsApp do Primários',card(`${w.envio?'':'<div class="warn">O envio está desligado no servidor do LegalOS.</div>'}${w.erro?`<div class="bad">${esc(w.erro)}</div>`:''}${corpo}`))}
+function blocoLigacoes(itens){
+  const marcadas=itens.filter(l=>l.situacao==='marcada'||l.situacao==='ligando');
+  const feitas=itens.filter(l=>!marcadas.includes(l)).slice(0,5);
+  const linha=(l,botao)=>card(`<div class="row"><span><b>${new Date(l.quando).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})}</b> · ${esc(l.aviso)}<div class="sub">${esc(l.para)} · ${esc(l.situacao)}${l.erro?' · '+esc(l.erro):''}</div>${(l.conversa||[]).map(c=>`<div class="sub">Você: ${esc(c.voce)}</div>${c.primarios?`<div class="sub">Primários: ${esc(c.primarios)}</div>`:''}`).join('')}</span>${botao?`<button data-ligacao="${l.id}">Cancelar</button>`:''}</div>`);
+  return bloco('Ligações marcadas',(marcadas.length?marcadas.map(l=>linha(l,l.situacao==='marcada')).join(''):vazio('Nenhuma. Peça na conversa: “me ligue amanhã às 9 para lembrar da audiência”.'))+feitas.map(l=>linha(l)).join(''))}
+function blocoRelatorio(r,numeros){
+  if(!numeros.length)return bloco('Relatório do dia',card('<div class="sub">Autorize o seu número em WhatsApp do Primários para programar.</div>'));
+  return bloco('Relatório do dia',card(`<div class="sub" style="margin-bottom:8px">Agenda, tarefas, prazos, intimações, movimentações, processos novos e mensagens, listados direto do LegalOS, sem a IA resumir. Vai por escrito no WhatsApp.</div>
+   <form id="frel" style="display:grid;gap:8px"><div class="row" style="justify-content:flex-start;flex-wrap:wrap"><input class="campo" style="width:130px" type="time" name="hora" value="${esc(r.hora)}" required>${DIAS.map((d,i)=>marca('dia',i,d,r.dias.includes(i))).join('')}</div>
+   <select class="campo" name="destino">${numeros.map(c=>`<option value="${esc(c.id)}"${c.id===r.conversaId?' selected':''}>${esc(c.nome)}</option>`).join('')}</select>
+   <div>${marca('ligar','1','Ligar e falar o resumo',r.ligar)}</div><div>${marca('ativo','1','Enviar nos dias e hora acima',r.ativo)}</div>
+   <div><button class="forte">Salvar</button> <button type="button" data-rel-agora>Salvar e enviar agora</button></div></form>
+   ${r.ultima?`<div class="sub" style="margin-top:8px">Última vez: ${new Date(r.ultima.quando).toLocaleString('pt-BR')}</div>${r.ultima.erro?`<div class="bad">${esc(r.ultima.erro)}</div>`:''}<details><summary>Ver o que foi enviado</summary><div style="white-space:pre-wrap">${esc(r.ultima.texto)}</div></details>`:''}`))}
 function cartaoAutomacao(a,nomes){
   const passo=(t,v)=>`<div><div class="sub">${t}</div>${v}</div>`;
   const botao=(acao,t)=>`<button data-auto="${acao}" data-id="${a.id}">${t}</button>`;
@@ -261,6 +274,12 @@ function cartaoAutomacao(a,nomes){
     ${botao('rodar','Rodar agora')} ${botao('alternar',a.ativa?'Pausar':'Ligar')} ${botao('apagar','Apagar')}
     ${a.ultima?`<div class="sub" style="margin-top:8px">Última vez: ${new Date(a.ultima.quando).toLocaleString('pt-BR')}</div>${a.ultima.erro?`<div class="bad">${esc(a.ultima.erro)}</div>`:''}<div style="white-space:pre-wrap">${esc(a.ultima.texto)}</div>`:''}`)}
 function ligarAutomacoes(p){
+  const fr=p.querySelector('#frel');
+  if(fr){const gravar=async(acao,b)=>{if(b)b.disabled=true;
+      try{await api('/api/relatorio',{acao,hora:fr.hora.value,conversaId:fr.destino.value,ligar:fr.querySelector('[name=ligar]').checked,ativo:fr.querySelector('[name=ativo]').checked,dias:[...fr.querySelectorAll('[name=dia]:checked')].map(i=>+i.value)});await abrir('automacoes')}catch(x){aviso(x.message);if(b)b.disabled=false}};
+    fr.onsubmit=e=>{e.preventDefault();gravar('salvar')};
+    const ag=p.querySelector('[data-rel-agora]');ag.onclick=()=>{ag.textContent='Montando…';gravar('agora',ag)}}
+  p.querySelectorAll('[data-ligacao]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api('/api/lembretes',{id:b.dataset.ligacao});await abrir('automacoes')}catch(x){aviso(x.message);b.disabled=false}});
   const fw=p.querySelector('#fwhats'),fa=p.querySelector('#fauto');
   if(fw)fw.onsubmit=async e=>{e.preventDefault();
     const conversas=[...fw.querySelectorAll('[name=conversa]:checked')].map(i=>({id:i.value,nome:i.parentElement.textContent.trim()}));
@@ -275,11 +294,11 @@ function ligarAutomacoes(p){
     try{await api('/api/automacoes',{acao:b.dataset.auto,id:b.dataset.id});await abrir('automacoes')}catch(x){aviso(x.message);b.disabled=false}})}
 const TELAS={
  async automacoes(){
-  const [w,{itens}]=await Promise.all([api('/api/canal').catch(e=>({conversas:[],conversas_salvas:[],envio:true,erro:e.message})),api('/api/automacoes')]);
+  const [w,{itens},ligacoes,rel]=await Promise.all([api('/api/canal').catch(e=>({conversas:[],conversas_salvas:[],envio:true,erro:e.message})),api('/api/automacoes'),api('/api/lembretes'),api('/api/relatorio')]);
   const salvas=await api('/api/status').then(s=>s.canal);
   w.conversas_salvas=salvas.conversas;w.ativo=salvas.ativo;
   const nomes=Object.fromEntries(salvas.conversas.map(c=>[c.id,c.nome]));
-  return `<h1>Automações</h1><div class="sub">Funcionam enquanto o Primários estiver ligado neste computador.</div>${blocoWhats(w)}
+  return `<h1>Automações</h1><div class="sub">Funcionam enquanto o Primários estiver ligado neste computador.</div>${blocoWhats(w)}${blocoRelatorio(rel,salvas.conversas)}${blocoLigacoes(ligacoes.itens)}
   ${bloco('Nova automação',card(`<div style="margin-bottom:8px">${Object.keys(MODELOS).map(n=>`<button type="button" data-modelo>${n}</button>`).join(' ')}</div>
    <form id="fauto" style="display:grid;gap:8px"><input class="campo" name="nome" placeholder="Nome da automação" maxlength="80" required>
    <textarea class="campo" name="pedido" rows="3" maxlength="800" placeholder="O que ele deve fazer? Ex.: fale sobre cada processo ativo." required></textarea>

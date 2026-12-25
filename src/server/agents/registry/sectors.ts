@@ -116,6 +116,7 @@ export const TOOL_SECTOR: Readonly<Record<string, SectorKey>> = {
   ler_atendimento_email: "atendimento_whatsapp",
   // gestao_controladoria
   indicadores_escritorio: "gestao_controladoria",
+  relatorio_do_dia: "gestao_controladoria",
   produtividade_equipe: "gestao_controladoria",
   carga_equipe: "gestao_controladoria",
   propor_quadro_kanban: "gestao_controladoria",

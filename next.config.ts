@@ -14,7 +14,9 @@ const nextConfig: NextConfig = {
   // Para imagens Docker/implantação enxuta: BUILD_STANDALONE=1 npm run build, depois node .next/standalone/server.js
   ...(process.env.BUILD_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   // Baileys é ESM puro e usa módulos nativos opcionais: não pode ser empacotado.
-  serverExternalPackages: ["@whiskeysockets/baileys", "pino", "qrcode", "web-push", "playwright-core"],
+  serverExternalPackages: ["baileys", "baileys-voip", "node-datachannel", "pino", "qrcode", "web-push", "playwright-core"],
+  // a ligação carrega um .wasm e um binário nativo que o rastreio do standalone não vê sozinho
+  outputFileTracingIncludes: { "/**": ["./node_modules/baileys-voip/pkg/**", "./node_modules/node-datachannel/**"] },
   poweredByHeader: false,
   // Server Actions: o padrão do Next é 1 MB, mas a interface aceita anexos e CSV de até 8 MB. A folga cobre o multipart
   // e fica abaixo dos 10 MB que o proxy guarda em memória.
