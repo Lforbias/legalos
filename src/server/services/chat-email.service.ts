@@ -140,7 +140,7 @@ export async function sendEmailReply(ctx:TenantContext,id:string,raw:unknown) {
 export async function assistEmailReply(ctx:TenantContext,id:string,raw:unknown) {
  assertCan(ctx,"ai:use");const thread=await emailThread(ctx,id);
  const input=z.object({mode:z.enum(["reply","rewrite","translate"]),text:z.string().max(20000).default(""),language:z.string().trim().min(2).max(40).default("Português")}).parse(raw);
- if(!await chatAssistEnabled(ctx))throw new ConflictError("O copiloto do Chat está desligado.");
+ if(!await chatAssistEnabled(ctx))throw new ConflictError("As sugestões de IA do Chat estão desligadas.");
  if(!aiLimit.check(`${ctx.organizationId}:${ctx.userId}`))throw new ConflictError("Limite de seis sugestões por minuto. Aguarde.");
  if(input.mode!=="reply"&&!input.text.trim())throw new ConflictError("Escreva o texto para reescrever ou traduzir.");
  const knowledge=(await listChatResources(ctx)).filter(r=>r.kind==="KNOWLEDGE").slice(0,20);

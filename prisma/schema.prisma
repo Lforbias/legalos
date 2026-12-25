@@ -2293,6 +2293,9 @@ model WhatsappAccount {
   riskAckById        String?   @map("risk_ack_by_id") @db.Uuid
   enabled            Boolean   @default(true)
   awayEnabled        Boolean   @default(false) @map("away_enabled")
+  lastReceivedAt     DateTime? @map("last_received_at") @db.Timestamptz(3)
+  downSince          DateTime? @map("down_since") @db.Timestamptz(3)
+  downAlertedAt      DateTime? @map("down_alerted_at") @db.Timestamptz(3)
   autoAssignEnabled  Boolean   @default(true) @map("auto_assign_enabled")
   awayMessage        String?   @map("away_message")
   openFrom           String    @default("09:00") @map("open_from")
@@ -2436,12 +2439,21 @@ model WhatsappMessage {
   /// Gravada mas ainda sem os efeitos (não lida, fila, robô): o reenvio da Meta retoma daqui. Nulo = concluída.
   ingestPending   Json?     @map("ingest_pending")
   ingestClaimedAt DateTime? @map("ingest_claimed_at") @db.Timestamptz(3)
+  /// `wa_message_id` da mensagem citada.
+  replyToWaId     String?   @map("reply_to_wa_id")
+  /// Texto novo quando o remetente editou; o original fica em `body`.
+  editedBody      String?   @map("edited_body")
+  editedAt        DateTime? @map("edited_at") @db.Timestamptz(3)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(3)
+  /// {contact?: {emoji, at}, team?: {emoji, at}}
+  reactions       Json?
 
   organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   conversation WhatsappConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   author       User?                @relation("WhatsappAuthor", fields: [authorId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt])
+  @@index([organizationId, createdAt(sort: Desc)], map: "whatsapp_messages_org_created_idx")
   @@map("whatsapp_messages")
 }
 
@@ -5331,6 +5343,16 @@ model NoticeWhatsappAsk {
   @@index([organizationId, status, createdAt], map: "notice_whatsapp_asks_org_status_idx")
   @@index([waMessageId], map: "notice_whatsapp_asks_wa_message_idx")
   @@map("notice_whatsapp_asks")
+}
+
+/// Identificadores de mensagens que não pertencem ao Chat: envios do sistema (eco da conexão por QR-Code) e respostas
+/// a publicações já tratadas (para a sincronização não as processar de novo).
+model WhatsappOffchatSend {
+  waMessageId    String   @id @map("wa_message_id")
+  organizationId String   @map("organization_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("whatsapp_offchat_sends")
 }
 
 /// Mensagem do advogado para o assistente pelo WhatsApp (fila: responde fora do webhook).

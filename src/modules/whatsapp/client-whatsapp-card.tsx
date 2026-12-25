@@ -17,14 +17,15 @@ export async function ClientWhatsappCard({ ctx, client, leadId }: {
 }) {
   if (!can(ctx, "whatsapp:read") || !can(ctx, leadId ? "crm:read" : "clients:read") || (client.id && !can(ctx, "clients:read"))) return null;
 
-  const { waId, account, conversation, blocked } = await findContactWhatsapp(ctx, { clientId: client.id, leadId: leadId ?? null }, client.phone);
+  const { waId, account, conversation, blocked, restricted } = await findContactWhatsapp(ctx, { clientId: client.id, leadId: leadId ?? null }, client.phone);
   const contact = leadId ? { leadId } : client.id ? { clientId: client.id } : null;
   const needsLink = conversation && (leadId ? conversation.leadId !== leadId || conversation.clientId !== client.id : !conversation.clientId);
   const canWrite = !!account?.enabled && can(ctx, "whatsapp:write");
   const sender = account?.displayPhone ?? account?.label;
   const description = sender ? `WhatsApp do escritório · ${sender}` : "WhatsApp do escritório";
   const [opened, linked] = await Promise.all([
-    conversation ? openConversation(ctx, conversation.id) : null,
+    // Abrir a ficha é só olhar: não zera as não lidas nem manda "visualizado" ao cliente.
+    conversation ? openConversation(ctx, conversation.id, { markRead: false }) : null,
     leadId ? conversationsOfLead(ctx, leadId) : client.id ? conversationsOfClient(ctx, client.id) : [],
   ]);
   const [quick, templates] = opened && canWrite
@@ -52,6 +53,7 @@ export async function ClientWhatsappCard({ ctx, client, leadId }: {
                 key={opened.conversation.id}
                 historyCursor={opened.historyCursor}
                 embedded
+                timeZone={ctx.timezone}
                 chat={{
                   id: opened.conversation.id,
                   profilePhoto: opened.conversation.account.provider === "QR",
@@ -59,6 +61,7 @@ export async function ClientWhatsappCard({ ctx, client, leadId }: {
                   phone: formatWaId(opened.conversation.waId),
                   client: opened.conversation.client,
                   status: opened.conversation.status,
+                  blocked: opened.conversation.blocked,
                   case: opened.conversation.case,
                   cases: opened.conversation.caseLinks.map(({ case: linkedCase }) => linkedCase),
                   lead: null,
@@ -91,6 +94,8 @@ export async function ClientWhatsappCard({ ctx, client, leadId }: {
                 Cadastre um número de WhatsApp válido para conversar com o cliente.
                 {client.id && can(ctx, "clients:write") ? <> <Link className="underline" href={`/clientes/${client.id}/editar`}>Editar cadastro</Link></> : null}
               </p>
+            ) : restricted ? (
+              <p className="text-muted" data-testid="client-whatsapp-restricted">Conversa de processo sigiloso: só a equipe do processo tem acesso.</p>
             ) : blocked ? (
               <p className="text-muted">O número está vinculado à conversa de outro cliente.</p>
             ) : !account?.enabled ? (

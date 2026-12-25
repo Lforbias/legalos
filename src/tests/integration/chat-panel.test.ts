@@ -91,11 +91,8 @@ describe("LegalOS Chat — painel lateral", () => {
     expect(p.history.some((h) => h.kind === "BILLING")).toBe(false);
     expect(p.caseInfo).not.toBeNull();
     await db.case.update({ where: { id: caseId }, data: { confidential: true } });
-    const hidden = await conversationPanel(ana.ctx, convId);
-    expect(hidden.caseInfo).toBeNull();
-    expect(hidden.agenda!.tasks).toHaveLength(0);
-    expect(hidden.agenda!.deadlines).toHaveLength(0);
-    expect(hidden.agenda!.events).toHaveLength(0);
+    // Item 10 aprovado em 24/12/2026: a conversa de processo sigiloso some inteira para quem não é da equipe (antes só os blocos do processo).
+    await expect(conversationPanel(ana.ctx, convId)).rejects.toBeInstanceOf(NotFoundError);
     const owner = await conversationPanel(A.ctx, convId);
     expect(owner.caseInfo).not.toBeNull(); // quem administra continua vendo
     await db.case.update({ where: { id: caseId }, data: { confidential: false } });

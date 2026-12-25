@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import QRCode from "qrcode";
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError } from "@/lib/permissions/check";
@@ -18,7 +19,7 @@ const fmtDate = (d: Date, tz: string) => d.toLocaleString("pt-BR", { timeZone: t
 export async function sendPixToConversation(ctx: TenantContext, conversationId: string, entryId: string) {
   assertCan(ctx, "whatsapp:write");
   assertCan(ctx, "finance:write");
-  const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { id: true, clientId: true } });
+  const conv = await db.whatsappConversation.findFirst({ where: { AND: [{ id: conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true, clientId: true } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
   if (!conv.clientId) throw new ConflictError("Vincule a conversa a um cliente antes de enviar o Pix.");
   const entry = await db.financeEntry.findFirst({ where: { id: entryId, organizationId: ctx.organizationId, kind: "RECEIVABLE", canceledAt: null }, select: { id: true, clientId: true, description: true, status: true } });

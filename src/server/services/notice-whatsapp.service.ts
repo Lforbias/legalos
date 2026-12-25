@@ -9,6 +9,7 @@ import { normalizeWaId, phoneCandidates } from "@/lib/whatsapp/phone";
 import { can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { createDeadline, validateDeadline } from "./deadline.service";
+import { notify } from "./notification.service";
 import { noticeClock } from "./notice-clock.service";
 import { resolveTenantContext } from "./tenant.service";
 import { getTransport } from "./whatsapp-transport";
@@ -50,7 +51,7 @@ export async function saveWhatsappNoticePrefs(ctx: TenantContext, input: { phone
 export async function sendWhatsappNoticeTest(ctx: TenantContext) {
   const p = await getWhatsappNoticePrefs(ctx);
   if (!p.phone) throw new ValidationError("Salve o celular antes de testar.");
-  const t = await getTransport(ctx.organizationId);
+  const t = await getTransport(ctx.organizationId, undefined, { offChat: true });
   await t.sendText(p.phone, "LegalOS: teste do aviso de publicações pelo WhatsApp. Quando chegar uma publicação num processo seu, ela vem aqui com a sugestão de prazo; responda OK e o código para criar o prazo.");
 }
 
@@ -102,7 +103,7 @@ export async function sendNoticeAsk(organizationId: string, noticeId: string, us
   const ask = await db.noticeWhatsappAsk.create({ data: { organizationId, noticeId, userId, waId: pref.whatsappPhone, code, title: `${sug.kind} — ${n.case?.title ?? n.caseNumber ?? n.title}`.slice(0, 200), kind: sug.kind, startDate: canDraft && startDate ? new Date(`${startDate}T00:00:00Z`) : null, days: canDraft ? sug.days : null, countType: canDraft ? sug.countType : null, dueDate: dueDate && canDraft ? new Date(`${dueDate}T00:00:00Z`) : null, status: canDraft ? "SENT" : "INFO" } }).catch(() => null);
   if (!ask) return "SKIPPED"; // outra rodada já enviou
   try {
-    const t = await getTransport(organizationId);
+    const t = await getTransport(organizationId, undefined, { offChat: true });
     const id = await t.sendText(pref.whatsappPhone, text);
     await db.noticeWhatsappAsk.update({ where: { id: ask.id }, data: { waMessageId: id } });
     return "SENT";
@@ -138,29 +139,39 @@ export async function isNoticeAskEcho(waMessageId: string): Promise<boolean> {
  * Resposta do advogado. Devolve true quando a mensagem era resposta a uma publicação (aí ela não entra no Chat).
  * Só aceita do mesmo número que a pessoa cadastrou, para pedidos das últimas 72 h.
  */
-export async function handleNoticeReply(organizationId: string, accountId: string, waId: string, text: string | null | undefined, now = new Date()): Promise<boolean> {
+export async function handleNoticeReply(organizationId: string, accountId: string, waId: string, text: string | null | undefined, now = new Date(), sentAt?: Date, quiet = false): Promise<boolean> {
   const m = REPLY.exec(text ?? "");
   if (!m) return false;
   const cands = phoneCandidates(waId);
-  const pending = await db.noticeWhatsappAsk.findMany({ where: { organizationId, waId: { in: cands }, status: "SENT", createdAt: { gte: new Date(now.getTime() - ASK_TTL_MS) } }, orderBy: { createdAt: "desc" } });
+  const pending = await db.noticeWhatsappAsk.findMany({ where: { organizationId, waId: { in: cands }, status: "SENT", createdAt: { gte: new Date(now.getTime() - ASK_TTL_MS), ...(sentAt ? { lte: new Date(sentAt.getTime() + 60_000) } : {}) } }, orderBy: { createdAt: "desc" } });
   if (!pending.length) return false;
   const yes = !/^n/i.test(m[1]!);
   const code = m[2]?.toUpperCase();
   const target = code ? pending.find((p) => p.code === code) : pending.length === 1 ? pending[0] : null;
-  const reply = async (body: string) => {
-    try {
-      const t = await getTransport(organizationId, accountId);
-      const id = await t.sendText(waId, body);
-      await db.noticeWhatsappAsk.update({ where: { id: (target ?? pending[0]!).id }, data: { replyMessageIds: { push: id } } });
-      return id;
-    } catch (e) {
-      logger.warn("notice_whatsapp.reply_failed", { organizationId, error: e instanceof Error ? e.message : String(e) });
-      return null;
+  /** Aviso dentro do sistema: é o rastro quando nada pode (ou conseguiu) sair pelo WhatsApp, e em toda falha. */
+  const warn = async (body: string) => {
+    const asks = target ? [target] : [...new Map(pending.map((p) => [p.userId, p])).values()];
+    await notify(asks.map((a) => ({ organizationId, userId: a.userId, kind: "notice.whatsapp_reply", title: "Resposta a publicação pelo WhatsApp", body, link: `/escritorio/juridico/publicacoes/${a.noticeId}`, dedupeKey: `notice.whatsapp_reply:${a.id}:${(sentAt ?? now).getTime()}` })))
+      .catch((e) => logger.error("notice_whatsapp.notify_failed", { organizationId, error: e instanceof Error ? e.message : String(e) }));
+  };
+  const reply = async (body: string, failed = false) => {
+    let sent = false;
+    if (!quiet) {
+      // resposta recebida com atraso não dispara envio sozinho: só o aviso interno
+      try {
+        const t = await getTransport(organizationId, accountId, { offChat: true });
+        const id = await t.sendText(waId, body);
+        sent = true;
+        await db.noticeWhatsappAsk.update({ where: { id: (target ?? pending[0]!).id }, data: { replyMessageIds: { push: id } } });
+      } catch (e) {
+        logger.warn("notice_whatsapp.reply_failed", { organizationId, error: e instanceof Error ? e.message : String(e) });
+      }
     }
+    if (failed || !sent) await warn(quiet ? `Sua resposta "${(text ?? "").trim().slice(0, 40)}" chegou com atraso e nada foi enviado de volta. ${body}` : body);
   };
   if (!target && code) return false; // código que não é de publicação (pode ser do assistente)
   if (!target) {
-    await reply(code ? `Não achei a publicação ${code} pendente. Confira o código na mensagem.` : `Você tem ${pending.length} publicações esperando resposta. Responda OK ou NÃO seguido do código (ex.: OK ${pending[0]!.code}).`);
+    await reply(code ? `Não achei a publicação ${code} pendente. Confira o código na mensagem.` : `Você tem ${pending.length} publicações esperando resposta, e nenhum prazo foi criado. Responda OK ou NÃO seguido do código (ex.: OK ${pending[0]!.code}).`);
     return true;
   }
   const claimed = await db.noticeWhatsappAsk.updateMany({ where: { id: target.id, status: "SENT" }, data: { status: yes ? "APPROVING" : "REJECTED", answeredAt: now } });
@@ -169,15 +180,15 @@ export async function handleNoticeReply(organizationId: string, accountId: strin
     await reply(`Certo: não criei o prazo (${target.code}). A publicação continua na Central Judicial para tratar.`);
     return true;
   }
-  const ctx = await resolveTenantContext(target.userId, organizationId, { userAgent: "whatsapp" });
-  const n = await db.courtNotice.findFirst({ where: { id: target.noticeId, organizationId }, select: { caseId: true, publishedAt: true, sourceSystem: true } });
-  const dated = Boolean(n?.publishedAt) && ["pje", "eproc", "djen"].includes(n?.sourceSystem ?? "");
-  if (!ctx || !n?.caseId || !dated || !target.startDate || !target.dueDate || !target.days) {
-    await db.noticeWhatsappAsk.update({ where: { id: target.id }, data: { status: "FAILED", error: "Sem processo, sem prazo sugerido ou sem acesso." } });
-    await reply("Não consegui criar o prazo por aqui. Abra a publicação na Central Judicial para tratar.");
-    return true;
-  }
   try {
+    const ctx = await resolveTenantContext(target.userId, organizationId, { userAgent: "whatsapp" });
+    const n = await db.courtNotice.findFirst({ where: { id: target.noticeId, organizationId }, select: { caseId: true, publishedAt: true, sourceSystem: true } });
+    const dated = Boolean(n?.publishedAt) && ["pje", "eproc", "djen"].includes(n?.sourceSystem ?? "");
+    if (!ctx || !n?.caseId || !dated || !target.startDate || !target.dueDate || !target.days) {
+      await db.noticeWhatsappAsk.update({ where: { id: target.id }, data: { status: "FAILED", error: "Sem processo, sem prazo sugerido ou sem acesso." } });
+      await reply("Não consegui criar o prazo por aqui. Abra a publicação na Central Judicial para tratar.", true);
+      return true;
+    }
     const start = target.startDate ? dateToYmd(target.startDate) : "";
     const caseId = n.caseId;
     const dueDate = target.dueDate;
@@ -206,7 +217,7 @@ export async function handleNoticeReply(organizationId: string, accountId: strin
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await db.noticeWhatsappAsk.update({ where: { id: target.id }, data: { status: "FAILED", error: msg.slice(0, 300) } });
-    await reply(`Não consegui criar o prazo: ${msg.slice(0, 160)} Abra a publicação na Central Judicial.`);
+    await reply(`Não consegui criar o prazo: ${msg.slice(0, 160)} Abra a publicação na Central Judicial.`, true);
   }
   return true;
 }

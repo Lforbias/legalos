@@ -1,3 +1,4 @@
+import { assertConversationVisible } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
@@ -62,6 +63,7 @@ export async function setConversationLabels(ctx: TenantContext, conversationId: 
   assertCan(ctx, "whatsapp:write");
   const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { id: true } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
+  await assertConversationVisible(ctx, conversationId);
   const want = [...new Set(labelIds)];
   const labels = await db.whatsappLabel.findMany({ where: { organizationId: ctx.organizationId, id: { in: want } }, select: { id: true, name: true } });
   if (labels.length !== want.length) throw new ValidationError("Etiqueta inválida.", { labels: ["Escolha etiquetas do escritório."] });
@@ -146,6 +148,7 @@ export async function setFieldValues(ctx: TenantContext, conversationId: string,
   assertCan(ctx, "whatsapp:write");
   const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { id: true } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
+  await assertConversationVisible(ctx, conversationId);
   const ids = Object.keys(values);
   const fields = await db.whatsappField.findMany({ where: { organizationId: ctx.organizationId, id: { in: ids }, active: true }, select: { id: true, name: true, kind: true, options: true } });
   if (fields.length !== ids.length) throw new ValidationError("Campo inválido.", { fields: ["Use apenas campos ativos do escritório."] });
@@ -171,6 +174,7 @@ export async function setFieldValues(ctx: TenantContext, conversationId: string,
 /** Etiquetas e valores da conversa, para a tela. */
 export async function conversationMeta(ctx: TenantContext, conversationId: string) {
   assertCan(ctx, "whatsapp:read");
+  await assertConversationVisible(ctx, conversationId);
   const [labels, values] = await Promise.all([
     db.whatsappConversationLabel.findMany({ where: { conversationId, organizationId: ctx.organizationId }, select: { labelId: true } }),
     db.whatsappFieldValue.findMany({ where: { conversationId, organizationId: ctx.organizationId }, select: { fieldId: true, value: true } }),

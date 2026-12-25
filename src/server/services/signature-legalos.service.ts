@@ -688,7 +688,7 @@ export async function shareSealedWithClient(requestId: string, organizationId: s
     } else if (channel === "WHATSAPP" && client.phone) {
       const waId = normalizeWaId(client.phone);
       if (waId) {
-        try { await (await getTransport(organizationId)).sendText(waId, text); delivered = true; } catch (e) {
+        try { await (await getTransport(organizationId, undefined, { offChat: true })).sendText(waId, text); delivered = true; } catch (e) {
           logger.warn("signature.legalos.client_notice_failed", { requestId, organizationId, err: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
         }
       }

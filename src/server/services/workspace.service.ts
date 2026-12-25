@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { assertCan, can, type TenantContext } from "@/server/context";
@@ -40,7 +41,7 @@ export async function getClientWorkspace(ctx: TenantContext, clientId: string) {
   const documentAccess = documentVisibilityWhere(ctx);
   const docsWhere = { AND: [{ organizationId: org, deletedAt: null }, relation, visibleLink, documentAccess ?? { id: { in: [] as string[] } }] };
   const noticesWhere = { organizationId: org, deletedAt: null, case: relatedCase };
-  const chatsWhere = { AND: [{ organizationId: org }, relation, visibleLink] };
+  const chatsWhere = { AND: [{ organizationId: org }, relation, visibleLink, conversationVisibility(ctx)] };
   // Financial entries store raw IDs, not Prisma client/case relations.
   const directFinance = can(ctx, "finance:read") ? await db.financeEntry.findMany({ where: { organizationId: org, clientId, caseId: { not: null } }, distinct: ["caseId"], select: { caseId: true } }) : [];
   const financeCases = can(ctx, "finance:read") ? await db.case.findMany({ where: { AND: [cv, { OR: [{ parties: { some: { organizationId: org, clientId } } }, { id: { in: directFinance.map(f => f.caseId!).filter(Boolean) } }] }] }, select: { id: true, parties: { where: { organizationId: org, clientId }, select: { id: true } } } }) : [];

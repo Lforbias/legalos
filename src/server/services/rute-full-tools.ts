@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
 import { formatYmd, isYmd, todayYmd } from "@/lib/dates/ymd";
@@ -189,7 +190,7 @@ const READS: ToolDef[] = [
   }),
   // Atendimento
   read("transcrever_audio_chat", "Transcrever áudio do Chat", "whatsapp:read", "Transcreve um áudio recebido no Chat/WhatsApp (id da mensagem em ler_conversa_chat, tipo audio). Usa IA do escritório e consome créditos na primeira vez; depois devolve a transcrição guardada. Exige transcrição ligada nas configurações do Chat.", z.object({ messageId: z.uuid() }), async (ctx, a) => {
-    const m = await db.whatsappMessage.findFirst({ where: { id: a.messageId, organizationId: ctx.organizationId, conversation: { OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] } }, select: { id: true } });
+    const m = await db.whatsappMessage.findFirst({ where: { id: a.messageId, organizationId: ctx.organizationId, conversation: { OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }], AND: [conversationVisibility(ctx)] } }, select: { id: true } });
     if (!m) throw new NotFoundError("Mensagem não encontrada.");
     const r = await transcribeMessage(ctx, m.id);
     return { mensagem_id: m.id, transcricao: r.text, ja_existia: r.cached };

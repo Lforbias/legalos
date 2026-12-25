@@ -5,6 +5,9 @@ vi.mock("@/server/services/whatsapp-transport", () => ({
   getTransport: async () => ({ provider: "QR", accountId: "acc", sendText: async (to: string, body: string) => { sent.push({ to, body }); return `qr:agent:${sent.length}`; }, sendFile: async () => "x" }),
 }));
 
+// A transcrição é simulada: o teste não pode chamar o provedor de verdade.
+vi.mock("@/server/services/service-session.service", async (original) => ({ ...(await original<object>()), transcribeAudio: async () => ({ text: "" }) }));
+
 import { db } from "@/lib/db/client";
 import { __setToolChatForTests } from "@/lib/ai/tool-chat";
 import { setOrgAiEnabled } from "@/server/services/ai.service";
@@ -52,6 +55,8 @@ describe("assistente do LegalOS no WhatsApp (IA e WhatsApp simulados)", () => {
     const m = { ...inbound(""), type: "audio", text: null, media: { mime: "audio/ogg", fetch: async () => ({ buffer: Buffer.from("ogg"), mime: "audio/ogg" }) } };
     expect(await routeToAgent({ id: "00000000-0000-4000-8000-000000000001", organizationId: A.org.id }, m)).toBe(true);
     expect((await db.whatsappAgentMessage.findUniqueOrThrow({ where: { waMessageId: m.waMessageId } })).kind).toBe("audio");
+    // espera o processamento em segundo plano, senão a resposta do áudio cai no meio do teste seguinte
+    await vi.waitFor(async () => expect(["DONE", "FAILED"]).toContain((await db.whatsappAgentMessage.findUniqueOrThrow({ where: { waMessageId: m.waMessageId } })).status), { timeout: 5000 });
   });
 
   it("outro número nunca fala com o assistente", async () => {

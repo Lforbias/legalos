@@ -1,3 +1,5 @@
+import { currentText } from "@/lib/whatsapp/message-text";
+import { assertConversationVisible, conversationVisibility } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError } from "@/lib/permissions/check";
 import { getObjectStream } from "@/lib/storage/local-storage";
@@ -26,6 +28,7 @@ async function loadConv(ctx: TenantContext, id: string) {
     select: { id: true, waId: true, contactName: true, clientId: true, caseId: true, leadId: true, client: { select: { id: true, name: true } } },
   });
   if (!c) throw new NotFoundError("Conversa não encontrada.");
+  await assertConversationVisible(ctx, c.id);
   return c;
 }
 
@@ -53,10 +56,10 @@ async function note(ctx: TenantContext, conversationId: string, body: string) {
 
 async function quoted(ctx: TenantContext, conversationId: string, messageId?: string | null): Promise<string> {
   if (!messageId) return "";
-  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, conversationId, organizationId: ctx.organizationId, direction: { not: "NOTE" } }, select: { body: true, type: true, createdAt: true, direction: true } });
+  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, conversationId, organizationId: ctx.organizationId, direction: { not: "NOTE" } }, select: { body: true, editedBody: true, deletedAt: true, type: true, createdAt: true, direction: true } });
   if (!m) throw new NotFoundError("Mensagem não encontrada.");
   const when = m.createdAt.toLocaleString("pt-BR", { timeZone: ctx.timezone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-  return `\n\nMensagem ${m.direction === "IN" ? "do cliente" : "do escritório"} (WhatsApp, ${when}): «${(m.body ?? `[${m.type}]`).replace(/\s+/g, " ").slice(0, 600)}»`;
+  return `\n\nMensagem ${m.direction === "IN" ? "do cliente" : "do escritório"} (WhatsApp, ${when}): «${(currentText(m) ?? `[${m.type}]`).replace(/\s+/g, " ").slice(0, 600)}»`;
 }
 
 const origin = (conversationId: string) => `\n\nOrigem: conversa de WhatsApp (/atendimento?c=${conversationId}).`;
@@ -184,7 +187,7 @@ export async function createLeadFromConversation(ctx: TenantContext, conversatio
   if (c.clientId) throw new ConflictError("Esta pessoa já é cliente.");
   if (c.leadId) throw new ConflictError("Esta conversa já está ligada a um lead.");
   const name = (i.name ?? c.contactName ?? "").trim() || `Contato ${formatWaId(c.waId)}`;
-  const phone = c.waId.startsWith("lid:") ? "" : c.waId;
+  const phone = /^(lid|bsuid):/.test(c.waId) ? "" : c.waId;
   const lead = await createLead(ctx, { ...EMPTY_LEAD, name: name.slice(0, 160).padEnd(2, " "), phone, source: "WhatsApp", interest: (i.interest ?? "").slice(0, 120), notes: `Veio pelo WhatsApp (conversa /atendimento?c=${conversationId}).` });
   await db.whatsappConversation.update({ where: { id: conversationId }, data: { leadId: lead.id } });
   await audit({ action: "whatsapp.create_lead", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { leadId: lead.id }, meta: ctx.meta });
@@ -236,7 +239,7 @@ const rowSelect = { id: true, waId: true, contactName: true, status: true, lastM
 
 export async function conversationsOfClient(ctx: TenantContext, clientId: string) {
   if (!can(ctx, "whatsapp:read")) return [];
-  return db.whatsappConversation.findMany({ where: { organizationId: ctx.organizationId, clientId }, orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 10, select: rowSelect });
+  return db.whatsappConversation.findMany({ where: { AND: [{ organizationId: ctx.organizationId, clientId }, conversationVisibility(ctx)] }, orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 10, select: rowSelect });
 }
 
 export async function conversationsOfCase(ctx: TenantContext, caseId: string) {
@@ -247,6 +250,7 @@ export async function conversationsOfCase(ctx: TenantContext, caseId: string) {
   return db.whatsappConversation.findMany({
     where: {
       organizationId: ctx.organizationId,
+      AND: [conversationVisibility(ctx)],
       OR: [
         { caseId },
         { caseLinks: { some: { caseId, organizationId: ctx.organizationId } } },
@@ -261,5 +265,5 @@ export async function conversationsOfCase(ctx: TenantContext, caseId: string) {
 
 export async function conversationsOfLead(ctx: TenantContext, leadId: string) {
   if (!can(ctx, "whatsapp:read")) return [];
-  return db.whatsappConversation.findMany({ where: { organizationId: ctx.organizationId, leadId }, orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 10, select: rowSelect });
+  return db.whatsappConversation.findMany({ where: { AND: [{ organizationId: ctx.organizationId, leadId }, conversationVisibility(ctx)] }, orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 10, select: rowSelect });
 }

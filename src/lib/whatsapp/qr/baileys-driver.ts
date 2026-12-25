@@ -14,6 +14,24 @@ const RECENT_APPEND_MS = 24 * 60 * 60_000;
 /** Conteúdo só de controle (chaves, votos, fixar, reagir): não é mensagem para a equipe. */
 const CONTROL_ONLY = new Set(["senderKeyDistributionMessage", "messageContextInfo", "encReactionMessage", "pollUpdateMessage", "pinInChatMessage", "keepInChatMessage"]);
 
+/** Valores do protocolo (`Message.ProtocolMessage.Type`). */
+const REVOKE = 0;
+const MESSAGE_EDIT = 14;
+
+/** Reação, exclusão ("apagar para todos") ou edição. Outras mensagens de protocolo são ignoradas. */
+function actionOf(content: Record<string, unknown>): QrInbound["action"] | null {
+  const reaction = content.reactionMessage as { key?: { id?: string | null }; text?: string | null } | undefined;
+  if (reaction) return reaction.key?.id ? { kind: "reaction", target: reaction.key.id, value: reaction.text || null } : null;
+  const p = content.protocolMessage as { type?: number | null; key?: { id?: string | null }; editedMessage?: Record<string, unknown> | null } | undefined;
+  if (!p?.key?.id) return null;
+  if ((p.type ?? REVOKE) === REVOKE) return { kind: "delete", target: p.key.id, value: null };
+  if (p.type !== MESSAGE_EDIT || !p.editedMessage) return null;
+  const e = p.editedMessage as Record<string, { text?: string; caption?: string } | string | undefined>;
+  const part = (k: string) => (typeof e[k] === "object" ? (e[k] as { text?: string; caption?: string }) : undefined);
+  const value = (typeof e.conversation === "string" && e.conversation) || part("extendedTextMessage")?.text || part("imageMessage")?.caption || part("videoMessage")?.caption || part("documentMessage")?.caption;
+  return value ? { kind: "edit", target: p.key.id, value } : null;
+}
+
 export const baileysDriver: QrDriver = {
   async connect({ accountId, kv, onEvent }) {
     const B = await import("@whiskeysockets/baileys");
@@ -59,9 +77,22 @@ export const baileysDriver: QrDriver = {
     });
     sock.ev.on("messages.update", (list) => {
       for (const { key, update } of list) {
-        if (!key.fromMe || !key.id) continue;
+        if (!key.id) continue;
         const s = statusFromProto(update.status as number | undefined);
-        if (s) emit({ type: "status", id: key.id, status: s });
+        if (!s) continue;
+        if (key.fromMe) emit({ type: "status", id: key.id, status: s });
+        else if (s === "read") {
+          // Aviso de leitura de outro aparelho do próprio escritório sobre uma mensagem recebida.
+          const chat = chatFromKey(keyOf({ remoteJid: key.remoteJid }));
+          if (chat) emit({ type: "read", chat, id: key.id });
+        }
+      }
+    });
+    sock.ev.on("chats.update", (list) => {
+      for (const c of list) {
+        if (c.unreadCount !== 0 || !c.id) continue;
+        const chat = chatFromKey(keyOf({ remoteJid: c.id }));
+        if (chat) emit({ type: "read", chat });
       }
     });
     /** Identificador oculto (@lid) → número, aprendido no histórico e nos avisos do WhatsApp: evita a mesma pessoa em duas conversas. */
@@ -89,7 +120,12 @@ export const baileysDriver: QrDriver = {
           if (!historical && !m.key.fromMe) logger.warn("whatsapp.qr_message_without_content", { messageId: m.key.id, stubType: m.messageStubType ?? null });
           return null;
         }
-        if (content.protocolMessage || content.reactionMessage) return null;
+        if (content.protocolMessage || content.reactionMessage) {
+          const action = actionOf(content);
+          const at = Number(m.messageTimestamp ?? 0);
+          if (!action || (historical && !(at > 0))) return null;
+          return { id: m.key.id, chat, fromMe: !!m.key.fromMe, name: null, text: null, timestamp: at > 0 ? new Date(at * 1000) : new Date(), media: null, action };
+        }
         const keys = Object.keys(content).filter((k) => content[k] != null);
         if (keys.every((k) => CONTROL_ONLY.has(k))) {
           if (!historical) logger.info("whatsapp.qr_control_message", { types: keys.join(",") });
@@ -118,15 +154,16 @@ export const baileysDriver: QrDriver = {
         }
         const ts = typeof m.messageTimestamp === "number" ? m.messageTimestamp : Number(m.messageTimestamp ?? 0);
         if (historical && (!Number.isFinite(ts) || ts <= 0)) return null;
-        return { id: m.key.id, chat, fromMe: !!m.key.fromMe, name: m.key.fromMe ? null : (m.pushName ?? null), text, timestamp: ts > 0 ? new Date(ts * 1000) : new Date(), media, ...(unsupported ? { unsupported } : {}) };
+        const quotedId = Object.values(content).map((v) => (v as { contextInfo?: { stanzaId?: string | null } } | null)?.contextInfo?.stanzaId).find(Boolean);
+        return { id: m.key.id, chat, fromMe: !!m.key.fromMe, name: m.key.fromMe ? null : (m.pushName ?? null), text, timestamp: ts > 0 ? new Date(ts * 1000) : new Date(), media, ...(quotedId ? { quotedId } : {}), ...(unsupported ? { unsupported } : {}) };
       } catch (e) {
         logger.warn("whatsapp.qr_message_skipped", { error: e instanceof Error ? e.message : String(e) });
         return null;
       }
     }
 
-    // "notify" = mensagem nova (aciona atendimento). "append" = sincronizada depois: as recebidas e recentes (chegaram com a sessão
-    // caída) também acionam o atendimento; as enviadas por nós e as antigas entram como histórico.
+    // "notify" = mensagem nova (aciona atendimento). "append" = sincronizada depois: as recentes, recebidas ou enviadas pelo celular,
+    // saem em ordem como mensagem; as antigas como histórico (o serviço ainda promove o que for posterior à última conhecida).
     const historicalIds = new Set<string>();
     const emitHistory = (messages: import("@whiskeysockets/baileys").WAMessage[], contacts: { chat: string; name: string }[] = []) => {
       const batch: QrInbound[] = [];
@@ -146,7 +183,7 @@ export const baileysDriver: QrDriver = {
       let fresh = messages;
       if (type === "append") {
         const since = Date.now() - RECENT_APPEND_MS;
-        const isRecent = (m: (typeof messages)[number]) => !m.key.fromMe && Number(m.messageTimestamp ?? 0) * 1000 >= since;
+        const isRecent = (m: (typeof messages)[number]) => Number(m.messageTimestamp ?? 0) * 1000 >= since;
         fresh = messages.filter(isRecent).sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp));
         emitHistory(messages.filter((m) => !isRecent(m)));
       }

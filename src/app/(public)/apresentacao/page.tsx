@@ -41,7 +41,7 @@ const CHAPTERS: Chapter[] = [
     id: "atendimento", n: "05", kicker: "Atendimento", color: DEPARTMENTS.atendimento.color,
     title: "WhatsApp e e-mail ligados ao processo.",
     text: "A equipe atende em fila, com etiquetas e respostas rápidas. Ao lado da conversa aparecem o cliente, o processo, as tarefas e o financeiro, e dá para criar tarefa ou prazo na hora.",
-    points: ["API oficial da Meta ou conexão por QR-Code", "Filas, atribuição, notas internas e SLA", "Copiloto que sugere a resposta; a equipe revisa", "Campanhas com aprovação, opt-out e agendamento"],
+    points: ["API oficial da Meta ou conexão por QR-Code", "Filas, atribuição, notas internas e SLA", "Campanhas com aprovação, opt-out e agendamento"],
     image: "/apresentacao/atendimento.webp", alt: "Conversa de WhatsApp no LegalOS com o painel do cliente ao lado",
   },
   {

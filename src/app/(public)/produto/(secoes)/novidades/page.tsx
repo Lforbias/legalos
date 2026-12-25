@@ -3,7 +3,7 @@ import Link from "next/link";
 import { SectionTitle } from "../../_parts";
 export const metadata:Metadata={title:"Novidades do LegalOS",description:"As entregas recentes do LegalOS Chat e do espaço público, com condições de uso e próximos passos."};
 const CHAT=[
- ["Copiloto no atendimento","Sugestões de resposta, reescrita no tom do escritório e tradução no WhatsApp e no e-mail. A equipe revisa o texto, escolhe o que usar e confirma o envio."],
+ ["Copiloto no e-mail","Sugestões de resposta, reescrita no tom do escritório e tradução no e-mail. A equipe revisa o texto, escolhe o que usar e confirma o envio."],
  ["Conhecimento do escritório","Base de orientações aprovada pela equipe para apoiar as sugestões. No WhatsApp, a IA também sugere fila, etiquetas, prioridade operacional e motivo de encerramento, com confirmação humana."],
  ["Rotinas mais organizadas","Macros para ações internas, listas filtradas salvas, protocolo por conversa e aviso quando outro colega está no mesmo atendimento ou escrevendo no WhatsApp."],
  ["Campanhas com conferência","Filtros por etiqueta e situação do cliente, importação de destinatários e agendamento. Rascunho, aprovação humana, interruptor e envio em lotes continuam obrigatórios."],

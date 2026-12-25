@@ -1,3 +1,5 @@
+import { chatContactBlocked } from "./chat-contact-control.service";
+import { conversationVisibility, usersWithConversationAccess } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ValidationError } from "@/lib/permissions/check";
@@ -23,7 +25,7 @@ export async function getSla(ctx: TenantContext) {
   const org = ctx.organizationId;
   const [s, recent] = await Promise.all([
     db.whatsappSlaSettings.findUnique({ where: { organizationId: org } }),
-    db.whatsappSlaAlert.findMany({ where: { organizationId: org }, orderBy: { createdAt: "desc" }, take: RECENT_LIMIT, select: { id: true, createdAt: true, recipients: true, conversationId: true, conversation: { select: { contactName: true, waId: true, client: { select: { name: true } } } } } }),
+    db.whatsappSlaAlert.findMany({ where: { organizationId: org, conversation: conversationVisibility(ctx) }, orderBy: { createdAt: "desc" }, take: RECENT_LIMIT, select: { id: true, createdAt: true, recipients: true, conversationId: true, conversation: { select: { contactName: true, waId: true, client: { select: { name: true } } } } } }),
   ]);
   return {
     enabled: s?.enabled ?? false,
@@ -69,11 +71,12 @@ export async function runSlaCheck(now = new Date()): Promise<SlaRunResult> {
       const floor = new Date(now.getTime() - MAX_AGE_MS);
       const convs = await db.whatsappConversation.findMany({
         where: { organizationId: s.organizationId, status: "OPEN", lastInboundAt: { lte: limit, gte: floor } },
-        select: { id: true, assignedToId: true, lastInboundAt: true, contactName: true, waId: true, client: { select: { name: true } }, botSession: { select: { state: true } } },
+        select: { id: true, accountId: true, assignedToId: true, lastInboundAt: true, contactName: true, waId: true, client: { select: { name: true } }, botSession: { select: { state: true } } },
         take: 200,
       });
       for (const c of convs) {
         const inboundAt = c.lastInboundAt!;
+        if (await chatContactBlocked(s.organizationId, c.accountId, c.waId)) continue;
         // Já respondido por uma pessoa depois da mensagem do cliente?
         const answered = await db.whatsappMessage.count({ where: { conversationId: c.id, direction: "OUT", automatic: false, createdAt: { gt: inboundAt } } });
         if (answered) continue;
@@ -82,6 +85,9 @@ export async function runSlaCheck(now = new Date()): Promise<SlaRunResult> {
         const ids = new Set<string>();
         if (s.notifyAssignee && c.assignedToId) ids.add(c.assignedToId);
         if (s.escalateUserId) ids.add(s.escalateUserId);
+        const allowed = await usersWithConversationAccess(s.organizationId, c.id, [...ids]);
+        ids.clear();
+        for (const id of allowed) ids.add(id);
         if (!ids.size) { out.noRecipient++; continue; }
         try {
           await db.whatsappSlaAlert.create({ data: { organizationId: s.organizationId, conversationId: c.id, inboundAt, recipients: ids.size } });

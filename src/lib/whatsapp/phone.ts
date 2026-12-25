@@ -46,6 +46,7 @@ export function waIdVariants(waId: string): string[] {
 
 export function formatWaId(waId: string): string {
   if (waId.startsWith("lid:")) return `Contato sem telefone visível (…${onlyDigits(waId).slice(-4)})`;
+  if (waId.startsWith("bsuid:")) return "Contato sem telefone visível";
   const d = onlyDigits(waId);
   if (d.startsWith("55") && (d.length === 13 || d.length === 12)) {
     const ddd = d.slice(2, 4);

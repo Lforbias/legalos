@@ -75,7 +75,7 @@ type Vars = { link: { name: string; title: string; url: string }; code: { code: 
  */
 export async function sendSignatureWhatsapp<K extends keyof Vars>(organizationId: string, waId: string, kind: K, vars: Vars[K], text: string): Promise<WaSendResult> {
   try {
-    const tr = await getTransport(organizationId);
+    const tr = await getTransport(organizationId, undefined, { offChat: true });
     if (tr.provider === "META" && tr.sendTemplate) {
       const tpl = await approvedTemplate(organizationId, SIGNATURE_TEMPLATES[kind].name);
       if (tpl) {

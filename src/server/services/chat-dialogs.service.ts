@@ -8,6 +8,7 @@ import { normalizeWaId } from "@/lib/whatsapp/phone";
 import { chatActionSchema } from "@/modules/whatsapp/automation-schema";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { usersWithConversationAccess } from "./chat-visibility";
 import { runActionsOnConversation } from "./chat-automation.service";
 import { notify } from "./notification.service";
 import { systemSendTemplate, systemSendText, windowAllowsText } from "./whatsapp.service";
@@ -268,6 +269,8 @@ export async function delegateToResponsible(organizationId: string, conversation
   if (!member) return null;
   const ok = await db.membership.findFirst({ where: { organizationId, userId: member.userId, status: "ACTIVE" }, select: { id: true } });
   if (!ok) return null;
+  // Conversa de processo sigiloso não vai para quem não a enxerga.
+  if (!(await usersWithConversationAccess(organizationId, c.id, [member.userId])).length) return null;
   const r = await db.whatsappConversation.updateMany({ where: { id: c.id, assignedToId: null }, data: { assignedToId: member.userId, assignedAt: new Date() } });
   if (r.count !== 1) return null;
   await db.whatsappMessage.create({ data: { organizationId, conversationId, direction: "NOTE", type: "text", body: "Conversa entregue ao advogado responsável pelo processo do cliente.", status: "NOTE" } }).catch(() => undefined);
