@@ -29,6 +29,8 @@ import { createClient, getClient, updateClient } from "./client.service";
 import { createEvent, deleteEvent, getEvent, updateEvent, changeEventStatus } from "./agenda.service";
 import { addTaskComment, changeTaskStatus, getTask, updateTask } from "./task.service";
 import { FULL_OPERATION_KINDS, FULL_OPERATION_SCHEMAS, executeFullOperation, isFullOperation, prepareFullOperation } from "./rute-full-operations";
+import { assertNoMask, changePreview } from "./rute-preview";
+import { OFFICE_OPERATION_KINDS, OFFICE_OPERATION_SCHEMAS, executeOfficeOperation, isOfficeOperation, prepareOfficeOperation } from "./rute-office-operations";
 import { SECTOR_OPERATION_KINDS, SECTOR_OPERATION_SCHEMAS, executeSectorOperation, isSectorOperation, prepareSectorOperation } from "./rute-sector-operations";
 
 const text = (n: number) => z.string().trim().max(n);
@@ -61,10 +63,14 @@ export const OPERATION_KINDS = {
   EVENT_CANCEL: { label: "Cancelar compromisso", risk: "HIGH", permission: "deadlines:write" },
   ...FULL_OPERATION_KINDS,
   ...SECTOR_OPERATION_KINDS,
+  ...OFFICE_OPERATION_KINDS,
 } as const satisfies Record<string, { label: string; risk: "LOW" | "HIGH"; permission: PermissionKey }>;
 export type OperationKind = keyof typeof OPERATION_KINDS;
-const changed = (id: string) => (v: Record<string, unknown>) => Object.keys(v).some(k => ![id, "expectedUpdatedAt", "targetTitle"].includes(k) && v[k] !== undefined);
-const clientFields = { name: text(160).min(2), status: z.enum(["PROSPECT", "ACTIVE", "INACTIVE"]), tags: text(300), notes: text(4000), addressCity: text(80), addressState: text(2) };
+const changed = (id: string) => (v: Record<string, unknown>) => Object.keys(v).some(k => ![id, "expectedUpdatedAt", "targetTitle", "changePreview"].includes(k) && v[k] !== undefined);
+const clientFields = { name: text(160).min(2), status: z.enum(["PROSPECT", "ACTIVE", "INACTIVE"]), tags: text(300), notes: text(4000), addressCity: text(80), addressState: text(2), tradeName: text(160), document: text(24), email: text(254), phone: text(30), birthDate: date.or(z.literal("")), addressZip: text(10), addressStreet: text(160), addressNumber: text(20), addressComplement: text(80), addressDistrict: text(80) };
+const CONTACT_KEYS = ["tradeName", "document", "email", "phone", "birthDate", "addressZip", "addressStreet", "addressNumber", "addressComplement", "addressDistrict"] as const;
+export const CLIENT_CONTACT_KEYS: readonly string[] = CONTACT_KEYS;
+const contactShape = () => Object.fromEntries(CONTACT_KEYS.map((k) => [k, clientFields[k].optional()])) as { [K in (typeof CONTACT_KEYS)[number]]: z.ZodOptional<(typeof clientFields)[K]> };
 const eventFields = { title: text(200).min(3), kind: z.enum(EVENT_KINDS), date, allDay: z.boolean(), startTime: text(5), endTime: text(5), location: text(200), description: text(2000), caseId: optionalId, clientId: optionalId };
 export const OPERATION_SCHEMAS = {
   CASE_CREATE: createCaseSchema,
@@ -82,8 +88,8 @@ export const OPERATION_SCHEMAS = {
   TASK_REPEAT: z.object({ taskId:z.uuid(), ...recurrenceSchema.shape, ...version }),
   EVENT_STATUS: z.object({ eventId:z.uuid(), status:z.enum(TASK_STATUSES), ...version }),
   WORKFLOW_RUN: z.object({packageId:z.uuid(),workflowPreview:text(12000).optional(),...runSchema.shape,...version}),
-  CLIENT_CREATE: z.object({ ...clientFields, type: z.enum(["PERSON", "COMPANY"]).default("PERSON"), status: clientFields.status.default("ACTIVE"), tags: clientFields.tags.default(""), notes: clientFields.notes.default(""), addressCity: clientFields.addressCity.default(""), addressState: clientFields.addressState.default("") }),
-  CLIENT_UPDATE: z.object({ clientId: z.uuid(), ...version, name: clientFields.name.optional(), status: clientFields.status.optional(), tags: clientFields.tags.optional(), notes: clientFields.notes.optional(), addressCity: clientFields.addressCity.optional(), addressState: clientFields.addressState.optional() }).refine(changed("clientId"), "Informe ao menos um campo para alterar."),
+  CLIENT_CREATE: z.object({ ...clientFields, ...contactShape(), type: z.enum(["PERSON", "COMPANY"]).default("PERSON"), status: clientFields.status.default("ACTIVE"), tags: clientFields.tags.default(""), notes: clientFields.notes.default(""), addressCity: clientFields.addressCity.default(""), addressState: clientFields.addressState.default("") }),
+  CLIENT_UPDATE: z.object({ clientId: z.uuid(), ...version, changePreview: text(6000).optional(), ...contactShape(), name: clientFields.name.optional(), status: clientFields.status.optional(), tags: clientFields.tags.optional(), notes: clientFields.notes.optional(), addressCity: clientFields.addressCity.optional(), addressState: clientFields.addressState.optional() }).refine(changed("clientId"), "Informe ao menos um campo para alterar."),
   TASK_UPDATE: z.object({ taskId: z.uuid(), ...version, title: text(200).min(3).optional(), description: text(4000).optional(), priority: z.enum(TASK_PRIORITIES).optional(), dueDate: date.or(z.literal("")).optional(), assigneeId: optionalId.optional() }).refine(changed("taskId"), "Informe ao menos um campo para alterar."),
   TASK_STATUS: z.object({ taskId: z.uuid(), status: z.enum(TASK_STATUSES), ...version }),
   TASK_COMMENT: z.object({ taskId: z.uuid(), body: text(2000).min(1), ...version }),
@@ -92,6 +98,7 @@ export const OPERATION_SCHEMAS = {
   EVENT_CANCEL: z.object({ eventId: z.uuid(), ...version }),
   ...FULL_OPERATION_SCHEMAS,
   ...SECTOR_OPERATION_SCHEMAS,
+  ...OFFICE_OPERATION_SCHEMAS,
 };
 
 function clientInput(c?: Awaited<ReturnType<typeof getClient>>): ClientInput {
@@ -105,6 +112,7 @@ function patch<T extends object>(base: T, p: Record<string, unknown>, fields: st
   return { ...base, ...changes };
 }
 const clientKeys = Object.keys(clientFields);
+const CLIENT_LABEL: Record<string, string> = { name: "Nome", status: "Situação", tags: "Etiquetas", notes: "Observações", addressCity: "Cidade", addressState: "UF", tradeName: "Nome fantasia", document: "CPF/CNPJ", email: "E-mail", phone: "Telefone", birthDate: "Nascimento", addressZip: "CEP", addressStreet: "Rua", addressNumber: "Número", addressComplement: "Complemento", addressDistrict: "Bairro" };
 const taskKeys = ["title", "description", "priority", "dueDate", "assigneeId"];
 const eventKeys = ["title", "kind", "date", "allDay", "startTime", "endTime", "location", "description"];
 function checkVersion(p: Record<string, unknown>, date: Date) {
@@ -115,6 +123,7 @@ function checkVersion(p: Record<string, unknown>, date: Date) {
 export async function prepareOperation(ctx: TenantContext, kind: OperationKind, p: Record<string, unknown>): Promise<{ caseId?: string | null; clientId?: string | null }> {
   if (isFullOperation(kind)) return prepareFullOperation(ctx, kind, p);
   if (isSectorOperation(kind)) return prepareSectorOperation(ctx, kind, p);
+  if (isOfficeOperation(kind)) return prepareOfficeOperation(ctx, kind, p);
   if (kind === "CASE_CREATE") return { clientId: p.clientId as string || null };
   if (kind === "LEAD_CREATE") return {};
   if (["FINANCE_ACCOUNT_CREATE", "FINANCE_CATEGORY_CREATE", "FINANCE_COST_CENTER_CREATE", "SNIPPET_CREATE", "TEMPLATE_CREATE", "BOARD_CREATE"].includes(kind)) return {};
@@ -128,8 +137,11 @@ export async function prepareOperation(ctx: TenantContext, kind: OperationKind, 
   }
   if (kind === "CLIENT_CREATE") { clientSchema.parse(patch({ ...clientInput(), type: p.type as ClientInput["type"] }, p, clientKeys)); return {}; }
   if (kind === "CLIENT_UPDATE") {
+    assertNoMask(p);
     const c = await getClient(ctx, p.clientId as string);
     clientSchema.parse(patch(clientInput(c), p, clientKeys));
+    const before = clientInput(c) as unknown as Record<string, unknown>;
+    p.changePreview = changePreview(clientKeys.filter((k) => p[k] !== undefined).map((k) => [CLIENT_LABEL[k] ?? k, before[k], p[k]]));
     p.expectedUpdatedAt = c.updatedAt.toISOString(); p.targetTitle = c.name;
     return { clientId: c.id };
   }
@@ -158,6 +170,7 @@ export async function prepareOperation(ctx: TenantContext, kind: OperationKind, 
 export async function executeOperation(ctx: TenantContext, kind: OperationKind, p: Record<string, unknown>): Promise<{ type: string; id: string }> {
   if (isFullOperation(kind)) return executeFullOperation(ctx, kind, p);
   if (isSectorOperation(kind)) return executeSectorOperation(ctx, kind, p);
+  if (isOfficeOperation(kind)) return executeOfficeOperation(ctx, kind, p);
   if (kind === "CASE_CREATE") return { type: "case", id: (await createCase(ctx, createCaseSchema.parse(p))).id };
   if (kind === "LEAD_CREATE") return { type: "lead", id: (await createLead(ctx, p)).id };
 

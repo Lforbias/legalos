@@ -1,3 +1,5 @@
+import { isOfficeOperation } from "./rute-office-operations";
+import { CLIENT_CONTACT_KEYS } from "./rute-operations.service";
 import { randomInt, randomUUID } from "node:crypto";
 import { db } from "@/lib/db/client";
 import { maskSensitive } from "@/lib/ai/mask";
@@ -212,10 +214,16 @@ async function runAgent(ctx: TenantContext, provider: ToolChatProvider, text: st
     throw e;
   }
   let answer = result.text.trim() || "Não consegui montar a resposta. Pode reformular?";
-  const made = await db.aiProposal.findMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, via: "WHATSAPP", connection: conv.id, status: "PENDING", createdAt: { gte: started } }, select: { id: true, title: true, kind: true }, orderBy: { createdAt: "asc" }, take: 10 });
+  const made = await db.aiProposal.findMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, via: "WHATSAPP", connection: conv.id, status: "PENDING", createdAt: { gte: started } }, select: { id: true, title: true, kind: true, payload: true }, orderBy: { createdAt: "asc" }, take: 10 });
   if (made.length) {
     const lines = ["", "*Para gravar, confirme:*"];
     for (const p of made) {
+      // Pelo WhatsApp só se vê o título: o que muda processo, contato de cliente ou sai para fora é revisado na tela.
+      const contact = p.kind === "CLIENT_UPDATE" && CLIENT_CONTACT_KEYS.some((k) => (p.payload as Record<string, unknown>)[k] !== undefined);
+      if (isOfficeOperation(p.kind) || contact) {
+        lines.push(`• ${p.title} → revise e aprove em RUTE → Propostas, no LegalOS`);
+        continue;
+      }
       let code = code4();
       for (let i = 0; i < 5 && (await db.whatsappAgentConfirm.findFirst({ where: { organizationId: ctx.organizationId, userId: ctx.userId, code, status: "PENDING" }, select: { id: true } })); i++) code = code4();
       await db.whatsappAgentConfirm.create({ data: { organizationId: ctx.organizationId, userId: ctx.userId, proposalId: p.id, code } });

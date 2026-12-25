@@ -18,7 +18,7 @@ const ALL = new Set<ToolScope>(["read", "propose", "execute"]);
 
 const NEW_READS = ["ver_lancamento", "fluxo_de_caixa", "saldos_contas", "inadimplencia", "resultado_por_centro_custo", "listar_cobrancas_honorarios", "listar_contratos_honorarios", "a_faturar", "listar_faturas", "previsao_honorarios", "relogio_intimacao", "dossie_intimacao", "sugerir_prazo_da_intimacao", "listar_quadros", "ver_quadro", "listar_calculos", "ver_calculo", "simular_calculo", "relatorio", "jurimetria_processo", "minhas_horas", "transcrever_audio_chat"];
 const NEW_PROPOSALS = ["propor_lancamento", "propor_pagamento", "propor_cancelamento_lancamento", "propor_cobranca_honorario", "propor_fatura", "propor_contrato_honorarios", "propor_atribuicao_intimacao", "propor_vinculo_intimacao", "propor_intimacao_tratada", "propor_descarte_intimacao", "propor_validacao_prazo", "propor_cumprimento_prazo", "propor_cancelamento_prazo", "propor_atualizacao_prazo", "propor_cartao", "propor_movimento_cartao", "propor_atualizacao_cartao", "propor_etapa_oportunidade", "propor_perda_oportunidade", "propor_atividade_oportunidade", "propor_conversao_oportunidade", "propor_documento_de_modelo", "propor_calculo", "propor_contato_cliente", "propor_arquivamento_cliente", "propor_exclusao_tarefa", "propor_mensagem_cliente"];
-const NEW_EXECUTES = ["criar_lancamento", "criar_contrato_honorarios", "atribuir_intimacao", "vincular_intimacao_processo", "marcar_intimacao_tratada", "descartar_intimacao", "cumprir_prazo", "atualizar_prazo", "criar_cartao", "mover_cartao", "atualizar_cartao", "mudar_etapa_oportunidade", "marcar_oportunidade_perdida", "registrar_atividade_oportunidade", "converter_oportunidade", "gerar_documento_de_modelo", "salvar_calculo", "adicionar_contato_cliente"];
+const NEW_EXECUTES = ["atribuir_intimacao", "vincular_intimacao_processo", "criar_cartao", "mover_cartao", "atualizar_cartao", "mudar_etapa_oportunidade", "marcar_oportunidade_perdida", "registrar_atividade_oportunidade", "converter_oportunidade", "gerar_documento_de_modelo", "salvar_calculo", "adicionar_contato_cliente"];
 const HIGH = ["propor_pagamento", "propor_cancelamento_lancamento", "propor_cobranca_honorario", "propor_fatura", "propor_descarte_intimacao", "propor_validacao_prazo", "propor_cumprimento_prazo", "propor_cancelamento_prazo", "propor_conversao_oportunidade", "propor_arquivamento_cliente", "propor_exclusao_tarefa", "propor_mensagem_cliente"];
 
 describe("Catálogo completo da RUTE (financeiro, honorários, intimações, prazos, Kanban, CRM, cálculos...)", () => {
@@ -63,7 +63,7 @@ describe("Catálogo completo da RUTE (financeiro, honorários, intimações, pra
     expect((await callTool(a.ctx, PROPOSE, origin, "propor_lancamento", { kind: "RECEIVABLE", description: "Teste", amount: "abc", dueDate: "2026-12-20" })).status).toBe(422);
     expect((await callTool(a.ctx, PROPOSE, origin, "propor_pagamento", { entryId, amount: "10", paidOn: "20/11/2026", accountId })).status).toBe(422);
     expect((await callTool(a.ctx, PROPOSE, origin, "propor_mensagem_cliente", { clientId, text: "Olá", telefone: "11999990000" })).status).toBe(422);
-    expect((await callTool(a.ctx, EXECUTE, origin, "criar_lancamento", { kind: "QUALQUER", description: "x", amount: "10", dueDate: "2026-12-01" })).status).toBe(422);
+    expect((await callTool(a.ctx, EXECUTE, origin, "salvar_calculo", { kind: "QUALQUER", dados: {} })).status).toBe(422);
     expect((await callTool(a.ctx, EXECUTE, origin, "mover_cartao", { cardId: randomUUID() })).status).toBe(422);
   });
 

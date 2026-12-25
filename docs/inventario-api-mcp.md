@@ -1,5 +1,10 @@
 > Rodada operacional anterior: o catálogo então continha 52 ferramentas. A versão atual contém 82; consulte [API expandida](api-expandida.md). As tabelas a seguir preservam os registros históricos dessa rodada.
 
+> **Atualização (25/12/2026):** os números abaixo são de uma versão antiga. Hoje o catálogo é o que `capacidades` devolve.
+> Endereço recomendado para o dia a dia: `/api/mcp?modo=escritorio` (catálogo curto, só leitura e proposta).
+> Lançamento financeiro, contrato de honorários, cumprimento e alteração de prazo, descarte e tratamento de intimação não têm mais ação direta: só proposta.
+> Novas ferramentas: `como_usar_o_sistema`, `listar_assinaturas`, `audiencias_sem_resultado`, `link_para_anexar`, `propor_atualizacao_processo`, `propor_parte_processo`, `propor_resultado_audiencia`, `propor_assinatura`.
+
 ## Ampliação operacional
 
 | Consultas novas | Função |

@@ -5,7 +5,7 @@ import { isSignatureOverdue } from "@/lib/signatures/elapsed";
 import { assertCan, type TenantContext } from "@/server/context";
 import { createSignatureSchema, resolveSignatureSchema, type CreateSignatureInput } from "@/modules/signatures/schemas";
 import { audit } from "./audit.service";
-import { assertCaseVisible, logCaseEvent } from "./case.service";
+import { assertCaseVisible, logCaseEvent, hiddenCaseIds } from "./case.service";
 import { cancelProviderEnvelope } from "./assinaai.service";
 import { cancelLegalosRequest } from "./signature-legalos.service";
 import { parseHttpsUrl } from "./linked-document.service";
@@ -34,7 +34,9 @@ async function assertOwners(ctx: TenantContext, owner: { clientId?: string; case
 export async function listSignatures(ctx: TenantContext, f: SignatureFilters = {}): Promise<SignatureRow[]> {
   assertCan(ctx, "documents:read");
   await assertOwners(ctx, f);
+  const hidden = await hiddenCaseIds(ctx);
   const where: Prisma.SignatureRequestWhereInput = {
+    ...(hidden.length ? { AND: [{ OR: [{ caseId: null }, { caseId: { notIn: hidden } }] }] } : {}),
     organizationId: ctx.organizationId,
     deletedAt: null,
     ...(f.clientId ? { clientId: f.clientId } : {}),
