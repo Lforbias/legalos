@@ -42,9 +42,19 @@ export interface QrSession {
   sendMedia(chat: string, m: OutMedia): Promise<string>;
   /** Pede ao celular mensagens anteriores à mais antiga conhecida; chegam depois como evento `history`. Exige o celular online. */
   fetchOlder?(chat: string, oldest: { id: string; fromMe: boolean; timestamp: Date }, count: number): Promise<void>;
+  /** Liga para o contato. `null`: não atenderam. Só existe com LEGALOS_WHATSAPP_CALLS=1. */
+  call?(chat: string): Promise<CallHandle | null>;
   logout(): Promise<void>;
   close(): void;
 }
+
+/** Ligação atendida. O áudio é PCM 16 bits, mono, 16 kHz. */
+export type CallHandle = {
+  say(pcm: Buffer): Promise<void>;
+  listen(): Promise<Buffer>;
+  hangup(): Promise<void>;
+  ended(): boolean;
+};
 
 /** Armazenamento chave-valor do estado de autenticação (o conteúdo é cifrado antes de ir ao banco). */
 export interface AuthKv {

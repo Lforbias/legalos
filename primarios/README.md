@@ -64,3 +64,24 @@ As ferramentas `enviar_whatsapp` e `enviar_email` só existem se o servidor do L
 ## WhatsApp do Primários e automações
 
 Na tela Automações, marque o seu número: o que ele mandar para o WhatsApp do escritório é respondido pelo Primários (`canal.mjs`). Por esse caminho valem as mesmas regras do site (o que precisa de aprovação fica na fila; dá para aprovar com o código, que fica visível na conversa). Automações só consultam. Autorizar um número, ou criar uma automação que envia para ele, é a aprovação desses envios; mensagens a clientes pedidas por você continuam pedindo aprovação (o atendimento ao cliente vinculado, se ligado, não pede). Tudo roda só com o Primários ligado. Para o QR Code, o servidor do LegalOS precisa de `WHATSAPP_QR_ENABLED=1`.
+
+## Ligações marcadas
+
+Peça na conversa (site ou WhatsApp): "me ligue amanhã às 9 para lembrar da audiência". Marcar é a aprovação: na hora, o Primários liga pelo WhatsApp **para o número autorizado em Automações**, fala o aviso e desliga. Sem atender, tenta de novo em 2 minutos e depois escreve. Desligado no horário (mais de 1 hora de atraso): só escreve. A lista, com cancelamento, fica em Automações.
+
+Precisa de: `LEGALOS_MCP_SEND=1` e `LEGALOS_WHATSAPP_CALLS=1` no servidor do LegalOS, número conectado por QR-Code, chave MCP com permissão de executar e a voz local (Kokoro).
+
+A ligação usa a biblioteca `baileys-voip`, **não oficial e muito nova**: o WhatsApp pode bloquear o número.
+
+### Conversa na ligação
+
+Com a transcrição local instalada, depois do aviso o Primários ouve, responde e anota (em turnos: espere a resposta, que leva alguns segundos). Diga "tchau" para desligar. Valem as regras do site; aprovações não são feitas por telefone. O áudio não é gravado; o texto fica na lista de ligações. Limites: 12 falas e 8 minutos.
+
+    primarios/voz/.venv/bin/pip install faster-whisper
+    primarios/voz/.venv/bin/python -c "from faster_whisper import download_model; download_model('small', output_dir='primarios/voz/whisper-small')"
+
+A imagem do servidor (`primarios/Dockerfile`) já inclui a transcrição (cerca de 500 MB a mais).
+
+## Relatório do dia
+
+Em Automações, **Relatório do dia**: escolha hora, dias e o seu número. O código busca no LegalOS agenda (hoje e amanhã), suas tarefas em aberto, prazos vencidos e dos próximos 7 dias, intimações, movimentações, processos novos e mensagens de WhatsApp desde o último envio, e manda por escrito. A IA não participa. Com **Ligar** marcado, também liga e fala o resumo (só até 1 hora depois do horário). E-mail recebido não entra. Precisa do computador ligado.

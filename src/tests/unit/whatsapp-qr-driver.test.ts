@@ -6,7 +6,7 @@ import type { QrEvent } from "@/lib/whatsapp/qr/types";
 // Driver real com a biblioteca trocada por um socket falso: nada sai para a rede.
 const sock = vi.hoisted(() => ({ current: null as never as { ev: import("node:events").EventEmitter; onWhatsApp: ReturnType<typeof import("vitest").vi.fn>; sendMessage: ReturnType<typeof import("vitest").vi.fn>; readMessages: ReturnType<typeof import("vitest").vi.fn> } }));
 vi.mock("@/lib/whatsapp/qr/auth-state", () => ({ makeAuthState: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => undefined }) }));
-vi.mock("@whiskeysockets/baileys", () => ({
+vi.mock("baileys", () => ({
   fetchLatestBaileysVersion: async () => ({ version: [1, 0, 0] }),
   makeWASocket: () => sock.current,
   makeCacheableSignalKeyStore: (k: unknown) => k,

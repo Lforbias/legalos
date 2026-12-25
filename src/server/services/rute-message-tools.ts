@@ -6,6 +6,7 @@ import { sendClientEmail, sendEmailReply } from "./chat-email.service";
 import { sendToClient } from "./chat-send.service";
 import type { Origin, ToolDef } from "./rute-tools.service";
 import { sendMessage } from "./whatsapp.service";
+import { callConversation, continueCall } from "./whatsapp-call.service";
 
 /**
  * Envios externos pelo conector. Só valem para conexões MCP (o assistente embutido e os robôs de atendimento
@@ -44,6 +45,21 @@ async function whatsapp(ctx: TenantContext, raw: Record<string, unknown>, origin
   return { enviado: true, canal: "WhatsApp" };
 }
 
+const audioField = z.string().min(100).max(1_800_000);
+const callInput = z.object({ conversationId: z.uuid(), audio: audioField, conversar: z.boolean().optional() });
+async function call(ctx: TenantContext, raw: Record<string, unknown>, origin: Origin) {
+  assertExternalClient(origin);
+  const a = callInput.parse(raw);
+  return callConversation(ctx, a.conversationId, a.audio, a.conversar);
+}
+
+const speakInput = z.object({ ligacaoId: z.uuid(), audio: audioField, encerrar: z.boolean().optional() });
+async function speak(ctx: TenantContext, raw: Record<string, unknown>, origin: Origin) {
+  assertExternalClient(origin);
+  const a = speakInput.parse(raw);
+  return continueCall(ctx, a.ligacaoId, a.audio, Boolean(a.encerrar));
+}
+
 async function email(ctx: TenantContext, raw: Record<string, unknown>, origin: Origin) {
   assertExternalClient(origin);
   const a = emailInput.parse(raw);
@@ -61,4 +77,11 @@ const defs = [
   { name: "enviar_email", title: "Enviar e-mail", permission: "whatsapp:write" as const, schema: emailInput, run: email,
     description: `Envia um e-mail pela caixa do escritório: novo, para o e-mail do cadastro do cliente (clientId + subject), ou resposta num atendimento de e-mail existente (conversationId). ${APPROVAL}` },
 ];
-export const MESSAGE_TOOLS: ToolDef[] = (process.env.LEGALOS_MCP_SEND === "1" ? defs : []).map((d) => ({ ...d, scope: "execute", input: z.toJSONSchema(d.schema, { io: "input" }) as ToolDef["input"] }));
+/** Ligação tem chave própria, além da de envio: nasce desligada. */
+const callDefs = process.env.LEGALOS_WHATSAPP_CALLS === "1" ? [
+  { name: "ligar_whatsapp", title: "Ligar pelo WhatsApp", permission: "whatsapp:write" as const, schema: callInput, run: call, returnsAudio: true,
+    description: `Liga pelo WhatsApp (número conectado por QR-Code) para o contato de uma conversa existente e fala o áudio enviado (base64 de PCM 16 bits, mono, 16 kHz, até 40 s). Com conversar=true, escuta a resposta e a devolve como áudio, mantendo a ligação para falar_na_ligacao. Feita para o aplicativo conectado, que gera e entende o áudio. ${APPROVAL}` },
+  { name: "falar_na_ligacao", title: "Falar na ligação", permission: "whatsapp:write" as const, schema: speakInput, run: speak, returnsAudio: true,
+    description: `Fala o próximo áudio numa ligação aberta por ligar_whatsapp e devolve a resposta da pessoa; encerrar=true fala e desliga. ${APPROVAL}` },
+] : [];
+export const MESSAGE_TOOLS: ToolDef[] = (process.env.LEGALOS_MCP_SEND === "1" ? [...defs, ...callDefs] : []).map((d) => ({ ...d, scope: "execute", input: z.toJSONSchema(d.schema, { io: "input" }) as ToolDef["input"] }));

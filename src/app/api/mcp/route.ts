@@ -7,7 +7,8 @@ import { authenticateMcpBearer } from "@/server/services/mcp-auth.service";
 import { assertRuteOn } from "@/server/services/rute-settings.service";
 
 export const dynamic = "force-dynamic";
-const MAX_BODY = 256 * 1024;
+// o áudio de uma ligação (ligar_whatsapp) chega no corpo; sem ela, o teto continua baixo
+const MAX_BODY = process.env.LEGALOS_WHATSAPP_CALLS === "1" ? 2 * 1024 * 1024 : 256 * 1024;
 const H = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } as const;
 const ip = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown";
 const rpcError = (status: number, code: number, message: string, extra: Record<string, string> = {}) =>

@@ -8,6 +8,6 @@ services:
     env_file: .env.primarios
     volumes:
       - primarios:/data
-    mem_limit: 1500m
+    mem_limit: 3g # voz e transcrição rodam dentro do contêiner
 volumes:
   primarios:

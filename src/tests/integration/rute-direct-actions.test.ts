@@ -20,7 +20,7 @@ describe("Ações diretas com escopo explícito", () => {
   });
   it("descobre 39 ações sem ampliar escopos existentes ou o padrão OAuth", () => {
     expect(toolCatalog(a.ctx, scopes)).toHaveLength(39);
-    expect(toolCatalog(a.ctx, new Set(["read", "propose"]))).toHaveLength(180);
+    expect(toolCatalog(a.ctx, new Set(["read", "propose"]))).toHaveLength(181);
     expect(parseScopes(null)).not.toContain("mcp:execute");
     expect(parseScopes("mcp:execute")).toEqual(["mcp:execute"]);
   });

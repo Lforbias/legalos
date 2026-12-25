@@ -1,6 +1,7 @@
 import { logger } from "@/lib/logging/logger";
 import { waIdVariants } from "../phone";
 import { makeAuthState } from "./auth-state";
+import { placeCall } from "./call";
 import { chatFromKey, statusFromProto } from "./jid";
 import { jidOfChat, type MediaKind, type OutMedia, type QrDriver, type QrEvent, type QrInbound, type QrSession } from "./types";
 
@@ -34,7 +35,7 @@ function actionOf(content: Record<string, unknown>): QrInbound["action"] | null 
 
 export const baileysDriver: QrDriver = {
   async connect({ accountId, kv, onEvent }) {
-    const B = await import("@whiskeysockets/baileys");
+    const B = await import("baileys");
     const pino = (await import("pino")).default;
     const silent = pino({ level: "silent" });
     const { state, saveCreds } = await makeAuthState(kv, B as never);
@@ -68,10 +69,14 @@ export const baileysDriver: QrDriver = {
         emit({ type: "close", loggedOut: code === B.DisconnectReason.loggedOut, reason: code ? `código ${code}` : "conexão encerrada" });
       }
     });
+    // Ligação que NÓS fizemos não vira "ligação recebida/perdida" na conversa.
+    const calling = new Map<string, number>();
+    let callManager: unknown = null;
     sock.ev.on("call", calls=>{
       for(const c of calls){
         if(c.isGroup||!["offer","ringing","accept","reject","timeout","terminate"].includes(c.status))continue;
         const chat=chatFromKey({remoteJid:c.chatId||c.from,remoteJidAlt:c.callerPn});if(!chat)continue;
+        if((calling.get(chat)??0)>Date.now())continue;
         emit({type:"call",call:{id:c.id,chat,status:c.status as "offer"|"ringing"|"accept"|"reject"|"timeout"|"terminate",video:!!c.isVideo,at:c.date}});
       }
     });
@@ -110,7 +115,7 @@ export const baileysDriver: QrDriver = {
       return k;
     };
 
-    function readMessage(m: import("@whiskeysockets/baileys").WAMessage, historical = false): QrInbound | null {
+    function readMessage(m: import("baileys").WAMessage, historical = false): QrInbound | null {
       try {
         const chat = chatFromKey(keyOf(m.key as { remoteJid?: string | null; remoteJidAlt?: string | null }));
         if (!chat || !m.key.id) return null;
@@ -165,7 +170,7 @@ export const baileysDriver: QrDriver = {
     // "notify" = mensagem nova (aciona atendimento). "append" = sincronizada depois: as recentes, recebidas ou enviadas pelo celular,
     // saem em ordem como mensagem; as antigas como histórico (o serviço ainda promove o que for posterior à última conhecida).
     const historicalIds = new Set<string>();
-    const emitHistory = (messages: import("@whiskeysockets/baileys").WAMessage[], contacts: { chat: string; name: string }[] = []) => {
+    const emitHistory = (messages: import("baileys").WAMessage[], contacts: { chat: string; name: string }[] = []) => {
       const batch: QrInbound[] = [];
       for (const message of messages) {
         const parsed = readMessage(message, true);
@@ -232,6 +237,28 @@ export const baileysDriver: QrDriver = {
     };
 
     const session: QrSession = {
+      ...(process.env.LEGALOS_WHATSAPP_CALLS === "1"
+        ? {
+            async call(chat: string) {
+              if ((calling.get(chat) ?? 0) > Date.now()) throw new Error("Já há uma ligação em andamento.");
+              calling.set(chat, Date.now() + 15 * 60_000);
+              const done = () => calling.set(chat, Date.now() + 30_000); // avisos de encerramento ainda chegam depois
+              try {
+                const V = await import("baileys-voip");
+                callManager ??= V.createCallManager(sock as never);
+                const handle = await placeCall(V, callManager as never, await resolveJid(chat));
+                if (!handle) {
+                  done();
+                  return null;
+                }
+                return { ...handle, hangup: () => handle.hangup().finally(done) };
+              } catch (e) {
+                done();
+                throw e;
+              }
+            },
+          }
+        : {}),
       profilePictureUrl: (chat) => sock.profilePictureUrl(jidOfChat(chat), "preview", 4000),
       async sendText(chat, body) {
         const r = await sock.sendMessage(await resolveJid(chat), { text: body });

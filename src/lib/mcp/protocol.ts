@@ -82,7 +82,7 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
       const metaKey = meta["legalos/idempotency-key"];
       if (argumentKey !== undefined && metaKey !== undefined && argumentKey !== metaKey) return err(id, -32602, "Chaves de idempotência divergentes.");
       const r = await callExternalTool(p.ctx, p.scopes, { via: "MCP", connection: p.connection, provider: "MCP" }, p.id, name, args, argumentKey ?? metaKey);
-      return ok(id, { content: [{ type: "text", text: r.text }], isError: !r.ok, _meta: { ...(r.code ? { "legalos/error-code": r.code } : {}), ...(r.replayed !== undefined ? { "legalos/replayed": r.replayed } : {}) } });
+      return ok(id, { content: [{ type: "text", text: r.text }, ...(r.audio ? [{ type: "audio", data: r.audio, mimeType: "audio/pcm;rate=16000" }] : [])], isError: !r.ok, _meta: { ...(r.code ? { "legalos/error-code": r.code } : {}), ...(r.replayed !== undefined ? { "legalos/replayed": r.replayed } : {}) } });
     }
     case "resources/list":
       return ok(id, { resources: [] });
