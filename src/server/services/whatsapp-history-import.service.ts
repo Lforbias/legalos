@@ -7,7 +7,7 @@ import { onlyDigits, phoneCandidates } from "@/lib/whatsapp/phone";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { isUniqueViolation } from "./db-errors";
-import { ensureHistoricalConversation, ingestHistoricalMessage } from "./whatsapp-ingest.service";
+import { ensureHistoricalConversation, ingestHistoricalMessage, SAME_MESSAGE_MS } from "./whatsapp-ingest.service";
 
 export type HistoryImportReport = {
   dryRun: boolean;
@@ -126,6 +126,26 @@ export async function importHistoryCsv(ctx: TenantContext, input: { accountId: s
     for (let i = 0; i < waIds.length; i += 1000) {
       const convs = await db.whatsappConversation.findMany({ where: { accountId, waId: { in: waIds.slice(i, i + 1000) } }, select: { id: true, waId: true } });
       for (const c of convs) known.set(`${accountId}|${c.waId}`, c.id);
+    }
+  }
+  // A mesma mensagem que já veio do celular (outro identificador) não entra de novo. Cada uma casa uma vez só.
+  const taken = new Set<string>();
+  const byConversation = new Map<string, { item: ImportMessage; id: string }[]>();
+  for (const { item, account, id } of msgs) {
+    const convId = known.get(`${account.id}|${item.waId}`);
+    if (!convId || item.kind === "note" || existing.has(id)) continue;
+    byConversation.set(convId, [...(byConversation.get(convId) ?? []), { item, id }]);
+  }
+  for (const [conversationId, list] of byConversation) {
+    const times = list.map((x) => x.item.timestamp.getTime());
+    const rows = await db.whatsappMessage.findMany({
+      where: { conversationId, organizationId: ctx.organizationId, direction: { in: ["IN", "OUT"] }, waMessageId: { startsWith: "qr:" }, createdAt: { gte: new Date(Math.min(...times) - SAME_MESSAGE_MS), lte: new Date(Math.max(...times) + SAME_MESSAGE_MS) } },
+      select: { id: true, direction: true, body: true, createdAt: true },
+    });
+    for (const { item, id } of list) {
+      const distance = (r: { createdAt: Date }) => Math.abs(r.createdAt.getTime() - item.timestamp.getTime());
+      const match = rows.filter((r) => !taken.has(r.id) && r.direction === (item.fromMe ? "OUT" : "IN") && r.body === item.text && distance(r) <= SAME_MESSAGE_MS).sort((a, b) => distance(a) - distance(b))[0];
+      if (match) { taken.add(match.id); existing.add(id); }
     }
   }
   report.contacts = new Set([...pairs.values()].map((p) => p.waId)).size;

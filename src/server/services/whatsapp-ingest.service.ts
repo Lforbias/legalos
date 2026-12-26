@@ -1,3 +1,4 @@
+import { withTimeout } from "./whatsapp-media.service";
 import { applyEarlyEvents } from "./chat-message-events.service";
 import { Prisma } from "@prisma/client";
 import { FAILED_PREFIX, previewLine, safeChatPreview } from "@/lib/whatsapp/safe-preview";
@@ -39,7 +40,7 @@ export type IngestMessage = {
   noAutoReply?: boolean;
   /** Recuperada do histórico depois de uma queda: não é anunciada a integrações como mensagem recém-chegada. */
   recovered?: boolean;
-  media: { mime: string | null; filename: string | null; fetch: () => Promise<{ buffer: Buffer; mime: string }> } | null;
+  media: { mime: string | null; filename: string | null; /** Dados cifrados para baixar depois. */ ref?: string | null; fetch: () => Promise<{ buffer: Buffer; mime: string }> } | null;
 };
 
 async function matchClient(organizationId: string, waId: string, client: Pick<Prisma.TransactionClient, "$queryRaw"> = db): Promise<string | null> {
@@ -73,7 +74,7 @@ export async function findContactConversation(accountId: string, waId: string, c
 async function storeMedia(organizationId: string, media: IngestMessage["media"] | undefined) {
   if (!media) return null;
   try {
-    const f = await media.fetch();
+    const f = await withTimeout(media.fetch());
     const key = `${organizationId}/${randomUUID()}`;
     await putObject(key, f.buffer);
     return { key, mime: (media.mime ?? f.mime).slice(0, 100), size: f.buffer.length };
@@ -118,23 +119,55 @@ export async function isOffChatEcho(waMessageId: string): Promise<boolean> {
 /** Opções da importação de histórico por planilha: autor da equipe, mensagem automática (robô) e anotação interna. */
 export type HistoricalExtra = { authorId?: string | null; automatic?: boolean; note?: boolean };
 
+/** Folga entre a hora da planilha e a do celular para a mesma mensagem. */
+export const SAME_MESSAGE_MS = 90_000;
+
+/** A mensagem já veio pela planilha: passa a ter o identificador do WhatsApp (reação, edição e arquivo acham por ele). */
+async function adoptImported(tx: Prisma.TransactionClient, accountId: string, m: Omit<IngestMessage, "media" | "referral"> & { media?: IngestMessage["media"] }): Promise<boolean> {
+  if (!m.waMessageId.startsWith("qr:") || (!m.text && !m.media)) return false;
+  const found = await tx.whatsappMessage.findMany({
+    where: {
+      conversation: { accountId, waId: { in: waIdVariants(m.waId) } },
+      waMessageId: { startsWith: "csv:" },
+      direction: m.fromMe ? "OUT" : "IN",
+      createdAt: { gte: new Date(m.timestamp.getTime() - SAME_MESSAGE_MS), lte: new Date(m.timestamp.getTime() + SAME_MESSAGE_MS) },
+      ...(m.text ? { body: m.text } : { type: m.type, mediaKey: null }),
+    },
+    select: { id: true, createdAt: true },
+  });
+  const best = found.sort((a, b) => Math.abs(a.createdAt.getTime() - m.timestamp.getTime()) - Math.abs(b.createdAt.getTime() - m.timestamp.getTime()))[0];
+  if (!best) return false;
+  await tx.whatsappMessage.update({ where: { id: best.id }, data: { waMessageId: m.waMessageId, replyToWaId: m.replyTo ?? null, mediaMime: m.media?.mime ?? undefined, mediaName: m.media?.filename ?? undefined, mediaRef: m.media?.ref ?? null } });
+  return true;
+}
+
+/** A mensagem chegou de novo e o arquivo dela ainda falta: guarda os dados novos de download e zera as tentativas. */
+async function refreshMediaRef(m: Pick<IngestMessage, "waMessageId"> & { media?: IngestMessage["media"] }) {
+  if (!m.media?.ref) return;
+  await db.whatsappMessage.updateMany({ where: { waMessageId: m.waMessageId, mediaKey: null }, data: { mediaRef: m.media.ref, mediaAttempts: 0, mediaNextAt: null } });
+}
+
 /** Registra a cópia histórica sem mexer em atendimento, contadores ou automações. */
 export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" | "organizationId">, m: Omit<IngestMessage, "media" | "referral"> & { media?: IngestMessage["media"] }, extra: HistoricalExtra = {}): Promise<boolean> {
   if (Number.isNaN(m.timestamp.getTime())) return false;
   const { organizationId } = account;
   const key = { accountId: account.id, waId: m.waId };
   const label = TYPE_LABEL[m.type] ?? "Mensagem";
-  if (await db.whatsappMessage.findFirst({ where: { waMessageId: m.waMessageId }, select: { id: true } })) return false;
+  if (await db.whatsappMessage.findFirst({ where: { waMessageId: m.waMessageId }, select: { id: true } })) {
+    await refreshMediaRef(m);
+    return false;
+  }
   if (!extra.note && (await (m.fromMe ? isOffChatEcho(m.waMessageId) : isNotForChat(m.waMessageId)))) return false;
   // Mídia antiga: baixada fora da transação (pode demorar); se o WhatsApp não a tiver mais, fica só o rótulo.
-  const media = m.media ? await storeMedia(organizationId, m.media) : null;
+  const media = m.media && !m.media.ref ? await storeMedia(organizationId, m.media) : null;
   const stored = media && "key" in media ? media : null;
-  const body = m.text ?? (stored ? null : m.type === "text" ? null : `[${label}]`);
+  const body = m.text ?? (stored || m.media?.ref ? null : m.type === "text" ? null : `[${label}]`);
   const preview = previewLine(safeChatPreview(body) ?? `[${label}]`);
 
   const saved = await db.$transaction(async (tx) => {
     const duplicate = await tx.whatsappMessage.findFirst({ where: { waMessageId: m.waMessageId }, select: { id: true } });
     if (duplicate) return false;
+    if (!extra.note && (await adoptImported(tx, account.id, m))) return false;
 
     let conversation: { id: string } | null = await findContactConversation(account.id, m.waId, tx);
     if (!conversation) {
@@ -152,6 +185,7 @@ export async function ingestHistoricalMessage(account: Pick<IngestAccount, "id" 
         direction: extra.note ? "NOTE" : m.fromMe ? "OUT" : "IN", status: extra.note ? "NOTE" : m.fromMe ? "SENT" : "RECEIVED",
         type: m.type, body, createdAt: m.timestamp, replyToWaId: m.replyTo ?? null, authorId: extra.authorId ?? null, automatic: extra.automatic ?? false,
         mediaKey: stored?.key ?? null, mediaMime: stored?.mime ?? m.media?.mime ?? null, mediaName: m.media?.filename ?? null, mediaSize: stored?.size ?? null,
+        mediaRef: stored ? null : (m.media?.ref ?? null),
       },
       skipDuplicates: true,
     });
@@ -222,7 +256,9 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
     if (clientId) await db.whatsappConversation.update({ where: { id: conv.id }, data: { clientId } });
   }
 
-  const media = await storeMedia(account.organizationId, m.media);
+  // Recuperada depois de uma queda: o arquivo é baixado à parte, para não segurar a fila.
+  const later = Boolean(m.recovered && m.media?.ref);
+  const media = later ? null : await storeMedia(account.organizationId, m.media);
   const stored = media && "key" in media ? media : null;
   const mediaError = media && "error" in media ? media.error : null;
   const label = TYPE_LABEL[m.type] ?? "Mensagem";
@@ -234,6 +270,7 @@ export async function ingestMessage(account: IngestAccount, m: IngestMessage): P
       data: {
         organizationId: account.organizationId, conversationId: conv.id, direction: m.fromMe ? "OUT" : "IN", waMessageId: m.waMessageId, type: m.type, body,
         mediaKey: stored?.key ?? null, mediaMime: stored?.mime ?? m.media?.mime ?? null, mediaName: m.media?.filename ?? null, mediaSize: stored?.size ?? null,
+        mediaRef: stored ? null : (m.media?.ref ?? null),
         status: m.fromMe ? "SENT" : "RECEIVED", error: mediaError, createdAt: m.timestamp, replyToWaId: m.replyTo ?? null,
         ingestPending: pending, ingestClaimedAt: new Date(),
       },

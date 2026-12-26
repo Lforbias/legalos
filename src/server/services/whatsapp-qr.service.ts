@@ -16,6 +16,8 @@ import { audit } from "./audit.service";
 import { assertMfaEnabled } from "./mfa.service";
 import { applyStatusUpdate, findContactConversation, ingestHistoricalMessage, ingestMessage } from "./whatsapp-ingest.service";
 import { requireCertKey } from "./whatsapp-auth";
+import { drainHistory, enqueueHistory, sealText } from "./whatsapp-history-queue";
+import { fetchPendingMedia } from "./whatsapp-media.service";
 import { qrMessageId } from "./whatsapp-transport";
 
 const MAX_BACKOFF_MS = 60_000;
@@ -118,8 +120,13 @@ async function toIngest(accountId: string, msg: QrInbound, missed = false) {
     noAutoReply: missed || Date.now() - msg.timestamp.getTime() > AUTO_REPLY_MAX_AGE_MS,
     replyTo: msg.quotedId ? qrMessageId(accountId, msg.quotedId) : null,
     recovered: missed,
-    media: media ? { mime: media.mime, filename: media.filename, fetch: async () => ({ buffer: await media.download(), mime: media.mime ?? "application/octet-stream" }) } : null,
+    media: mediaOf(msg),
   });
+}
+
+/** `ref` cifrado: com ele o arquivo pode ser baixado depois, inclusive após reiniciar. */
+function mediaOf({ media }: QrInbound) {
+  return media ? { mime: media.mime, filename: media.filename, ref: media.ref ? sealText(media.ref) : null, fetch: async () => ({ buffer: await media.download(), mime: media.mime ?? "application/octet-stream" }) } : null;
 }
 
 const eventOf = (accountId: string, msg: QrInbound) => ({ ...msg.action!, target: qrMessageId(accountId, msg.action!.target), at: msg.timestamp, fromMe: msg.fromMe, waId: msg.chat });
@@ -156,8 +163,10 @@ async function handleEvent(accountId: string, live: NonNullable<ReturnType<typeo
     await startSyncMark(accountId, live);
     await setState(accountId, { qrState: "CONNECTED", qrCode: null, qrPhone: e.phone, displayPhone: e.phone, lastStatus: "OK", lastMessage: "Conectado por QR-Code (conexão não oficial).", lastCheckAt: new Date() });
     await clearDown(accountId);
+    startWork(accountId, live);
   } else if (e.type === "close") {
     stopSyncMark(live);
+    if (live.workTimer) clearInterval(live.workTimer);
     live.session?.close();
     live.session = null;
     if (e.loggedOut) {
@@ -179,52 +188,68 @@ async function handleEvent(accountId: string, live: NonNullable<ReturnType<typeo
   } else if (e.type === "read") {
     live.events = live.events.then(() => ingestRead(accountId, e.chat, e.id)).catch((err) => logger.error("whatsapp.qr_read_failed", { accountId, error: err instanceof Error ? err.message : String(err) }));
   } else if (e.type === "history") {
-    const sending = live.inflight;
-    // Mais antigas primeiro: a prévia da conversa termina na mensagem mais recente.
-    const ordered = [...e.messages].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-    // O que chegou enquanto a sessão estava fora segue a MESMA fila das mensagens ao vivo, como mensagem nova (sem resposta automática).
-    const missed = ordered.filter((m) => isMissed(live.since, m.timestamp));
-    if (missed.length) {
-      live.events = live.events.then(async () => {
-        for (const msg of missed) {
-          if (live.stopped) return;
-          await unlessEcho(live, sending, msg, () => toIngest(accountId, msg, true)).catch((err) => logger.error("whatsapp.qr_ingest_failed", { error: err instanceof Error ? err.message : String(err) }));
-        }
-      }).catch((err) => logger.error("whatsapp.qr_ingest_failed", { error: err instanceof Error ? err.message : String(err) }));
-    }
+    // Grava primeiro (o WhatsApp não reenvia), processa depois.
+    const persisted = enqueueHistory(accountId, e.messages, e.contacts ?? [], (m) => isMissed(live.since, m.timestamp));
+    persisted.catch((err) => logger.error("whatsapp.qr_history_enqueue_failed", { accountId, error: err instanceof Error ? err.message : String(err) }));
+    processQueue(accountId, live, persisted);
+    // Nome salvo na agenda do celular: só preenche conversas sem nome (não sobrescreve o que a equipe ajustou).
     const events = live.events;
     live.history = live.history.then(async () => {
-      const account = await db.whatsappAccount.findFirst({
-        where: { id: accountId, provider: "QR", enabled: true },
-        select: { id: true, organizationId: true },
-      });
-      if (!account) return;
-      for (const msg of ordered) {
-        if (live.stopped) return;
-        if (isMissed(live.since, msg.timestamp)) continue;
-        const media = msg.media;
-        await unlessEcho(live, sending, msg, () => msg.action ? applyMessageEvent(account, eventOf(accountId, msg)) : ingestHistoricalMessage(account, {
-          waMessageId: qrMessageId(accountId, msg.id),
-          waId: msg.chat,
-          contactName: msg.name,
-          type: msg.unsupported ? "unsupported" : media?.kind ?? "text",
-          text: msg.text,
-          timestamp: msg.timestamp,
-          fromMe: msg.fromMe,
-          replyTo: msg.quotedId ? qrMessageId(accountId, msg.quotedId) : null,
-          media: media ? { mime: media.mime, filename: media.filename, fetch: async () => ({ buffer: await media.download(), mime: media.mime ?? "application/octet-stream" }) } : null,
-        })).catch((err) => logger.error("whatsapp.qr_history_message_failed", { accountId, error: err instanceof Error ? err.message : String(err) }));
-      }
-      // Nome salvo na agenda do celular: só preenche conversas sem nome (não sobrescreve o que a equipe ajustou).
       await events;
       for (const c of e.contacts ?? []) {
         await db.whatsappConversation.updateMany({ where: { accountId, waId: { in: waIdVariants(c.chat) }, contactName: null }, data: { contactName: c.name.slice(0, 200) } }).catch(() => undefined);
       }
-    }).catch((err) => logger.error("whatsapp.qr_history_failed", { accountId, error: err instanceof Error ? err.message : String(err) }));
+      if (e.onDemand) answerOlderRequest(accountId, e.onDemand.requestId, e.messages.map((m) => m.chat));
+    });
   } else if (e.type === "status") {
     const acc = await db.whatsappAccount.findUnique({ where: { id: accountId }, select: { organizationId: true } });
     if (acc) await applyStatusUpdate(acc.organizationId, qrMessageId(accountId, e.id), e.status, null);
   }
+}
+
+/**
+ * Processa a fila gravada. O que chegou enquanto a sessão estava fora segue a MESMA fila das mensagens ao vivo, como
+ * mensagem nova (sem resposta automática); o resto é histórico. Os arquivos vêm depois, em fila própria.
+ */
+function processQueue(accountId: string, live: LiveEntry, ready: Promise<unknown> = Promise.resolve()) {
+  const sending = live.inflight;
+  const fail = (err: unknown) => logger.error("whatsapp.qr_history_failed", { accountId, error: err instanceof Error ? err.message : String(err) });
+  const stopped = () => live.stopped;
+  live.events = live.events.then(async () => {
+    await ready;
+    await drainHistory(accountId, true, stopped, (msg) => unlessEcho(live, sending, msg, () => toIngest(accountId, msg, true)));
+  }).catch(fail);
+  const events = live.events;
+  live.history = live.history.then(async () => {
+    await ready;
+    const account = await db.whatsappAccount.findFirst({ where: { id: accountId, provider: "QR", enabled: true }, select: { id: true, organizationId: true } });
+    if (!account) return;
+    await drainHistory(accountId, false, stopped, (msg) =>
+      unlessEcho(live, sending, msg, () => msg.action ? applyMessageEvent(account, eventOf(accountId, msg)) : ingestHistoricalMessage(account, {
+        waMessageId: qrMessageId(accountId, msg.id),
+        waId: msg.chat,
+        contactName: msg.name,
+        type: msg.unsupported ? "unsupported" : msg.media?.kind ?? "text",
+        text: msg.text,
+        timestamp: msg.timestamp,
+        fromMe: msg.fromMe,
+        replyTo: msg.quotedId ? qrMessageId(accountId, msg.quotedId) : null,
+        media: mediaOf(msg),
+      })));
+  }).catch(fail);
+  const history = live.history;
+  live.media = live.media.then(async () => {
+    await Promise.all([events, history]);
+    await fetchPendingMedia(accountId);
+  }).catch(fail);
+}
+
+/** Retoma, de tempos em tempos, o que falhou. */
+function startWork(accountId: string, live: LiveEntry) {
+  if (live.workTimer) clearInterval(live.workTimer);
+  live.workTimer = setInterval(() => { if (live.session) processQueue(accountId, live); }, Math.max(50, Number(process.env.WHATSAPP_QR_WORK_MS ?? 60_000)));
+  live.workTimer.unref?.();
+  processQueue(accountId, live);
 }
 
 async function scheduleReconnect(accountId: string, live: LiveEntry, reason: string) {
@@ -270,7 +295,7 @@ async function connectOnce(accountId: string, live: LiveEntry): Promise<void> {
 export async function startQrSession(accountId: string): Promise<void> {
   const cur = liveSessions.get(accountId);
   if (cur && !cur.stopped) return;
-  const live: LiveEntry = { session: null, stopped: false, attempts: 0, timer: null, chain: Promise.resolve(), events: Promise.resolve(), history: Promise.resolve(), lastSendAt: 0, sentIds: new Set(), since: null, inflight: Promise.resolve(), syncTimer: null };
+  const live: LiveEntry = { session: null, stopped: false, attempts: 0, timer: null, chain: Promise.resolve(), events: Promise.resolve(), history: Promise.resolve(), lastSendAt: 0, sentIds: new Set(), since: null, inflight: Promise.resolve(), syncTimer: null, media: Promise.resolve(), workTimer: null };
   liveSessions.set(accountId, live);
   await connectOnce(accountId, live);
 }
@@ -280,6 +305,7 @@ export async function stopQrSession(accountId: string, opts: { logout: boolean }
   if (live) {
     live.stopped = true;
     stopSyncMark(live);
+    if (live.workTimer) clearInterval(live.workTimer);
     if (live.timer) clearTimeout(live.timer);
     if (opts.logout) await live.session?.logout().catch(() => undefined);
     live.session?.close();
@@ -390,5 +416,46 @@ export async function requestOlderFromPhone(ctx: TenantContext, conversationId: 
   const live = liveSessions.get(conv.accountId);
   const session = live?.session;
   if (!session?.fetchOlder) throw new ConflictError("O WhatsApp não está conectado agora. Confira a conexão em Atendimento → Configurações.");
-  await session.fetchOlder(conv.waId, { id: oldest.waMessageId.slice(prefix.length), fromMe: oldest.direction === "OUT", timestamp: oldest.createdAt }, 50);
+  const request: OlderRequest = { requestId: null, accountId: conv.accountId, chat: conv.waId, askedAt: Date.now(), oldest: oldest.createdAt, answered: false };
+  olderRequests.set(conversationId, request);
+  try {
+    request.requestId = (await session.fetchOlder(conv.waId, { id: oldest.waMessageId.slice(prefix.length), fromMe: oldest.direction === "OUT", timestamp: oldest.createdAt }, 50)) || null;
+  } catch (e) {
+    olderRequests.delete(conversationId);
+    throw e;
+  }
+}
+
+/** Depois disto sem resposta, a tela avisa que o celular não respondeu. */
+const olderTimeoutMs = () => Math.max(50, Number(process.env.WHATSAPP_QR_OLDER_TIMEOUT_MS ?? 60_000));
+type OlderRequest = { requestId: string | null; accountId: string; chat: string; askedAt: number; oldest: Date; answered: boolean };
+const gOlder = globalThis as unknown as { __waOlder?: Map<string, OlderRequest> };
+const olderRequests = (gOlder.__waOlder ??= new Map<string, OlderRequest>());
+
+function answerOlderRequest(accountId: string, requestId: string | null, chats: string[]) {
+  const seen = new Set(chats.flatMap((c) => waIdVariants(c)));
+  for (const r of olderRequests.values()) {
+    if (r.accountId !== accountId) continue;
+    if ((requestId && r.requestId === requestId) || seen.has(r.chat)) r.answered = true;
+  }
+}
+
+export type OlderStatus = { state: "waiting" | "received" | "nothing" | "no_response"; count: number };
+
+/** O que aconteceu com o último pedido desta conversa. */
+export async function olderRequestStatus(ctx: TenantContext, conversationId: string): Promise<OlderStatus> {
+  assertCan(ctx, "whatsapp:read");
+  const conv = await db.whatsappConversation.findFirst({ where: { AND: [{ id: conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true } });
+  if (!conv) throw new NotFoundError("Conversa não encontrada.");
+  const request = olderRequests.get(conversationId);
+  if (!request) return { state: "no_response", count: 0 };
+  const count = await db.whatsappMessage.count({ where: { conversationId, organizationId: ctx.organizationId, createdAt: { lt: request.oldest } } });
+  const late = Date.now() - request.askedAt >= olderTimeoutMs();
+  if (request.answered) {
+    const pending = await db.whatsappHistoryQueue.count({ where: { accountId: request.accountId, chat: { in: waIdVariants(request.chat) }, attempts: 0 } });
+    if (pending && !late) return { state: "waiting", count };
+    return { state: count ? "received" : "nothing", count };
+  }
+  if (!late) return { state: "waiting", count };
+  return { state: count ? "received" : "no_response", count };
 }

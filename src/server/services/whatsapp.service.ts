@@ -96,7 +96,7 @@ async function loadConversation(ctx: TenantContext, id: string) {
 const messageSelect = {
   id: true, direction: true, type: true, body: true, mediaMime: true, mediaName: true, mediaKey: true,
   status: true, error: true, automatic: true, historical: true, createdAt: true, author: { select: { name: true } },
-  waMessageId: true, replyToWaId: true, editedBody: true, editedAt: true, deletedAt: true, reactions: true,
+  waMessageId: true, replyToWaId: true, mediaRef: true, editedBody: true, editedAt: true, deletedAt: true, reactions: true,
 } satisfies Prisma.WhatsappMessageSelect;
 
 async function readConversationPage(ctx: TenantContext, id: string, limit: number, before?: { id: string; createdAt: Date }) {
@@ -124,11 +124,11 @@ async function readConversationPage(ctx: TenantContext, id: string, limit: numbe
   const byWaId = new Map(quoted.map((q) => [q.waMessageId, q]));
   return {
     historyCursor: hasMore ? messages.at(-1)?.id ?? null : null,
-    messages: messages.reverse().map(({ mediaKey, waMessageId: _wa, replyToWaId, editedAt, deletedAt, reactions, ...m }) => {
+    messages: messages.reverse().map(({ mediaRef, mediaKey, waMessageId: _wa, replyToWaId, editedAt, deletedAt, reactions, ...m }) => {
       const q = replyToWaId ? byWaId.get(replyToWaId) : undefined;
       const r = reactions as Reactions | null;
       return {
-        ...m, hasMedia: !!mediaKey, archived: archived.has(m.id),
+        ...m, hasMedia: !!mediaKey, mediaPending: !!mediaRef && !mediaKey, archived: archived.has(m.id),
         editedAt: editedAt?.toISOString() ?? null,
         deletedAt: deletedAt?.toISOString() ?? null,
         reactions: r?.contact?.emoji || r?.team?.emoji ? { contact: r.contact?.emoji || null, team: r.team?.emoji || null } : null,

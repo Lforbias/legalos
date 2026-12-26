@@ -18,6 +18,8 @@ const CONTROL_ONLY = new Set(["senderKeyDistributionMessage", "messageContextInf
 /** Valores do protocolo (`Message.ProtocolMessage.Type`). */
 const REVOKE = 0;
 const MESSAGE_EDIT = 14;
+/** `HistorySync.HistorySyncType.ON_DEMAND`: resposta a `fetchMessageHistory`. */
+const HISTORY_ON_DEMAND = 6;
 
 /** Reação, exclusão ("apagar para todos") ou edição. Outras mensagens de protocolo são ignoradas. */
 function actionOf(content: Record<string, unknown>): QrInbound["action"] | null {
@@ -50,7 +52,8 @@ export const baileysDriver: QrDriver = {
       auth: { creds: state.creds, keys: B.makeCacheableSignalKeyStore(state.keys, silent) },
       ...(version ? { version } : {}),
       logger: silent,
-      browser: B.Browsers.macOS("Chrome"),
+      // "Desktop" faz o WhatsApp mandar mais histórico que a um navegador. Vale a partir do próximo pareamento.
+      browser: B.Browsers.macOS("Desktop"),
       markOnlineOnConnect: false,
       syncFullHistory: true,
       shouldSyncHistoryMessage: () => true,
@@ -115,6 +118,16 @@ export const baileysDriver: QrDriver = {
       return k;
     };
 
+    /** A mensagem inteira em protobuf: é o que permite baixar o arquivo mais tarde. */
+    const mediaRef = (m: import("baileys").WAMessage) => {
+      try {
+        return Buffer.from(B.proto.WebMessageInfo.encode(m as never).finish()).toString("base64");
+      } catch {
+        return undefined;
+      }
+    };
+    const download = async (m: import("baileys").WAMessage) => (await B.downloadMediaMessage(m, "buffer", {}, { logger: silent, reuploadRequest: sock.updateMediaMessage })) as Buffer;
+
     function readMessage(m: import("baileys").WAMessage, historical = false): QrInbound | null {
       try {
         const chat = chatFromKey(keyOf(m.key as { remoteJid?: string | null; remoteJidAlt?: string | null }));
@@ -143,7 +156,7 @@ export const baileysDriver: QrDriver = {
         if (kind) {
           const x = content[kind[0]] as { mimetype?: string; fileName?: string; caption?: string };
           text = x.caption ?? null;
-          media = { kind: kind[1], mime: x.mimetype ?? null, filename: x.fileName ?? null, download: async () => (await B.downloadMediaMessage(m, "buffer", {}, { logger: silent, reuploadRequest: sock.updateMediaMessage })) as Buffer };
+          media = { kind: kind[1], mime: x.mimetype ?? null, filename: x.fileName ?? null, ref: mediaRef(m), download: () => download(m) };
         } else if (typeof content.conversation === "string") text = content.conversation;
         else if (content.extendedTextMessage) text = (content.extendedTextMessage as { text?: string }).text ?? null;
         else if (content.contactMessage) text = `Contato: ${(content.contactMessage as { displayName?: string }).displayName ?? "—"}`;
@@ -170,17 +183,18 @@ export const baileysDriver: QrDriver = {
     // "notify" = mensagem nova (aciona atendimento). "append" = sincronizada depois: as recentes, recebidas ou enviadas pelo celular,
     // saem em ordem como mensagem; as antigas como histórico (o serviço ainda promove o que for posterior à última conhecida).
     const historicalIds = new Set<string>();
-    const emitHistory = (messages: import("baileys").WAMessage[], contacts: { chat: string; name: string }[] = []) => {
+    const emitHistory = (messages: import("baileys").WAMessage[], contacts: { chat: string; name: string }[] = [], onDemand?: { requestId: string | null }) => {
       const batch: QrInbound[] = [];
       for (const message of messages) {
         const parsed = readMessage(message, true);
-        if (!parsed || historicalIds.has(parsed.id)) continue;
+        // Pedido da equipe é entregue mesmo repetido: serve para recuperar arquivo que faltou.
+        if (!parsed || (!onDemand && historicalIds.has(parsed.id))) continue;
         historicalIds.add(parsed.id);
         batch.push(parsed);
       }
       // Em lotes, para a fila de gravação não segurar milhares de mensagens de uma vez.
-      for (let i = 0; i < batch.length; i += 500) emit({ type: "history", messages: batch.slice(i, i + 500), contacts: i === 0 ? contacts : [] });
-      if (!batch.length && contacts.length) emit({ type: "history", messages: [], contacts });
+      for (let i = 0; i < batch.length; i += 500) emit({ type: "history", messages: batch.slice(i, i + 500), contacts: i === 0 ? contacts : [], ...(onDemand ? { onDemand } : {}) });
+      if (!batch.length && (contacts.length || onDemand)) emit({ type: "history", messages: [], contacts, ...(onDemand ? { onDemand } : {}) });
     };
 
     sock.ev.on("messages.upsert", ({ messages, type }) => {
@@ -200,7 +214,7 @@ export const baileysDriver: QrDriver = {
       }
     });
 
-    sock.ev.on("messaging-history.set", ({ messages, contacts, chats, lidPnMappings }) => {
+    sock.ev.on("messaging-history.set", ({ messages, contacts, chats, lidPnMappings, syncType, peerDataRequestSessionId }) => {
       for (const x of lidPnMappings ?? []) learnLid(x.lid, x.pn);
       for (const c of contacts ?? []) learnLid(c.lid ?? c.id, c.phoneNumber ?? (c.id?.endsWith("@s.whatsapp.net") ? c.id : null));
       const names = new Map<string, string>();
@@ -214,7 +228,7 @@ export const baileysDriver: QrDriver = {
         if (chat && name && !names.has(chat)) names.set(chat, name);
       }
       // Mensagens com data posterior ao início da conexão chegam também como "notify"; o resto é histórico.
-      emitHistory(messages.filter((m) => Number(m.messageTimestamp ?? 0) * 1000 < syncStartedAt), [...names].map(([chat, name]) => ({ chat, name })));
+      emitHistory(messages.filter((m) => Number(m.messageTimestamp ?? 0) * 1000 < syncStartedAt), [...names].map(([chat, name]) => ({ chat, name })), Number(syncType) === HISTORY_ON_DEMAND ? { requestId: peerDataRequestSessionId ?? null } : undefined);
     });
 
     // O número do cadastro pode ter (ou não) o nono dígito: pergunta ao WhatsApp qual é o JID que existe.
@@ -275,7 +289,10 @@ export const baileysDriver: QrDriver = {
       },
       async fetchOlder(chat, oldest, count) {
         const jid = await resolveJid(chat);
-        await sock.fetchMessageHistory(Math.min(50, Math.max(1, count)), { remoteJid: jid, fromMe: oldest.fromMe, id: oldest.id }, Math.floor(oldest.timestamp.getTime() / 1000));
+        return await sock.fetchMessageHistory(Math.min(50, Math.max(1, count)), { remoteJid: jid, fromMe: oldest.fromMe, id: oldest.id }, Math.floor(oldest.timestamp.getTime() / 1000));
+      },
+      async downloadMedia(ref) {
+        return download(B.proto.WebMessageInfo.decode(Buffer.from(ref, "base64")) as never);
       },
       async logout() {
         closed = true;

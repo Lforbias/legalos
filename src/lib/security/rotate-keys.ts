@@ -96,6 +96,24 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
         failures.push(`WhatsApp QR ${q.accountId}/${q.key}: não abre com a chave de cofre antiga`);
       }
     }
+    const queued = await db.whatsappHistoryQueue.findMany({ select: { accountId: true, waMessageId: true, payloadEnc: true } });
+    for (const q of queued) {
+      try {
+        const v = sealBytes(openBytes(q.payloadEnc, old), next);
+        work.push((tx) => tx.whatsappHistoryQueue.updateMany({ where: { accountId: q.accountId, waMessageId: q.waMessageId }, data: { payloadEnc: v } }));
+      } catch {
+        failures.push(`Fila de histórico do WhatsApp ${q.accountId}: não abre com a chave de cofre antiga`);
+      }
+    }
+    const refs = await db.whatsappMessage.findMany({ where: { mediaRef: { not: null } }, select: { id: true, mediaRef: true } });
+    for (const r of refs) {
+      try {
+        const v = sealBytes(openBytes(r.mediaRef!, old), next);
+        work.push((tx) => tx.whatsappMessage.updateMany({ where: { id: r.id }, data: { mediaRef: v } }));
+      } catch {
+        failures.push(`Arquivo pendente do WhatsApp ${r.id}: não abre com a chave de cofre antiga`);
+      }
+    }
     const [courtCreds, clientCreds] = await Promise.all([db.courtCredential.findMany({ select: { id: true, secretEnc: true } }), db.clientCredential.findMany({ select: { id: true, secretEnc: true } })]);
     for (const c of courtCreds) {
       try {

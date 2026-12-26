@@ -15,9 +15,11 @@ const MAX_PCM = 16_000 * 2 * 40; // 40 segundos
 
 const IDLE_MS = 90_000, MAX_CALL_MS = 8 * 60_000;
 type Open = { handle: CallHandle; organizationId: string; userId: string; conversationId: string; startedAt: number; busy: boolean; timer?: NodeJS.Timeout };
-const g = globalThis as unknown as { __waCalls?: Map<string, Open> };
+const g = globalThis as unknown as { __waCalls?: Map<string, Open>; __waRinging?: Set<string> };
 /** Ligações atendidas, esperando a próxima fala. */
 const open = (g.__waCalls ??= new Map<string, Open>());
+/** Escritórios com uma ligação chamando: a vaga é deles antes de alguém atender. */
+const ringing = (g.__waRinging ??= new Set<string>());
 
 function decode(audioBase64: string) {
   const pcm = Buffer.from(audioBase64, "base64");
@@ -66,13 +68,18 @@ export async function callConversation(ctx: TenantContext, conversationId: strin
   const session = liveSessions.get(c.accountId)?.session;
   if (!session) throw new ConflictError("Ligação só funciona no número conectado por QR-Code, e ele precisa estar conectado.");
   if (!session.call) throw new ConflictError("Ligações estão desligadas neste servidor (LEGALOS_WHATSAPP_CALLS).");
-  if ([...open.values()].some((o) => o.organizationId === ctx.organizationId)) throw new ConflictError("Já há uma ligação em andamento.");
+  if (ringing.has(ctx.organizationId) || [...open.values()].some((o) => o.organizationId === ctx.organizationId)) throw new ConflictError("Já há uma ligação em andamento.");
   if (!limit.check(`call:${ctx.organizationId}`)) throw new ConflictError("Limite de 8 ligações por hora atingido.");
-  const handle = await session.call(c.waId);
-  await audit({ action: "whatsapp.call_placed", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { answered: Boolean(handle), conversation: converse }, meta: ctx.meta });
-  if (!handle) return { atendida: false, encerrada: true };
   const id = randomUUID();
-  open.set(id, { handle, organizationId: ctx.organizationId, userId: ctx.userId, conversationId, startedAt: Date.now(), busy: true });
+  ringing.add(ctx.organizationId);
+  try {
+    const handle = await session.call(c.waId);
+    await audit({ action: "whatsapp.call_placed", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { answered: Boolean(handle), conversation: converse }, meta: ctx.meta });
+    if (!handle) return { atendida: false, encerrada: true };
+    open.set(id, { handle, organizationId: ctx.organizationId, userId: ctx.userId, conversationId, startedAt: Date.now(), busy: true });
+  } finally {
+    ringing.delete(ctx.organizationId);
+  }
   return { atendida: true, ligacaoId: id, ...(await turn(id, pcm, converse)) };
 }
 

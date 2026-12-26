@@ -107,7 +107,7 @@ export async function CaseChatPanel({
               messages={opened.messages.map((message) => ({
                 id: message.id, direction: message.direction as "IN" | "OUT" | "NOTE", type: message.type,
                 body: message.body, mediaMime: message.mediaMime, mediaName: message.mediaName,
-                hasMedia: message.hasMedia, archived: message.archived, status: message.status, error: message.error,
+                hasMedia: message.hasMedia, mediaPending: message.mediaPending, archived: message.archived, status: message.status, error: message.error,
                 automatic: message.automatic, historical: message.historical,
                 createdAt: message.createdAt.toISOString(), authorName: message.author?.name ?? null,
                 editedBody: message.editedBody, editedAt: message.editedAt, deletedAt: message.deletedAt, reactions: message.reactions, replyTo: message.replyTo,

@@ -2,6 +2,10 @@ import type { QrSession } from "./types";
 
 /** Sessões de QR-Code vivas NESTE processo (um app só deve rodar por vez, senão o WhatsApp derruba uma das conexões). */
 type Live = { session: QrSession | null; stopped: boolean; attempts: number; timer: ReturnType<typeof setTimeout> | null; chain: Promise<unknown>; events: Promise<unknown>; history: Promise<unknown>; lastSendAt: number;
+  /** Fila de download de arquivos (não segura a gravação das mensagens). */
+  media: Promise<unknown>;
+  /** Retoma a fila de histórico e os arquivos que falharam. */
+  workTimer: ReturnType<typeof setInterval> | null;
   /** O envio que está acontecendo agora (só ele pode ter eco antes de o id ser conhecido). Nunca rejeita. */
   inflight: Promise<unknown>;
   /** Avança a marca "sincronizado até" enquanto a conexão segue de pé. */
