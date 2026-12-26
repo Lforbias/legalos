@@ -467,7 +467,7 @@ export async function syncPjeKzAcervo(opts: {
   const { linked, imported, alreadyPresent, discarded } = await importAcervo({ access, courtCode, rows: unique });
   await recordNotices({ access, courtCode, rows: expedientes.rows });
   const newNotices = await inboxPjeNotices({ ctx, target: access.target, courtCode, rows: expedientes.rows });
-  if (newNotices) await onProgress(`${newNotices} intimação(ões) nova(s) na Central Judicial (lidas da lista; nenhum documento aberto).`, "SUCCESS");
+  if (newNotices) await onProgress(`${newNotices} intimação(ões) nova(s) em Publicações (lidas da lista; nenhum documento aberto).`, "SUCCESS");
   await onProgress(`Acervo no LegalOS: ${imported} processo(s) novo(s) criado(s), ${alreadyPresent} já existente(s) vinculado(s)${discarded ? `, ${discarded} com número inválido ignorado(s)` : ""}.`, "SUCCESS");
 
   // Ordem: primeiro os nunca sincronizados, depois os mais antigos; ativos antes dos arquivados.

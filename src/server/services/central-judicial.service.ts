@@ -375,6 +375,12 @@ export async function linkTreatmentToNotice(ctx: TenantContext, noticeId: string
   await audit({ action: "central.notice.treatment", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "court_notice", resourceId: noticeId, metadata: { kind, itemId }, meta: ctx.meta });
 }
 
+/** Prazo ainda em aberto, de mesmo título, já criado a partir desta publicação. */
+export async function openDeadlineFromNotice(ctx: TenantContext, noticeId: string, title: string) {
+  assertCan(ctx, "deadlines:read");
+  return db.deadline.findFirst({ where: { organizationId: ctx.organizationId, sourceNoticeId: noticeId, status: { in: ["DRAFT", "VALIDATED"] }, title: { equals: title.trim(), mode: "insensitive" } }, select: { id: true, title: true } });
+}
+
 /** Garante que a publicação existe e é visível; devolve o processo vinculado (se houver). */
 export async function centralNoticeCase(ctx: TenantContext, noticeId: string) {
   return (await centralNoticeOrThrow(ctx, noticeId)).caseId;

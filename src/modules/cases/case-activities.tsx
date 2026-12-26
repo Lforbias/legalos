@@ -10,6 +10,7 @@ import { TASK_STATUS_LABEL } from "@/modules/tasks/schemas";
 import { can, type TenantContext } from "@/server/context";
 import { getCase } from "@/server/services/case.service";
 import { listActiveMembers } from "@/server/services/members";
+import { listActivities } from "@/server/services/activity.service";
 import { listDeadlinesForCase } from "@/server/services/deadline.service";
 import { listTasksForCase } from "@/server/services/task.service";
 import { listTaskLabels } from "@/server/services/task-extras.service";
@@ -23,6 +24,7 @@ export async function CasePendingCard({ ctx, caseId, tz }: { ctx: TenantContext;
     canDeadlines ? listDeadlinesForCase(ctx, caseId) : null,
     canTasks ? listTasksForCase(ctx, caseId) : null,
   ]);
+  const events = (await listActivities(ctx, { caseId, types: ["HEARING", "EVENT"], limit: 100 })).items;
   const openDeadlines = (deadlines?.items ?? []).filter((d) => d.status === "DRAFT" || d.status === "VALIDATED");
   const openTasks = (tasks?.items ?? []).filter((t) => t.status !== "DONE" && t.status !== "CANCELED");
   const types = activityTypes(ctx);
@@ -34,7 +36,7 @@ export async function CasePendingCard({ ctx, caseId, tz }: { ctx: TenantContext;
     <Card>
       <CardHeader
         title="Próximas atividades"
-        description="Prazos e tarefas a concluir. Prazo em rascunho ainda precisa de validação."
+        description="Prazos, tarefas, audiências e eventos a concluir. Prazo em rascunho ainda precisa de validação."
         action={kase ? (
           <NewActivityDialog
             size="sm"
@@ -49,7 +51,7 @@ export async function CasePendingCard({ ctx, caseId, tz }: { ctx: TenantContext;
         ) : undefined}
       />
       <CardBody>
-        {openDeadlines.length + openTasks.length === 0 ? <p className="text-sm text-muted">Nada pendente neste processo.</p> : (
+        {openDeadlines.length + openTasks.length + events.length === 0 ? <p className="text-sm text-muted">Nada pendente neste processo.</p> : (
           <ul className="divide-y divide-border" data-testid="case-pending">
             {openDeadlines.map((d) => {
               const due = dateToYmd(d.dueDate);
@@ -61,9 +63,18 @@ export async function CasePendingCard({ ctx, caseId, tz }: { ctx: TenantContext;
                   <Badge tone={DUE_BADGE[st.state]}>{formatYmd(due)}</Badge>
                   <Badge tone={STATUS_TONE[d.status]}>{DEADLINE_STATUS_LABEL[d.status]}</Badge>
                   {dueText(st.state, st.days) ? <span className="text-xs text-muted">{dueText(st.state, st.days)}</span> : null}
+                  <span className="text-xs text-muted">· {d.responsibleName ?? "Sem responsável"}</span>
                 </li>
               );
             })}
+            {events.map((e) => (
+              <li key={e.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <Badge tone="info">{e.hearing ? "Audiência" : "Evento"}</Badge>
+                <Link href={e.href} className="font-medium hover:underline">{e.title}</Link>
+                {e.date ? <span className="text-xs text-muted">{formatYmd(e.date)}{e.time ? `, ${e.time}` : ""}</span> : null}
+                {e.assigneeName ? <span className="text-xs text-muted">· {e.assigneeName}</span> : null}
+              </li>
+            ))}
             {openTasks.map((t) => (
               <li key={t.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
                 <Badge tone="info">Tarefa</Badge>

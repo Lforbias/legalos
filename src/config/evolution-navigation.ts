@@ -74,7 +74,7 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   { key: "evo-juridico-alertas", department: "juridico", label: "Central de alertas", href: "/alertas", icon: ShieldCheck },
   { key: "evo-juridico-entrada-legalmail", department: "juridico", label: "Caixa de entrada", href: "/caixa-de-entrada/entrada", icon: Inbox, permission: "cases:read" },
   { key: "evo-juridico-acervo", department: "juridico", label: "Acervo judicial", href: "/caixa-de-entrada/arquivo", icon: Archive, permission: "cases:read" },
-  { key: "evo-juridico-publicacoes", department: "juridico", label: "Central Judicial", href: "/escritorio/juridico/publicacoes", icon: Newspaper, permission: "cases:read" },
+  { key: "evo-juridico-publicacoes", department: "juridico", label: "Publicações", href: "/escritorio/juridico/publicacoes", icon: Newspaper, permission: "cases:read" },
   { key: "evo-juridico-fontes", department: "juridico", label: "Fontes e conexões", href: "/escritorio/juridico/fontes", icon: Globe, permission: "integrations:manage" },
   { key: "evo-juridico-clientes-informados", department: "juridico", label: "Clientes informados", href: "/escritorio/juridico/clientes-informados", icon: MessageCircleHeart, permission: "cases:read" },
 

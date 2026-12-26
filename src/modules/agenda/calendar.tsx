@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { ActivityLink } from "./event-dialog";
 import { QuickComplete } from "./quick-complete";
 import type { Activity, ActivityKind } from "@/server/services/activity.service";
 
@@ -54,7 +54,8 @@ export function MonthChip({ item, today }: { item: Activity; today: string }) {
   return (
     <div className="flex min-w-0 items-center">
     {quick ? <QuickComplete kind={item.kind as "TASK" | "EVENT"} id={item.id} title={item.title} size="chip" /> : null}
-    <Link
+    <ActivityLink
+      eventId={item.kind === "EVENT" ? item.id : undefined}
       href={item.href}
       title={tooltip(item)}
       data-testid="agenda-chip"
@@ -67,7 +68,7 @@ export function MonthChip({ item, today }: { item: Activity; today: string }) {
       <span className="sr-only">{s.label}: </span>
       {item.time ? <span className="shrink-0 tabular-nums text-muted">{item.time}</span> : null}
       <span className={cn("truncate", late && "font-medium text-danger")}>{tameCaps(item.title)}</span>
-    </Link>
+    </ActivityLink>
     </div>
   );
 }
@@ -79,7 +80,8 @@ export function WeekItem({ item, today }: { item: Activity; today: string }) {
   const who = shortName(item.assigneeName);
   return (
     <div className="relative">
-    <Link
+    <ActivityLink
+      eventId={item.kind === "EVENT" ? item.id : undefined}
       href={item.href}
       title={tooltip(item)}
       data-testid="agenda-week-item"
@@ -97,7 +99,7 @@ export function WeekItem({ item, today }: { item: Activity; today: string }) {
       {item.caseTitle ? <span className="mt-0.5 block truncate text-muted">{tameCaps(item.caseTitle)}</span> : null}
       {who ? <span className="mt-0.5 block truncate text-muted">{who}</span> : null}
       {completable(item) ? <span className="block h-7" aria-hidden /> : null}
-    </Link>
+    </ActivityLink>
     {completable(item) ? <span className="absolute bottom-1 right-1"><QuickComplete kind={item.kind as "TASK" | "EVENT"} id={item.id} title={item.title} /></span> : null}
     </div>
   );
@@ -112,7 +114,8 @@ export function AgendaRow({ item, today }: { item: Activity; today: string }) {
       <span className="flex w-10 shrink-0 justify-center pt-2">
         {completable(item) ? <QuickComplete kind={item.kind as "TASK" | "EVENT"} id={item.id} title={item.title} /> : null}
       </span>
-      <Link
+      <ActivityLink
+      eventId={item.kind === "EVENT" ? item.id : undefined}
         href={item.href}
         title={tooltip(item)}
         data-testid="agenda-row"
@@ -134,7 +137,7 @@ export function AgendaRow({ item, today }: { item: Activity; today: string }) {
           {item.status === "DONE" ? <span className="rounded-full bg-success-bg px-2 py-0.5 text-[11px] font-medium text-success">Concluído</span> : null}
           <span className={cn("text-[11px] font-medium", s.text)}>{s.label}</span>
         </span>
-      </Link>
+      </ActivityLink>
     </li>
   );
 }

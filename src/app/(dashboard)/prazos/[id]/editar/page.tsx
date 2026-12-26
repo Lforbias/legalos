@@ -7,7 +7,7 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { uuidSchema } from "@/lib/validation/common";
 import { DeadlineForm } from "@/modules/deadlines/deadline-form";
 import { can } from "@/server/context";
-import { listCaseOptions } from "@/server/services/case.service";
+import { getCase, listCaseOptions } from "@/server/services/case.service";
 import { getDeadline } from "@/server/services/deadline.service";
 import { listActiveMembers } from "@/server/services/members";
 import { requireTenant } from "@/server/session";
@@ -28,6 +28,8 @@ export default async function EditDeadlinePage({ params }: { params: Promise<{ i
       <PageHeader title="Editar prazo" description={d.status === "VALIDATED" ? "Alterar a data fatal desfaz a validação: o prazo voltará a aguardar validação." : undefined} />
       <DeadlineForm
         deadlineId={d.id}
+        lockCase
+        clientName={(await getCase(ctx, d.caseId)).parties.filter((p) => p.isOurClient).map((p) => p.client?.name ?? p.name).join(", ")}
         members={members}
         cases={cases}
         initial={{

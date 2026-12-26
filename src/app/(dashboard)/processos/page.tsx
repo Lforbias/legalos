@@ -6,8 +6,9 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input, Select } from "@/components/ui/form";
+import { Field, Input, Select } from "@/components/ui/form";
 import { Pagination } from "@/components/ui/pagination";
+import { isYmd } from "@/lib/dates/ymd";
 import { cn } from "@/lib/utils";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { CASE_AREAS, CASE_NATURE_LABEL, CASE_NATURES, CASE_STATUS_LABEL, CASE_STATUSES, PRE_STAGE_LABEL, type PreStage } from "@/modules/cases/schemas";
@@ -22,7 +23,7 @@ import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Processos e casos" };
 
-type SP = { q?: string; natureza?: string; departamento?: string; status?: string; area?: string; responsavel?: string; membro?: string; parados?: string; visao?: string; acervo?: string; pagina?: string; tamanho?: string };
+type SP = { q?: string; natureza?: string; departamento?: string; status?: string; area?: string; responsavel?: string; membro?: string; parados?: string; movde?: string; movate?: string; semde?: string; semate?: string; visao?: string; acervo?: string; pagina?: string; tamanho?: string };
 
 const TONE = { ACTIVE: "success", SUSPENDED: "warning", ARCHIVED: "neutral", CLOSED: "neutral" } as const;
 
@@ -41,17 +42,20 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
   const acervo = sp.acervo === "1" ? "only" : sp.acervo === "todos" ? "all" : undefined;
   const memberId = /^[0-9a-f-]{36}$/i.test(sp.membro ?? "") ? sp.membro : undefined;
   const idleDays = Math.min(365, Number.parseInt(sp.parados ?? "", 10) || 0) || undefined;
+  const date = (v?: string) => (v && isYmd(v) ? v : undefined);
+  const movement = { movde: date(sp.movde), movate: date(sp.movate), semde: date(sp.semde), semate: date(sp.semate) };
+  const moving = Object.values(movement).some(Boolean);
   const [result, members, departments] = await Promise.all([
-    listCases(ctx, { q: sp.q, status, area, nature, departmentId, responsibleId, memberId, idleDays, page, pageSize, board, acervo }),
+    listCases(ctx, { q: sp.q, status, area, nature, departmentId, responsibleId, memberId, idleDays, page, pageSize, board, acervo, movedFrom: movement.movde, movedTo: movement.movate, stillFrom: movement.semde, stillTo: movement.semate }),
     listAssignableMembers(ctx),
     listCaseDepartments(ctx),
   ]);
   const canWrite = can(ctx, "cases:write");
   const lastMov = board ? new Map<string, Date>() : await lastCourtMovements(ctx, result.items.map((c) => c.id));
-  const filtered = Boolean(sp.q || status || area || nature || departmentId || responsibleId || memberId || idleDays || acervo);
+  const filtered = Boolean(sp.q || status || area || nature || departmentId || responsibleId || memberId || idleDays || acervo || moving);
   const viewHref = (v: "tabela" | "quadro", ac: boolean = Boolean(acervo)) => {
     const q = new URLSearchParams();
-    for (const [k, val] of Object.entries({ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, acervo: ac ? "1" : undefined })) if (val) q.set(k, val);
+    for (const [k, val] of Object.entries({ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, acervo: ac ? "1" : undefined, ...movement })) if (val) q.set(k, val);
     if (v === "quadro") q.set("visao", "quadro");
     const qs = q.toString();
     return qs ? `/processos?${qs}` : "/processos";
@@ -140,7 +144,25 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
             ))}
           </Select>
         </div>
-        <button type="submit" className={buttonVariants({ variant: "secondary" })}>Filtrar</button>
+        <details className="sm:col-span-2 lg:col-span-full" open={moving || Boolean(idleDays)}>
+          <summary className="cursor-pointer text-sm font-medium">Última movimentação</summary>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            <Field label="Última movimentação de" htmlFor="movde"><Input id="movde" name="movde" type="date" defaultValue={movement.movde ?? ""} /></Field>
+            <Field label="até" htmlFor="movate"><Input id="movate" name="movate" type="date" defaultValue={movement.movate ?? ""} /></Field>
+            <Field label="Sem andamento de" htmlFor="semde"><Input id="semde" name="semde" type="date" defaultValue={movement.semde ?? ""} /></Field>
+            <Field label="até" htmlFor="semate"><Input id="semate" name="semate" type="date" defaultValue={movement.semate ?? ""} /></Field>
+            <Field label="Parados há" htmlFor="parados">
+              <Select id="parados" name="parados" defaultValue={idleDays ? String(idleDays) : ""}>
+                <option value="">—</option>
+                {[...new Set([30, 60, 90, ...(idleDays ? [idleDays] : [])])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} dias</option>)}
+              </Select>
+            </Field>
+          </div>
+        </details>
+        <div className="flex items-center gap-3">
+          <button type="submit" className={buttonVariants({ variant: "secondary" })}>Filtrar</button>
+          {filtered ? <Link href={board ? "/processos?visao=quadro" : "/processos"} className={buttonVariants({ variant: "ghost" })}>Limpar filtros</Link> : null}
+        </div>
       </form>
 
       {result.items.length === 0 ? (
@@ -231,7 +253,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
               </table>
             </div>
           </Card>
-          <Pagination basePath="/processos" params={{ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, membro: memberId, parados: idleDays ? String(idleDays) : undefined, acervo: sp.acervo, tamanho: pageSize ? String(pageSize) : undefined }} page={result.page} pages={result.pages} total={result.total} pageSize={result.pageSize} pageSizes={CASE_PAGE_SIZES} />
+          <Pagination basePath="/processos" params={{ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, membro: memberId, parados: idleDays ? String(idleDays) : undefined, ...movement, acervo: sp.acervo, tamanho: pageSize ? String(pageSize) : undefined }} page={result.page} pages={result.pages} total={result.total} pageSize={result.pageSize} pageSizes={CASE_PAGE_SIZES} />
         </>
       )}
     </div>

@@ -12,7 +12,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { useConflictCheck } from "./conflict-check";
-import { createEventAction, deleteEventAction, updateEventAction } from "./actions";
+import { createEventAction, deleteEventAction, updateAndCompleteEventAction, updateEventAction } from "./actions";
 import { EVENT_KINDS, EVENT_KIND_LABEL, eventSchema, type EventInput } from "./schemas";
 
 
@@ -24,7 +24,10 @@ export function EventForm({
   members = [],
   kinds = EVENT_KINDS,
   onClose,
+  canComplete = false,
 }: {
+  /** Evento ainda aberto: oferece "Salvar e concluir". */
+  canComplete?: boolean;
   /** Em janela suspensa: salvar e cancelar fecham a janela, sem sair da página. */
   onClose?: (saved: boolean) => void;
   /** Tipos oferecidos; com um só, o campo "Tipo" some (a escolha já foi feita). */
@@ -38,6 +41,7 @@ export function EventForm({
   const router = useRouter();
   const [clientLabel, setClientLabel] = React.useState(initialClientLabel);
   const conflicts = useConflictCheck();
+  const complete = React.useRef(false);
   const { form, submit, pending, message } = useServerForm<EventInput, { id: string }>({
     schema: eventSchema,
     defaultValues: initial,
@@ -45,7 +49,7 @@ export function EventForm({
       // mensagem vazia: a pessoa voltou para ajustar, não houve erro
       if (!(await conflicts.confirm({ date: v.date, allDay: v.allDay, startTime: v.startTime, endTime: v.endTime, userIds: v.assigneeId ? [v.assigneeId] : [], eventId }))) return { ok: false, message: "" };
       if (eventId) {
-        const res = await updateEventAction(eventId, v);
+        const res = await (complete.current ? updateAndCompleteEventAction : updateEventAction)(eventId, v);
         return res.ok ? { ok: true, data: { id: eventId } } : { ok: false, message: res.message, fieldErrors: res.fieldErrors };
       }
       return createEventAction(v);
@@ -144,8 +148,9 @@ export function EventForm({
             </div>
           </CardBody>
         </Card>
-        <div className="flex gap-2">
-          <Button type="submit" loading={pending}>{eventId ? "Salvar alterações" : "Agendar"}</Button>
+        <div className="flex flex-wrap gap-2">
+          {canComplete && eventId ? <Button type="submit" loading={pending} onClick={() => { complete.current = true; }}>Salvar e concluir</Button> : null}
+          <Button type="submit" variant={canComplete && eventId ? "secondary" : undefined} loading={pending} onClick={() => { complete.current = false; }}>{eventId ? "Salvar alterações" : "Agendar"}</Button>
           <Button variant="ghost" onClick={() => (onClose ? onClose(false) : router.back())} disabled={pending}>Cancelar</Button>
         </div>
       </form>

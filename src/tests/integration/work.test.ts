@@ -9,7 +9,7 @@ import type { TaskInput } from "@/modules/tasks/schemas";
 import { createEvent, deleteEvent, getEvent, listEvents, updateEvent } from "@/server/services/agenda.service";
 import { createCase } from "@/server/services/case.service";
 import {
-  calculateAuxiliary, cancelDeadline, createDeadline, fulfillDeadline, getDeadline, listDeadlines, updateDeadline, validateDeadline,
+  calculateAuxiliary, cancelDeadline, createDeadline, fulfillDeadline, getDeadline, listDeadlines, reopenDeadline, updateDeadline, validateDeadline,
 } from "@/server/services/deadline.service";
 import { listNotifications, markAllRead, markRead, syncDueNotifications, unreadCount } from "@/server/services/notification.service";
 import { addTaskComment, changeTaskStatus, createTask, deleteTask, getTask, listTasks, updateTask } from "@/server/services/task.service";
@@ -127,6 +127,19 @@ describe("tarefas, prazos, agenda e notificações (Fase 3)", () => {
       expect((await getDeadline(lawyer.ctx, d.id)).status).toBe("FULFILLED");
       await expect(cancelDeadline(lawyer.ctx, d.id)).rejects.toBeInstanceOf(ConflictError);
       await expect(updateDeadline(lawyer.ctx, d.id, dl(caseA.id))).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it("reabre prazo cumprido com motivo registrado e não troca de processo", async () => {
+      const d = await createDeadline(lawyer.ctx, dl(caseA.id, { title: "Reabrir" }));
+      await validateDeadline(lawyer.ctx, d.id);
+      await fulfillDeadline(lawyer.ctx, d.id);
+      await expect(reopenDeadline(lawyer.ctx, d.id, " ")).rejects.toBeInstanceOf(ValidationError);
+      await reopenDeadline(lawyer.ctx, d.id, "Marcado por engano");
+      const back = await getDeadline(lawyer.ctx, d.id);
+      expect(back.status).toBe("VALIDATED");
+      expect(back.fulfilledAt).toBeNull();
+      expect(back.reopened).toMatchObject([{ reason: "Marcado por engano" }]);
+      await expect(updateDeadline(lawyer.ctx, d.id, dl(secret.id))).rejects.toBeInstanceOf(ConflictError);
     });
 
     it("assistente pode ver, mas não cadastrar prazos", async () => {

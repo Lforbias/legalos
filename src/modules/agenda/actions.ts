@@ -4,12 +4,13 @@ import { revalidatePath } from "next/cache";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
-import { createEvent, deleteEvent, updateEvent } from "@/server/services/agenda.service";
+import { changeEventStatus, createEvent, deleteEvent, getEvent, updateEvent } from "@/server/services/agenda.service";
 import { findScheduleConflicts, type ScheduleConflict, type ConflictQuery } from "@/server/services/schedule-conflict.service";
 import { recordHearingOutcome } from "@/server/services/hearing-outcome.service";
 import { completeActivity, undoCompletion, type Completion } from "@/server/services/quick-complete.service";
 import { listCaseOptions } from "@/server/services/case.service";
 import { z } from "zod";
+import { ForbiddenError } from "@/lib/permissions/check";
 import { listActiveMembers } from "@/server/services/members";
 import { listTaskLabels } from "@/server/services/task-extras.service";
 import { can } from "@/server/context";
@@ -37,6 +38,40 @@ export async function updateEventAction(id: string, input: unknown): Promise<Act
     await updateEvent(ctx, parse(uuidSchema, id), parse(eventSchema, input));
     touch();
     return undefined;
+  });
+}
+
+/** Salva o que foi ajustado e conclui, num clique só. */
+export async function updateAndCompleteEventAction(id: string, input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const eventId = parse(uuidSchema, id);
+    await updateEvent(ctx, eventId, parse(eventSchema, input));
+    await changeEventStatus(ctx, eventId, "DONE");
+    touchActivity();
+    return undefined;
+  });
+}
+
+/** Dados para abrir um evento em janela sobre a agenda. */
+export async function eventDialogAction(id: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const e = await getEvent(ctx, parse(uuidSchema, id));
+    if (!can(ctx, "deadlines:write") && !can(ctx, "tasks:write")) throw new ForbiddenError("Sem permissão para editar compromissos.");
+    const [members, cases] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([])]);
+    const open = e.status !== "DONE" && e.status !== "CANCELED";
+    return {
+      open,
+      pendingResult: e.kind === "HEARING" && e.status !== "CANCELED" && !e.outcome && e.startsAt <= new Date(),
+      clientLabel: e.client?.name ?? "",
+      members: members.map((m) => ({ id: m.id, name: m.name })),
+      cases,
+      initial: {
+        title: e.title, kind: e.kind, date: e.date, allDay: e.allDay, startTime: e.allDay ? "09:00" : e.startTime, endTime: e.endTime,
+        location: e.location ?? "", description: e.description ?? "", caseId: e.caseId ?? "", clientId: e.clientId ?? "", assigneeId: e.assigneeId ?? "",
+      },
+    };
   });
 }
 

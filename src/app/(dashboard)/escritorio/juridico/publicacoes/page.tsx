@@ -62,7 +62,7 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
       <DepartmentHeader
         icon={Newspaper}
         color={dept.color}
-        title="Central Judicial"
+        title="Publicações"
         description="Publicações dos diários (DJEN por OAB) e intimações lidas nos painéis do PJe e do eproc, num só lugar. A consulta ao DJEN roda sozinha a cada 30 minutos."
         actions={can(ctx, "integrations:manage") ? <Link href="/integracoes" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface-2"><Settings2 className="h-4 w-4" aria-hidden />Configurar fontes</Link> : undefined}
       />

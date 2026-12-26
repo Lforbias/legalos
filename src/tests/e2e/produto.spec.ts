@@ -99,7 +99,7 @@ test("apresentação pública: capítulos com telas reais, roadmap, sem preços 
     await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
   }
   await expect(page.locator("#rute")).toContainText("Uma pessoa decide");
-  await expect(page.locator("#roadmap")).toContainText("Central Judicial");
+  await expect(page.locator("#roadmap")).toContainText("Captura de publicações");
   // funcionalidades especiais
   await expect(page.getByTestId("apres-especial")).toHaveCount(6);
   await expect(page.getByTestId("apres-especial").filter({ hasText: "Google Drive integrado" })).toContainText("Disponível");

@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { calculateDeadline } from "@/lib/deadlines/calculator";
 import { dateToYmd, todayYmd } from "@/lib/dates/ymd";
-import { ConflictError, NotFoundError } from "@/lib/permissions/check";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { calcSchema, deadlineSchema, toDeadlineData, type CalcInput, type DeadlineInput } from "@/modules/deadlines/schemas";
 import { assertCan, type TenantContext } from "@/server/context";
 import { emitWebhookEvent } from "./webhook.service";
@@ -52,7 +52,12 @@ export async function getDeadline(ctx: TenantContext, id: string) {
   if (!d) throw new NotFoundError("Prazo não encontrado.");
   const names = await userNames(ctx, [d.responsibleId, d.validatedById, d.createdById]);
   const n = (x: string | null) => (x ? (names.get(x) ?? null) : null);
-  return { ...d, responsibleName: n(d.responsibleId), validatedByName: n(d.validatedById), createdByName: n(d.createdById) };
+  const [sourceNotice, reopenings] = await Promise.all([
+    d.sourceNoticeId ? db.courtNotice.findFirst({ where: { id: d.sourceNoticeId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, title: true, content: true, publishedAt: true } }) : null,
+    db.auditLog.findMany({ where: { organizationId: ctx.organizationId, resourceType: "deadline", resourceId: id, action: "deadline.reopen" }, orderBy: { createdAt: "asc" }, select: { createdAt: true, metadata: true, user: { select: { name: true } } } }),
+  ]);
+  const reopened = reopenings.map((r) => ({ at: r.createdAt, by: r.user?.name ?? null, reason: String((r.metadata as { reason?: string } | null)?.reason ?? "") }));
+  return { ...d, responsibleName: n(d.responsibleId), validatedByName: n(d.validatedById), createdByName: n(d.createdById), sourceNotice, reopened };
 }
 
 export async function createDeadline(ctx: TenantContext, raw: DeadlineInput, opts: { sourceNoticeId?: string; triageId?: string; surface?: "legacy" | "v3" } = {}) {
@@ -86,7 +91,8 @@ export async function updateDeadline(ctx: TenantContext, id: string, raw: Deadli
   const data = toDeadlineData(deadlineSchema.parse(raw));
   const cur = await getDeadline(ctx, id);
   if (cur.status === "FULFILLED" || cur.status === "CANCELED") throw new ConflictError("Prazos cumpridos ou cancelados não podem ser editados.");
-  if (data.caseId !== cur.caseId) await assertCaseVisible(ctx, data.caseId);
+  // o prazo pertence ao processo em que nasceu: trocar de processo (ou de cliente) é cancelar e cadastrar outro
+  if (data.caseId !== cur.caseId) throw new ConflictError("O processo de um prazo não pode ser alterado. Cancele este e cadastre no processo certo.");
   if (data.responsibleId) await assertActiveMember(ctx, data.responsibleId);
   const datesChanged = dateToYmd(data.dueDate) !== dateToYmd(cur.dueDate);
   // mudar a data fatal invalida a validação anterior: precisa ser validado de novo
@@ -102,15 +108,15 @@ export async function updateDeadline(ctx: TenantContext, id: string, raw: Deadli
   return { revalidate };
 }
 
-async function transition(ctx: TenantContext, id: string, from: Status[], to: Status, action: string, extra: Prisma.DeadlineUncheckedUpdateInput, eventTitle: string) {
+async function transition(ctx: TenantContext, id: string, from: Status[], to: Status, action: string, extra: Prisma.DeadlineUncheckedUpdateInput, eventTitle: string, reason?: string) {
   const cur = await getDeadline(ctx, id);
   if (!from.includes(cur.status)) throw new ConflictError("Esta ação não é possível no estado atual do prazo.");
   await db.$transaction(async (tx) => {
     // updateMany com o estado esperado protege contra duas ações simultâneas
     const r = await tx.deadline.updateMany({ where: { id, organizationId: ctx.organizationId, status: cur.status }, data: { status: to, ...extra } });
     if (r.count !== 1) throw new ConflictError("O prazo foi alterado por outra pessoa. Recarregue a página.");
-    await logCaseEvent(tx, ctx, cur.caseId, { kind: action.replace(".", "_").toUpperCase(), title: `${eventTitle}: ${cur.title}` });
-    await audit({ action, organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "deadline", resourceId: id, metadata: { from: cur.status, to }, meta: ctx.meta }, tx);
+    await logCaseEvent(tx, ctx, cur.caseId, { kind: action.replace(".", "_").toUpperCase(), title: `${eventTitle}: ${cur.title}`, description: reason ?? cur.notes });
+    await audit({ action, organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "deadline", resourceId: id, metadata: { from: cur.status, to, ...(reason ? { reason } : {}) }, meta: ctx.meta }, tx);
   });
   return cur;
 }
@@ -133,6 +139,16 @@ export async function fulfillDeadline(ctx: TenantContext, id: string) {
 export async function cancelDeadline(ctx: TenantContext, id: string) {
   assertCan(ctx, "deadlines:write");
   await transition(ctx, id, ["DRAFT", "VALIDATED"], "CANCELED", "deadline.cancel", {}, "Prazo cancelado");
+}
+
+/** Cumprido ou cancelado volta a ficar pendente; fica registrado quem reabriu e por quê. */
+export async function reopenDeadline(ctx: TenantContext, id: string, reason: string) {
+  assertCan(ctx, "deadlines:write");
+  const why = reason.trim();
+  if (why.length < 3 || why.length > 500) throw new ValidationError("Informe o motivo da reabertura (3 a 500 caracteres).");
+  const cur = await getDeadline(ctx, id);
+  // quem já tinha validado continua valendo; o que nunca foi validado volta a aguardar validação
+  await transition(ctx, id, ["FULFILLED", "CANCELED"], cur.validatedAt ? "VALIDATED" : "DRAFT", "deadline.reopen", { fulfilledAt: null }, "Prazo reaberto", why);
 }
 
 export async function listDeadlinesForCase(ctx: TenantContext, caseId: string) {

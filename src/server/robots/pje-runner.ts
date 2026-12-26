@@ -471,7 +471,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps): Promise<{ status: str
         else if (!list.recognized) await recordProgress("A lista de citações/intimações abriu, mas a tabela não foi reconhecida; nada foi registrado.", "WARN");
         else if (owner) {
           const created = await inboxEprocNotices({ ctx: owner, target: access.target, courtCode: accessEprocTarget!.courtCode, rows: list.rows });
-          await recordProgress(`Citações/intimações: ${list.rows.length} na lista${list.truncated ? " (parcial)" : ""}, ${created} nova(s) na Central Judicial. Nenhuma foi aberta.`, "SUCCESS");
+          await recordProgress(`Citações/intimações: ${list.rows.length} na lista${list.truncated ? " (parcial)" : ""}, ${created} nova(s) em Publicações. Nenhuma foi aberta.`, "SUCCESS");
         }
       } catch (error) {
         logger.warn("robot.eproc_notices_failed", { jobId, error: sanitizeError(error) });

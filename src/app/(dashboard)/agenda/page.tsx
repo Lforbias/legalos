@@ -11,6 +11,7 @@ import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
+import { EventDialogProvider } from "@/modules/agenda/event-dialog";
 import { PendingHearings } from "@/modules/agenda/pending-hearings";
 import { activityTypes } from "@/modules/agenda/activity-types";
 import { NewActivityDialog } from "@/modules/agenda/new-activity-dialog";
@@ -127,19 +128,38 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     ...(allDates ? { periodo: "todos" } : {}),
     ...(until ? { ate: until } : {}),
   })}`;
+  // "Hoje" abre só o dia atual, mantendo tipos, status e responsável.
+  const todayHref = `/agenda?${new URLSearchParams({
+    data: today, visao: "dia",
+    ...(types.length ? { tipos: types.join(",") } : {}),
+    ...(status !== "open" ? { status } : {}),
+    ...(sp.responsavel ? { responsavel: sp.responsavel } : {}),
+  })}`;
   const periodTitle = view === "mes" ? `${MONTHS[Number(ym.slice(5, 7)) - 1]} de ${ym.slice(0, 4)}`
     : view === "dia" ? formatYmd(selected) : `${formatYmd(from)} a ${formatYmd(to ?? addDays(from, length - 1))}`;
   const hasFilters = Boolean(types.length || sp.responsavel || status !== "open");
   const clearHref = `/agenda?${new URLSearchParams({ data: selected, visao: view })}`;
   const newTypes = activityTypes(ctx);
   const caseOptions = newTypes.length && can(ctx, "cases:read") ? await listCaseOptions(ctx) : [];
+  // exporta o que a tela mostra: mesmos filtros e período (na Lista dos "a concluir", inclui os atrasados)
+  const exportParams = new URLSearchParams({
+    ...(periodFilter.from ? { de: periodFilter.from } : {}),
+    ...(periodFilter.to ? { ate: periodFilter.to } : {}),
+    ...(types.length ? { tipos: types.join(",") } : {}),
+    ...(sp.responsavel ? { responsavel: sp.responsavel } : {}),
+    status,
+    ...(showLate ? { atrasados: "1" } : {}),
+  }).toString();
   const actions = [
+    { href: `/api/export/agenda?${exportParams}`, label: "Exportar Excel", download: true },
+    { href: `/api/export/agenda?${exportParams}&formato=pdf`, label: "Exportar PDF", download: true },
     { href: "/gestao", label: "Quadro de gestão (Kanban)" },
     ...(can(ctx, "deadlines:read") ? [{ href: "/prazos", label: "Lista de prazos" }] : []),
   ];
 
   return (
     <QuickCompleteProvider>
+    <EventDialogProvider>
     <div className="mx-auto max-w-7xl space-y-5">
       <PageHeader title="Agenda" description="Tarefas, prazos, audiências e eventos do escritório em um só lugar." actions={
         <>
@@ -181,7 +201,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
               <Link href={href(shifted(1))} aria-label={view === "mes" ? "Próximo mês" : "Próximo período"} className="rounded-md p-2 text-muted transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary"><ChevronRight className="h-4 w-4" aria-hidden /></Link>
             </div>
             <h2 className="text-lg font-semibold tracking-tight first-letter:uppercase">{periodTitle}</h2>
-            <Link href={href(today)} className={buttonVariants({ variant: "ghost" })}>Hoje</Link>
+            <Link href={todayHref} aria-current={view === "dia" && selected === today ? "date" : undefined} className={buttonVariants({ variant: "ghost" })}>Hoje</Link>
           </div>
           <nav aria-label="Visualização da agenda" className="inline-flex max-w-full flex-wrap rounded-lg border border-border bg-surface p-1">
             {VIEWS.map((v) => <Link key={v.value} href={href(selected, v.value)} aria-current={view === v.value ? "page" : undefined} className={cn("rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary", view === v.value ? "bg-surface-3 font-medium text-fg" : "text-muted hover:text-fg")}>{v.label}</Link>)}
@@ -240,11 +260,16 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
 
         {lateItems.length ? (
           <section aria-label="Atrasados" className="overflow-hidden rounded-xl border border-danger/40 bg-surface" data-testid="agenda-late">
-            <h3 className="flex items-center justify-between border-b border-border bg-danger-bg px-3 py-2 text-sm font-medium text-danger">Atrasados<span className="text-xs font-normal">{late.total} atividade(s)</span></h3>
-            <ul className="divide-y divide-border">{lateItems.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
+            <details open={Boolean(sp.atrasados)} className="group">
+              <summary className="flex cursor-pointer list-none items-center gap-2 bg-danger-bg px-3 py-2 text-sm font-medium text-danger [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" aria-hidden />
+                Atrasados<span className="ml-auto text-xs font-normal">{late.total} atividade(s)</span>
+              </summary>
+              <ul className="divide-y divide-border border-t border-border">{lateItems.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
+              {!grid && late.pages > 1 ? <div className="p-2">{pager(late, "atrasados", "Paginação dos atrasados")}</div> : null}
+            </details>
           </section>
         ) : null}
-        {pager(late, "atrasados", "Paginação dos atrasados")}
         <div className={cn("space-y-3", grid && "md:hidden")} data-testid="agenda-list">
           {listDays.map((day) => {
             const items = byDay.get(day) ?? [];
@@ -279,6 +304,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
         {!total && view !== "dia" ? <Card className="px-6 py-8 text-center"><p className="text-sm font-medium">Nenhuma atividade no período.</p><p className="mt-1 text-xs text-muted">Escolha outra data{hasFilters ? " ou limpe os filtros" : " para consultar a agenda"}.</p>{hasFilters ? <Link href={clearHref} className="mt-3 inline-block text-sm underline underline-offset-4">Limpar filtros</Link> : null}</Card> : null}
       </section>
     </div>
+    </EventDialogProvider>
     </QuickCompleteProvider>
   );
 }

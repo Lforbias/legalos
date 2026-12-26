@@ -139,7 +139,7 @@ export function MonitorList({ items, recipients, people = [] }: { items: Monitor
                 start(async () => {
                   const r = await syncDjenAction(m.id);
                   if (!r.ok || !r.data) setMsg({ tone: "error", text: r.message ?? "Não foi possível consultar o DJEN." });
-                  else setMsg({ tone: "success", text: `${r.data.found} publicação(ões) de ${r.data.from} a ${r.data.to}: ${r.data.imported} nova(s) na Central Judicial, ${r.data.alreadyKnown} já conhecida(s)${r.data.filtered ? `, ${r.data.filtered} fora dos filtros` : ""}${r.data.cancelled ? `, ${r.data.cancelled} cancelada(s) ignorada(s)` : ""}.` });
+                  else setMsg({ tone: "success", text: `${r.data.found} publicação(ões) de ${r.data.from} a ${r.data.to}: ${r.data.imported} nova(s) em Publicações, ${r.data.alreadyKnown} já conhecida(s)${r.data.filtered ? `, ${r.data.filtered} fora dos filtros` : ""}${r.data.cancelled ? `, ${r.data.cancelled} cancelada(s) ignorada(s)` : ""}.` });
                   router.refresh();
                 })
               }
