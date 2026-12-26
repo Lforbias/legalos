@@ -230,7 +230,7 @@ async function followupAlerts(org: { id: string; timezone: string }, now: Date, 
     out.emails += await mail(org.id, a.user.email, key, title, {
       title,
       paragraphs: [...(closing ? [summary] : []), ...(list.length ? [f.stalledTotal > list.length ? `Paradas (as ${list.length} mais antigas de ${f.stalledTotal}):` : "Paradas:", ...list] : []), "Tratada é a publicação com prazo, tarefa ou compromisso criado, ou marcada como tratada ou descartada."],
-      button: { label: "Abrir a Central Judicial", url: `${appUrl()}${link}` },
+      button: { label: "Abrir Publicações", url: `${appUrl()}${link}` },
     });
   }
 }
@@ -287,7 +287,7 @@ async function digests(org: { id: string; timezone: string }, now: Date, out: Ju
     const sent = await mail(org.id, m.user.email, key, `Seu dia no LegalOS — ${formatYmd(today)}`, {
       title: `Bom dia${m.user.name ? `, ${m.user.name.split(" ")[0]}` : ""}. Seu resumo de ${formatYmd(today)}`,
       paragraphs: d.lines,
-      button: { label: "Abrir a Central Judicial", url: `${appUrl()}/escritorio/juridico/publicacoes` },
+      button: { label: "Abrir Publicações", url: `${appUrl()}/escritorio/juridico/publicacoes` },
       footer: "LegalOS — resumo diário automático. Para não receber, desligue em Minha conta › Avisos.",
     });
     out.digests += sent;

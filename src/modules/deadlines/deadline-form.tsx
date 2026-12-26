@@ -21,6 +21,7 @@ export function DeadlineForm({
   members,
   cases,
   lockCase,
+  clientName,
   noticeId,
   onClose,
 }: {
@@ -31,6 +32,8 @@ export function DeadlineForm({
   members: { id: string; name: string }[];
   cases: { id: string; title: string; number: string | null }[];
   lockCase?: boolean;
+  /** Na edição: cliente do processo, só para conferência. */
+  clientName?: string;
   noticeId?: string;
 }) {
   const router = useRouter();
@@ -88,7 +91,14 @@ export function DeadlineForm({
       <Card>
         <CardHeader title="Identificação" />
         <CardBody className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {lockCase ? null : (
+          {deadlineId ? (
+            <dl className="grid gap-3 text-sm md:col-span-2 md:grid-cols-2">
+              <div><dt className="text-xs text-muted">Cliente</dt><dd>{clientName || "—"}</dd></div>
+              <div><dt className="text-xs text-muted">Processo</dt><dd>{caseLabel}</dd></div>
+              <dd className="text-xs text-muted md:col-span-2">Processo e cliente não mudam num prazo já cadastrado.</dd>
+            </dl>
+          ) : null}
+          {lockCase || deadlineId ? null : (
             <Field label="Cliente" htmlFor="clientId" hint="Opcional. Escolha para ver só os processos dele.">
               <ClientPicker
                 id="clientId"
@@ -102,7 +112,7 @@ export function DeadlineForm({
               />
             </Field>
           )}
-          <div className={lockCase ? "md:col-span-2" : undefined}>
+          {deadlineId ? null : <div className={lockCase ? "md:col-span-2" : undefined}>
             <Field label="Processo" htmlFor="caseId" error={err("caseId")}>
               <CasePicker
                 key={client.id}
@@ -119,7 +129,7 @@ export function DeadlineForm({
                 }}
               />
             </Field>
-          </div>
+          </div>}
           <Field label="Título" htmlFor="title" error={err("title")}>
             <Input id="title" aria-invalid={Boolean(err("title"))} {...form.register("title")} />
           </Field>
@@ -181,11 +191,14 @@ export function DeadlineForm({
           <Field label="Prazo interno" htmlFor="internalDueDate" error={err("internalDueDate")} hint="Meta de entrega anterior à data fatal.">
             <Input id="internalDueDate" type="date" aria-invalid={Boolean(err("internalDueDate"))} {...form.register("internalDueDate")} />
           </Field>
-          <div className="md:col-span-2">
-            <Field label="Memória do cálculo" htmlFor="calculationNote" error={err("calculationNote")}>
-              <Textarea id="calculationNote" rows={2} {...form.register("calculationNote")} />
-            </Field>
-          </div>
+          <details className="md:col-span-2" open={Boolean(err("calculationNote"))}>
+            <summary className="cursor-pointer text-sm font-medium">Memória do cálculo</summary>
+            <div className="mt-2">
+              <Field label="Memória do cálculo" htmlFor="calculationNote" error={err("calculationNote")}>
+                <Textarea id="calculationNote" rows={4} {...form.register("calculationNote")} />
+              </Field>
+            </div>
+          </details>
           <div className="md:col-span-2">
             <Field label="Observações" htmlFor="notes" error={err("notes")}>
               <Textarea id="notes" rows={3} {...form.register("notes")} />

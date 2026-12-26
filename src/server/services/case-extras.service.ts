@@ -257,7 +257,7 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
     }));
   if (can(ctx, "deadlines:read"))
     jobs.push(db.deadline.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Prazo", title: `${r.title} — vence ${r.dueDate.toISOString().slice(0, 10)}`, href: `/prazos/${r.id}` });
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Prazo", title: `${r.title} — vence ${r.dueDate.toISOString().slice(0, 10).split("-").reverse().join("/")}`, detail: r.notes ?? undefined, href: `/prazos/${r.id}` });
     }));
   if (can(ctx, "inbox:read"))
     jobs.push(db.courtNotice.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { receivedAt: "desc" }, take }).then((rows) => {

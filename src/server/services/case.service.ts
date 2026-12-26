@@ -1,3 +1,4 @@
+import { zonedToUtc } from "@/lib/dates/zoned";
 import type { Prisma } from "@prisma/client";
 import { emitWebhookEvent } from "./webhook.service";
 import { db, type Tx } from "@/lib/db/client";
@@ -26,7 +27,7 @@ import { audit } from "./audit.service";
 import { PAGE_SIZE } from "./client.service";
 import { isUniqueViolation } from "./db-errors";
 import { runWorkflows } from "./workflow.service";
-import { todayYmd } from "@/lib/dates/ymd";
+import { addDays, todayYmd } from "@/lib/dates/ymd";
 import { assertProcessCapacity } from "./plan.service";
 
 /**
@@ -73,7 +74,7 @@ export async function assertCaseVisible(ctx: TenantContext, caseId: string, clie
   return found;
 }
 
-export type CaseListFilters = {
+export type CaseListFilters = { movedFrom?: string; movedTo?: string; stillFrom?: string; stillTo?: string;
   q?: string;
   status?: (typeof import("@/modules/cases/schemas").CASE_STATUSES)[number];
   area?: string;
@@ -111,6 +112,14 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
   if (f.memberId) and.push({ members: { some: { userId: f.memberId } } });
   if (f.idleDays) and.push({ NOT: { events: { some: { occurredAt: { gte: new Date(Date.now() - f.idleDays * 86_400_000) } } } } });
   if (f.clientId) and.push({ parties: { some: { clientId: f.clientId } } });
+  // "Movimentação" é andamento do tribunal (importado), o mesmo da coluna "Últ. mov."
+  const range = (from?: string, to?: string) => ({ source: "IMPORTED" as const, occurredAt: { ...(from ? { gte: zonedToUtc(from, "00:00", ctx.timezone) } : {}), ...(to ? { lt: zonedToUtc(addDays(to, 1), "00:00", ctx.timezone) } : {}) } });
+  if (f.movedFrom || f.movedTo) {
+    // a ÚLTIMA movimentação cai no intervalo: tem andamento nele e nenhum depois do fim
+    and.push({ events: { some: range(f.movedFrom, f.movedTo) } });
+    if (f.movedTo) and.push({ NOT: { events: { some: range(addDays(f.movedTo, 1)) } } });
+  }
+  if (f.stillFrom || f.stillTo) and.push({ NOT: { events: { some: range(f.stillFrom, f.stillTo) } } });
   if (f.acervo === "only") and.push({ archivedAt: { not: null } });
   else if (f.acervo !== "all") and.push({ archivedAt: null });
   const q = f.q?.trim().slice(0, 80);

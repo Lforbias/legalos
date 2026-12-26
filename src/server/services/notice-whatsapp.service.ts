@@ -177,7 +177,7 @@ export async function handleNoticeReply(organizationId: string, accountId: strin
   const claimed = await db.noticeWhatsappAsk.updateMany({ where: { id: target.id, status: "SENT" }, data: { status: yes ? "APPROVING" : "REJECTED", answeredAt: now } });
   if (claimed.count !== 1) return true;
   if (!yes) {
-    await reply(`Certo: não criei o prazo (${target.code}). A publicação continua na Central Judicial para tratar.`);
+    await reply(`Certo: não criei o prazo (${target.code}). A publicação continua em Publicações para tratar.`);
     return true;
   }
   try {
@@ -186,7 +186,7 @@ export async function handleNoticeReply(organizationId: string, accountId: strin
     const dated = Boolean(n?.publishedAt) && ["pje", "eproc", "djen"].includes(n?.sourceSystem ?? "");
     if (!ctx || !n?.caseId || !dated || !target.startDate || !target.dueDate || !target.days) {
       await db.noticeWhatsappAsk.update({ where: { id: target.id }, data: { status: "FAILED", error: "Sem processo, sem prazo sugerido ou sem acesso." } });
-      await reply("Não consegui criar o prazo por aqui. Abra a publicação na Central Judicial para tratar.", true);
+      await reply("Não consegui criar o prazo por aqui. Abra a publicação em Publicações para tratar.", true);
       return true;
     }
     const start = target.startDate ? dateToYmd(target.startDate) : "";
@@ -202,7 +202,7 @@ export async function handleNoticeReply(organizationId: string, accountId: strin
     }, { timeout: 30_000, maxWait: 10_000 });
     if (existing) {
       await db.noticeWhatsappAsk.update({ where: { id: target.id }, data: { status: "DUPLICATE", deadlineId: existing.id } });
-      await reply(`Este prazo já existe: ${existing.title}, vence ${br(dateToYmd(existing.dueDate))}. Não criei outro. Se for um ato diferente, crie pela Central Judicial.`);
+      await reply(`Este prazo já existe: ${existing.title}, vence ${br(dateToYmd(existing.dueDate))}. Não criei outro. Se for um ato diferente, crie por Publicações.`);
       return true;
     }
     const d = created!;
@@ -217,7 +217,7 @@ export async function handleNoticeReply(organizationId: string, accountId: strin
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await db.noticeWhatsappAsk.update({ where: { id: target.id }, data: { status: "FAILED", error: msg.slice(0, 300) } });
-    await reply(`Não consegui criar o prazo: ${msg.slice(0, 160)} Abra a publicação na Central Judicial.`, true);
+    await reply(`Não consegui criar o prazo: ${msg.slice(0, 160)} Abra a publicação em Publicações.`, true);
   }
   return true;
 }

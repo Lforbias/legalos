@@ -19,6 +19,8 @@ test("agenda: concluir com um clique e desfazer, sem abrir o item", async ({ pag
 
   await page.goto("/tarefas");
   await expect(page.getByLabel("Resumo do período")).toContainText("1 atrasado(s)");
+  // atrasados começam recolhidos
+  await page.getByTestId("agenda-late").locator("summary").click();
   await page.getByRole("button", { name: `Concluir: Ligar ${id}` }).click();
   await expect(page.getByTestId("agenda-row")).toHaveCount(0);
   await page.getByTestId("quick-complete-toast").getByRole("button", { name: "Desfazer" }).click();
@@ -26,6 +28,8 @@ test("agenda: concluir com um clique e desfazer, sem abrir o item", async ({ pag
   await expect(page).toHaveURL(/\/agenda/);
   if (process.env.TELA) await page.screenshot({ path: process.env.TELA, fullPage: true });
 
+  const atrasados = page.getByTestId("agenda-late");
+  if (!(await page.getByTestId("agenda-row").isVisible())) await atrasados.locator("summary").click();
   await page.getByTestId("agenda-row").click();
   await page.getByRole("button", { name: "Concluir", exact: true }).click();
   await expect(page.getByText(/Concluída em/)).toBeVisible();

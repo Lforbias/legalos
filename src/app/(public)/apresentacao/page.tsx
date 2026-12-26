@@ -231,7 +231,7 @@ export default function Apresentacao() {
             <ol className={a.track}>
               <li className={`${a.stop} ${a.stopNow}`}><span className={l.mono}>Hoje</span><h3>Já funciona</h3><ul>{AVAILABLE.map((t) => <li key={t}>{t}</li>)}</ul></li>
               <li className={`${a.stop} ${a.stopLaunch}`}><span className={l.mono} style={{ color: "#d61f35" }}>{LAUNCH_LABEL}</span><h3>Lançamento</h3><ul><li>Abertura para novos escritórios</li><li>Demonstração e implantação com o nosso time</li><li>Migração de dados de outros sistemas</li></ul></li>
-              <li className={a.stop}><span className={l.mono}>Depois</span><h3>Em construção</h3><ul>{COMING_SOON.map((t) => <li key={t}>{t}</li>)}<li>Protocolo integrado aos tribunais</li><li>Captura de publicações e autos (Central Judicial)</li></ul></li>
+              <li className={a.stop}><span className={l.mono}>Depois</span><h3>Em construção</h3><ul>{COMING_SOON.map((t) => <li key={t}>{t}</li>)}<li>Protocolo integrado aos tribunais</li><li>Captura de publicações e autos</li></ul></li>
             </ol>
           </div>
         </section>

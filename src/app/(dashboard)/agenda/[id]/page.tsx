@@ -7,7 +7,6 @@ import { PageHeader } from "@/components/layout/page-header";
 import { NotFoundError } from "@/lib/permissions/check";
 import { uuidSchema } from "@/lib/validation/common";
 import { Badge } from "@/components/ui/badge";
-import { QuickComplete, QuickCompleteProvider } from "@/modules/agenda/quick-complete";
 import { EventForm } from "@/modules/agenda/event-form";
 import { HEARING_OUTCOME_LABEL } from "@/modules/agenda/schemas";
 import Link from "next/link";
@@ -32,9 +31,8 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const noun = e.kind === "HEARING" ? "audiência" : "evento";
   const open = e.status !== "DONE" && e.status !== "CANCELED";
   return (
-    <QuickCompleteProvider>
     <div className="mx-auto max-w-3xl">
-      <PageHeader title={editable?`Editar ${noun}`:e.title} actions={open ? (editable ? <QuickComplete kind="EVENT" id={e.id} title={e.title} size="button" /> : null) : <Badge>{e.status === "DONE" ? "Concluído" : "Cancelado"}</Badge>} />
+      <PageHeader title={editable?`Editar ${noun}`:e.title} actions={open ? null : <Badge>{e.status === "DONE" ? "Concluído" : "Cancelado"}</Badge>} />
       {e.kind === "HEARING" && e.status !== "CANCELED" && e.startsAt <= new Date() && (e.outcome || editable) ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
           <p className="min-w-0 break-words">{e.outcome ? <><span className="font-medium">Resultado: {HEARING_OUTCOME_LABEL[e.outcome]}</span>{e.outcomeNote ? <span className="text-muted"> · {e.outcomeNote}</span> : null}</> : "Esta audiência já passou. O que aconteceu?"}</p>
@@ -43,6 +41,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
       ) : null}
       {editable ? <EventForm
         eventId={e.id}
+        canComplete={open}
         cases={cases}
         members={members.map(m=>({id:m.id,name:m.name}))}
         initialClientLabel={e.client?.name ?? ""}
@@ -53,6 +52,5 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
       /> : <div className="space-y-2 text-sm"><p>{e.date} {e.startTime} — {e.location}</p><p className="whitespace-pre-wrap">{e.description}</p></div>}
       <ActivityDetailsSection ctx={ctx} kind="EVENT" id={e.id} />
     </div>
-    </QuickCompleteProvider>
   );
 }

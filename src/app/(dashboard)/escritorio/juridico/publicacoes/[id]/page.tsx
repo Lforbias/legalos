@@ -57,7 +57,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
 
   return (
     <div className="space-y-4">
-      <Link href="/escritorio/juridico/publicacoes" className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"><ArrowLeft className="h-4 w-4" aria-hidden />Voltar para a Central Judicial</Link>
+      <Link href="/escritorio/juridico/publicacoes" className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"><ArrowLeft className="h-4 w-4" aria-hidden />Voltar para Publicações</Link>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -108,13 +108,13 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
             <CardBody className="space-y-4">
               {treatmentCount ? (
                 <ul className="divide-y divide-border rounded-lg border border-border text-sm">
-                  {t.deadlines.map((d) => <li key={d.id} className="flex items-center gap-2 px-3 py-2"><Scale className="h-4 w-4 text-muted" aria-hidden /><Link href="/prazos" className="flex-1 hover:underline">Prazo: {d.title}</Link><span className="text-xs text-muted">vence {br(d.dueDate)}</span><Badge tone={d.status === "DRAFT" ? "warning" : "neutral"}>{d.status === "DRAFT" ? "A validar" : d.status === "VALIDATED" ? "Validado" : d.status === "FULFILLED" ? "Cumprido" : "Cancelado"}</Badge></li>)}
+                  {t.deadlines.map((d) => <li key={d.id} className="flex items-center gap-2 px-3 py-2"><Scale className="h-4 w-4 text-muted" aria-hidden /><Link href={`/prazos/${d.id}`} className="flex-1 hover:underline">Prazo: {d.title}</Link><span className="text-xs text-muted">vence {br(d.dueDate)}</span><Badge tone={d.status === "DRAFT" ? "warning" : "neutral"}>{d.status === "DRAFT" ? "A validar" : d.status === "VALIDATED" ? "Validado" : d.status === "FULFILLED" ? "Cumprido" : "Cancelado"}</Badge></li>)}
                   {t.events.map((e) => <li key={e.id} className="flex items-center gap-2 px-3 py-2"><CalendarClock className="h-4 w-4 text-muted" aria-hidden /><Link href="/agenda" className="flex-1 hover:underline">{e.kind === "HEARING" ? "Audiência" : "Evento"}: {e.title}</Link><span className="text-xs text-muted">{formatDateTime(new Date(e.startsAt), ctx.timezone)}</span></li>)}
                   {t.tasks.map((k) => <li key={k.id} className="flex items-center gap-2 px-3 py-2"><ClipboardList className="h-4 w-4 text-muted" aria-hidden /><Link href="/tarefas" className="flex-1 hover:underline">Tarefa: {k.title}</Link>{k.dueDate ? <span className="text-xs text-muted">{br(k.dueDate)}</span> : null}</li>)}
                   {t.notes.map((c) => <li key={c.id} className="px-3 py-2"><p className="text-xs text-muted">{c.author} · {formatDateTime(new Date(c.createdAt), ctx.timezone)}</p><p className="whitespace-pre-wrap">{c.body}</p></li>)}
                 </ul>
               ) : null}
-              {canWrite ? <TreatmentPanel noticeId={n.id} hasCase={Boolean(n.caseId)} startDate={clock?.safeIntimation ?? n.publicadoEm ?? n.divulgadoEm} members={members} defaultTitle={card?.client ?? card?.title ?? n.caseNumber ?? n.title} suggestion={suggestion} court={n.courtCode} responsibleId={card?.responsibleId ?? null} /> : null}
+              {canWrite ? <TreatmentPanel canValidate={can(ctx, "deadlines:validate")} noticeId={n.id} hasCase={Boolean(n.caseId)} startDate={clock?.safeIntimation ?? n.publicadoEm ?? n.divulgadoEm} members={members} defaultTitle={card?.client ?? card?.title ?? n.caseNumber ?? n.title} suggestion={suggestion} court={n.courtCode} responsibleId={card?.responsibleId ?? null} /> : null}
             </CardBody>
           </Card>
         </div>

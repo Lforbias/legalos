@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
-import { calculateAuxiliary, cancelDeadline, createDeadline, fulfillDeadline, updateDeadline, validateDeadline } from "@/server/services/deadline.service";
+import { calculateAuxiliary, cancelDeadline, createDeadline, fulfillDeadline, reopenDeadline, updateDeadline, validateDeadline } from "@/server/services/deadline.service";
 import { calcSchema, deadlineSchema } from "./schemas";
 
 const touch = (id?: string, caseId?: string) => {
@@ -56,6 +56,15 @@ export async function cancelDeadlineAction(id: string): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await cancelDeadline(ctx, parse(uuidSchema, id));
+    touch(id);
+    return undefined;
+  });
+}
+
+export async function reopenDeadlineAction(id: string, reason: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await reopenDeadline(ctx, parse(uuidSchema, id), String(reason));
     touch(id);
     return undefined;
   });
