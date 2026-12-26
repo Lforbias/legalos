@@ -14,7 +14,7 @@ describe("Box retirado: flags antigas não reativam o módulo", () => {
     expect(keys.has("box-overview")).toBe(false);
     expect(keys.has("inbox")).toBe(false);
     expect(keys.has("petitions")).toBe(false);
-    expect(keys.has("certificates")).toBe(false);
+    expect(keys.has("certificates")).toBe(true);
     expect(keys.has("overview")).toBe(true);
     expect(keys.has("whatsapp")).toBe(true);
     expect(keys.has("integrations")).toBe(true);

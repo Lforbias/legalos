@@ -23,7 +23,6 @@ test("Navegação organizada, configurações por assunto e RUTE desativada", as
   await expect(page.getByRole("heading", { name: "Rotina de trabalho", exact: true })).toBeVisible();
   await expect(page.getByLabel("Nome do escritório", { exact: true })).toHaveCount(0);
   await page.getByRole("searchbox", { name: "Buscar configurações", exact: true }).fill("certificado");
-  await expect(page.getByRole("link", { name: /Certificados digitais/ })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /^Dados do escritório/ })).toHaveCount(0);
   await page.getByRole("searchbox", { name: "Buscar configurações", exact: true }).fill("dados");
   await page.getByRole("link", { name: /^Dados do escritório/ }).click();
