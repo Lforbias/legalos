@@ -223,7 +223,7 @@ export async function getValuation(ctx: TenantContext, caseId: string) {
 
 // ======================= histórico consolidado =======================
 
-export type HistoryItem = { at: string; source: string; title: string; detail?: string; href?: string; documentId?: string; documentMimeType?: string; documentSizeBytes?: number };
+export type HistoryItem = { at: string; source: string; title: string; detail?: string; href?: string; documentId?: string; documentMimeType?: string; documentSizeBytes?: number; by?: string };
 
 /**
  * Tudo que aconteceu no processo, numa linha só: andamentos e registros, tarefas, prazos, intimações, petições, recursos,
@@ -234,30 +234,36 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
   await assertCaseVisible(ctx, caseId);
   const org = ctx.organizationId;
   const take = Math.min(Math.max(limit, 1), 500);
-  const items: HistoryItem[] = [];
+  // `userId`: quem fez, só quando o registro nasceu de uma ação no sistema (o importador não conta como autor)
+  const items: (HistoryItem & { userId?: string | null })[] = [];
   const iso = (d: Date) => d.toISOString();
   const jobs: Promise<void>[] = [];
   jobs.push(
     db.caseEvent.findMany({ where: { caseId, organizationId: org, kind: { notIn: NON_TIMELINE_KINDS } }, orderBy: { occurredAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.occurredAt), source: r.source === "IMPORTED" ? "Andamento" : "Registro", title: r.title, detail: r.description ?? undefined });
+      for (const r of rows) items.push({ at: iso(r.occurredAt), source: r.source === "IMPORTED" ? "Andamento" : "Registro", title: r.title, detail: r.description ?? undefined, userId: r.source === "IMPORTED" || r.kind === "IMPORT" ? null : r.createdById });
     }),
     db.caseNote.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Anotação", title: r.title ?? "Anotação", detail: r.body });
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Anotação", title: r.title ?? "Anotação", detail: r.body, userId: r.authorId });
     }),
     db.caseAppeal.findMany({ where: { caseId, organizationId: org, deletedAt: null }, take }).then((rows) => {
       for (const r of rows) items.push({ at: iso(r.filedOn ?? r.createdAt), source: "Recurso", title: `${r.appealType} (${DEGREE_LABEL[r.degree as keyof typeof DEGREE_LABEL] ?? r.degree})`, detail: APPEAL_STATUS_LABEL[r.status as keyof typeof APPEAL_STATUS_LABEL] ?? r.status });
     }),
   );
   if (can(ctx, "tasks:read"))
-    jobs.push(db.task.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
+    jobs.push(db.task.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { createdAt: "desc" }, take }).then(async (rows) => {
+      // tarefa importada não tem evento de criação: fica sem autor em vez de levar o nome de quem importou
+      const events = await db.taskEvent.findMany({ where: { organizationId: org, taskId: { in: rows.map((r) => r.id) }, kind: { in: ["created", "status"] } }, orderBy: { createdAt: "asc" }, select: { taskId: true, kind: true, userId: true } });
+      const by = new Map(events.map((e) => [`${e.taskId}:${e.kind}`, e.userId]));
       for (const r of rows) {
-        items.push({ at: iso(r.createdAt), source: "Tarefa", title: r.title, href: `/tarefas/${r.id}` });
-        if (r.completedAt) items.push({ at: iso(r.completedAt), source: "Tarefa", title: `Concluída: ${r.title}`, href: `/tarefas/${r.id}` });
+        items.push({ at: iso(r.createdAt), source: "Tarefa", title: r.title, href: `/tarefas/${r.id}`, userId: by.get(`${r.id}:created`) });
+        if (r.completedAt) items.push({ at: iso(r.completedAt), source: "Tarefa", title: `Concluída: ${r.title}`, href: `/tarefas/${r.id}`, userId: by.get(`${r.id}:status`) });
       }
     }));
   if (can(ctx, "deadlines:read"))
-    jobs.push(db.deadline.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Prazo", title: `${r.title} — vence ${r.dueDate.toISOString().slice(0, 10).split("-").reverse().join("/")}`, detail: r.notes ?? undefined, href: `/prazos/${r.id}` });
+    jobs.push(db.deadline.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then(async (rows) => {
+      const logs = await db.auditLog.findMany({ where: { organizationId: org, resourceType: "deadline", action: "deadline.create", resourceId: { in: rows.map((r) => r.id) } }, select: { resourceId: true, userId: true } });
+      const by = new Map(logs.map((l) => [l.resourceId, l.userId]));
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Prazo", title: `${r.title} — vence ${r.dueDate.toISOString().slice(0, 10).split("-").reverse().join("/")}`, detail: r.notes ?? undefined, href: `/prazos/${r.id}`, userId: by.get(r.id) });
     }));
   if (can(ctx, "inbox:read"))
     jobs.push(db.courtNotice.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { receivedAt: "desc" }, take }).then((rows) => {
@@ -277,5 +283,10 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
       for (const r of rows) items.push({ at: iso(r.createdAt), source: "Financeiro", title: `A pagar: ${r.description}`, href: `/financeiro/lancamentos/${r.id}` });
     }));
   await Promise.all(jobs);
-  return items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, take);
+  const top = items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, take);
+  // inclui quem já saiu do escritório: o que a pessoa fez continua no nome dela
+  const ids = [...new Set(top.map((i) => i.userId).filter((id): id is string => Boolean(id)))];
+  const people = ids.length ? await db.user.findMany({ where: { id: { in: ids }, memberships: { some: { organizationId: org } } }, select: { id: true, name: true } }) : [];
+  const names = new Map(people.map((p) => [p.id, p.name]));
+  return top.map(({ userId, ...item }) => ({ ...item, by: (userId && names.get(userId)) || undefined }));
 }

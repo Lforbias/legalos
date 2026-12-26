@@ -8,6 +8,7 @@ import { formatDateTime } from "@/lib/dates/format";
 import { NotFoundError } from "@/lib/permissions/check";
 import { NOTICE_KIND_LABEL } from "@/modules/inbox/schemas";
 import { NoticeStatusActions, TreatmentPanel } from "@/modules/judicial/central-notice-view";
+import { noticeParagraphs } from "@/lib/notices/format-text";
 import { deadlineSuggestion } from "@/lib/notices/triage-rules";
 import { NoticeDraftPanel } from "@/modules/judicial/notice-draft-panel";
 import { suggestAvailability } from "@/server/services/notice-desk.service";
@@ -47,7 +48,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
   ]);
   const st = STATUS[n.status] ?? { label: n.status, tone: "neutral" as const };
   const terms = n.pesquisado ? [n.pesquisado.name, ...(n.pesquisado.oabNumber ? [n.pesquisado.oabNumber, `${n.pesquisado.oabNumber}/${n.pesquisado.oabUf}`] : [])] : [];
-  const parts = highlight(n.content, terms);
+  const paragraphs = noticeParagraphs(n.content).map((p) => highlight(p, terms));
   const origem = n.sourceSystem === "pje" ? "Painel do PJe" : n.sourceSystem === "eproc" ? "Painel do eproc" : n.sourceSystem === "djen" ? "DJEN" : n.sourceSystem === "astrea" ? "Importada do Astrea" : "—";
   const [ai, aiDraft] = canWrite && open ? await Promise.all([suggestAvailability(ctx), savedNoticeDraft(ctx, n.id)]) : [{ available: false, reason: null }, null];
   const clock = await noticeClock(ctx, n.id);
@@ -89,7 +90,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
           <Card>
             <CardHeader title="Texto da publicação" description={n.pesquisado ? "O que foi pesquisado aparece destacado." : undefined} />
             <CardBody>
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">{parts.map((p, i) => (p.mark ? <mark key={i} className="rounded bg-warning-bg px-0.5 text-fg">{p.text}</mark> : <React.Fragment key={i}>{p.text}</React.Fragment>))}</p>
+              <div className="max-w-[72ch] space-y-3 text-[15px] leading-7">{paragraphs.map((parts, k) => <p key={k} className="break-words">{parts.map((p, i) => (p.mark ? <mark key={i} className="rounded bg-warning-bg px-0.5 text-fg">{p.text}</mark> : <React.Fragment key={i}>{p.text}</React.Fragment>))}</p>)}</div>
               {n.tipo === "intimacao" ? <p className="mt-3 text-xs text-muted">O LegalOS não abre o expediente no tribunal: a ciência oficial continua com você.</p> : null}
             </CardBody>
           </Card>
@@ -114,7 +115,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
                   {t.notes.map((c) => <li key={c.id} className="px-3 py-2"><p className="text-xs text-muted">{c.author} · {formatDateTime(new Date(c.createdAt), ctx.timezone)}</p><p className="whitespace-pre-wrap">{c.body}</p></li>)}
                 </ul>
               ) : null}
-              {canWrite ? <TreatmentPanel canValidate={can(ctx, "deadlines:validate")} noticeId={n.id} hasCase={Boolean(n.caseId)} startDate={clock?.safeIntimation ?? n.publicadoEm ?? n.divulgadoEm} members={members} defaultTitle={card?.client ?? card?.title ?? n.caseNumber ?? n.title} suggestion={suggestion} court={n.courtCode} responsibleId={card?.responsibleId ?? null} /> : null}
+              {canWrite ? <TreatmentPanel open={open} canValidate={can(ctx, "deadlines:validate")} noticeId={n.id} hasCase={Boolean(n.caseId)} startDate={clock?.safeIntimation ?? n.publicadoEm ?? n.divulgadoEm} members={members} defaultTitle={card?.client ?? card?.title ?? n.caseNumber ?? n.title} suggestion={suggestion} court={n.courtCode} responsibleId={card?.responsibleId ?? null} /> : null}
             </CardBody>
           </Card>
         </div>

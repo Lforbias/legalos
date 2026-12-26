@@ -59,7 +59,7 @@ type TabKey = (typeof TABS)[number]["key"];
 /** Tratamentos da publicação: cada um vira o item de verdade (prazo, agenda, tarefa, histórico) ligado ao processo. */
 export type DeadlineSuggestion = { days: number | null; countType: "BUSINESS" | "CALENDAR" | null; kind: string; actLabel: string | null; basis: string | null; requirement: string; fromText: boolean };
 
-export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultTitle, suggestion, court, responsibleId, canValidate = false }: { canValidate?: boolean; noticeId: string; hasCase: boolean; startDate: string | null; members: Member[]; defaultTitle: string; suggestion?: DeadlineSuggestion | null; court?: string | null; responsibleId?: string | null }) {
+export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultTitle, suggestion, court, responsibleId, canValidate = false, open = false }: { canValidate?: boolean; open?: boolean; noticeId: string; hasCase: boolean; startDate: string | null; members: Member[]; defaultTitle: string; suggestion?: DeadlineSuggestion | null; court?: string | null; responsibleId?: string | null }) {
   const [tab, setTab] = React.useState<TabKey>(hasCase ? "prazo" : "tarefa");
   const { run, pending, error, done } = useRun();
   const formRef = React.useRef<HTMLFormElement>(null);
@@ -86,12 +86,13 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
     const v = (k: string) => String(f.get(k) ?? "");
     let input: TreatmentInput;
     const validate = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "validate";
-    if (tab === "prazo") input = { tipo: "prazo", validate, title: v("title"), kind: v("kind"), startDate: days ? start : "", days, countType: days ? countType : "", dueDate: due, internalDueDate: v("internalDueDate"), responsibleId: v("responsibleId"), notes: v("notes"), calculationNote: days ? calcNote : "" };
+    if (tab === "prazo") input = { tipo: "prazo", validate, conclude: f.get("conclude") === "on", title: v("title"), kind: v("kind"), startDate: days ? start : "", days, countType: days ? countType : "", dueDate: due, internalDueDate: v("internalDueDate"), responsibleId: v("responsibleId"), notes: v("notes"), calculationNote: days ? calcNote : "" };
     else if (tab === "tarefa") input = { tipo: "tarefa", title: v("title"), description: v("description"), dueDate: v("dueDate"), assigneeId: v("assigneeId"), priority: (v("priority") || "NORMAL") as "NORMAL" };
     else if (tab === "audiencia" || tab === "evento") input = { tipo: tab, title: v("title"), date: v("date"), allDay: f.get("allDay") === "on", startTime: v("startTime"), endTime: v("endTime"), location: v("location"), description: v("description"), assigneeId: v("assigneeId") };
     else if (tab === "historico") input = { tipo: "historico", title: v("title"), description: v("description"), occurredAt: v("occurredAt") };
     else input = { tipo: "comentario", body: v("body") };
-    const save = () => run(() => addTreatmentAction(noticeId, input), `${current.label} registrado(a).`, () => { formRef.current?.reset(); setDays(""); setDue(null); });
+    const concluding = input.tipo === "prazo" && input.conclude;
+    const save = () => run(() => addTreatmentAction(noticeId, input), `${current.label} registrado(a).${concluding ? " Publicação concluída." : ""}`, () => { formRef.current?.reset(); setDays(""); setDue(null); });
     if (input.tipo !== "audiencia" && input.tipo !== "evento") return save();
     void conflicts.confirm({ date: input.date ?? "", allDay: input.allDay ?? false, startTime: input.startTime ?? "", endTime: input.endTime ?? "", userIds: input.assigneeId ? [input.assigneeId] : [] }).then((ok) => { if (ok) save(); });
   };
@@ -144,6 +145,7 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
                   <p className="mt-1 whitespace-pre-line text-muted">{calc.note}</p>
                 </details>
               ) : null}
+              {open ? <label className="flex items-center gap-2 text-sm md:col-span-2"><input type="checkbox" name="conclude" defaultChecked className="h-4 w-4 accent-primary" /> Concluir a publicação ao salvar</label> : null}
               <p className="text-xs text-muted md:col-span-2">{canValidate ? "Confira a data antes de usar “Salvar e validar”. Só “Salvar prazo” deixa como rascunho." : "O prazo entra como rascunho e precisa ser validado por quem tem essa permissão."}</p>
             </>
           ) : null}

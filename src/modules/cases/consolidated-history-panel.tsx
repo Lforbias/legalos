@@ -15,6 +15,7 @@ export type ConsolidatedHistoryRow = {
   documentId?: string;
   documentMimeType?: string;
   documentSizeBytes?: number;
+  by?: string;
 };
 
 function canPreview(mimeType?: string) {
@@ -41,7 +42,7 @@ export function ConsolidatedHistoryPanel({ items, timezone }: { items: Consolida
                 <div className={`rounded-lg border p-3 ${isSelected ? "border-primary bg-info-bg" : "border-border bg-surface"}`}>
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge>{item.source}</Badge>
-                    <span className="text-xs text-muted">{formatDateTime(new Date(item.at), timezone)}</span>
+                    <span className="text-xs text-muted">{formatDateTime(new Date(item.at), timezone)}{item.by ? ` · por ${item.by}` : ""}</span>
                   </div>
                   <p className="mt-1 text-sm">
                     {isDocument ? (
