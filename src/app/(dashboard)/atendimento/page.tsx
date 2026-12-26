@@ -330,7 +330,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 numberOff: numbers.some((n) => n.id === opened.conversation.accountId && !n.enabled),
                 blocked: opened.conversation.blocked,
               }}
-              messages={opened.messages.map((m) => ({ id: m.id, direction: m.direction as "IN" | "OUT" | "NOTE", type: m.type, body: m.body, mediaMime: m.mediaMime, mediaName: m.mediaName, hasMedia: m.hasMedia, archived: m.archived, status: m.status, error: m.error, automatic: m.automatic, historical: m.historical, createdAt: m.createdAt.toISOString(), authorName: m.author?.name ?? null, editedBody: m.editedBody, editedAt: m.editedAt, deletedAt: m.deletedAt, reactions: m.reactions, replyTo: m.replyTo }))}
+              messages={opened.messages.map((m) => ({ id: m.id, direction: m.direction as "IN" | "OUT" | "NOTE", type: m.type, body: m.body, mediaMime: m.mediaMime, mediaName: m.mediaName, hasMedia: m.hasMedia, mediaPending: m.mediaPending, archived: m.archived, status: m.status, error: m.error, automatic: m.automatic, historical: m.historical, createdAt: m.createdAt.toISOString(), authorName: m.author?.name ?? null, editedBody: m.editedBody, editedAt: m.editedAt, deletedAt: m.deletedAt, reactions: m.reactions, replyTo: m.replyTo }))}
               team={team}
               meta={{ labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })), selected: cmeta.labelIds, fields: fields.map((f) => ({ id: f.id, name: f.name, kind: f.kind, options: f.options })), values: cmeta.values }}
               queues={queues.filter((x) => x.active).map((x) => ({ id: x.id, name: x.name }))}

@@ -19,7 +19,7 @@ export type QrInbound = {
   quotedId?: string;
   /** Não é mensagem nova: reação, edição ou exclusão da mensagem `target` (sem prefixo). */
   action?: { kind: "reaction" | "edit" | "delete"; target: string; value: string | null };
-  media: { kind: MediaKind; mime: string | null; filename: string | null; download: () => Promise<Buffer> } | null;
+  media: { kind: MediaKind; mime: string | null; filename: string | null; download: () => Promise<Buffer>; /** Dados para baixar o arquivo depois, inclusive após reiniciar. */ ref?: string } | null;
 };
 
 export type QrEvent =
@@ -29,7 +29,7 @@ export type QrEvent =
   | { type: "close"; loggedOut: boolean; reason: string }
   | { type: "message"; msg: QrInbound }
   /** Histórico vindo do aparelho (na leitura do QR-Code, em mensagens sincronizadas depois ou a pedido). `contacts` traz os nomes da agenda. */
-  | { type: "history"; messages: QrInbound[]; contacts?: { chat: string; name: string }[] }
+  | { type: "history"; messages: QrInbound[]; contacts?: { chat: string; name: string }[]; /** Resposta a um pedido de mensagens antigas. */ onDemand?: { requestId: string | null } }
   /** O próprio escritório leu no celular: até a mensagem `id`, ou a conversa inteira quando não vem id. */
   | { type: "read"; chat: string; id?: string }
   | { type: "status"; id: string; status: "sent" | "delivered" | "read" | "failed" };
@@ -41,7 +41,9 @@ export interface QrSession {
   sendText(chat: string, body: string): Promise<string>;
   sendMedia(chat: string, m: OutMedia): Promise<string>;
   /** Pede ao celular mensagens anteriores à mais antiga conhecida; chegam depois como evento `history`. Exige o celular online. */
-  fetchOlder?(chat: string, oldest: { id: string; fromMe: boolean; timestamp: Date }, count: number): Promise<void>;
+  fetchOlder?(chat: string, oldest: { id: string; fromMe: boolean; timestamp: Date }, count: number): Promise<string | void>;
+  /** Baixa um arquivo a partir do `ref` recebido com a mensagem. */
+  downloadMedia?(ref: string): Promise<Buffer>;
   /** Liga para o contato. `null`: não atenderam. Só existe com LEGALOS_WHATSAPP_CALLS=1. */
   call?(chat: string): Promise<CallHandle | null>;
   logout(): Promise<void>;

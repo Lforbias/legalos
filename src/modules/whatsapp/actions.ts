@@ -19,10 +19,27 @@ import { sendToClient } from "@/server/services/chat-send.service";
 import { sendPixToConversation } from "@/server/services/chat-pix.service";
 import { billingPreview, removeOptout, saveBillingSettings, sendBillingNow } from "@/server/services/chat-billing.service";
 import { deleteField, deleteLabel, saveField, saveLabel, setConversationLabels, setFieldValues } from "@/server/services/chat-meta.service";
-import { connectQr, disconnectQr, getQrStatus, requestOlderFromPhone, restartQr, type QrStatus } from "@/server/services/whatsapp-qr.service";
+import { connectQr, disconnectQr, getQrStatus, olderRequestStatus, requestOlderFromPhone, restartQr, type QrStatus } from "@/server/services/whatsapp-qr.service";
 import { addNote, assignConversation, linkClient, readOlderMessages, resendMessage, searchClientsForLink, sendMessage, sendTemplateMessage, setConversationStatus, startClientWhatsapp, startConversation, startLeadWhatsapp } from "@/server/services/whatsapp.service";
 
+import { retryMedia } from "@/server/services/whatsapp-media.service";
+
 const text = z.string().max(5000);
+
+export async function olderRequestStatusAction(conversationId: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    return olderRequestStatus(ctx, parse(uuidSchema, conversationId));
+  });
+}
+
+/** Tenta de novo um arquivo que não veio. */
+export async function retryMediaAction(messageId: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await retryMedia(ctx, parse(uuidSchema, messageId));
+  });
+}
 
 /** Pede ao celular (QR-Code) as mensagens anteriores às que já estão no LegalOS. */
 export async function requestOlderFromPhoneAction(conversationId: string) {

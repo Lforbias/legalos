@@ -26,9 +26,9 @@ import { ChatActions, MessageActions, type Can, type Links, type Panel } from ".
 import { BlockContact } from "./block-contact";
 import { ResendButton } from "./resend-button";
 import { canResend, currentText, draftKey, loadDraft, saveDraft } from "./message-view";
-import { addNoteAction, assignAction, attachToDocumentsAction, setConversationBotAction, linkClientAction, readOlderMessagesAction, requestOlderFromPhoneAction, searchClientsAction, sendMessageAction, sendTemplateAction, setStatusAction, transferQueueAction } from "./actions";
+import { addNoteAction, assignAction, attachToDocumentsAction, setConversationBotAction, linkClientAction, readOlderMessagesAction, olderRequestStatusAction, requestOlderFromPhoneAction, retryMediaAction, searchClientsAction, sendMessageAction, sendTemplateAction, setStatusAction, transferQueueAction } from "./actions";
 
-export type MessageView = { id: string; direction: "IN" | "OUT" | "NOTE"; type: string; body: string | null; mediaMime: string | null; mediaName: string | null; hasMedia: boolean; status: string; error: string | null; automatic: boolean; historical?: boolean; archived?: boolean; createdAt: string; authorName: string | null;
+export type MessageView = { id: string; direction: "IN" | "OUT" | "NOTE"; type: string; body: string | null; mediaMime: string | null; mediaName: string | null; hasMedia: boolean; mediaPending?: boolean; status: string; error: string | null; automatic: boolean; historical?: boolean; archived?: boolean; createdAt: string; authorName: string | null;
   editedBody?: string | null; editedAt?: string | null; deletedAt?: string | null;
   reactions?: { contact: string | null; team: string | null } | null;
   replyTo?: { id: string | null; direction: "IN" | "OUT" | null; text: string | null; deleted: boolean } | null };
@@ -171,6 +171,34 @@ function ArchiveButton({ m, opts }: { m: MessageView; opts: ArchiveOpts }) {
   );
 }
 
+/** Arquivo que ainda não veio do celular: dá para tentar de novo. */
+function PendingMedia({ m }: { m: MessageView }) {
+  const router = useRouter();
+  const [state, setState] = React.useState<"idle" | "loading" | "done">("idle");
+  const [error, setError] = React.useState<string | null>(null);
+  const retry = () => {
+    setState("loading");
+    setError(null);
+    void retryMediaAction(m.id).then((r) => {
+      if (r.ok) { setState("done"); router.refresh(); return; }
+      setState("idle");
+      setError(r.message ?? "Não foi possível baixar o arquivo.");
+    }).catch(() => { setState("idle"); setError("Não foi possível baixar o arquivo."); });
+  };
+  return (
+    <div className="mb-1 flex min-w-[220px] flex-col gap-1 rounded-md bg-black/5 p-2.5 dark:bg-white/5" data-testid="wa-media-pending">
+      <span className="truncate text-sm font-medium">{m.mediaName ?? "Arquivo"}</span>
+      {state === "done" ? <a href={`/api/whatsapp/media/${m.id}`} target="_blank" rel="noopener" className="text-xs font-medium text-primary-text underline">Arquivo baixado. Abrir</a> : (
+        <>
+          <span className="text-xs opacity-70">Ainda não foi baixado do WhatsApp.</span>
+          <Button size="sm" variant="secondary" className="w-fit" loading={state === "loading"} onClick={retry}>Baixar agora</Button>
+        </>
+      )}
+      {error ? <span className="text-[11px] text-danger">{error}</span> : null}
+    </div>
+  );
+}
+
 function Bubble({ m, first, actions, transcript, canTranscribe, contact, archive, resend }: { resend?: React.ReactNode; m: MessageView; first: boolean; actions?: React.ReactNode; transcript?: string | null; canTranscribe?: boolean; contact: { name: string; photoId?: string }; archive?: ArchiveOpts }) {
   const mine = m.direction === "OUT";
   const openMedia = useOpenMedia();
@@ -247,6 +275,7 @@ function Bubble({ m, first, actions, transcript, canTranscribe, contact, archive
             <Download className="h-4 w-4 shrink-0 opacity-60" aria-hidden />
           </a>
         ) : null}
+        {m.mediaPending ? <PendingMedia m={m} /> : null}
         {showArchive && !isAudio ? <div className={`mb-1 ${isImage || isVideo ? "px-1" : ""}`}><ArchiveButton m={m} opts={archive!} /></div> : null}
         {m.type === "call" ? <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold"><Phone className="h-3.5 w-3.5" aria-hidden />Ligação · {m.automatic ? "evento do aparelho" : "registro manual"}</p> : null}
         {body ? (
@@ -491,9 +520,29 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
       }
       setMsg(null);
       setPhoneAsk("waiting");
-      for (const ms of [4000, 10000, 20000]) setTimeout(() => { const id = oldestRef.current; if (id) loadRef.current(id, true); }, ms);
-      setTimeout(() => { setPhoneAsk("done"); router.refresh(); }, 21000);
+      pollPhone();
     });
+  };
+  const pollTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  React.useEffect(() => () => clearTimeout(pollTimer.current), []);
+  const pollPhone = () => {
+    pollTimer.current = setTimeout(() => {
+      void olderRequestStatusAction(chat.id).then((r) => {
+        const status = r.ok ? r.data : undefined;
+        if (status?.state === "waiting") return pollPhone();
+        setPhoneAsk("done");
+        if (status?.state === "received") {
+          const id = oldestRef.current;
+          if (id) loadRef.current(id, true);
+          router.refresh();
+          setMsg({ tone: "success", text: status.count === 1 ? "1 mensagem antiga chegou do celular." : `${status.count} mensagens antigas chegaram do celular.` });
+        } else if (status?.state === "nothing") {
+          setMsg({ tone: "success", text: "O celular respondeu: não há mensagens mais antigas nesta conversa." });
+        } else {
+          setMsg({ tone: "error", text: "O celular não respondeu. Confira se ele está ligado e com internet e tente de novo." });
+        }
+      }).catch(() => { setPhoneAsk("done"); setMsg({ tone: "error", text: "Não foi possível conferir o pedido. Recarregue a conversa." }); });
+    }, 3000);
   };
 
   const visibleMessages = history

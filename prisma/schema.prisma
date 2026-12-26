@@ -2311,6 +2311,7 @@ model WhatsappAccount {
   organization  Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   conversations WhatsappConversation[]
   qrAuth        WhatsappQrAuth[]
+  historyQueue  WhatsappHistoryQueue[]
 
   @@index([organizationId])
   @@map("whatsapp_accounts")
@@ -2439,6 +2440,10 @@ model WhatsappMessage {
   /// Gravada mas ainda sem os efeitos (não lida, fila, robô): o reenvio da Meta retoma daqui. Nulo = concluída.
   ingestPending   Json?     @map("ingest_pending")
   ingestClaimedAt DateTime? @map("ingest_claimed_at") @db.Timestamptz(3)
+  /// Como baixar o arquivo depois (cifrado). Preenchido só enquanto o arquivo falta.
+  mediaRef        String?   @map("media_ref")
+  mediaAttempts   Int       @default(0) @map("media_attempts")
+  mediaNextAt     DateTime? @map("media_next_at") @db.Timestamptz(3)
   /// `wa_message_id` da mensagem citada.
   replyToWaId     String?   @map("reply_to_wa_id")
   /// Texto novo quando o remetente editou; o original fica em `body`.
@@ -2500,6 +2505,26 @@ model WhatsappQrAuth {
 
   @@id([accountId, key])
   @@map("whatsapp_qr_auth")
+}
+
+/// Histórico do celular ainda não gravado nas conversas: sobrevive a reinício do servidor.
+model WhatsappHistoryQueue {
+  accountId      String   @map("account_id") @db.Uuid
+  waMessageId    String   @map("wa_message_id")
+  organizationId String   @map("organization_id") @db.Uuid
+  chat           String
+  missed         Boolean  @default(false)
+  payloadEnc     String   @map("payload_enc")
+  sentAt         DateTime @map("sent_at") @db.Timestamptz(3)
+  attempts       Int      @default(0)
+  nextAt         DateTime @default(now()) @map("next_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  account WhatsappAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@id([accountId, waMessageId])
+  @@index([accountId, missed, sentAt], map: "whatsapp_history_queue_due_idx")
+  @@map("whatsapp_history_queue")
 }
 
 model WhatsappLabel {
