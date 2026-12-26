@@ -1,3 +1,4 @@
+import { noticeParagraphs } from "@/lib/notices/format-text";
 import { ActivityDetailsSection } from "@/modules/activities/details-section";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -120,7 +121,7 @@ export default async function DeadlineDetailPage({ params }: { params: Promise<{
         <Card className="mt-4">
           <CardHeader title="Publicação que originou o prazo" description={d.sourceNotice.title} />
           <CardBody>
-            <p className="max-h-80 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed">{d.sourceNotice.content}</p>
+            <div className="max-h-80 max-w-[72ch] space-y-3 overflow-y-auto break-words text-sm leading-7">{noticeParagraphs(d.sourceNotice.content).map((p, i) => <p key={i}>{p}</p>)}</div>
             <Link href={`/escritorio/juridico/publicacoes/${d.sourceNotice.id}`} className="mt-3 inline-block text-xs font-medium text-primary-text hover:underline">Abrir a publicação</Link>
           </CardBody>
         </Card>

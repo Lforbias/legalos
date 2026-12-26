@@ -38,7 +38,8 @@ const GRID_MAX = 5000;
 const VIEWS = [{ value: "dia", label: "Dia" }, { value: "semana", label: "Semana" }, { value: "mes", label: "Mês" }, { value: "lista", label: "Lista" }] as const;
 const TYPE_LABEL: Record<ActivityType, string> = { TASK: "Tarefas", DEADLINE: "Prazos", HEARING: "Audiências", EVENT: "Eventos" };
 const STATUS_LABEL: Record<ActivityStatusFilter, string> = { open: "A concluir", done: "Concluídas", canceled: "Canceladas", all: "Todas" };
-type SearchParams = { mes?: string; data?: string; ate?: string; periodo?: string; visao?: string; tipos?: string | string[]; status?: string; tipo?: string; responsavel?: string; closed?: string; pagina?: string; atrasados?: string; semdata?: string };
+const LATE_DAYS = [7, 30, 90] as const;
+type SearchParams = { mes?: string; data?: string; ate?: string; periodo?: string; visao?: string; tipos?: string | string[]; status?: string; tipo?: string; responsavel?: string; closed?: string; pagina?: string; atrasados?: string; atraso?: string; semdata?: string; filtro?: string };
 
 export default async function AgendaPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { ctx } = await requireTenant();
@@ -55,7 +56,9 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const length = view === "dia" ? 1 : view === "semana" ? 7 : view === "mes" ? Math.ceil((weekday(first) + monthDays) / 7) * 7 : 31;
   // `periodo=todos` (links dos cartões): sem limite de data, opcionalmente até `ate` (ex.: só o que já venceu).
   const allDates = view === "lista" && sp.periodo === "todos";
-  const until = sp.ate && isYmd(sp.ate) ? sp.ate : null;
+  // No filtro da Lista, só "De" preenchido quer dizer aquele dia.
+  const until = sp.ate && isYmd(sp.ate) ? sp.ate : sp.filtro && view === "lista" && sp.data && isYmd(sp.data) ? sp.data : null;
+  const lateDays = LATE_DAYS.find((n) => String(n) === sp.atraso) ?? null;
   const to = allDates ? (until ?? undefined) : view === "lista" && until && until >= from ? until : addDays(from, length - 1);
   // Filtros: tipos marcados (vazio = todos; `tipo` e `closed` são os parâmetros antigos, ainda aceitos em links salvos).
   const rawTypes = (Array.isArray(sp.tipos) ? sp.tipos.join(",") : sp.tipos ?? "").split(",").filter((t): t is ActivityType => (ACTIVITY_TYPES as readonly string[]).includes(t));
@@ -90,7 +93,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const emptyPeriod = Boolean(periodFilter.from && periodFilter.to && periodFilter.from > periodFilter.to);
   const [data, late, undated, members] = await Promise.all([
     emptyPeriod || (to && periodFrom && to < periodFrom) ? empty : paged(periodFilter, pageOf(sp.pagina), { desc: allDates && !splitLate }),
-    showLate ? paged({ ...base, to: until && until < beforeCutoff ? until : beforeCutoff }, pageOf(sp.atrasados), { desc: true }) : empty,
+    showLate ? paged({ ...base, from: lateDays ? addDays(today, -lateDays) : undefined, to: until && until < beforeCutoff ? until : beforeCutoff }, pageOf(sp.atrasados), { desc: true }) : empty,
     showUndated ? paged(base, pageOf(sp.semdata), { undated: true }) : empty,
     listActiveMembers(ctx),
   ]);
@@ -108,7 +111,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const undatedItems = view === "lista" ? [...data.items.filter((i) => !i.date), ...undated.items] : [];
   const pageParams = {
     data: selected, visao: view, tipos: types.join(",") || undefined, status: status !== "open" ? status : undefined, responsavel: sp.responsavel,
-    periodo: allDates ? "todos" : undefined, ate: until ?? undefined, pagina: sp.pagina, atrasados: sp.atrasados, semdata: sp.semdata,
+    periodo: allDates ? "todos" : undefined, ate: until ?? undefined, pagina: sp.pagina, atrasados: sp.atrasados, atraso: lateDays ? String(lateDays) : undefined, semdata: sp.semdata,
   };
   const pager = (result: { page: number; pages: number; total: number }, param: string, label: string) =>
     !grid && result.pages > 1 ? <Pagination basePath="/agenda" params={pageParams} param={param} label={label} page={result.page} pages={result.pages} total={result.total} pageSize={PAGE_SIZE} /> : null;
@@ -126,7 +129,9 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     ...(status !== "open" ? { status } : {}),
     ...(sp.responsavel ? { responsavel: sp.responsavel } : {}),
     ...(allDates ? { periodo: "todos" } : {}),
-    ...(until ? { ate: until } : {}),
+    // o "até" vale para o período escolhido; as setas levam para outro
+    ...(until && date === selected ? { ate: until } : {}),
+    ...(lateDays ? { atraso: String(lateDays) } : {}),
   })}`;
   // "Hoje" abre só o dia atual, mantendo tipos, status e responsável.
   const todayHref = `/agenda?${new URLSearchParams({
@@ -135,20 +140,25 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     ...(status !== "open" ? { status } : {}),
     ...(sp.responsavel ? { responsavel: sp.responsavel } : {}),
   })}`;
+  const lateHref = (days: number | null) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...pageParams, atraso: days ? String(days) : undefined, atrasados: "1" })) if (typeof v === "string" && v) q.set(k, v);
+    return `/agenda?${q}`;
+  };
   const periodTitle = view === "mes" ? `${MONTHS[Number(ym.slice(5, 7)) - 1]} de ${ym.slice(0, 4)}`
-    : view === "dia" ? formatYmd(selected) : `${formatYmd(from)} a ${formatYmd(to ?? addDays(from, length - 1))}`;
-  const hasFilters = Boolean(types.length || sp.responsavel || status !== "open");
-  const clearHref = `/agenda?${new URLSearchParams({ data: selected, visao: view })}`;
+    : view === "dia" || to === from ? formatYmd(from) : `${formatYmd(from)} a ${formatYmd(to ?? addDays(from, length - 1))}`;
+  const hasFilters = Boolean(types.length || sp.responsavel || status !== "open" || until);
+  const clearHref = `/agenda?${new URLSearchParams(until ? { visao: view } : { data: selected, visao: view })}`;
   const newTypes = activityTypes(ctx);
   const caseOptions = newTypes.length && can(ctx, "cases:read") ? await listCaseOptions(ctx) : [];
   // exporta o que a tela mostra: mesmos filtros e período (na Lista dos "a concluir", inclui os atrasados)
   const exportParams = new URLSearchParams({
-    ...(periodFilter.from ? { de: periodFilter.from } : {}),
+    ...(showLate && lateDays ? { de: addDays(today, -lateDays) } : periodFilter.from ? { de: periodFilter.from } : {}),
     ...(periodFilter.to ? { ate: periodFilter.to } : {}),
     ...(types.length ? { tipos: types.join(",") } : {}),
     ...(sp.responsavel ? { responsavel: sp.responsavel } : {}),
     status,
-    ...(showLate ? { atrasados: "1" } : {}),
+    ...(showLate && !lateDays ? { atrasados: "1" } : {}),
   }).toString();
   const actions = [
     { href: `/api/export/agenda?${exportParams}`, label: "Exportar Excel", download: true },
@@ -170,10 +180,14 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
 
       <PendingHearings ctx={ctx} />
 
-      <FilterPanel label="Filtros da agenda" activeCount={[types.length ? "t" : "", sp.responsavel, status !== "open" ? "s" : ""].filter(Boolean).length}>
+      <FilterPanel label="Filtros da agenda" activeCount={[types.length ? "t" : "", sp.responsavel, status !== "open" ? "s" : "", until].filter(Boolean).length}>
       <form method="get" className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[170px_1fr_1fr_1fr_auto]" role="search" aria-label="Filtrar agenda">
         <input type="hidden" name="visao" value={view} />
-        <Field label="Data de referência" htmlFor="ad"><Input id="ad" name="data" type="date" defaultValue={selected} /></Field>
+        <input type="hidden" name="filtro" value="1" />
+        <div className="space-y-2">
+          <Field label="De" htmlFor="ad"><Input id="ad" name="data" type="date" defaultValue={sp.data && isYmd(sp.data) ? sp.data : ""} /></Field>
+          <Field label="Até" htmlFor="af" hint="Vazio: só o dia de “De”."><Input id="af" name="ate" type="date" defaultValue={until ?? ""} /></Field>
+        </div>
         <fieldset>
           <legend className="mb-1.5 text-sm font-medium">Exibir</legend>
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
@@ -258,13 +272,18 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
           </div>
         ) : null}
 
-        {lateItems.length ? (
+        {lateItems.length || (lateDays && showLate) ? (
           <section aria-label="Atrasados" className="overflow-hidden rounded-xl border border-danger/40 bg-surface" data-testid="agenda-late">
-            <details open={Boolean(sp.atrasados)} className="group">
+            <details open={Boolean(sp.atrasados || lateDays)} className="group">
               <summary className="flex cursor-pointer list-none items-center gap-2 bg-danger-bg px-3 py-2 text-sm font-medium text-danger [&::-webkit-details-marker]:hidden">
                 <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" aria-hidden />
                 Atrasados<span className="ml-auto text-xs font-normal">{late.total} atividade(s)</span>
               </summary>
+              <nav aria-label="Período dos atrasados" className="flex flex-wrap items-center gap-1.5 border-t border-border px-3 py-2 text-xs">
+                <span className="text-muted">Vencidos nos últimos:</span>
+                {[...LATE_DAYS, null].map((n) => <Link key={n ?? "todos"} href={lateHref(n)} aria-current={lateDays === n ? "true" : undefined} className={cn("rounded-md border px-2 py-1", lateDays === n ? "border-primary bg-primary/10 font-medium text-primary-text" : "border-border hover:bg-surface-2")}>{n ? `${n} dias` : "Todos"}</Link>)}
+              </nav>
+              {!lateItems.length ? <p className="px-3 py-2 text-sm text-muted">Nada vencido nesse período.</p> : null}
               <ul className="divide-y divide-border border-t border-border">{lateItems.map((i) => <AgendaRow key={`${i.kind}:${i.id}`} item={i} today={today} />)}</ul>
               {!grid && late.pages > 1 ? <div className="p-2">{pager(late, "atrasados", "Paginação dos atrasados")}</div> : null}
             </details>

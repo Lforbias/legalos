@@ -9,6 +9,7 @@ import { TaskForm } from "@/modules/tasks/task-form";
 import { can } from "@/server/context";
 import { listCaseOptions } from "@/server/services/case.service";
 import { listActiveMembers } from "@/server/services/members";
+import { getTaskClassification, listTaskLabels } from "@/server/services/task-extras.service";
 import { getTask } from "@/server/services/task.service";
 import { requireTenant } from "@/server/session";
 
@@ -21,12 +22,15 @@ export default async function EditTaskPage({ params }: { params: Promise<{ id: s
   if (!parsed.success) notFound();
   const t = await getTask(ctx, parsed.data).catch((e) => (e instanceof NotFoundError ? null : Promise.reject(e)));
   if (!t) notFound();
-  const [members, cases] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([])]);
+  const [members, cases, labels, cls] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([]), listTaskLabels(ctx), getTaskClassification(ctx, t.id)]);
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader title="Editar tarefa" />
       <TaskForm
         taskId={t.id}
+        labels={labels.map((l) => ({ id: l.id, name: l.name, color: l.color }))}
+        initialLabelIds={cls.labels.map((l) => l.id)}
+        typeId={cls.type?.id ?? ""}
         members={members}
         cases={cases}
         initialClientLabel={t.client?.name ?? ""}

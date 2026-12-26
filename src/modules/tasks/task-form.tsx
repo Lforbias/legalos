@@ -25,6 +25,8 @@ export function TaskForm({
   noticeId,
   noticeFromFunc = false,
   labels,
+  initialLabelIds = [],
+  typeId = "",
   onClose,
 }: {
   /** Em janela suspensa: salvar e cancelar fecham a janela, sem sair da página. */
@@ -36,11 +38,13 @@ export function TaskForm({
   initialClientLabel?: string;
   noticeId?: string;
   noticeFromFunc?: boolean;
-  /** Só na criação; na edição as etiquetas ficam no cartão "Tipo e etiquetas". */
   labels?: PickerLabel[];
+  /** Na edição: o que a tarefa já tem (o tipo é repassado para não ser apagado). */
+  initialLabelIds?: string[];
+  typeId?: string;
 }) {
   const router = useRouter();
-  const [labelIds, setLabelIds] = React.useState<string[]>([]);
+  const [labelIds, setLabelIds] = React.useState<string[]>(initialLabelIds);
   const [collaboratorIds, setCollaboratorIds] = React.useState<string[]>([]);
   const [checklist, setChecklist] = React.useState(EMPTY_CHECKLIST);
   const [clientLabel, setClientLabel] = React.useState(initialClientLabel);
@@ -50,6 +54,11 @@ export function TaskForm({
     action: async (v) => {
       if (taskId) {
         const res = await updateTaskAction(taskId, v);
+        const changed = labels && [...labelIds].sort().join() !== [...initialLabelIds].sort().join();
+        if (res.ok && changed) {
+          const tagged = await setTaskClassificationAction(taskId, { typeId, labelIds });
+          if (!tagged.ok) return { ok: false, message: tagged.message };
+        }
         return res.ok ? { ok: true, data: { id: taskId } } : { ok: false, message: res.message, fieldErrors: res.fieldErrors };
       }
       const created = await createTaskAction(v, noticeId, noticeFromFunc, { collaboratorIds, checklist: checklistFromDraft(checklist) });
