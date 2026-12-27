@@ -66,6 +66,7 @@ import { listActiveMembers } from "@/server/services/members";
 import { TimelineTree } from "@/modules/cases/timeline-tree";
 import { cachedInterpretation, movementAiAvailability } from "@/server/services/movement-ai.service";
 import { ConsolidatedHistoryPanel } from "@/modules/cases/consolidated-history-panel";
+import { FullTimelineButton } from "@/modules/cases/full-timeline-drawer";
 import { CaseChatPanel } from "@/modules/whatsapp/case-chat-panel";
 import { TjspEprocSyncButton } from "@/modules/cases/tjsp-eproc-sync-button";
 import { CaseCourtMenu, CourtLinkBadge } from "@/modules/cases/case-court-menu";
@@ -542,7 +543,7 @@ export default async function CaseDetailPage({
 
       {tab === "historico" && history ? (
         <Card>
-          <CardHeader title="Histórico" description="Tudo o que aconteceu no processo, do mais recente ao mais antigo: andamentos, tarefas, prazos, petições, documentos e anotações. Documentos abrem no painel à direita." />
+          <CardHeader title="Histórico" description="Tudo o que aconteceu no processo, do mais recente ao mais antigo: andamentos, tarefas, prazos, petições, documentos e anotações. Documentos abrem no painel à direita." action={<FullTimelineButton caseId={c.id} />} />
           {canWrite ? (
             <div className="px-4 pb-1 sm:px-5">
               <details id="nova-anotacao" open={sp.nota === "1"} className="rounded-lg border border-border bg-surface-2 px-3 py-2">

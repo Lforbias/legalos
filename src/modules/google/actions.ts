@@ -5,6 +5,7 @@ import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { createClientDriveFolder, deleteDriveIntegration, disconnectDrive, includeOldDocumentsInDrive, retryDriveFailures, setDriveAutoSync, pullDocumentFromDrive, saveDriveCredentials, sendDocumentToDrive, setClientDriveFolder, setDriveEnabled, unlinkDocumentDrive } from "@/server/services/google-drive.service";
+import { setDossierLoad } from "@/server/services/dossier-load.service";
 import { requireTenant } from "@/server/session";
 
 const credSchema = z.object({ clientId: z.string().max(300), clientSecret: z.string().max(300), folderName: z.string().max(100).nullable().optional() });
@@ -92,6 +93,15 @@ export async function setDriveAutoSyncAction(enabled: boolean): Promise<ActionSt
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await setDriveAutoSync(ctx, parse(z.boolean(), enabled));
+    revalidatePath("/integracoes");
+    return undefined;
+  });
+}
+
+export async function setDossierLoadAction(on: boolean): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await setDossierLoad(ctx, parse(z.boolean(), on));
     revalidatePath("/integracoes");
     return undefined;
   });

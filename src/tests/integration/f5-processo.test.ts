@@ -183,4 +183,37 @@ describe("2.0-F5 — processo mais rico", () => {
     expect(hl.some((i) => i.source === "Tarefa")).toBe(true);
     await expect(consolidatedHistory(B.ctx, main.id)).rejects.toBeInstanceOf(NotFoundError);
   });
+
+  it("histórico consolidado: agenda, reuniões e atendimentos, com origem, próximos e acesso de cada um", async () => {
+    const at = (days: number) => new Date(Date.now() + days * 86_400_000);
+    const org = { organizationId: A.org.id, caseId: main.id };
+    const event = await db.agendaEvent.create({ data: { ...org, title: "Audiência de instrução", kind: "HEARING", startsAt: at(10), createdById: A.ctx.userId } });
+    await db.agendaEvent.create({ data: { ...org, title: "Diligência feita", kind: "DILIGENCE", startsAt: at(-2), status: "DONE" } });
+    await db.agendaEvent.create({ data: { ...org, title: "Desmarcada", kind: "HEARING", startsAt: at(5), status: "CANCELED" } });
+    await db.agendaEvent.create({ data: { ...org, title: "Apagado", startsAt: at(1), deletedAt: new Date() } });
+    const twin = await db.agendaEvent.create({ data: { ...org, title: "Alinhamento", kind: "MEETING", startsAt: at(3) } });
+    await db.coworkMeeting.create({ data: { ...org, title: "Alinhamento", startsAt: at(3), hostId: A.ctx.userId, agendaEventId: twin.id, participants: { create: { userId: A.ctx.userId } } } as never });
+    await db.serviceSession.create({ data: { ...org, title: "Primeira conversa", transcript: "x", summary: "Resumo do atendimento", createdById: A.ctx.userId } });
+
+    const h = await consolidatedHistory(A.ctx, main.id, 200, { complete: true });
+    const find = (title: string) => h.filter((i) => i.title === title);
+    expect(find("Audiência de instrução")).toMatchObject([{ source: "Audiência", origin: "troca", upcoming: true, href: `/agenda/${event.id}` }]);
+    expect(find("Diligência feita")).toMatchObject([{ source: "Diligência", origin: "escritorio", upcoming: false }]);
+    expect(find("Desmarcada")).toMatchObject([{ upcoming: false, detail: "Cancelado" }]);
+    expect(find("Apagado")).toEqual([]);
+    expect(find("Alinhamento")).toMatchObject([{ source: "Reunião", upcoming: true }]);
+    expect(find("Primeira conversa")).toMatchObject([{ source: "Atendimento", origin: "cliente", detail: "Resumo do atendimento" }]);
+    // o limite vale para o passado: o que vem por aí continua aparecendo
+    expect((await consolidatedHistory(A.ctx, main.id, 1, { complete: true })).filter((i) => i.upcoming).length).toBeGreaterThanOrEqual(2);
+
+    // a aba do histórico continua como era: nada disso entra nela
+    expect((await consolidatedHistory(A.ctx, main.id)).filter((i) => ["Audiência", "Diligência", "Reunião", "Atendimento"].includes(i.source))).toEqual([]);
+
+    const other = await consolidatedHistory(lawyer.ctx, main.id, 200, { complete: true });
+    expect(other.some((i) => i.title === "Primeira conversa")).toBe(false);
+    // quem não participa da reunião vê só o compromisso da agenda
+    expect(other.filter((i) => i.title === "Alinhamento").map((i) => i.href)).toEqual([`/agenda/${twin.id}`]);
+    const noAgenda = { ...lawyer.ctx, permissions: new Set([...lawyer.ctx.permissions].filter((p) => p !== "deadlines:read" && p !== "tasks:read")) };
+    expect((await consolidatedHistory(noAgenda as typeof lawyer.ctx, main.id, 200, { complete: true })).some((i) => i.title === "Audiência de instrução")).toBe(false);
+  });
 });

@@ -15,6 +15,8 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { formatDocument } from "@/lib/validation/br-documents";
 import { uuidSchema } from "@/lib/validation/common";
 import { CASE_STATUS_LABEL } from "@/modules/cases/schemas";
+import { DossierButton } from "@/modules/clients/dossier-drawer";
+import { FullTimelineButton } from "@/modules/cases/full-timeline-drawer";
 import { ArchiveClientButton } from "@/modules/clients/client-actions";
 import { ContactsManager } from "@/modules/clients/contacts-manager";
 import { CLIENT_STATUS_LABEL, CLIENT_TYPE_LABEL } from "@/modules/clients/schemas";
@@ -81,6 +83,8 @@ export default async function ClientDetailPage({ params, searchParams }: { param
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link href={`/area-de-trabalho/${client.id}`} className={buttonVariants({ variant: "secondary" })}>Abrir pasta</Link>
+            <FullTimelineButton clientId={client.id} />
+            {ctx.isOwner ? <DossierButton clientId={client.id} /> : null}
             {canPreviewPortal(ctx) ? <Link href={`/clientes/${client.id}/previa`} prefetch={false} className={buttonVariants({ variant: "secondary" })}>Ver como o cliente vê</Link> : null}
             <Badge tone={TONE[client.status]}>{CLIENT_STATUS_LABEL[client.status]}</Badge>
             {can(ctx, "clients:write") ? (

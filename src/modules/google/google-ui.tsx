@@ -6,7 +6,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
-import { deleteDriveAction, disconnectDriveAction, includeOldDocumentsInDriveAction, retryDriveFailuresAction, setDriveAutoSyncAction, pullFromDriveAction, saveDriveCredentialsAction, sendToDriveAction, setDriveEnabledAction, unlinkDriveAction } from "./actions";
+import { deleteDriveAction, disconnectDriveAction, includeOldDocumentsInDriveAction, retryDriveFailuresAction, setDriveAutoSyncAction, pullFromDriveAction, saveDriveCredentialsAction, sendToDriveAction, setDossierLoadAction, setDriveEnabledAction, unlinkDriveAction } from "./actions";
 
 function useRun() {
   const router = useRouter();
@@ -159,6 +159,37 @@ export function DocumentDriveCard({ documentId, link, convertible }: { documentI
         {link ? <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => unlinkDriveAction(documentId))}>Esquecer ligação</Button> : null}
       </div>
       <p className="text-xs text-muted">Trazer de volta cria uma nova versão; a anterior fica guardada. Petições em revisão voltam a rascunho.</p>
+    </div>
+  );
+}
+
+export function DossierLoadPanel({ s }: { s: { on: boolean; total: number; done: number; failed: number; lastError: string | null } }) {
+  const { run, pending, error, done } = useRun();
+  const left = s.total - s.done;
+  return (
+    <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="font-medium">Dossiês dos clientes</p>
+          <p className="text-xs text-muted">
+            {s.done} de {s.total} cliente(s) com dossiê no Drive; esses se atualizam sozinhos. {s.on ? (left ? "Carga em andamento, poucos por vez." : "Carga concluída; clientes novos entram sozinhos.") : "Carga parada."}
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant={s.on ? "secondary" : "primary"}
+          loading={pending}
+          onClick={() => {
+            if (!s.on && !window.confirm(`Gravar no Google Drive o dossiê de ${left} cliente(s), com cadastro, conversas, processos e financeiro? Senhas e processos sigilosos ficam de fora.`)) return;
+            run(() => setDossierLoadAction(!s.on));
+          }}
+        >
+          {s.on ? "Pausar carga" : "Começar carga"}
+        </Button>
+      </div>
+      {error ? <Alert tone="error">{error}</Alert> : null}
+      {done ? <Alert tone="success">{done}</Alert> : null}
+      {s.failed > 0 ? <p className="text-xs text-danger">{s.failed} cliente(s) falharam várias vezes{s.lastError ? ` (último erro: ${s.lastError})` : ""}. Pausar e começar de novo tenta outra vez.</p> : null}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { createHash,randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
 import { encryptSecret,decryptSecret,mfaKey } from "@/lib/security/totp";
+import { clientIdForAddress } from "./email-links.service";
 import { chatEmailDriver } from "@/lib/mail/chat-email-transport";
 import { emailAccountSchema,type EmailAccountConfig,type EmailEnvelope } from "@/lib/whatsapp/email-schema";
 import { ConflictError,NotFoundError } from "@/lib/permissions/check";
@@ -71,6 +72,7 @@ async function storeInboundEmail(a:EmailAccountRow,m:EmailEnvelope) {
  const refs=[m.inReplyTo,...m.references].filter((s):s is string=>!!s).slice(-21);
  const matched=refs.length?await db.$queryRaw<{id:string}[]>`SELECT c.id FROM chat_email_messages m JOIN chat_email_conversations c ON c.id=m.conversation_id WHERE m.account_id=${a.id}::uuid AND m.organization_id=${a.organization_id}::uuid AND m.provider_id=ANY(${refs}::text[]) AND c.contact_email=${m.from.toLowerCase()} ORDER BY m.created_at DESC LIMIT 1`:[];
  const conversationId=matched[0]?.id??randomUUID();const messageId=randomUUID();const attachments:Attachment[]=[];
+ const clientId=matched.length?null:await clientIdForAddress(a.organization_id,m.from);
  try {
   await assertStorageAvailable(a.organization_id,m.attachments.slice(0,10).reduce((n,a)=>n+a.content.length,0));
   for(const file of m.attachments.slice(0,10)){
@@ -78,7 +80,7 @@ async function storeInboundEmail(a:EmailAccountRow,m:EmailEnvelope) {
    attachments.push({key:storageKey,filename:file.filename,mime:file.mime,size:file.content.length});
   }
   await db.$transaction(async tx=>{
-   if(!matched.length)await tx.$executeRaw`INSERT INTO chat_email_conversations(id,organization_id,account_id,contact_email,subject,queue_id) VALUES(${conversationId}::uuid,${a.organization_id}::uuid,${a.id}::uuid,${m.from.toLowerCase()},${m.subject},${a.queue_id}::uuid)`;
+   if(!matched.length)await tx.$executeRaw`INSERT INTO chat_email_conversations(id,organization_id,account_id,contact_email,subject,queue_id,client_id) VALUES(${conversationId}::uuid,${a.organization_id}::uuid,${a.id}::uuid,${m.from.toLowerCase()},${m.subject},${a.queue_id}::uuid,${clientId}::uuid)`;
    await tx.$executeRaw`INSERT INTO chat_email_messages(id,organization_id,conversation_id,account_id,provider_id,direction,body,attachments,status,created_at) VALUES(${messageId}::uuid,${a.organization_id}::uuid,${conversationId}::uuid,${a.id}::uuid,${m.providerId},'IN',${m.text},${JSON.stringify(attachments)}::jsonb,'RECEIVED',${m.at})`;
    await tx.$executeRaw`UPDATE chat_email_conversations SET status='OPEN',updated_at=now() WHERE id=${conversationId}::uuid AND organization_id=${a.organization_id}::uuid`;
   });
@@ -126,7 +128,7 @@ export async function sendClientEmail(ctx:TenantContext,input:{clientId:string;s
  const a=await accountFor(ctx.organizationId);if(!a?.enabled)throw new ConflictError("Caixa de e-mail desligada.");
  if((await db.$queryRaw<{id:string}[]>`SELECT id FROM chat_email_conversations WHERE organization_id=${ctx.organizationId}::uuid AND contact_email=${to} AND blocked=true LIMIT 1`).length)throw new ConflictError("Este contato está bloqueado para envios.");
  const id=randomUUID();
- await db.$executeRaw`INSERT INTO chat_email_conversations(id,organization_id,account_id,contact_email,subject,queue_id,assigned_to_id) VALUES(${id}::uuid,${ctx.organizationId}::uuid,${a.id}::uuid,${to},${input.subject.replace(/[\r\n]+/g," ")},${a.queue_id}::uuid,${ctx.userId}::uuid)`;
+ await db.$executeRaw`INSERT INTO chat_email_conversations(id,organization_id,account_id,contact_email,subject,queue_id,assigned_to_id,client_id) VALUES(${id}::uuid,${ctx.organizationId}::uuid,${a.id}::uuid,${to},${input.subject.replace(/[\r\n]+/g," ")},${a.queue_id}::uuid,${ctx.userId}::uuid,${input.clientId}::uuid)`;
  return sendEmailReply(ctx,id,{text:input.text,key:randomUUID(),approvedByHuman:true});
 }
 export async function sendEmailReply(ctx:TenantContext,id:string,raw:unknown) {

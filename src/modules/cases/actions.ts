@@ -4,7 +4,11 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
+import { can } from "@/server/context";
 import { requireTenant } from "@/server/session";
+import { clientTimeline } from "@/server/services/client-timeline.service";
+import { markEmailCase } from "@/server/services/email-links.service";
+import { markWhatsappCases } from "@/server/services/history-whatsapp.service";
 import {
   addCaseMember,
   addCaseNote,
@@ -19,6 +23,7 @@ import {
   removeParty,
   updateCase,
 } from "@/server/services/case.service";
+import { consolidatedHistory, type HistoryItem } from "@/server/services/case-extras.service";
 import { deleteDocument } from "@/server/services/document.service";
 import { PRE_STAGES, promoteSchema, CASE_MEMBER_ROLES, CASE_STATUSES, caseSchema, createCaseSchema, noteSchema, partySchema } from "./schemas";
 
@@ -26,6 +31,27 @@ const touch = (id: string) => {
   revalidatePath("/processos");
   revalidatePath(`/processos/${id}`);
 };
+
+/** Painel "Linha completa" (do processo ou do cliente): só é montado quando a pessoa abre. */
+export async function fullTimelineAction(target: { caseId: string } | { clientId: string }): Promise<ActionState<{ items: HistoryItem[]; timezone: string; pending: number; canMark: boolean }>> {
+  return runAction(async () => {
+    const { ctx, organization } = await requireTenant();
+    const timeline = "caseId" in target
+      ? { items: await consolidatedHistory(ctx, parse(uuidSchema, target.caseId), 200, { complete: true }), pending: 0 }
+      : await clientTimeline(ctx, parse(uuidSchema, target.clientId));
+    return { ...timeline, timezone: organization.timezone, canMark: can(ctx, "whatsapp:write") && can(ctx, "cases:read") };
+  });
+}
+
+export async function markWhatsappAction(input: { conversationId: string; refKey: string; caseIds: string[] }): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    // o e-mail tem um processo só por assunto
+    if (input.refKey === "email") await markEmailCase(ctx, parse(uuidSchema, input.conversationId), parse(uuidSchema.nullable(), input.caseIds[0] ?? null));
+    else await markWhatsappCases(ctx, input);
+    return undefined;
+  });
+}
 
 export async function createCaseAction(input: unknown): Promise<ActionState<{ id: string }>> {
   return runAction(async () => {

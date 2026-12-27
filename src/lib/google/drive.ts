@@ -73,7 +73,9 @@ async function api(f: FetchFn, accessToken: string, url: string, init: RequestIn
     throw new DriveError("Não foi possível falar com o Google. Tente de novo em instantes.");
   }
   if (!res.ok) {
-    const j = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+    const j = (await res.json().catch(() => ({}))) as { error?: { message?: string; errors?: { reason?: string }[] } };
+    // limite de uso do Google vem como 429 ou como 403 com o motivo: quem envia em lote precisa parar e voltar depois
+    if (res.status === 429 || (res.status === 403 && j.error?.errors?.some((e) => /rateLimit/i.test(e.reason ?? "")))) throw new DriveError("O Google pediu para diminuir o ritmo. Tente de novo em alguns minutos.", 429);
     const msg = res.status === 401 ? "O Google recusou a autorização. Conecte de novo." : res.status === 403 ? "O Google negou o acesso (verifique se a API do Drive está ativada no projeto)." : res.status === 404 ? "Arquivo não encontrado no Drive (foi apagado ou não é mais acessível ao app)." : (j.error?.message ?? `Falha ${res.status} no Google Drive.`);
     throw new DriveError(msg, res.status);
   }
@@ -144,6 +146,15 @@ export async function updateFileContent(accessToken: string, p: { fileId: string
   const res = await api(f, accessToken, `${UPLOAD}/files/${encodeURIComponent(p.fileId)}?uploadType=media&supportsAllDrives=true&fields=id,webViewLink`, { method: "PATCH", headers: { "Content-Type": p.mimeType }, body: new Uint8Array(p.buffer) });
   const j = (await res.json()) as { id: string; webViewLink?: string };
   return { id: j.id, webViewLink: j.webViewLink ?? `https://drive.google.com/file/d/${j.id}/view` };
+}
+
+/** Manda para a lixeira um arquivo criado pelo LegalOS. Já não existir lá não é erro. */
+export async function trashFile(accessToken: string, fileId: string, f: FetchFn = fetch): Promise<void> {
+  try {
+    await api(f, accessToken, `${API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }) });
+  } catch (e) {
+    if (!(e instanceof DriveError && e.status === 404)) throw e;
+  }
 }
 
 /** Baixa o conteúdo: Documento Google → exporta como .docx; outros arquivos → conteúdo original. */

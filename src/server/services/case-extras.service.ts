@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { fromCents, toCents } from "@/lib/finance/money";
@@ -7,8 +8,11 @@ import { parseMoneyBR } from "@/lib/validation/money";
 import { appealSchema, feeSchema, linkSchema, valuationSchema, APPEAL_STATUS_LABEL, DEGREE_LABEL, LINK_KIND_LABEL } from "@/modules/cases/case-extras-schemas";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { coworkAvailability } from "./cowork-access.service";
 import { assertCaseVisible, caseVisibility, logCaseEvent, NON_TIMELINE_KINDS } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
+import { emailForCase } from "./email-links.service";
+import { whatsappForCase, type WhatsappMark } from "./history-whatsapp.service";
 import { correctValue } from "./monetary-index.service";
 import { entryTotalsFor } from "./finance.service";
 
@@ -223,13 +227,34 @@ export async function getValuation(ctx: TenantContext, caseId: string) {
 
 // ======================= histórico consolidado =======================
 
-export type HistoryItem = { at: string; source: string; title: string; detail?: string; href?: string; documentId?: string; documentMimeType?: string; documentSizeBytes?: number; by?: string };
+export type HistoryOrigin = "cliente" | "escritorio" | "troca" | "tribunal";
+
+// De onde veio cada fonte; o que não está aqui é trabalho do escritório.
+const HISTORY_ORIGIN: Record<string, HistoryOrigin> = {
+  Atendimento: "cliente",
+  WhatsApp: "cliente",
+  "E-mail": "cliente",
+  "Ligação": "cliente",
+  "Audiência": "troca",
+  "Intimação": "troca",
+  "Petição": "troca",
+  Andamento: "tribunal",
+  Recurso: "tribunal",
+};
+
+const MEETING_STATUS_LABEL = { SCHEDULED: "Marcada", IN_PROGRESS: "Em andamento", ENDED: "Encerrada", CANCELED: "Cancelada" } as const;
+const AGENDA_KIND_LABEL = { HEARING: "Audiência", MEETING: "Reunião", DILIGENCE: "Diligência", OTHER: "Compromisso" } as const;
+
+export type HistoryItem = { origin?: HistoryOrigin; upcoming?: boolean; at: string; source: string; title: string; detail?: string; href?: string; documentId?: string; documentMimeType?: string; documentSizeBytes?: number; by?: string; mark?: WhatsappMark; caseTitle?: string };
 
 /**
  * Tudo que aconteceu no processo, numa linha só: andamentos e registros, tarefas, prazos, intimações, petições, recursos,
  * anotações, documentos e lançamentos financeiros. Cada fonte só entra se o usuário tem permissão para vê-la.
+ *
+ * Com `complete` (painel "Linha completa") entram também agenda, reuniões, atendimentos, WhatsApp, ligações e e-mail; o que ainda vai acontecer vem
+ * marcado (`upcoming`) e não gasta o limite do passado. A aba do histórico não usa `complete`.
  */
-export async function consolidatedHistory(ctx: TenantContext, caseId: string, limit = 200): Promise<HistoryItem[]> {
+export async function consolidatedHistory(ctx: TenantContext, caseId: string, limit = 200, { complete = false, conversations = true }: { complete?: boolean; conversations?: boolean } = {}): Promise<HistoryItem[]> {
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
   const org = ctx.organizationId;
@@ -282,11 +307,47 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
     jobs.push(db.financeEntry.findMany({ where: { caseId, organizationId: org, kind: "PAYABLE", status: { not: "CANCELED" } }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
       for (const r of rows) items.push({ at: iso(r.createdAt), source: "Financeiro", title: `A pagar: ${r.description}`, href: `/financeiro/lancamentos/${r.id}` });
     }));
+  const now = new Date();
+  // Reunião do Cowork: só para quem participa dela ou é do canal (a mesma regra da tela da reunião). A reunião também
+  // cria um compromisso na agenda: quem vê a reunião vê uma entrada só.
+  const meetings = complete && (await coworkAvailability(ctx)).ok
+    ? await db.coworkMeeting.findMany({
+        where: { caseId, organizationId: org, OR: [{ participants: { some: { userId: ctx.userId } } }, { channel: { members: { some: { userId: ctx.userId } } } }] },
+        orderBy: { startsAt: "desc" },
+        take,
+      })
+    : [];
+  for (const m of meetings)
+    items.push({ at: iso(m.startsAt), source: "Reunião", title: m.title, detail: [MEETING_STATUS_LABEL[m.status], m.minutes ? `Ata: ${m.minutes}` : null, m.decisions ? `Decisões: ${m.decisions}` : null].filter(Boolean).join("\n"), href: `/cowork/reunioes/${m.id}`, upcoming: m.startsAt > now && m.status === "SCHEDULED", userId: m.createdById });
+
+  if (complete && (can(ctx, "deadlines:read") || can(ctx, "tasks:read"))) {
+    const inMeetings = meetings.map((m) => m.agendaEventId).filter((id): id is string => Boolean(id));
+    const where = { caseId, organizationId: org, deletedAt: null, id: { notIn: inMeetings } };
+    // consultas separadas para que o passado, o concluído e o cancelado não ocupem o lugar do que ainda vai acontecer
+    const ahead: Prisma.AgendaEventWhereInput = { startsAt: { gt: now }, status: { notIn: ["DONE", "CANCELED"] } };
+    const [future, past] = await Promise.all([
+      db.agendaEvent.findMany({ where: { ...where, ...ahead }, orderBy: { startsAt: "asc" }, take }),
+      db.agendaEvent.findMany({ where: { ...where, NOT: ahead }, orderBy: { startsAt: "desc" }, take }),
+    ]);
+    for (const r of [...future, ...past])
+      items.push({ at: iso(r.startsAt), source: AGENDA_KIND_LABEL[r.kind], title: r.title, detail: [r.status === "CANCELED" ? "Cancelado" : null, r.location, r.description, r.outcomeNote].filter(Boolean).join("\n") || undefined, href: `/agenda/${r.id}`, upcoming: r.startsAt > now && r.status !== "DONE" && r.status !== "CANCELED", userId: r.createdById });
+  }
+
+  // Atendimento transcrito (Copiloto): só de quem o criou (o dono vê todos), como na tela do Copiloto.
+  if (complete && can(ctx, "ai:use"))
+    jobs.push(db.serviceSession.findMany({ where: { caseId, organizationId: org, ...(ctx.isOwner ? {} : { createdById: ctx.userId }) }, orderBy: { createdAt: "desc" }, take, select: { id: true, title: true, summary: true, createdAt: true, createdById: true } }).then((rows) => {
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Atendimento", title: r.title, detail: r.summary ?? undefined, href: `/copiloto/${r.id}`, userId: r.createdById });
+    }));
+
+  // a linha do cliente busca as conversas uma vez só, para não repetir a mesma conversa em cada processo
+  if (complete && conversations) jobs.push(Promise.all([whatsappForCase(ctx, caseId), emailForCase(ctx, caseId)]).then((rows) => void items.push(...rows.flat())));
+
   await Promise.all(jobs);
-  const top = items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, take);
+  const sorted = items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const top = [...sorted.filter((i) => i.upcoming), ...sorted.filter((i) => !i.upcoming).slice(0, take)];
   // inclui quem já saiu do escritório: o que a pessoa fez continua no nome dela
   const ids = [...new Set(top.map((i) => i.userId).filter((id): id is string => Boolean(id)))];
   const people = ids.length ? await db.user.findMany({ where: { id: { in: ids }, memberships: { some: { organizationId: org } } }, select: { id: true, name: true } }) : [];
   const names = new Map(people.map((p) => [p.id, p.name]));
-  return top.map(({ userId, ...item }) => ({ ...item, by: (userId && names.get(userId)) || undefined }));
+  return top.map(({ userId, ...item }) => ({ ...item, origin: HISTORY_ORIGIN[item.source] ?? "escritorio", by: (userId && names.get(userId)) || undefined }));
 }

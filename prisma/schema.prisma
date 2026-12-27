@@ -305,6 +305,9 @@ model Organization {
   careHandoffs            CareHandoff[]
   datajudStates CaseDatajudState[]
 
+  whatsappHistoryMarks WhatsappHistoryMark[]
+  dossierFiles DossierFile[]
+  dossierFailures DossierFailure[]
   @@map("organizations")
 }
 
@@ -700,6 +703,7 @@ model Case {
   driveFolder               CaseDriveFolder?
   datajudState              CaseDatajudState?
 
+  whatsappHistoryMarks      WhatsappHistoryMark[]
   @@index([organizationId, departmentId, nature])
   @@index([organizationId, archivedAt])
   @@map("cases")
@@ -2363,6 +2367,7 @@ model WhatsappConversation {
   scheduled      WhatsappScheduledMessage[]
   surveys        WhatsappSurvey[]
 
+  historyMarks   WhatsappHistoryMark[]
   @@unique([accountId, waId])
   @@index([clientId])
   @@index([caseId])
@@ -3130,6 +3135,8 @@ model GoogleIntegration {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
+  dossierLoadById String?   @map("dossier_load_by_id") @db.Uuid
+  dossierLoadUntil DateTime? @map("dossier_load_until") @db.Timestamptz(3)
   @@map("google_integrations")
 }
 
@@ -5975,4 +5982,51 @@ model SignatureSettings {
   certificate  Certificate? @relation(fields: [sealCertificateId], references: [id], onDelete: SetNull)
 
   @@map("signature_settings")
+}
+
+/// Linha completa: processo de um dia de conversa ou de uma ligação, marcado por uma pessoa.
+model WhatsappHistoryMark {
+  organizationId String   @map("organization_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  refKey         String   @map("ref_key")
+  caseId         String   @map("case_id") @db.Uuid
+  markedById     String?  @map("marked_by_id") @db.Uuid
+  markedAt       DateTime @default(now()) @map("marked_at") @db.Timestamptz(3)
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation WhatsappConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  case         Case                 @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, refKey, caseId])
+  @@index([organizationId, caseId], map: "whatsapp_history_marks_case_idx")
+  @@map("whatsapp_history_marks")
+}
+
+/// Arquivo do dossiê já gravado no Drive (path "." = a pasta do cliente).
+model DossierFile {
+  organizationId String   @map("organization_id") @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  path           String
+  driveFileId    String   @map("drive_file_id")
+  hash           String
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, clientId, path])
+  @@map("dossier_files")
+}
+
+/// Cliente cujo dossiê falhou na carga em lotes.
+model DossierFailure {
+  organizationId String   @map("organization_id") @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  attempts       Int      @default(1)
+  nextAt         DateTime @map("next_at") @db.Timestamptz(3)
+  lastError      String   @map("last_error")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, clientId])
+  @@map("dossier_failures")
 }
