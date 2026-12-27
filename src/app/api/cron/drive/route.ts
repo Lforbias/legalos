@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { withJobRun } from "@/server/job-runs";
 import { runDossierLoad, runDossierRefresh } from "@/server/services/dossier-load.service";
+import { runOfficeImport } from "@/server/services/office-import.service";
 import { runDriveRoutine } from "@/server/services/google-drive.service";
 import { purgeExpiredPortalInviteSecrets } from "@/server/services/portal.service";
 
@@ -23,6 +24,6 @@ export async function POST(req: Request) {
   if (!authorized(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   // Faxina barata, de carona: apaga o link cifrado de convites do portal que venceram.
   await purgeExpiredPortalInviteSecrets();
-  const r = await withJobRun("drive", "CRON", async () => ({ ...(await runDriveRoutine({ limit: 40 })), ...(await runDossierRefresh({ budgetMs: 25_000 })), ...(await runDossierLoad({ budgetMs: 25_000 })) }));
+  const r = await withJobRun("drive", "CRON", async () => ({ ...(await runOfficeImport({ budgetMs: 25_000 })), ...(await runDriveRoutine({ limit: 40 })), ...(await runDossierRefresh({ budgetMs: 25_000 })), ...(await runDossierLoad({ budgetMs: 25_000 })) }));
   return NextResponse.json(r);
 }

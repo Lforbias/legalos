@@ -28,8 +28,9 @@ import { LegalMailKeyForm } from "@/modules/legalmail/setup";
 import { canSyncLegalMailHistory, isLegalMailHistoryOffice } from "@/server/legalmail-access";
 import { can } from "@/server/context";
 import { datajudStatus } from "@/server/services/datajud.service";
+import { officeImportStatus } from "@/server/services/office-import.service";
 import { getDossierLoadStatus } from "@/server/services/dossier-load.service";
-import { DossierLoadPanel, DriveAutoSyncPanel, DriveSettingsPanel } from "@/modules/google/google-ui";
+import { DossierLoadPanel, DriveAutoSyncPanel, DriveSettingsPanel, OfficeImportPanel } from "@/modules/google/google-ui";
 import { getDriveAutoSyncStatus, getDriveSettings } from "@/server/services/google-drive.service";
 import { requireTenant } from "@/server/session";
 import { getTjspEprocRuntimeStatus } from "@/server/services/box-runtime.service";
@@ -66,6 +67,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const drive = await getDriveSettings(ctx);
   const driveAuto = drive.connected ? await getDriveAutoSyncStatus(ctx) : null;
   const dossiers = drive.enabled && ctx.isOwner ? await getDossierLoadStatus(ctx) : null;
+  const office = drive.enabled && ctx.isOwner ? await officeImportStatus(ctx) : null;
   const s = await datajudStatus(ctx);
   // Box 3.0: DJEN é fonte pública (consulta por OAB/UF), independente do Box autenticado retirado (BOX_AVAILABLE).
   const monitors = await listMonitors(ctx);
@@ -122,9 +124,10 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         <Card>
           <CardHeader title="Google Drive / Docs (opcional)" action={drive.enabled ? <Badge tone="success">Ligado</Badge> : <Badge tone="warning">Desligado</Badge>} />
           <CardBody className="space-y-3 text-sm">
-            <p>Todo documento que entra no LegalOS vai sozinho para o Drive do escritório, organizado em pasta geral / cliente / processo. Também dá para editar no Google Docs e traga a edição de volta como nova versão. Cada escritório usa a própria conta e as próprias credenciais do Google (nada é compartilhado entre escritórios, nem há chave global). O acesso é limitado ao que o LegalOS cria (escopo drive.file) e processos sigilosos nunca são enviados.</p>
+            <p>Todo documento que entra no LegalOS vai sozinho para o Drive do escritório, organizado em pasta geral / cliente / processo. Também dá para editar no Google Docs e traga a edição de volta como nova versão. Cada escritório usa a própria conta e as próprias credenciais do Google (nada é compartilhado entre escritórios, nem há chave global). O acesso é limitado ao que o LegalOS cria; só para importar a pasta de clientes antiga ele pede também permissão de leitura. Processos sigilosos nunca são enviados.</p>
             <DriveSettingsPanel s={drive} />
             {driveAuto && drive.enabled ? <DriveAutoSyncPanel s={driveAuto} /> : null}
+            {office ? <OfficeImportPanel s={office} /> : null}
             {dossiers ? <DossierLoadPanel s={dossiers} /> : null}
           </CardBody>
         </Card>

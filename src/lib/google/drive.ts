@@ -4,6 +4,8 @@
  * Todas as chamadas recebem `fetch` injetável para testes; em produção usam o `fetch` global.
  */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+/** Leitura do que já existia no Drive (pasta de clientes do escritório). Só pedida quando essa pasta é cadastrada. */
+export const DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export const GOOGLE_DOC_MIME = "application/vnd.google-apps.document";
 export const GOOGLE_FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -25,8 +27,8 @@ const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 
-export function buildAuthUrl(p: { clientId: string; redirectUri: string; state: string }): string {
-  const q = new URLSearchParams({ client_id: p.clientId, redirect_uri: p.redirectUri, response_type: "code", scope: DRIVE_SCOPE, access_type: "offline", prompt: "consent", include_granted_scopes: "false", state: p.state });
+export function buildAuthUrl(p: { clientId: string; redirectUri: string; state: string; read?: boolean }): string {
+  const q = new URLSearchParams({ client_id: p.clientId, redirect_uri: p.redirectUri, response_type: "code", scope: p.read ? `${DRIVE_SCOPE} ${DRIVE_READ_SCOPE}` : DRIVE_SCOPE, access_type: "offline", prompt: "consent", include_granted_scopes: "false", state: p.state });
   return `${AUTH_URL}?${q.toString()}`;
 }
 
@@ -53,7 +55,7 @@ export async function exchangeCode(p: { clientId: string; clientSecret: string; 
   const t = await tokenCall({ code: p.code, client_id: p.clientId, client_secret: p.clientSecret, redirect_uri: p.redirectUri, grant_type: "authorization_code" }, f);
   if (!t.refresh_token) throw new DriveError("O Google não devolveu a autorização permanente. Remova o acesso do app na conta Google e conecte de novo.");
   if (t.scope && !t.scope.split(" ").includes(DRIVE_SCOPE)) throw new DriveError("O consentimento não incluiu o acesso ao Drive (drive.file).");
-  return { refreshToken: t.refresh_token, accessToken: t.access_token };
+  return { refreshToken: t.refresh_token, accessToken: t.access_token, read: !!t.scope?.split(" ").includes(DRIVE_READ_SCOPE) };
 }
 
 export async function refreshAccessToken(p: { clientId: string; clientSecret: string; refreshToken: string }, f: FetchFn = fetch): Promise<string> {
@@ -155,6 +157,21 @@ export async function trashFile(accessToken: string, fileId: string, f: FetchFn 
   } catch (e) {
     if (!(e instanceof DriveError && e.status === 404)) throw e;
   }
+}
+
+export type DriveChild = { id: string; name: string; mimeType: string; size?: string };
+
+/** Filhos diretos de uma pasta que a conta conectada enxerga. */
+export async function listChildren(accessToken: string, folderId: string, f: FetchFn = fetch): Promise<DriveChild[]> {
+  const out: DriveChild[] = [];
+  let page = "";
+  do {
+    const q = new URLSearchParams({ q: `'${escapeQ(folderId)}' in parents and trashed=false`, fields: "nextPageToken,files(id,name,mimeType,size)", pageSize: "1000", supportsAllDrives: "true", includeItemsFromAllDrives: "true", ...(page ? { pageToken: page } : {}) });
+    const j = (await (await api(f, accessToken, `${API}/files?${q}`)).json()) as { files?: DriveChild[]; nextPageToken?: string };
+    out.push(...(j.files ?? []));
+    page = j.nextPageToken ?? "";
+  } while (page);
+  return out;
 }
 
 /** Baixa o conteúdo: Documento Google → exporta como .docx; outros arquivos → conteúdo original. */
