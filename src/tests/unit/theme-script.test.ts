@@ -8,8 +8,8 @@ describe("script de tema", () => {
     expect(THEME_SCRIPT_CSP_HASH).toBe(`'sha256-${hash}'`);
   });
 
-  it("começa escuro e respeita a escolha salva", () => {
-    expect(THEME_SCRIPT).toContain("localStorage.getItem('lo-theme')||'dark'");
+  it("começa claro e respeita a escolha salva", () => {
+    expect(THEME_SCRIPT).toContain("localStorage.getItem('lo-theme')||'light'");
     expect(THEME_SCRIPT).toContain("prefers-color-scheme: light");
   });
 });

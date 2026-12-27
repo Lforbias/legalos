@@ -57,8 +57,10 @@ export function LoginForm({ next, inviteToken }: { next?: string; inviteToken?: 
   const portal = !inviteToken && (next === "/portal" || !!next?.startsWith("/portal/"));
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <h1 className="text-lg font-semibold">{portal ? "Acesso do cliente" : "Entrar"}</h1>
-      {portal ? <p className="text-sm text-muted">Entre para acompanhar seus processos e documentos. O acesso começa pelo convite enviado pelo seu escritório.</p> : null}
+      <h1 className="text-[34px] font-medium leading-tight tracking-[-0.045em]">
+        {portal ? <>Acesso do <em className="title-accent">cliente</em></> : <>Bom te ver <em className="title-accent">de novo.</em></>}
+      </h1>
+      <p className="!mt-2 pb-3 text-sm text-muted">{portal ? "Entre para acompanhar seus processos e documentos. O acesso começa pelo convite enviado pelo seu escritório." : "Entre com sua conta do escritório."}</p>
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Field label="E-mail" htmlFor="email" error={fieldError(form, "email")}>
         <Input id="email" type="email" autoComplete="email" aria-invalid={!!form.formState.errors.email} {...form.register("email")} />
@@ -69,9 +71,9 @@ export function LoginForm({ next, inviteToken }: { next?: string; inviteToken?: 
       <Button type="submit" className="w-full" loading={pending}>
         Entrar
       </Button>
-      <div className="flex justify-between text-sm">
-        <Link href="/forgot-password" className="inline-flex min-h-10 items-center text-primary-text hover:underline">
-          Esqueci a senha
+      <div className="flex flex-col items-center text-sm text-muted">
+        <Link href="/forgot-password" className="inline-flex min-h-10 items-center hover:text-fg hover:underline">
+          Esqueci minha senha
         </Link>
         {portal ? null : (
           <Link href={inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : "/register"} className="inline-flex min-h-10 items-center text-primary-text hover:underline">
@@ -103,7 +105,7 @@ function MfaStep({ challenge, onDone, onCancel }: { challenge: string; onDone: (
         });
       }}
     >
-      <h1 className="text-lg font-semibold">Verificação em duas etapas</h1>
+      <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Verificação em duas etapas</h1>
       <p className="text-sm text-muted">Digite o código de 6 dígitos do seu aplicativo autenticador ou um código de recuperação.</p>
       {error ? <Alert tone="error">{error}</Alert> : null}
       <Field label="Código" htmlFor="mfa-code">
@@ -129,7 +131,7 @@ export function RegisterForm({ inviteToken, inviteEmail, needsCode = false }: { 
   });
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <h1 className="text-lg font-semibold">Criar conta</h1>
+      <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Criar conta</h1>
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Field label="Nome completo" htmlFor="name" error={fieldError(form, "name")}>
         <Input id="name" autoComplete="name" aria-invalid={!!form.formState.errors.name} {...form.register("name")} />
@@ -176,7 +178,7 @@ export function ForgotPasswordForm() {
   if (sent) {
     return (
       <div className="space-y-4">
-        <h1 className="text-lg font-semibold">Verifique seu e-mail</h1>
+        <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Verifique seu e-mail</h1>
         <Alert tone="info">
           Se existir uma conta com este e-mail, enviaremos um link de redefinição válido por 1 hora.
           <br />
@@ -192,7 +194,7 @@ export function ForgotPasswordForm() {
   }
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <h1 className="text-lg font-semibold">Recuperar senha</h1>
+      <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Recuperar senha</h1>
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Field label="E-mail" htmlFor="email" error={fieldError(form, "email")}>
         <Input id="email" type="email" autoComplete="email" aria-invalid={!!form.formState.errors.email} {...form.register("email")} />
@@ -227,7 +229,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
   }
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <h1 className="text-lg font-semibold">Nova senha</h1>
+      <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Nova senha</h1>
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Field label="Nova senha" htmlFor="password" error={fieldError(form, "password")} hint="Mínimo de 10 caracteres, com letras e números.">
         <Input id="password" type="password" autoComplete="new-password" aria-invalid={!!form.formState.errors.password} {...form.register("password")} />
@@ -245,7 +247,7 @@ export function VerifyEmailPanel({ token }: { token: string }) {
   const [pending, start] = React.useTransition();
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Confirmar e-mail</h1>
+      <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Confirmar e-mail</h1>
       {state === "ok" ? <Alert tone="success">E-mail confirmado com sucesso.</Alert> : null}
       {state === "error" ? <Alert tone="error">{msg}</Alert> : null}
       {state !== "ok" ? (
@@ -300,7 +302,7 @@ export function AcceptInvitePanel({ token, organizationName, roleName }: { token
   const [pending, start] = React.useTransition();
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Aceitar convite</h1>
+      <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Aceitar convite</h1>
       <p className="text-sm text-muted">
         Você foi convidado(a) para <strong className="text-fg">{organizationName}</strong> como <strong className="text-fg">{roleName}</strong>.
       </p>

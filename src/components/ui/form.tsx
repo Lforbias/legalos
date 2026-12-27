@@ -2,7 +2,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 const controlClass =
-  "w-full rounded-lg border border-border/90 bg-bg/45 px-3.5 text-sm text-fg placeholder:text-muted/70 shadow-[inset_0_1px_1px_rgba(0,0,0,0.02)] transition-colors focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-primary/15 disabled:opacity-60 aria-[invalid=true]:border-danger";
+  "w-full rounded-lg border border-border/90 bg-surface px-3.5 text-sm text-fg placeholder:text-muted/70 shadow-[inset_0_1px_1px_rgba(0,0,0,0.02)] transition-colors focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-primary/15 disabled:opacity-60 aria-[invalid=true]:border-danger";
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...props }, ref) {
   return <input ref={ref} className={cn(controlClass, "h-10", className)} {...props} />;

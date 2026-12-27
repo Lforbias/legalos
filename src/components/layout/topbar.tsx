@@ -66,16 +66,29 @@ export function Topbar({
 
   return (
     <>
-    <header className={`sticky top-0 z-20 flex shrink-0 items-center border-b border-border/80 bg-surface/95 backdrop-blur-xl md:px-5 ${wrapOnMobile ? "min-h-16 flex-wrap gap-1 px-2 py-1 sm:h-16 sm:flex-nowrap sm:gap-2 sm:px-3 sm:py-0" : "h-16 gap-2 px-3"}`}>
+    <header className={`sticky top-0 z-20 flex shrink-0 items-center bg-bg/95 backdrop-blur-xl md:px-7 ${wrapOnMobile ? "min-h-[72px] flex-wrap gap-1 px-2 py-1 sm:h-[72px] sm:flex-nowrap sm:gap-2 sm:px-3 sm:py-0" : "h-16 gap-2 px-3"}`}>
       <button type="button" aria-label="Abrir menu" onClick={onOpenMobile} className="cursor-pointer rounded-md p-2 text-muted hover:bg-surface-2 md:hidden">
         <MenuIcon className="h-5 w-5" aria-hidden />
       </button>
 
+      <div className="hidden w-full max-w-[420px] min-w-0 sm:block">
+        <GlobalSearch visibleKeys={visibleKeys} />
+      </div>
+      <div className="flex-1" />
+      <button
+        type="button"
+        aria-label="Buscar"
+        aria-expanded={mobileSearch}
+        onClick={() => setMobileSearch((v) => !v)}
+        className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-fg sm:hidden"
+      >
+        <Search className="h-4 w-4" aria-hidden />
+      </button>
+
       <Menu
         label="Trocar de escritório"
-        align="left"
         trigger={
-          <span className="flex h-10 max-w-[200px] items-center gap-2 rounded-lg border border-border/80 bg-bg/50 px-3 text-sm transition-colors hover:bg-surface-2">
+          <span className="flex h-10 max-w-[200px] items-center gap-2 rounded-lg border border-border/60 bg-surface px-3 text-sm transition-colors hover:bg-surface-2">
             <Building2 className="h-4 w-4 shrink-0 text-primary-text" aria-hidden />
             <span className="hidden truncate sm:inline">{active?.name ?? "Escritório"}</span>
           </span>
@@ -117,21 +130,7 @@ export function Topbar({
         )}
       </Menu>
 
-      <div className="hidden flex-1 justify-center px-1 sm:flex">
-        <GlobalSearch visibleKeys={visibleKeys} />
-      </div>
-      <div className="flex-1 sm:hidden" />
-      <button
-        type="button"
-        aria-label="Buscar"
-        aria-expanded={mobileSearch}
-        onClick={() => setMobileSearch((v) => !v)}
-        className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-fg sm:hidden"
-      >
-        <Search className="h-4 w-4" aria-hidden />
-      </button>
-
-      {visibleKeys.includes("workspace") ? <Link href="/area-de-trabalho" aria-label="Abrir LegalOS Desktop" title="Abrir LegalOS Desktop" className={`h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium transition hover:bg-surface-2 ${wrapOnMobile ? "hidden sm:inline-flex" : "inline-flex"}`}><Command className="h-4 w-4" /><span>Desktop</span></Link> : null}
+      {visibleKeys.includes("workspace") ? <Link href="/area-de-trabalho" aria-label="Abrir LegalOS Desktop" title="Abrir LegalOS Desktop" className={`h-10 items-center gap-2 rounded-lg border border-border/60 bg-surface px-3 text-xs font-medium transition hover:bg-surface-2 ${wrapOnMobile ? "hidden sm:inline-flex" : "inline-flex"}`}><Command className="h-4 w-4" /><span>Desktop</span></Link> : null}
 
       <Menu
         label="Criação rápida"

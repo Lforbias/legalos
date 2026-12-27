@@ -14,7 +14,7 @@ function apply(theme: Theme) {
 }
 
 export function ThemeToggle() {
-  const [stored, setStored] = useLocalStorageValue("lo-theme", "dark");
+  const [stored, setStored] = useLocalStorageValue("lo-theme", "light");
   const theme = (["dark", "light", "system"].includes(stored) ? stored : "dark") as Theme;
   React.useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: light)");
