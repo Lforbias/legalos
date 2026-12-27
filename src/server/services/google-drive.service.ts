@@ -120,7 +120,7 @@ export async function startDriveConnect(ctx: TenantContext): Promise<{ url: stri
   await assertMfaEnabled(ctx.userId);
   const g = await load(ctx.organizationId);
   if (!g) throw new NotFoundError("Cadastre o Client ID e o Client Secret primeiro.");
-  return { url: buildAuthUrl({ clientId: g.clientId, redirectUri: redirectUri(), state: makeState(ctx) }) };
+  return { url: buildAuthUrl({ clientId: g.clientId, redirectUri: redirectUri(), state: makeState(ctx), read: !!g.sourceFolderId }) };
 }
 
 export async function finishDriveConnect(ctx: TenantContext, input: { state: string; code: string }, f: FetchFn = fetch) {
@@ -132,7 +132,7 @@ export async function finishDriveConnect(ctx: TenantContext, input: { state: str
   try {
     const t = await exchangeCode({ clientId: g.clientId, clientSecret: secretOf(g), code: input.code, redirectUri: redirectUri() }, f);
     const folderId = await ensureFolder(t.accessToken, g.folderName, f);
-    await db.googleIntegration.update({ where: { organizationId: ctx.organizationId }, data: { refreshTokenEnc: sealBytes(Buffer.from(t.refreshToken, "utf8"), requireKey()), folderId, connectedAt: new Date(), connectedById: ctx.userId, lastError: null } });
+    await db.googleIntegration.update({ where: { organizationId: ctx.organizationId }, data: { refreshTokenEnc: sealBytes(Buffer.from(t.refreshToken, "utf8"), requireKey()), folderId, connectedAt: new Date(), connectedById: ctx.userId, lastError: null, readGranted: t.read } });
   } catch (e) {
     if (e instanceof DriveError) await db.googleIntegration.update({ where: { organizationId: ctx.organizationId }, data: { lastError: e.message.slice(0, 300) } });
     wrap(e);

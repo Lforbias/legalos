@@ -308,6 +308,7 @@ model Organization {
   whatsappHistoryMarks WhatsappHistoryMark[]
   dossierFiles DossierFile[]
   dossierFailures DossierFailure[]
+  officeFolders OfficeFolder[]
   @@map("organizations")
 }
 
@@ -3137,6 +3138,10 @@ model GoogleIntegration {
 
   dossierLoadById String?   @map("dossier_load_by_id") @db.Uuid
   dossierLoadUntil DateTime? @map("dossier_load_until") @db.Timestamptz(3)
+  sourceFolderId   String?   @map("source_folder_id")
+  readGranted      Boolean   @default(false) @map("read_granted")
+  importById       String?   @map("import_by_id") @db.Uuid
+  importUntil      DateTime? @map("import_until") @db.Timestamptz(3)
   @@map("google_integrations")
 }
 
@@ -6029,4 +6034,20 @@ model DossierFailure {
 
   @@id([organizationId, clientId])
   @@map("dossier_failures")
+}
+
+/// Pasta de cliente na pasta antiga do escritório: controla o que já foi importado.
+model OfficeFolder {
+  organizationId String    @map("organization_id") @db.Uuid
+  folderId       String    @map("folder_id")
+  area           String
+  name           String
+  doneAt         DateTime? @map("done_at") @db.Timestamptz(3)
+  clientMissing  Boolean   @default(false) @map("client_missing")
+  skipped        Int       @default(0)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, folderId])
+  @@map("office_folders")
 }

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { createClientDriveFolder, deleteDriveIntegration, disconnectDrive, includeOldDocumentsInDrive, retryDriveFailures, setDriveAutoSync, pullDocumentFromDrive, saveDriveCredentials, sendDocumentToDrive, setClientDriveFolder, setDriveEnabled, unlinkDocumentDrive } from "@/server/services/google-drive.service";
+import { startOfficeImport, stopOfficeImport } from "@/server/services/office-import.service";
 import { setDossierLoad } from "@/server/services/dossier-load.service";
 import { requireTenant } from "@/server/session";
 
@@ -120,6 +121,23 @@ export async function retryDriveFailuresAction(): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await retryDriveFailures(ctx);
+    revalidatePath("/integracoes");
+    return undefined;
+  });
+}
+
+export async function startOfficeImportAction(link: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await startOfficeImport(ctx, parse(z.string().max(500), link));
+    revalidatePath("/integracoes");
+    return undefined;
+  });
+}
+export async function stopOfficeImportAction(): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await stopOfficeImport(ctx);
     revalidatePath("/integracoes");
     return undefined;
   });

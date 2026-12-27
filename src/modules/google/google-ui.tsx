@@ -6,7 +6,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
-import { deleteDriveAction, disconnectDriveAction, includeOldDocumentsInDriveAction, retryDriveFailuresAction, setDriveAutoSyncAction, pullFromDriveAction, saveDriveCredentialsAction, sendToDriveAction, setDossierLoadAction, setDriveEnabledAction, unlinkDriveAction } from "./actions";
+import { deleteDriveAction, disconnectDriveAction, includeOldDocumentsInDriveAction, retryDriveFailuresAction, setDriveAutoSyncAction, pullFromDriveAction, saveDriveCredentialsAction, sendToDriveAction, setDossierLoadAction, setDriveEnabledAction, unlinkDriveAction, startOfficeImportAction, stopOfficeImportAction } from "./actions";
 
 function useRun() {
   const router = useRouter();
@@ -159,6 +159,43 @@ export function DocumentDriveCard({ documentId, link, convertible }: { documentI
         {link ? <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => unlinkDriveAction(documentId))}>Esquecer ligação</Button> : null}
       </div>
       <p className="text-xs text-muted">Trazer de volta cria uma nova versão; a anterior fica guardada. Petições em revisão voltam a rascunho.</p>
+    </div>
+  );
+}
+
+export function OfficeImportPanel({ s }: { s: { folderId: string | null; readGranted: boolean; on: boolean; total: number; done: number; files: number; skipped: number; missing: string[]; lastError: string | null } }) {
+  const { run, pending, error, done } = useRun();
+  const [link, setLink] = React.useState(s.folderId ? `https://drive.google.com/drive/folders/${s.folderId}` : "");
+  return (
+    <div className="space-y-2 rounded-md border border-border p-3">
+      <p className="font-medium">Importar a pasta de clientes antiga</p>
+      <p className="text-xs text-muted">Copia os arquivos (área / nome do cliente) para os Documentos de cada cliente; de lá vão para a pasta nova. A pasta antiga não é alterada.</p>
+      <Field label="Link da pasta no Drive" htmlFor="g-source">
+        <Input id="g-source" value={link} onChange={(e) => setLink(e.target.value)} />
+      </Field>
+      <div className="flex flex-wrap items-center gap-2">
+        {s.on ? (
+          <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => stopOfficeImportAction())}>Pausar importação</Button>
+        ) : (
+          <Button size="sm" loading={pending} disabled={!link.trim()} onClick={() => run(() => startOfficeImportAction(link))}>Importar</Button>
+        )}
+        {s.folderId && !s.readGranted ? <a href="/api/integrations/google/start" className={buttonVariants({ size: "sm", variant: "secondary" })}>Autorizar leitura no Google</a> : null}
+      </div>
+      {s.folderId ? (
+        <p className="text-xs text-muted">
+          {!s.readGranted ? "Falta autorizar a leitura no Google." : s.total ? `${s.done} de ${s.total} pasta(s) vistas; ${s.files} arquivo(s) importado(s).` : s.on ? "A importação começa em alguns minutos." : "Importação parada."}
+          {s.skipped ? ` ${s.skipped} arquivo(s) não aceitos (grandes demais ou formato não permitido).` : ""}
+        </p>
+      ) : null}
+      {s.missing.length ? (
+        <details className="text-xs">
+          <summary className="cursor-pointer">Pastas sem cliente com o mesmo nome ({s.missing.length}). Acerte o nome e clique em Importar de novo.</summary>
+          <ul className="mt-1 text-muted">{s.missing.map((x, i) => <li key={i}>{x}</li>)}</ul>
+        </details>
+      ) : null}
+      {s.lastError ? <p className="text-xs text-danger">{s.lastError}</p> : null}
+      {error ? <Alert tone="error">{error}</Alert> : null}
+      {done ? <Alert tone="success">{done}</Alert> : null}
     </div>
   );
 }
