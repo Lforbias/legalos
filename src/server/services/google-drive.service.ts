@@ -152,7 +152,7 @@ async function accessFor(ctx: TenantContext, f: FetchFn) {
   return accessForOrg(ctx.organizationId, f);
 }
 
-async function accessForOrg(organizationId: string, f: FetchFn) {
+export async function accessForOrg(organizationId: string, f: FetchFn) {
   const g = await load(organizationId);
   if (!g?.enabled || !g.refreshTokenEnc) throw new ConflictError("O Google Drive não está ligado neste escritório.");
   try {
@@ -277,7 +277,7 @@ type Parent = { id: string; resourceKey: string | null };
 
 const lockKey = (kind: string, organizationId: string, id: string) => Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${kind}:${organizationId}:${id}`}, 0))`;
 
-async function rootFolder(g: Integration, access: string, f: FetchFn): Promise<string> {
+export async function rootFolder(g: Integration, access: string, f: FetchFn): Promise<string> {
   if (g.folderId) return g.folderId;
   const id = await ensureFolder(access, g.folderName, f);
   await db.googleIntegration.update({ where: { organizationId: g.organizationId }, data: { folderId: id } });

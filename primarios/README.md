@@ -85,3 +85,16 @@ A imagem do servidor (`primarios/Dockerfile`) já inclui a transcrição (cerca 
 ## Relatório do dia
 
 Em Automações, **Relatório do dia**: escolha hora, dias e o seu número. O código busca no LegalOS agenda (hoje e amanhã), suas tarefas em aberto, prazos vencidos e dos próximos 7 dias, intimações, movimentações, processos novos e mensagens de WhatsApp desde o último envio, e manda por escrito. A IA não participa. Com **Ligar** marcado, também liga e fala o resumo (só até 1 hora depois do horário). E-mail recebido não entra. Precisa do computador ligado.
+
+## Segundo MCP: dossiê do cliente
+
+`dossie-mcp.mjs` é um servidor MCP (stdio), só de leitura, sobre os dossiês que o LegalOS grava no Drive. Ferramentas: `clientes_buscar`, `cliente_situacao`, `cliente_processos`, `processo_ler` e `cliente_conversas`.
+
+Precisa de `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DOSSIE_PASTA_ID` (o id da pasta LegalOS / Dossiês, que aparece no endereço dela no Drive) e do Drive conectado na tela dos Primários, com uma conta que enxergue essa pasta. Os valores podem ficar em `primarios/.env.local`.
+
+```
+node primarios/dossie-mcp.mjs
+```
+
+Quem usa este servidor lê tudo o que está nos dossiês, sem as permissões do LegalOS.
+
