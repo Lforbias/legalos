@@ -20,10 +20,10 @@ export const metadata: Metadata = { title: "Visão geral" };
 
 function Stat({ label, value, hint, href, alert = false }: { label: string; value: React.ReactNode; hint: string; href: string; alert?: boolean }) {
   return <Link href={href} className="group block h-full rounded-xl focus-visible:outline-2 focus-visible:outline-primary">
-    <Card className="h-full transition-all duration-200 group-hover:-translate-y-0.5 group-hover:border-primary/35 group-hover:shadow-md"><CardBody className="min-h-[126px]">
-      <div className="flex items-start justify-between gap-2"><p className="text-xs font-medium tracking-[0.01em] text-muted">{label}</p><ArrowUpRight aria-hidden className="h-4 w-4 shrink-0 text-muted transition-colors group-hover:text-primary-text" /></div>
+    <Card className="stat-card h-full transition-all duration-200 group-hover:-translate-y-0.5 group-hover:border-primary/35 group-hover:shadow-md"><CardBody className="min-h-[126px]">
+      <div className="flex items-start justify-between gap-2"><p className="text-[13px] opacity-75">{label}</p><ArrowUpRight aria-hidden className="h-4 w-4 shrink-0 text-muted transition-colors group-hover:text-primary-text" /></div>
       <p className={`mt-3 break-words text-2xl font-semibold tracking-[-0.035em] tabular-nums sm:text-[28px] ${alert ? "text-danger" : ""}`}>{value}</p>
-      <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted">{hint}</p>
+      <p className="mt-2 line-clamp-2 text-xs leading-5 opacity-70">{hint}</p>
     </CardBody></Card>
   </Link>;
 }
@@ -46,7 +46,7 @@ export default async function OverviewPage() {
 
     <section aria-labelledby="overview-priorities">
       <div className="mb-4 flex items-center gap-2.5"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-warning-bg"><CircleAlert aria-hidden className="h-4 w-4 text-warning" /></span><h2 id="overview-priorities" className="text-[15px] font-semibold tracking-[-0.01em]">O que precisa da sua atenção</h2></div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="stat-grid grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {d.deadlines ? <>
           <Stat label="Prazos vencidos" value={d.deadlines.overdue} hint="Em aberto, com data anterior a hoje" href="/prazos?atrasados=1" alert={d.deadlines.overdue > 0} />
           <Stat label="Prazos para hoje" value={d.deadlines.today} hint={`${d.deadlines.draft} aguardando validação no total`} href="/prazos" alert={d.deadlines.today > 0} />
@@ -63,7 +63,7 @@ export default async function OverviewPage() {
 
     {finance ? <section aria-labelledby="overview-finance">
       <div className="mb-4 flex items-center gap-2.5"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10"><Wallet aria-hidden className="h-4 w-4 text-primary-text" /></span><h2 id="overview-finance" className="text-[15px] font-semibold tracking-[-0.01em]">Financeiro do escritório</h2><div className="ml-auto">{more("/financeiro", "Abrir financeiro")}</div></div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="stat-grid grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Recebido neste mês" value={formatMoneyBR(finance.receivedThisMonth)} hint="Recebimentos efetivamente registrados" href="/financeiro" />
         <Stat label="Pago neste mês" value={formatMoneyBR(finance.paidThisMonth)} hint={`Resultado do mês: ${formatMoneyBR(net)}`} href="/financeiro" />
         <Stat label="A receber em aberto" value={formatMoneyBR(finance.receivableOpen)} hint={`${formatMoneyBR(finance.receivableOverdue)} com vencimento passado`} href="/financeiro/lancamentos?tipo=receber&status=aberto" alert={finance.receivableOverdue !== "0.00"} />
@@ -110,7 +110,7 @@ export default async function OverviewPage() {
 
     {d.portfolio || d.clients ? <section aria-labelledby="overview-portfolio">
       <div className="mb-4 flex items-center gap-2.5"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10"><Scale aria-hidden className="h-4 w-4 text-primary-text" /></span><h2 id="overview-portfolio" className="text-[15px] font-semibold tracking-[-0.01em]">Carteira e relacionamento</h2></div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="stat-grid grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {d.clients ? <Stat label="Clientes ativos" value={d.clients.active} hint={`${d.clients.newMonth} clientes cadastrados neste mês`} href="/clientes" /> : null}
         {d.portfolio ? <>
           <Stat label="Processos em andamento" value={activeCases} hint={`${d.portfolio.newMonth} processos cadastrados neste mês`} href="/processos?status=ACTIVE" />

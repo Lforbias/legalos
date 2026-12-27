@@ -24,19 +24,17 @@ export function StatCard({
   color?: string;
 }) {
   return (
-    <div className={cn("relative rounded-xl border border-border bg-surface p-4", href && "transition-shadow focus-within:ring-2 focus-within:ring-primary hover:shadow-md")}>
+    <div className={cn("stat-card relative rounded-2xl border border-border/60 bg-surface p-4", href && "transition-shadow focus-within:ring-2 focus-within:ring-primary hover:shadow-md")}>
       {href ? <Link href={href} className="absolute inset-0 z-0 rounded-xl focus-visible:outline-none" aria-label={`${label}: ${value}. Abrir a lista`} /> : null}
-      <div className="pointer-events-none flex items-center gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{ background: color ? `${color}18` : undefined }}>
-          <Icon className="h-4 w-4" style={color ? { color } : undefined} aria-hidden />
-        </span>
-        <div className="min-w-0">
-          <p className="text-[12px] text-muted">{label}</p>
-          <p className="text-xl font-semibold tracking-tight">{value}</p>
-          {detail ? (
-            detailHref ? <Link href={detailHref} className="pointer-events-auto relative z-10 text-[11px] text-muted underline underline-offset-2 hover:text-fg">{detail}</Link> : <p className="text-[11px] text-muted">{detail}</p>
-          ) : null}
+      <div className="pointer-events-none">
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-[13px] opacity-75">{label}</p>
+          <Icon className="h-4 w-4 shrink-0 text-muted" style={color ? { color } : undefined} aria-hidden />
         </div>
+        <p className="mt-6 break-words text-[40px] font-medium leading-none tracking-[-0.045em] tabular-nums">{value}</p>
+        {detail ? (
+          detailHref ? <Link href={detailHref} className="pointer-events-auto relative z-10 mt-2 inline-block text-xs text-muted underline underline-offset-2 hover:text-fg">{detail}</Link> : <p className="mt-2 text-xs text-muted">{detail}</p>
+        ) : null}
       </div>
     </div>
   );

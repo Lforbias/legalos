@@ -7,7 +7,7 @@ export function TabsNav({ base, current, tabs, compactOnMobile = false }: { base
   return (
     <nav aria-label="Seções" className="mb-5 min-w-0">
       {compactOnMobile ? <div className="sm:hidden"><SectionSelect base={base} current={current} tabs={tabs} /></div> : null}
-      <div className={cn("gap-1 overflow-x-auto border-b border-border", compactOnMobile ? "hidden sm:flex" : "flex")}>
+      <div className={cn("gap-1.5 overflow-x-auto pb-0.5", compactOnMobile ? "hidden sm:flex" : "flex")}>
       {tabs.map((t) => {
         const active = t.key === current;
         return (
@@ -16,12 +16,12 @@ export function TabsNav({ base, current, tabs, compactOnMobile = false }: { base
             href={`${base}?aba=${t.key}`}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "-mb-px whitespace-nowrap border-b-2 px-3 py-3 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
-              active ? "border-primary font-medium text-fg" : "border-transparent text-muted hover:text-fg",
+              "whitespace-nowrap rounded-lg px-3.5 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+              active ? "bg-ink font-medium text-on-ink" : "text-muted hover:bg-surface hover:text-fg",
             )}
           >
             {t.label}
-            {t.count != null ? <span className="ml-1.5 rounded-full bg-surface-2 px-1.5 text-[11px] text-muted">{t.count}</span> : null}
+            {t.count != null ? <span className="ml-1.5 rounded-md bg-surface-2 px-1.5 text-[11px] text-muted">{t.count}</span> : null}
           </Link>
         );
       })}

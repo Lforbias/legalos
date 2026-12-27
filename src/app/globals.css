@@ -8,7 +8,7 @@
 .force-dark {
   color-scheme: dark;
   --bg: #0A0C13;
-  --surface: #10131a;
+  --surface: #12161f;
   --surface-2: #171b24;
   --surface-3: #1e232d;
   --border: #252b35;
@@ -29,6 +29,15 @@
   --warning-bg: #35290d;
   --info-bg: #14214a;
   --ring: #FF3B4E;
+  /* Direção DwarfOps: blocos de destaque */
+  --ink: #f2f4f7;
+  --on-ink: #0A0C13;
+  --block: #232a37;
+  --on-block: #f2f4f7;
+  --tint: #2a141c;
+  --grad: linear-gradient(165deg, #FF3B4E, #b3263c);
+  --card-border: #1e232d;
+  --on-grad: #ffffff;
   --wa-bg: #0b141a;
   --wa-dot: rgba(255, 255, 255, 0.035);
   --wa-out: #005c4b;
@@ -73,6 +82,14 @@
   --warning-bg: #fdf3d9;
   --info-bg: #edf0ff;
   --ring: #E5243B;
+  --ink: #151821;
+  --on-ink: #ffffff;
+  --block: #151821;
+  --on-block: #ffffff;
+  --tint: #fbe3e6;
+  --grad: linear-gradient(165deg, #E5243B, #f27d8b);
+  --card-border: transparent;
+  --on-grad: #ffffff;
   --wa-bg: #efeae2;
   --wa-dot: rgba(0, 0, 0, 0.045);
   --wa-out: #d9fdd3;
@@ -128,7 +145,15 @@
   --color-success-bg: var(--success-bg);
   --color-warning-bg: var(--warning-bg);
   --color-info-bg: var(--info-bg);
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-block: var(--block);
+  --color-on-block: var(--on-block);
+  --color-tint: var(--tint);
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 1rem;
+  --font-sans: var(--font-inter-tight), Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -159,6 +184,24 @@ textarea { font: inherit; }
 ::selection {
   background: color-mix(in srgb, var(--primary) 35%, transparent);
 }
+
+/* DwarfOps: título com a última palavra em destaque e blocos cheios */
+.title-accent { font-style: italic; color: var(--primary); }
+.bg-grad { background: var(--grad); color: var(--on-grad); }
+
+/* Cartões sem moldura no claro e com contorno suave no escuro */
+main :is(.rounded-xl, .rounded-2xl).border.border-border.bg-surface:not(:hover),
+main :is(.rounded-xl, .rounded-2xl).border.border-border\/60.bg-surface:not(:hover) { border-color: var(--card-border); }
+
+/* Cabeçalho de tabela pequeno e espaçado */
+main thead th { text-transform: uppercase; font-size: 11px; letter-spacing: 0.08em; }
+
+/* Os três primeiros blocos de número de cada grupo: escuro, vermelho e rosado.
+   Em .stat-grid cada bloco fica dentro de um link; nos demais grupos, o bloco é o próprio filho. */
+.stat-card:nth-child(1):not(.stat-grid *), .stat-grid > :nth-child(1) .stat-card { background: var(--block); color: var(--on-block); border-color: transparent; }
+.stat-card:nth-child(2):not(.stat-grid *), .stat-grid > :nth-child(2) .stat-card { background: var(--grad); color: var(--on-grad); border-color: transparent; }
+.stat-card:nth-child(3):not(.stat-grid *), .stat-grid > :nth-child(3) .stat-card { background: var(--tint); border-color: transparent; }
+:is(.stat-card:nth-child(-n+2):not(.stat-grid *), .stat-grid > :nth-child(-n+2) .stat-card) :is(p, a, svg) { color: inherit !important; }
 
 /* Barras de rolagem discretas */
 * {
