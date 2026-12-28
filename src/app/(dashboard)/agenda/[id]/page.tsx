@@ -48,6 +48,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
     <div className="mx-auto max-w-3xl">
       <RecordBackLink href={`/agenda?mes=${e.date.slice(0, 7)}`}>Agenda</RecordBackLink>
       <PageHeader title={editable?`Editar ${noun}`:e.title} actions={open ? null : <Badge>{e.status === "DONE" ? "Concluído" : "Cancelado"}</Badge>} />
+      {e.kind === "HEARING" && can(ctx, "deadlines:read") ? <Link href={`/agenda/${e.id}/audiencia`} className={`${buttonVariants({})} mb-4 w-full sm:w-auto`}>Abrir Modo Audiência</Link> : null}
       {e.kind === "HEARING" && e.status !== "CANCELED" && e.startsAt <= new Date() && (e.outcome || editable) ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
           <p className="min-w-0 break-words">{e.outcome ? <><span className="font-medium">Resultado: {HEARING_OUTCOME_LABEL[e.outcome]}</span>{e.outcomeNote ? <span className="text-muted"> · {e.outcomeNote}</span> : null}</> : "Esta audiência já passou. O que aconteceu?"}</p>

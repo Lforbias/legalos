@@ -45,6 +45,7 @@ function EventDialog({ id, onClosed }: { id: string; onClosed: () => void }) {
         {!data && !error ? <p className="flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Abrindo…</p> : null}
         {data ? (
           <>
+            {data.initial.kind === "HEARING" ? <Link href={`/agenda/${id}/audiencia`} className={buttonVariants({ size: "sm" })}>Abrir Modo Audiência</Link> : null}
             {data.pendingResult ? <Link href={`/agenda/${id}/resultado`} className={buttonVariants({ variant: "secondary", size: "sm" })}>Registrar o resultado da audiência</Link> : null}
             {data.editable ? (
               <EventForm eventId={id} kinds={eventKindsFor(data.canHearing)} canComplete={data.open} cases={data.cases} members={data.members} initialClientLabel={data.clientLabel} initial={data.initial} onClose={onClose} />

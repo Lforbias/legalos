@@ -29,6 +29,7 @@ import { isUniqueViolation } from "./db-errors";
 import { runWorkflows } from "./workflow.service";
 import { addDays, todayYmd } from "@/lib/dates/ymd";
 import { assertProcessCapacity } from "./plan.service";
+import { closingSchema, isClosing, looseEnds, looseEndsSummary, ORIGINALS_LABEL, type ClosingInput } from "./case-closing.service";
 
 /**
  * Visibilidade de processos. Processos sigilosos só aparecem para membros da equipe do processo e para quem
@@ -354,6 +355,7 @@ export async function updateCase(ctx: TenantContext, id: string, raw: CaseInput)
   const norm = (v: unknown) => (v instanceof Date ? v.toISOString() : v == null ? null : String(v));
   const changed = (Object.keys(FIELD_LABEL) as (keyof typeof data)[]).filter((k) => k in data && norm(data[k]) !== norm(existing[k as keyof typeof existing]));
   const statusChanged = existing.status !== data.status;
+  if (isClosing(existing.status, data.status)) await assertNoLooseEnds(ctx, id);
 
   try {
     await db.$transaction(async (tx) => {
@@ -400,11 +402,48 @@ export async function updateCase(ctx: TenantContext, id: string, raw: CaseInput)
   }
 }
 
+/** Fechar com ponta solta só pela tela de encerramento, que pede o motivo. */
+async function assertNoLooseEnds(ctx: TenantContext, id: string) {
+  const ends = await looseEnds(ctx, id);
+  if (ends.length) throw new ConflictError(`Há pontas soltas: ${looseEndsSummary(ends)}. Para encerrar assim mesmo, use a tela de encerramento do processo e informe o motivo.`);
+}
+
+/** O que a tela "Encerrar" mostra. */
+export async function getClosing(ctx: TenantContext, id: string) {
+  assertCan(ctx, "cases:write");
+  const kase = await assertCaseVisible(ctx, id);
+  return { kase, ends: await looseEnds(ctx, id) };
+}
+
+/** Porta de saída: confere as pontas soltas, pergunta dos originais e registra na linha do tempo. */
+export async function closeCase(ctx: TenantContext, id: string, status: "CLOSED" | "ARCHIVED", raw: ClosingInput) {
+  assertCan(ctx, "cases:write");
+  const kase = await assertCaseVisible(ctx, id);
+  if (!isClosing(kase.status, status)) throw new ConflictError("Este processo já está encerrado ou arquivado.");
+  const input = closingSchema.parse(raw);
+  if (input.originals === "STILL_HERE" && input.originalsNote.length < 3) throw new ValidationError("Diga quais originais ficaram.", { originalsNote: ["Anote o que está no escritório."] });
+  const ends = await looseEnds(ctx, id);
+  const loose = ends.length > 0 || input.originals === "STILL_HERE";
+  if (loose && input.reason.length < 5) throw new ValidationError("Há pontas soltas: informe o motivo para encerrar assim mesmo.", { reason: ["Informe o motivo."] });
+  const note = [
+    `Originais: ${ORIGINALS_LABEL[input.originals]}${input.originalsNote ? ` (${input.originalsNote})` : ""}.`,
+    ends.length ? `Pontas soltas ao encerrar: ${looseEndsSummary(ends)}.` : "O sistema não encontrou pendências registradas.",
+    loose ? `Motivo: ${input.reason}` : "",
+  ].filter(Boolean).join(" ");
+  await db.$transaction(async (tx) => {
+    const res = await tx.case.updateMany({ where: { id, organizationId: ctx.organizationId, status: kase.status }, data: { status } });
+    if (!res.count) throw new ConflictError("A situação mudou. Recarregue a página.");
+    await logCaseEvent(tx, ctx, id, { kind: "STATUS_CHANGED", title: `Situação alterada para "${CASE_STATUS_LABEL[status]}"`, description: note });
+    await audit({ action: "case.status_change", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: id, metadata: { from: kase.status, to: status, looseEnds: Object.fromEntries(ends.map((e) => [e.key, e.count])), originals: input.originals }, meta: ctx.meta }, tx);
+  });
+}
+
 export async function changeCaseStatus(ctx: TenantContext, id: string, status: CaseInput["status"]) {
   assertCan(ctx, "cases:write");
   await assertCaseVisible(ctx, id);
   const existing = await db.case.findFirstOrThrow({ where: { id, organizationId: ctx.organizationId }, select: { status: true } });
   if (existing.status === status) return;
+  if (isClosing(existing.status, status)) await assertNoLooseEnds(ctx, id);
   await db.$transaction(async (tx) => {
     await tx.case.update({ where: { id }, data: { status } });
     await logCaseEvent(tx, ctx, id, {
@@ -422,9 +461,10 @@ export async function changeCaseStatus(ctx: TenantContext, id: string, status: C
 export async function changePreStage(ctx: TenantContext, id: string, stage: PreStage) {
   assertCan(ctx, "cases:write");
   await assertCaseVisible(ctx, id);
-  const existing = await db.case.findFirstOrThrow({ where: { id, organizationId: ctx.organizationId }, select: { nature: true, preStage: true } });
+  const existing = await db.case.findFirstOrThrow({ where: { id, organizationId: ctx.organizationId }, select: { nature: true, preStage: true, status: true } });
   if (existing.nature !== "CASE") throw new ValidationError("A etapa pré-processual só existe em casos pré-processuais.");
   if (existing.preStage === stage) return;
+  if (stage === "RESOLVIDO_SEM_ACAO" && isClosing(existing.status, "CLOSED")) await assertNoLooseEnds(ctx, id);
   await db.$transaction(async (tx) => {
     await tx.case.update({ where: { id }, data: { preStage: stage, ...(stage === "RESOLVIDO_SEM_ACAO" ? { status: "CLOSED" } : {}) } });
     const from = existing.preStage ? PRE_STAGE_LABEL[existing.preStage as PreStage] : null;

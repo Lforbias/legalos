@@ -15,6 +15,8 @@ import { getIndicators } from "@/server/services/insights.service";
 import { coworkUnreadTotal } from "@/server/services/cowork-channel.service";
 import { getOfficeOverview } from "@/server/services/office-overview.service";
 import { todayYmd } from "@/lib/dates/ymd";
+import { urgentClocks } from "@/server/services/limitation.service";
+import { LimitationAlerts } from "@/modules/limitation/alerts";
 import { listFirstThings } from "@/server/services/first-things.service";
 import { FirstThingsList } from "@/modules/first-things/list";
 import { formatDateTime } from "@/lib/dates/format";
@@ -72,6 +74,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const waiting = can(ctx, "whatsapp:read") ? await listConversationsAwaitingReply(ctx, { limit: 200 }).then((rows) => rows.length).catch(() => null) : null;
   const finance = overview?.finance ?? null;
   const firstThings = await listFirstThings(ctx).catch(() => null);
+  const limitations = await urgentClocks(ctx).catch(() => []);
 
   const flows = [
     can(ctx, "whatsapp:read") && can(ctx, "crm:write") ? { href: "/crm/novo", icon: MessageCircle, from: "atendimento" as Department, label: "Atendimento → Comercial", text: "Registrar uma oportunidade no CRM" } : null,
@@ -123,6 +126,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           </div>
         )}
       </section>
+
+      <LimitationAlerts clocks={limitations} />
 
       {firstThings || overview?.agenda ? (
         <div className="mt-8 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">

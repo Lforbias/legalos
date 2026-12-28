@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { withJobRun } from "@/server/job-runs";
+import { runIntakeEscalations } from "@/server/services/case-intake.service";
 import { runPushDue } from "@/server/services/push.service";
 import { runSettlementAlerts } from "@/server/services/settlement.service";
 
@@ -23,7 +24,9 @@ export async function POST(req: Request) {
   // parcelas de acordo sem baixa entram antes, para o aviso já sair no celular nesta mesma passada
   const r = await withJobRun("push-due", "CRON", async () => {
     const { alerts } = await runSettlementAlerts();
-    return { ...(await runPushDue()), settlementAlerts: alerts };
+    // casos sem resposta do advogado: o aviso ao dono também sai no celular nesta passada
+    const { alerts: intakeAlerts } = await runIntakeEscalations();
+    return { ...(await runPushDue()), settlementAlerts: alerts, intakeAlerts };
   });
   return NextResponse.json(r);
 }

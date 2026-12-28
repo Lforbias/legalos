@@ -57,7 +57,12 @@ export const convertSchema = z.object({
   openCase: z.boolean().optional(),
   caseTitle: text(200).optional(),
   caseArea: text(60).optional(),
-}).refine((v) => !v.openCase || (v.caseTitle ?? "").trim().length >= 3, { message: "Informe um título para o caso.", path: ["caseTitle"] });
+  /** Passagem do caso: advogado que precisa aceitar, com o que foi contado e prometido. */
+  lawyerId: uuidOrEmpty.optional(),
+  told: text(4000).optional(),
+  promised: text(4000).optional(),
+}).refine((v) => !v.openCase || (v.caseTitle ?? "").trim().length >= 3, { message: "Informe um título para o caso.", path: ["caseTitle"] })
+  .refine((v) => !v.openCase || !v.lawyerId || (v.told ?? "").trim().length >= 3, { message: "Escreva o que o cliente contou.", path: ["told"] });
 export type ConvertInput = z.infer<typeof convertSchema>;
 
 export const PROPOSAL_STATUS_LABEL = { DRAFT: "Rascunho", SENT: "Enviada", ACCEPTED: "Aceita", REJECTED: "Recusada" } as const;

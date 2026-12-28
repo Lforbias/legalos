@@ -143,6 +143,8 @@ model LegalMailPilot {
 }
 
 model Organization {
+  chatExports               ChatExport[]
+  caseIntakes               CaseIntake[]
   settlements               Settlement[]
   ledgerAccounts            LedgerAccount[]
   journalEntries            JournalEntry[]
@@ -288,6 +290,7 @@ model Organization {
   feeContracts            FeeContract[]
   feeMoneyResolutions     FeeMoneyResolution[]
   feeSettlements          FeeSettlement[]
+  hearingPreps            HearingPrep[]
   noticeTriages           NoticeTriage[]
   serviceSessions         ServiceSession[]
   workGoals               WorkGoal[]
@@ -315,7 +318,10 @@ model Organization {
   antiFraudSettings    AntiFraudSettings?
   antiFraudChecks      AntiFraudCheck[]
 
+  documentReminderSettings DocumentReminderSettings?
+  documentRequests         DocumentRequest[]
   @@map("organizations")
+  limitationClocks LimitationClock[]
 }
 
 model WelcomeOnboarding {
@@ -730,6 +736,7 @@ model Case {
   datajudState              CaseDatajudState?
 
   whatsappHistoryMarks WhatsappHistoryMark[]
+  limitationClocks LimitationClock[]
 
   @@index([organizationId, departmentId, nature])
   @@index([organizationId, archivedAt])
@@ -1209,6 +1216,7 @@ model AgendaEvent {
   outcomeNote    String?         @map("outcome_note")
   outcomeAt      DateTime?       @map("outcome_at") @db.Timestamptz(3)
   outcomeById    String?         @map("outcome_by_id") @db.Uuid
+  hearingPrep    HearingPrep?
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   case         Case?        @relation(fields: [caseId], references: [id], onDelete: Restrict)
@@ -1551,6 +1559,7 @@ model Lead {
 
   whatsappConversations WhatsappConversation[] @relation("WhatsappLead")
   cases                 Case[]
+  limitationClocks      LimitationClock[]
 
   @@index([organizationId, stage])
   @@map("leads")
@@ -6191,4 +6200,219 @@ model FeeSettlement {
   @@unique([organizationId, requestKey])
   @@index([organizationId, caseId])
   @@map("fee_settlements")
+}
+
+/// Modo Audiência: anotações da equipe (pedidos, provas, testemunhas e piso de acordo).
+model HearingPrep {
+  eventId         String   @id @map("event_id") @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  claims          String?
+  evidence        String?
+  settlementFloor Decimal? @map("settlement_floor") @db.Decimal(14, 2)
+  witnesses       Json     @default("[]")
+  /// Data da audiência para a qual as confirmações valem; remarcou, todo mundo volta a "não confirmado".
+  confirmedFor    DateTime @map("confirmed_for") @db.Timestamptz(3)
+  updatedById     String?  @map("updated_by_id") @db.Uuid
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  event        AgendaEvent  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("hearing_preps")
+}
+
+/// Documentos que se cobram sozinhos: configuração do lembrete automático. Nasce DESLIGADO.
+model DocumentReminderSettings {
+  organizationId String   @id @map("organization_id") @db.Uuid
+  enabled        Boolean  @default(false)
+  intervalDays   Int      @default(3) @map("interval_days")
+  maxReminders   Int      @default(3) @map("max_reminders")
+  sendHour       Int      @default(9) @map("send_hour")
+  templateId     String?  @map("template_id") @db.Uuid
+  updatedById    String?  @map("updated_by_id") @db.Uuid
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("document_reminder_settings")
+}
+
+/// Pedido de documentos a um cliente. Cada item é uma pendência (ClientPending), que o cliente também vê no portal.
+model DocumentRequest {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  clientId       String    @map("client_id") @db.Uuid
+  caseId         String?   @map("case_id") @db.Uuid
+  title          String
+  /// Ligado caso a caso; só vale se o lembrete automático do escritório também estiver ligado.
+  remindEnabled  Boolean   @default(false) @map("remind_enabled")
+  remindersSent  Int       @default(0) @map("reminders_sent")
+  lastReminderAt DateTime? @map("last_reminder_at") @db.Timestamptz(3)
+  lastSkipReason String?   @map("last_skip_reason")
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  items        DocumentRequestItem[]
+  files        DocumentRequestFile[]
+  sends        DocumentReminderSend[]
+
+  @@index([organizationId, clientId])
+  @@map("document_requests")
+}
+
+model DocumentRequestItem {
+  pendingId      String  @id @map("pending_id") @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  requestId      String  @map("request_id") @db.Uuid
+  note           String?
+  position       Int     @default(0)
+
+  request DocumentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
+  @@map("document_request_items")
+}
+
+/// Foto/arquivo da conversa guardado num item. Uma mensagem só pode ser guardada uma vez.
+model DocumentRequestFile {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  requestId      String   @map("request_id") @db.Uuid
+  pendingId      String   @map("pending_id") @db.Uuid
+  messageId      String   @map("message_id") @db.Uuid
+  documentId     String?  @map("document_id") @db.Uuid
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  request DocumentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, messageId])
+  @@index([requestId])
+  @@map("document_request_files")
+}
+
+/// Cada lembrete (automático ou manual). `day` só nos automáticos: no máximo um por telefone por dia.
+model DocumentReminderSend {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  requestId      String   @map("request_id") @db.Uuid
+  waId           String   @map("wa_id")
+  day            String?
+  status         String   @default("SENDING")
+  reason         String?
+  conversationId String?  @map("conversation_id") @db.Uuid
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  request DocumentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, waId, day])
+  @@index([requestId, createdAt])
+  @@index([conversationId])
+  @@map("document_reminder_sends")
+}
+
+/// Relógio da prescrição: o fato que dispara o prazo para entrar com a ação e a data limite confirmada por advogado.
+/// Pertence a uma oportunidade OU a um processo (nunca aos dois).
+model LimitationClock {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  leadId         String?   @map("lead_id") @db.Uuid
+  caseId         String?   @map("case_id") @db.Uuid
+  /// TERMINATION (saída do emprego) | OTHER
+  factKind       String    @map("fact_kind")
+  factDate       DateTime  @map("fact_date") @db.Date
+  factNote       String?   @map("fact_note")
+  deadline       DateTime? @db.Date
+  basis          String?
+  confirmedById  String?   @map("confirmed_by_id") @db.Uuid
+  confirmedAt    DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  /// FILED (ação ajuizada) | DISMISSED (não se aplica)
+  closedKind     String?   @map("closed_kind")
+  closedNote     String?   @map("closed_note")
+  closedById     String?   @map("closed_by_id") @db.Uuid
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
+  createdById    String    @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lead         Lead?        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  case         Case?        @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, closedAt])
+  @@index([leadId])
+  @@index([caseId])
+  @@map("limitation_clocks")
+}
+
+/// Conversa exportada do celular do cliente (ZIP ou TXT). O original fica intacto no armazenamento.
+model ChatExport {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  caseId         String?  @map("case_id") @db.Uuid
+  fileName       String   @map("file_name")
+  sizeBytes      Int      @map("size_bytes")
+  sha256         String
+  storageKey     String   @map("storage_key")
+  chatEntry      String?  @map("chat_entry")
+  messageCount   Int      @map("message_count")
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  messages     ChatExportMessage[]
+
+  @@unique([organizationId, clientId, sha256])
+  @@map("chat_exports")
+}
+
+model ChatExportMessage {
+  id             String  @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  exportId       String  @map("export_id") @db.Uuid
+  seq            Int
+  /// Data e hora como escritas no arquivo (hora do celular): "AAAA-MM-DD HH:MM:SS".
+  sentAt         String  @map("sent_at")
+  author         String?
+  body           String
+  mediaName      String? @map("media_name")
+  mediaEntry     String? @map("media_entry")
+  marked         Boolean @default(false)
+  transcript     String?
+
+  chatExport ChatExport @relation(fields: [exportId], references: [id], onDelete: Cascade)
+
+  @@unique([exportId, seq])
+  @@map("chat_export_messages")
+}
+
+/// Passagem do caso ao advogado: aceita, devolve pedindo o que falta ou recusa.
+model CaseIntake {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  caseId         String    @map("case_id") @db.Uuid
+  lawyerId       String    @map("lawyer_id") @db.Uuid
+  sentById       String    @map("sent_by_id") @db.Uuid
+  told           String
+  promised       String?
+  /// PENDING, RETURNED, ACCEPTED, REFUSED, CANCELED
+  status         String    @default("PENDING")
+  reason         String?
+  addedMember    Boolean   @default(false) @map("added_member")
+  sentAt         DateTime  @default(now()) @map("sent_at") @db.Timestamptz(3)
+  dueOn          DateTime  @map("due_on") @db.Date
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(3)
+  escalatedAt    DateTime? @map("escalated_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, caseId])
+  @@index([organizationId, lawyerId, status])
+  @@index([status, dueOn])
+  @@map("case_intakes")
 }

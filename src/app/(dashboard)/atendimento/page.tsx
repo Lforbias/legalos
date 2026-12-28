@@ -1,4 +1,5 @@
 import { CHAT_STATUS_COLORS } from "@/lib/whatsapp/dashboard-colors";
+import { listClocks } from "@/server/services/limitation.service";
 import { officeHasAutoReplies } from "@/server/services/chat-bot.service";
 import { getTranscriber } from "@/lib/ai/gemini";
 import { listChatResources } from "@/server/services/chat-workbench.service";
@@ -129,6 +130,11 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   const selectedId = sp.c && UUID.test(sp.c) ? sp.c : null;
   const opened = selectedId ? await openConversation(ctx, selectedId).catch(() => null) : null;
   const [team, quick, templates] = opened ? await Promise.all([teamForAssignment(ctx), listQuickReplies(ctx), listTemplatesLocal(ctx)]) : [[], [], []];
+  const limitation = opened ? (await listClocks(ctx, {
+    leadIds: opened.conversation.lead ? [opened.conversation.lead.id] : [],
+    caseIds: [opened.conversation.case, ...opened.conversation.caseLinks.map((l) => l.case)].flatMap((x) => (x ? [x.id] : [])),
+    clientId: opened.conversation.client?.id ?? null, openOnly: true,
+  }).catch(() => []))[0] : undefined;
   const [fields, cmeta] = opened ? await Promise.all([listFields(ctx, true), conversationMeta(ctx, opened.conversation.id)]) : [[], { labelIds: [] as string[], values: {} as Record<string, string> }];
   const side = opened ? JSON.parse(JSON.stringify(await conversationPanel(ctx, opened.conversation.id))) : null;
   let extras: ConversationExtrasData | null = null;
@@ -335,6 +341,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
                 case: opened.conversation.case,
                 cases: opened.conversation.caseLinks.map(({ case: linkedCase }) => linkedCase),
                 lead: opened.conversation.lead,
+                limitation: limitation ? { text: limitation.text, href: limitation.href } : undefined,
                 can: { cases: can(ctx, "cases:read"), tasks: can(ctx, "tasks:write"), events: can(ctx, "deadlines:write") || can(ctx, "tasks:write"), deadlines: can(ctx, "deadlines:write"), leads: can(ctx, "crm:write"), documents: can(ctx, "documents:write") },
                 assignedToId: opened.conversation.assignedTo?.id ?? null,
                 windowOpen: opened.conversation.windowOpen,

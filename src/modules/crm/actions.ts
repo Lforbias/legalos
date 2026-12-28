@@ -1,5 +1,6 @@
 "use server";
 
+import { assertIntakeLawyer, sendIntake } from "@/server/services/case-intake.service";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
@@ -75,7 +76,11 @@ export async function convertLeadAction(id: string, input: unknown): Promise<Act
     const { ctx } = await requireTenant();
     const data = parse(convertSchema, input);
     const preCase = data.openCase ? { title: data.caseTitle ?? "", area: data.caseArea ?? "", subject: "" } : undefined;
+    // o advogado é conferido antes: a conversão não fica pela metade
+    const lawyerId = preCase ? data.lawyerId : "";
+    if (lawyerId) await assertIntakeLawyer(ctx, lawyerId);
     const res = await convertLead(ctx, parse(uuidSchema, id), data.document, data.existingClientId || undefined, preCase);
+    if (lawyerId && res.caseId) await sendIntake(ctx, res.caseId, { lawyerId, told: data.told ?? "", promised: data.promised ?? "" });
     touch(id);
     revalidatePath("/clientes");
     if (res.caseId) revalidatePath("/processos");

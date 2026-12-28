@@ -51,6 +51,8 @@ export type ChatView = {
   blocked?: boolean;
   /** Chatbot nesta conversa (on) e se o escritório tem alguma resposta automática ligada (office). */
   bot?: { on: boolean; office: boolean };
+  /** Prazo para ajuizar mais apertado do contato. */
+  limitation?: { text: string; href: string };
 };
 
 const STATUS_LABEL: Record<string, string> = { PENDING: "Enviando…", SENT: "Enviada", DELIVERED: "Entregue", READ: "Lida", FAILED: "Falhou" };
@@ -757,6 +759,8 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
             </Button>
           ) : null}
         </div>
+
+        {chat.limitation ? <Link href={chat.limitation.href} className="shrink-0 border-b border-border bg-warning-bg px-4 py-1 text-xs font-medium text-warning hover:underline" data-testid="wa-limitation">{chat.limitation.text}</Link> : null}
 
         {!embedded && chat.canWrite && chat.canLinkClient && !chat.client ? (
           <div className="space-y-2 border-b border-border bg-surface p-3 text-sm [@media(max-height:560px)]:py-1.5">

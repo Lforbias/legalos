@@ -12,6 +12,7 @@ import type { ActionState } from "@/lib/validation/common";
 import { useRun } from "@/modules/kanban/use-run";
 import { setExtrasSettingsAction } from "./extras-actions";
 import { campaignClientOptionsAction, approveCampaignAction, cancelCampaignAction, campaignReportAction, createCampaignAction, deleteChatStatusAction, deleteChecklistAction, deleteDialogAction, deleteIntentAction, deleteLibraryFileAction, forwardMessageAction, forwardToCoworkAction, pauseCampaignAction, presetLabelsAction, saveChatStatusAction, saveChecklistAction, saveDialogAction, saveIntentAction, saveReportScheduleAction, saveSecurityAction, revokeOrgSessionAction, sendChecklistAction, sendLibraryFileAction, setChatStatusAction, setDialogActiveAction, setIntentActiveAction, testIntentsAction, transcribeAction } from "./tools-actions";
+import { ChatDocumentRequests } from "@/modules/documents/request-ui";
 import { WHATSAPP_FILE_MAX_BYTES, WHATSAPP_FILE_TOO_BIG } from "@/modules/whatsapp/limits";
 import { plural } from "@/lib/format/plural";
 
@@ -418,6 +419,7 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
           <Button size="sm" loading={pending} disabled={!ck} onClick={() => run(async () => failedAsError(await sendChecklistAction(d.conversationId, ck), "A checklist não foi enviada."), "Checklist enviada.", () => setCk(""))}>Enviar</Button>
         </section>
       ) : null}
+      {d.canWrite ? <ChatDocumentRequests conversationId={d.conversationId} /> : null}
       {d.cowork && d.cowork.channels.length ? <ForwardToCowork conversationId={d.conversationId} data={d.cowork} /> : null}
       {d.canWrite && d.forwardable.length && d.others.length ? (
         <details className="space-y-1">
