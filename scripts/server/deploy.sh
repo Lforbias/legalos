@@ -170,6 +170,12 @@ else
   compose --profile robot stop robot || log "AVISO: confira manualmente se o worker dos portais parou"
 fi
 
+# Primários (opcional): só quando existe .env.primarios. Falha aqui não desfaz a publicação do LegalOS.
+if [ -f "$APP_DIR/.env.primarios" ]; then
+  log "atualizando o Primários"
+  compose -f docker-compose.yml -f docker-compose.primarios.yml up -d --build --no-deps primarios || log "AVISO: o Primários não subiu. Verifique: docker compose -f docker-compose.yml -f docker-compose.primarios.yml logs primarios"
+fi
+
 if [ "$FAST" = 1 ]; then printf 'APP_IMAGE=%s MIGRATE_IMAGE=%s ROBOT_IMAGE=%s\n' "$APP_IMAGE" "$MIGRATE_IMAGE" "$ROBOT_IMAGE" > "$APP_DIR/.deployed-image"; fi
 echo "$SHA" > "$APP_DIR/.deployed-sha"
 "$APP_DIR/scripts/server/install-cron.sh" >/dev/null || log "aviso: install-cron.sh falhou (rode à mão)"

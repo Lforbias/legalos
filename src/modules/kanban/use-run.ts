@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import type { ActionState } from "@/lib/validation/common";
+import { safeAction } from "@/lib/safe-action";
 
 /** Executa uma ação do servidor, mostra o erro em texto e atualiza a tela ao concluir. */
 export function useRun() {
@@ -13,7 +14,7 @@ export function useRun() {
   const run = <T,>(fn: () => Promise<ActionState<T>>, okMsg?: string, after?: (data: T | undefined) => void) =>
     start(async () => {
       setDone(null);
-      const r = await fn();
+      const r = await safeAction(fn);
       if (!r.ok) setError(Object.values(r.fieldErrors ?? {})[0]?.[0] ?? r.message ?? "Não foi possível concluir.");
       else {
         setError(null);

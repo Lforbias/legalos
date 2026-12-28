@@ -7,6 +7,7 @@ import { audit } from "./audit.service";
 import { parseStatementCsv, type StatementMapping } from "@/lib/finance/statement-csv";
 import { todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { caseVisibility } from "./case.service";
+import { warnOpenCharges } from "./open-charges.service";
 import { reconciliationEnabled } from "@/lib/finance/flags";
 
 function assertReconciliationEnabled() {
@@ -138,7 +139,7 @@ export async function getStatementImport(ctx: TenantContext, importId: string) {
 export async function reconcileStatementLine(ctx: TenantContext, importId: string, lineId: string, entryId: string) {
   assertReconciliationEnabled();
   assertCan(ctx, "finance:write");
-  return db.$transaction(async (tx) => {
+  const out = await db.$transaction(async (tx) => {
     const line = await tx.bankStatementLine.findFirst({
       where: { id: lineId, importId, organizationId: ctx.organizationId },
       include: { import: { select: { accountId: true, fileName: true } } },
@@ -177,6 +178,8 @@ export async function reconcileStatementLine(ctx: TenantContext, importId: strin
     await audit({ action: "finance.bank_statement_reconcile", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_payment", resourceId: payment.id, metadata: { entryId: entry.id, statementLineId: line.id, amount: paidAmount }, meta: ctx.meta }, tx);
     return { paymentId: payment.id };
   });
+  await warnOpenCharges(ctx.organizationId, entryId, ctx.userId);
+  return out;
 }
 
 export async function ignoreStatementLine(ctx: TenantContext, importId: string, lineId: string) {

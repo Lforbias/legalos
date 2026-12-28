@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { Archive, ArrowLeft, BarChart3, BellOff, CalendarClock, Hash, Info, Lock, LogOut, MessagesSquare, Plus, RefreshCw, Search, Settings2, Users, Video, WifiOff, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,6 +14,7 @@ import { MessageItem } from "./message-item";
 import type { ChannelSummary, CoworkMessageDTO, CoworkPerms, PendingMessage, Person } from "./types";
 import { fetchJson, formatDay, formatTime, newNonce, PersonAvatar } from "./ui";
 import { useCoworkRealtime, type RealtimeEvent } from "./use-realtime";
+import { plural } from "@/lib/format/plural";
 
 type Timeline = { items: CoworkMessageDTO[]; hasMore: boolean; loaded: boolean; lastSeq: number; error?: string };
 type Thread = { rootId: string; root: CoworkMessageDTO | null; replies: CoworkMessageDTO[]; loading: boolean };
@@ -36,6 +38,7 @@ export function CoworkWorkspace(props: {
   focusMessageId: string | null;
   meetings: Meeting[];
 }) {
+  const confirm = useConfirm();
   const { me, perms } = props;
   const router = useRouter();
   const [channels, setChannels] = React.useState(props.initialChannels);
@@ -274,7 +277,7 @@ export function CoworkWorkspace(props: {
     return true;
   };
   const onDelete = async (m: CoworkMessageDTO) => {
-    if (!window.confirm("Excluir esta mensagem? O texto e os anexos deixam de ficar disponíveis.")) return;
+    if (!(await confirm.ask("Excluir esta mensagem?", "Excluir mensagem", "O texto e os anexos deixam de ficar disponíveis."))) return;
     const r = await deleteMessageAction(m.id);
     if (!r.ok) flash(r.message ?? "Não foi possível excluir.");
     else await refreshMessage(m.channelId, m.id);
@@ -314,9 +317,9 @@ export function CoworkWorkspace(props: {
       title: "Canais",
       items: visible.filter((c) => c.kind === "CHANNEL"),
       action: (
-        <span className="flex items-center gap-0.5">
-          <button type="button" className="rounded p-1 text-muted hover:bg-surface-2 hover:text-fg" aria-label="Explorar canais" title="Explorar canais" onClick={() => setDialog("explore")}><Search className="h-3.5 w-3.5" aria-hidden /></button>
-          {perms.channels ? <button type="button" className="rounded p-1 text-muted hover:bg-surface-2 hover:text-fg" aria-label="Novo canal" title="Novo canal" onClick={() => setDialog("channel")} data-testid="cowork-new-channel"><Plus className="h-3.5 w-3.5" aria-hidden /></button> : null}
+        <span className="flex items-center gap-0.5 normal-case tracking-normal">
+          <button type="button" className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted hover:bg-surface-2 hover:text-fg" aria-label="Procurar canais" title="Explorar canais" onClick={() => setDialog("explore")}><Search className="h-3.5 w-3.5" aria-hidden />Procurar</button>
+          {perms.channels ? <button type="button" className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted hover:bg-surface-2 hover:text-fg" aria-label="Novo canal" title="Novo canal" onClick={() => setDialog("channel")} data-testid="cowork-new-channel"><Plus className="h-3.5 w-3.5" aria-hidden />Novo</button> : null}
         </span>
       ),
     },
@@ -324,7 +327,7 @@ export function CoworkWorkspace(props: {
       key: "dm",
       title: "Conversas",
       items: visible.filter((c) => c.kind !== "CHANNEL"),
-      action: perms.write ? <button type="button" className="rounded p-1 text-muted hover:bg-surface-2 hover:text-fg" aria-label="Nova conversa" title="Nova conversa direta ou em grupo" onClick={() => setDialog("conversation")} data-testid="cowork-new-conversation"><Plus className="h-3.5 w-3.5" aria-hidden /></button> : null,
+      action: perms.write ? <button type="button" className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-medium normal-case tracking-normal text-muted hover:bg-surface-2 hover:text-fg" aria-label="Nova conversa" title="Nova conversa direta ou em grupo" onClick={() => setDialog("conversation")} data-testid="cowork-new-conversation"><Plus className="h-3.5 w-3.5" aria-hidden />Novo</button> : null,
     },
   ];
   const activeMembers = activeId ? (membersCache[activeId] ?? []) : [];
@@ -387,7 +390,7 @@ export function CoworkWorkspace(props: {
                 <p className="truncate text-xs text-muted">
                   {active.kind === "DIRECT"
                     ? peer ? [peer.jobTitle, peer.departmentLabel, peer.availability ? AVAILABILITY_LABEL[peer.availability] : null, WORK_STATE_LABEL[peer.workState]].filter(Boolean).join(" · ") : "Conversa direta"
-                    : [active.topic, `${active.memberCount} participante(s)`, active.caseId ? "Sala de processo" : null, active.archived ? "Arquivado" : null].filter(Boolean).join(" · ")}
+                    : [active.topic, `${active.memberCount} ${plural(active.memberCount, "participante", "participantes")}`, active.caseId ? "Sala de processo" : null, active.archived ? "Arquivado" : null].filter(Boolean).join(" · ")}
                 </p>
               </div>
               <div className="flex items-center gap-0.5">
@@ -415,7 +418,7 @@ export function CoworkWorkspace(props: {
               {!tl.loaded ? (
                 <p className="p-8 text-center text-sm text-muted">Carregando mensagens…</p>
               ) : tl.error ? (
-                <div className="p-8 text-center text-sm text-danger">{tl.error} <button type="button" className="underline" onClick={() => void loadLatest(active.id)}>Tentar de novo</button></div>
+                <div role="alert" className="p-8 text-center text-sm text-danger">{tl.error} <button type="button" className="underline" onClick={() => void loadLatest(active.id)}>Tentar de novo</button></div>
               ) : (
                 <>
                   {tl.hasMore ? (
@@ -480,7 +483,7 @@ export function CoworkWorkspace(props: {
                 {thread.loading || !thread.root ? <p className="p-6 text-center text-sm text-muted">Carregando…</p> : (
                   <>
                     <MessageItem message={thread.root} compact={false} meId={me.id} nameOf={nameOf} inThread onEdit={onEdit} onDelete={onDelete} />
-                    <div className="mx-4 my-2 flex items-center gap-2 text-[11px] text-muted"><span className="h-px flex-1 bg-border" />{thread.replies.length} resposta(s)<span className="h-px flex-1 bg-border" /></div>
+                    <div className="mx-4 my-2 flex items-center gap-2 text-[11px] text-muted"><span className="h-px flex-1 bg-border" />{thread.replies.length} {plural(thread.replies.length, "resposta", "respostas")}<span className="h-px flex-1 bg-border" /></div>
                     {thread.replies.map((r, i) => <MessageItem key={r.id} message={r} compact={i > 0 && thread.replies[i - 1]?.author.id === r.author.id && r.author.kind !== "SYSTEM"} meId={me.id} nameOf={nameOf} inThread onEdit={onEdit} onDelete={onDelete} />)}
                     {threadPending.map((p) => <PendingRow key={p.nonce} p={p} me={me} onRetry={() => void deliver(p)} onDiscard={() => setPending((l) => l.filter((x) => x.nonce !== p.nonce))} />)}
                   </>
@@ -500,7 +503,7 @@ export function CoworkWorkspace(props: {
               meetings={props.meetings}
               onMembers={() => setDialog("members")}
               onMute={async () => { const r = await muteChannelAction(active.id, !active.muted); if (r.ok) await refreshChannels(); }}
-              onLeave={async () => { if (!window.confirm("Sair desta conversa?")) return; const r = await leaveChannelAction(active.id); if (r.ok) { setPanel(null); await refreshChannels(); setActiveId(channels.find((c) => c.isGeneral)?.id ?? null); } else flash(r.message ?? "Falha."); }}
+              onLeave={async () => { if (!(await confirm.ask("Sair desta conversa?", "Sair da conversa"))) return; const r = await leaveChannelAction(active.id); if (r.ok) { setPanel(null); await refreshChannels(); setActiveId(channels.find((c) => c.isGeneral)?.id ?? null); } else flash(r.message ?? "Falha."); }}
               onArchive={async () => { const r = await archiveChannelAction(active.id, !active.archived); if (r.ok) await refreshChannels(); else flash(r.message ?? "Falha."); }}
             />
           ) : null}
@@ -513,6 +516,7 @@ export function CoworkWorkspace(props: {
       {dialog === "members" && active ? <MembersDialog channelId={active.id} canManage={active.canManage && !active.archived} people={people} onClose={() => setDialog(null)} onChanged={() => void refreshChannels()} /> : null}
       {convert ? <ConvertDialog message={convert} people={people} perms={perms} onClose={() => setConvert(null)} onDone={(t) => { setConvert(null); flash(t); }} /> : null}
       {toast ? <div role="status" className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-border bg-surface px-4 py-2 text-sm shadow-lg" data-testid="cowork-toast">{toast}</div> : null}
+      {confirm.dialog}
     </div>
   );
 }
@@ -555,7 +559,7 @@ function PendingRow({ p, me, onRetry, onDiscard }: { p: PendingMessage; me: { id
       <div className="min-w-0">
         <div className="flex items-baseline gap-2"><span className="text-sm font-semibold">{me.name}</span><span className="text-[11px] text-muted">{formatTime(p.createdAt)}</span></div>
         {p.body ? <p className="whitespace-pre-wrap break-words text-sm">{p.body}</p> : null}
-        {p.files.length || p.resources.length ? <p className="text-xs text-muted">{[p.files.length ? `${p.files.length} arquivo(s)` : null, p.resources.length ? `${p.resources.length} item(ns) compartilhado(s)` : null].filter(Boolean).join(" · ")}</p> : null}
+        {p.files.length || p.resources.length ? <p className="text-xs text-muted">{[p.files.length ? `${p.files.length} ${plural(p.files.length, "arquivo", "arquivos")}` : null, p.resources.length ? `${p.resources.length} ${plural(p.resources.length, "item compartilhado", "itens compartilhados")}` : null].filter(Boolean).join(" · ")}</p> : null}
         {p.status === "sending" ? <p className="text-[11px] text-muted">Enviando…</p> : (
           <p className="text-[11px] text-danger" role="alert">{p.error ?? "Não enviada."} <button type="button" className="font-medium underline" onClick={onRetry} data-testid="cowork-retry">Reenviar</button> · <button type="button" className="underline" onClick={onDiscard}>Descartar</button></p>
         )}
@@ -590,7 +594,7 @@ function DetailsPanel({ channel, meetings, onMembers, onMute, onLeave, onArchive
         {channel.caseId ? <Link className="mt-1 inline-block text-xs text-accent-text underline" href={`/processos/${channel.caseId}`}>Abrir processo</Link> : null}
       </section>
       <section className="space-y-1">
-        {channel.kind !== "DIRECT" ? <button type="button" onClick={onMembers} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-2"><Users className="h-4 w-4 text-muted" aria-hidden /> {channel.memberCount} participante(s)</button> : null}
+        {channel.kind !== "DIRECT" ? <button type="button" onClick={onMembers} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-2"><Users className="h-4 w-4 text-muted" aria-hidden /> {channel.memberCount} {plural(channel.memberCount, "participante", "participantes")}</button> : null}
         <button type="button" onClick={onMute} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-2"><BellOff className="h-4 w-4 text-muted" aria-hidden /> {channel.muted ? "Reativar avisos" : "Silenciar"}</button>
         {channel.kind !== "DIRECT" && !channel.isGeneral ? <button type="button" onClick={onLeave} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-2"><LogOut className="h-4 w-4 text-muted" aria-hidden /> Sair da conversa</button> : null}
         {channel.canManage && !channel.isGeneral ? <button type="button" onClick={onArchive} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-2" data-testid="cowork-archive"><Archive className="h-4 w-4 text-muted" aria-hidden /> {channel.archived ? "Reabrir conversa" : "Arquivar (mantém o histórico)"}</button> : null}

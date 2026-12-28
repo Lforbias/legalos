@@ -9,3 +9,6 @@ export function previewLine(value: string, max = 120): string {
   const flat = value.replace(/\s+/g, " ");
   return flat.length <= max ? flat : Array.from(flat).slice(0, max).join("");
 }
+
+/** Começo da prévia na lista quando o envio falhou. */
+export const FAILED_PREFIX = "Não enviada: ";

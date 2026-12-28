@@ -12,6 +12,7 @@ import { BatchProgress } from "@/modules/case-import/batch-progress";
 import { can } from "@/server/context";
 import { getImportBatch } from "@/server/services/case-import.service";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Importação de processos" };
 
@@ -35,7 +36,7 @@ export default async function ImportBatchPage({ params, searchParams }: { params
   const t = b.totals;
   return (
     <div className="mx-auto max-w-5xl space-y-4">
-      <PageHeader title="Importação de processos" description={`${t.total} número(s): ${t.created} cadastrado(s), ${t.exists} já existia(m), ${t.invalid + t.duplicate + t.failed} com problema.`} actions={<Link href="/processos/importar" className={buttonVariants({ variant: "secondary" })}>Nova importação</Link>} />
+      <PageHeader title="Importação de processos" description={`${t.total} ${plural(t.total, "número", "números")}: ${t.created} ${plural(t.created, "cadastrado", "cadastrados")}, ${t.exists} já existia(m), ${t.invalid + t.duplicate + t.failed} com problema.`} actions={<Link href="/processos/importar" className={buttonVariants({ variant: "secondary" })}>Nova importação</Link>} />
       {t.pending > 0 || sp.auto ? <Card><CardBody><BatchProgress batchId={b.id} pending={t.pending} autoStart={sp.auto === "1"} /></CardBody></Card> : null}
       <Card>
         <CardHeader title="Resultado por número" />

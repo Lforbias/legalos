@@ -1,8 +1,9 @@
 import { db, type Tx } from "@/lib/db/client";
-import { ConflictError, ForbiddenError, NotFoundError, isSubset } from "@/lib/permissions/check";
-import { OWNER_ROLE_KEY } from "@/lib/permissions/roles";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isSubset } from "@/lib/permissions/check";
+import { OWNER_ROLE_KEY, roleLabel } from "@/lib/permissions/roles";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { countPending } from "./handoff.service";
 
 export async function listMembers(ctx: TenantContext) {
   assertCan(ctx, "members:read");
@@ -17,7 +18,7 @@ export async function listMembers(ctx: TenantContext) {
       role: { select: { id: true, key: true, name: true } },
     },
   });
-  return rows;
+  return rows.map((r) => ({ ...r, role: { ...r.role, name: roleLabel(r.role) } }));
 }
 
 type Target = {
@@ -50,7 +51,7 @@ async function assertNotLastOwner(ctx: TenantContext, target: Target, tx: Tx) {
   const owners = await tx.membership.count({
     where: { organizationId: ctx.organizationId, status: "ACTIVE", role: { key: OWNER_ROLE_KEY } },
   });
-  if (owners <= 1) throw new ConflictError("O escritório precisa de ao menos um Proprietário ativo.");
+  if (owners <= 1) throw new ConflictError("O escritório precisa de ao menos um Sócio (dono) ativo.");
 }
 
 export async function changeMemberRole(ctx: TenantContext, membershipId: string, roleId: string) {
@@ -64,6 +65,7 @@ export async function changeMemberRole(ctx: TenantContext, membershipId: string,
       throw new ForbiddenError("Você não pode atribuir um perfil com permissões que você não possui.");
     }
     if (role.id === target.role.id) return;
+    if (role.key === "CLIENT") throw new ValidationError("Para dar acesso a um cliente, abra a ficha dele.");
     if (role.key !== OWNER_ROLE_KEY) await assertNotLastOwner(ctx, target, tx);
     await tx.membership.update({ where: { id: target.id }, data: { roleId: role.id } });
     await audit(
@@ -83,7 +85,7 @@ export async function changeMemberRole(ctx: TenantContext, membershipId: string,
 
 export async function setMemberStatus(ctx: TenantContext, membershipId: string, status: "ACTIVE" | "SUSPENDED") {
   assertCan(ctx, "members:manage");
-  await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     const target = await loadTarget(ctx, membershipId, tx);
     if (target.userId === ctx.userId) throw new ConflictError("Você não pode suspender a si mesmo.");
     assertCanActOn(ctx, target);
@@ -108,6 +110,8 @@ export async function setMemberStatus(ctx: TenantContext, membershipId: string, 
       },
       tx,
     );
+    // suspender é imediato (pode ser urgente); quem chama oferece a passagem de carteira
+    return { pending: status === "SUSPENDED" ? await countPending(tx, ctx.organizationId, target.userId) : 0 };
   });
 }
 
@@ -118,7 +122,13 @@ export async function removeMember(ctx: TenantContext, membershipId: string) {
     if (target.userId === ctx.userId) throw new ConflictError("Você não pode remover a si mesmo.");
     assertCanActOn(ctx, target);
     await assertNotLastOwner(ctx, target, tx);
+    const pending = await countPending(tx, ctx.organizationId, target.userId);
+    if (pending) {
+      throw new ConflictError(`Esta pessoa ainda tem ${pending} item(ns) em aberto (processos, prazos ou tarefas). Passe a carteira antes de remover; para cortar o acesso agora, suspenda.`);
+    }
     await tx.membership.delete({ where: { id: target.id } });
+    // sem isto, um novo convite devolveria o acesso antigo, inclusive a processos sigilosos
+    const links = await tx.caseMember.deleteMany({ where: { organizationId: ctx.organizationId, userId: target.userId } });
     await tx.session.updateMany({
       where: { userId: target.userId, activeOrganizationId: ctx.organizationId },
       data: { activeOrganizationId: null },
@@ -130,7 +140,7 @@ export async function removeMember(ctx: TenantContext, membershipId: string) {
         userId: ctx.userId,
         resourceType: "membership",
         resourceId: target.id,
-        metadata: { targetUserId: target.userId, role: target.role.key },
+        metadata: { targetUserId: target.userId, role: target.role.key, caseLinksRemoved: links.count },
         meta: ctx.meta,
       },
       tx,

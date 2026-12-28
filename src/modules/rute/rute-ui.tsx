@@ -205,7 +205,7 @@ const displayValue = (key: string, value: unknown) => typeof value === "object" 
 const STATUS = { PENDING: "Aguardando", APPROVED: "Aprovada", REJECTED: "Recusada", EXPIRED: "Expirada", FAILED: "Falhou" } as const;
 
 function proposalResultHref(p: ProposalItem) {
-  const collections: Record<string, string> = { finance_account: "/financeiro/cadastros", finance_category: "/financeiro/cadastros", finance_cost_center: "/financeiro/cadastros", time_entry: "/equipe", kanban_board: "/gestao", agenda_event_canceled: "/agenda" };
+  const collections: Record<string, string> = { finance_account: "/financeiro/cadastros", finance_category: "/financeiro/cadastros", finance_cost_center: "/financeiro/cadastros", time_entry: "/equipe", kanban_board: "/gestao?visao=livres", agenda_event_canceled: "/agenda" };
   if (collections[p.resultType ?? ""]) return collections[p.resultType ?? ""];
   const paths: Record<string, string> = { client: "/clientes", case: "/processos", lead: "/crm", task: "/tarefas", deadline: "/prazos", agenda_event: "/agenda", document: "/documentos", petition: "/peticoes", template: "/documentos/modelos", snippet: "/documentos/autotextos" };
   return `${paths[p.resultType ?? ""] ?? "/processos"}/${p.resultType === "case_note" ? p.caseId ?? p.resultId : p.resultId}`;

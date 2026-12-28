@@ -64,3 +64,25 @@ describe("Visão geral de gestão", () => {
     expect(empty.tasks).toBeNull(); expect(empty.deadlines).toBeNull(); expect(empty.agenda).toBeNull(); expect(empty.portfolio).toBeNull();
   });
 });
+
+describe("Visão geral — quem vem hoje", () => {
+  it("lista só o dia, sem cancelados nem processo sigiloso, e só mostra cliente a quem pode ver clientes", async () => {
+    const a = await makeOrgWithOwner("hoje");
+    const today = todayYmd(a.ctx.timezone);
+    const at = (day: string, time: string) => zonedToUtc(day, time, a.ctx.timezone);
+    const client = await db.client.create({ data: { organizationId: a.org.id, type: "PERSON", name: "Cliente de hoje" } });
+    const secret = await db.case.create({ data: { organizationId: a.org.id, title: "Sigiloso", confidential: true } });
+    await db.agendaEvent.createMany({ data: [
+      { organizationId: a.org.id, title: "Reunião", kind: "MEETING", startsAt: at(today, "10:00"), clientId: client.id, assigneeId: a.owner.id },
+      { organizationId: a.org.id, title: "Cancelada", status: "CANCELED", startsAt: at(today, "11:00") },
+      { organizationId: a.org.id, title: "Amanhã", startsAt: at(addDays(today, 1), "09:00") },
+      { organizationId: a.org.id, title: "Do sigiloso", caseId: secret.id, startsAt: at(today, "12:00") },
+    ] });
+    const limited = { ...a.ctx, isOwner: false, permissions: new Set(["deadlines:read", "cases:read"] as const) };
+    const d = await getOfficeOverview(limited);
+    expect(d.todayAgenda?.map((e) => e.title)).toEqual(["Reunião"]);
+    expect(d.todayAgenda?.[0]).toMatchObject({ clientName: null });
+    expect((await getOfficeOverview({ ...limited, permissions: new Set(["deadlines:read", "clients:read"] as const) })).todayAgenda?.[0]).toMatchObject({ clientName: "Cliente de hoje" });
+    expect((await getOfficeOverview({ ...limited, permissions: new Set(["tasks:read"] as const) })).todayAgenda).toBeNull();
+  });
+});

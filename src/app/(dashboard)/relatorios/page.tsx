@@ -8,10 +8,12 @@ import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ValidationError } from "@/lib/permissions/check";
+import { addDays, formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { cn } from "@/lib/utils";
 import { casesReport, deadlinesReport, availableReports, financeReport, noticesReport, REPORT_TYPES, resolvePeriod, teamReport, type Period, type ReportType } from "@/server/services/report.service";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Relatórios e BI" };
 
@@ -60,7 +62,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         title="Relatórios e BI"
         description="Números calculados dos seus próprios dados, no fuso do escritório. Processos sigilosos só entram para quem tem acesso a eles."
         actions={
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex flex-wrap items-center gap-2">
             <a href={`${exportHref}&formato=xlsx`} className={cn(buttonVariants({ variant: "secondary" }), "gap-2")} data-testid="export-xlsx">
               <Download className="h-4 w-4" aria-hidden /> Exportar Excel
             </a>
@@ -87,7 +89,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           <span className="text-xs text-muted">Até</span>
           <input type="date" name="to" defaultValue={period.to} className="rounded-md border border-border bg-surface px-2 py-1.5" />
         </label>
-        <button type="submit" className={buttonVariants({ variant: "secondary" })}>Aplicar período</button>
+        <button type="submit" className={buttonVariants({ variant: "secondary" })}>Filtrar</button>
         <span className="text-xs text-muted">Até 366 dias. {tab === "processos" ? "A carteira mostra a situação de hoje; o período vale para os cadastros novos." : tab === "equipe" ? "Tarefas abertas e atrasadas são a situação de hoje." : tab === "financeiro" ? "Os saldos em aberto e vencidos são a situação de hoje." : ""}</span>
       </form>
       {periodError ? <Alert tone="error">{periodError} Mostrando os últimos 90 dias.</Alert> : null}
@@ -109,20 +111,33 @@ function Truncated({ on }: { on: boolean }) {
 }
 
 async function DeadlinesTab({ p }: { p: Period }) {
-  const { data: d, truncated } = await deadlinesReport(await ctxOf(), p);
+  const ctx = await ctxOf();
+  const today = todayYmd(ctx.timezone);
+  const { data: d, truncated } = await deadlinesReport(ctx, p);
   return (
     <div className="space-y-4">
       <Truncated on={truncated} />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat id="r-total" label="Prazos com vencimento no período" value={String(d.total)} hint={d.canceled ? `${d.canceled} cancelado(s) fora da conta` : undefined} />
+        <Stat id="r-total" label="Prazos com vencimento no período" value={String(d.total)} hint={d.canceled ? `${d.canceled} ${plural(d.canceled, "cancelado", "cancelados")} fora da conta` : undefined} />
         <Stat id="r-rate" label="Taxa de cumprimento" value={d.complianceRate === null ? "—" : `${d.complianceRate}%`} hint="no prazo ÷ (cumpridos + vencidos sem cumprir)" tone={d.complianceRate !== null && d.complianceRate < 90 ? "danger" : "success"} />
         <Stat id="r-late" label="Cumpridos fora do prazo" value={String(d.late)} />
-        <Stat id="r-overdue" label="Vencidos sem cumprimento" value={String(d.openOverdue)} tone={d.openOverdue > 0 ? "danger" : undefined} hint={d.draft ? `${d.draft} ainda em rascunho (não validados)` : undefined} />
+        <Stat id="r-overdue" label="Vencidos sem cumprimento" value={String(d.openOverdue)} tone={d.openOverdue > 0 ? "danger" : undefined} hint={d.draft ? `${d.draft} do período ainda sem validação` : undefined} />
       </div>
+      {d.afterPeriod || d.awaitingValidation > d.draft ? (
+        <Alert tone="info">
+          {d.afterPeriod ? `${d.afterPeriod} ${plural(d.afterPeriod, "prazo a vencer depois do período não entra", "prazos a vencer depois do período não entram")} nesta conta. Mude a data final para incluir. ` : ""}
+          {d.awaitingValidation > d.draft ? `Aguardando validação, de qualquer data: ${d.awaitingValidation}.` : ""}
+        </Alert>
+      ) : null}
       <Card>
         <CardHeader title="Prazos por mês de vencimento" />
         <CardBody>
-          <ReportBars title="Mês" data={d.byMonth.map((m) => ({ label: ml(m.month), total: m.total, onTime: m.onTime, missed: m.missed }))} series={[{ key: "onTime", label: "Cumpridos no prazo", color: "primary" }, { key: "missed", label: "Fora do prazo ou vencidos", color: "danger" }]} />
+          {d.total === 0 ? (
+            <div className="space-y-3 text-sm text-muted">
+              <p>Nenhum prazo entre {formatYmd(p.from)} e {formatYmd(p.to)}.</p>
+              <Link href={`/relatorios?aba=prazos&from=${addDays(today, -364)}&to=${today}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>Ver os últimos 12 meses</Link>
+            </div>
+          ) : <ReportBars title="Mês" data={d.byMonth.map((m) => ({ label: ml(m.month), total: m.total, onTime: m.onTime, missed: m.missed }))} series={[{ key: "onTime", label: "Cumpridos no prazo", color: "success" }, { key: "missed", label: "Fora do prazo ou vencidos", color: "danger" }]} />}
         </CardBody>
       </Card>
       <Card>
@@ -221,7 +236,7 @@ async function FinanceTab({ p }: { p: Period }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat id="r-received" label="Recebido no período" value={formatMoneyBR(d.received)} tone="success" />
         <Stat id="r-paid" label="Pago no período" value={formatMoneyBR(d.paid)} />
-        <Stat id="r-net" label="Resultado (recebido − pago)" value={formatMoneyBR(d.net)} tone={num(d.net) < 0 ? "danger" : "success"} />
+        <Stat id="r-net" label="Sobrou no caixa (recebido − pago)" value={formatMoneyBR(d.net)} tone={num(d.net) < 0 ? "danger" : "success"} />
         <Stat id="r-overdue" label="A receber vencido (hoje)" value={formatMoneyBR(d.receivableOverdue)} tone={num(d.receivableOverdue) > 0 ? "danger" : undefined} hint={`em aberto no total: ${formatMoneyBR(d.receivableOpen)}`} />
       </div>
       <Card>

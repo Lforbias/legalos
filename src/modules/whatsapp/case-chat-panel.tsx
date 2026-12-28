@@ -8,6 +8,7 @@ import { can, type TenantContext } from "@/server/context";
 import { getAccount, listQuickReplies, listTemplatesLocal } from "@/server/services/whatsapp-account.service";
 import { conversationsOfCase } from "@/server/services/chat-links.service";
 import { openConversation } from "@/server/services/whatsapp.service";
+import { AutoRefresh } from "./auto-refresh";
 import { ChatPane } from "./chat-pane";
 import { LinkProcessButton } from "./link-process-button";
 
@@ -16,7 +17,8 @@ export async function CaseChatPanel({
 }: { ctx: TenantContext; caseId: string; selectedConversationId?: string }) {
   const rows = await conversationsOfCase(ctx, caseId);
   const selected = rows.find((row) => row.id === selectedConversationId) ?? null;
-  const opened = selected ? await openConversation(ctx, selected.id).catch(() => null) : null;
+  // A aba do processo se atualiza sozinha: olhar aqui não zera as não lidas nem manda "visualizado". Responder zera.
+  const opened = selected ? await openConversation(ctx, selected.id, { markRead: false }).catch(() => null) : null;
   const account = opened ? await getAccount(ctx) : null;
   const canWrite = Boolean(account?.enabled && can(ctx, "whatsapp:write"));
   const [quick, templates] = opened && canWrite
@@ -44,7 +46,7 @@ export async function CaseChatPanel({
                 const isSelected = row.id === selected?.id;
                 return (
                   <li key={row.id}>
-                    <Link href={href} aria-current={isSelected ? "page" : undefined} className={`block rounded-lg border p-3 text-sm ${isSelected ? "border-primary bg-info-bg" : "border-transparent hover:bg-surface-2"}`}>
+                    <Link href={href} scroll={false} aria-current={isSelected ? "page" : undefined} className={`block rounded-lg border p-3 text-sm ${isSelected ? "border-primary bg-info-bg" : "border-transparent hover:bg-surface-2"}`}>
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-medium">{row.contactName ?? formatWaId(row.waId)}</span>
                         {row.unreadCount > 0 ? <Badge tone="info">{row.unreadCount}</Badge> : row.status !== "OPEN" ? <Badge>Encerrada</Badge> : null}
@@ -66,6 +68,7 @@ export async function CaseChatPanel({
       <Card className="min-w-0 overflow-hidden">
         {opened ? (
           <div className="h-[min(72vh,52rem)] min-h-[34rem]">
+            <AutoRefresh />
             {!opened.conversation.caseLinks.some(({ case: linkedCase }) => linkedCase.id === caseId) && opened.conversation.case?.id !== caseId ? (
               <LinkProcessButton conversationId={opened.conversation.id} caseId={caseId} />
             ) : null}
@@ -73,11 +76,13 @@ export async function CaseChatPanel({
               key={opened.conversation.id}
               historyCursor={opened.historyCursor}
               embedded
+              timeZone={ctx.timezone}
               chat={{
                 id: opened.conversation.id,
                 profilePhoto: opened.conversation.account.provider === "QR",
                 title: opened.conversation.client?.name ?? opened.conversation.contactName ?? formatWaId(opened.conversation.waId),
                 phone: formatWaId(opened.conversation.waId),
+                canSyncTemplates: can(ctx, "whatsapp:manage"),
                 status: opened.conversation.status,
                 serviceStatus: opened.conversation.serviceStatus,
                 client: opened.conversation.client,
@@ -93,6 +98,7 @@ export async function CaseChatPanel({
                 },
                 assignedToId: opened.conversation.assignedTo?.id ?? null,
                 queueId: opened.conversation.queue?.id ?? null,
+                blocked: opened.conversation.blocked,
                 windowOpen: opened.conversation.windowOpen,
                 windowClosesAt: opened.conversation.windowClosesAt?.toISOString() ?? null,
                 canWrite,
@@ -102,9 +108,10 @@ export async function CaseChatPanel({
               messages={opened.messages.map((message) => ({
                 id: message.id, direction: message.direction as "IN" | "OUT" | "NOTE", type: message.type,
                 body: message.body, mediaMime: message.mediaMime, mediaName: message.mediaName,
-                hasMedia: message.hasMedia, archived: message.archived, status: message.status, error: message.error,
+                hasMedia: message.hasMedia, mediaPending: message.mediaPending, archived: message.archived, status: message.status, error: message.error,
                 automatic: message.automatic, historical: message.historical,
                 createdAt: message.createdAt.toISOString(), authorName: message.author?.name ?? null,
+                editedBody: message.editedBody, editedAt: message.editedAt, deletedAt: message.deletedAt, reactions: message.reactions, replyTo: message.replyTo,
               }))}
               team={[]}
               quick={quick}
@@ -114,7 +121,7 @@ export async function CaseChatPanel({
         ) : (
           <CardBody className="flex h-full min-h-[34rem] flex-col items-center justify-center gap-2 p-6 text-center">
             <MessageSquare className="h-8 w-8 text-muted" aria-hidden />
-            <p className="text-sm font-medium">Chat do processo</p>
+            <p className="text-sm font-medium">WhatsApp do processo</p>
             <p className="max-w-sm text-xs text-muted">{rows.length ? "Selecione uma conversa à esquerda para abrir o histórico e responder sem sair do processo." : "As conversas do processo aparecerão aqui quando forem vinculadas."}</p>
           </CardBody>
         )}

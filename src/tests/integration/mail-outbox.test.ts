@@ -18,6 +18,7 @@ const useSmtp = () => Object.assign(process.env, { MAIL_DRIVER: "smtp", SMTP_HOS
 const clean = () => db.mailOutbox.deleteMany({});
 
 beforeAll(async () => {
+  await clean(); // a fila é global: outros arquivos de teste deixam e-mails nela
   server = new SMTPServer({
     disabledCommands: ["STARTTLS", "AUTH"],
     authOptional: true,

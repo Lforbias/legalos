@@ -71,7 +71,7 @@ describe("eproc no ciclo automático e na Central Judicial", () => {
     expect(first.publishedAt?.toISOString().slice(0, 10)).toBe("2026-12-03");
     expect((await countCentralNotices(a.ctx)).tribunais).toBe(2);
     const summary = JSON.stringify((await db.robotJob.findUniqueOrThrow({ where: { id: c.id } })).summary);
-    expect(summary).toMatch(/2 nova\(s\) na Central Judicial/);
+    expect(summary).toMatch(/2 nova\(s\) em Publicações/);
 
     // segunda rodada: mesma lista, nada novo
     const again = await db.robotJob.create({ data: { organizationId: a.org.id, accessId, kind: "SYNC_PORTFOLIO", summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN } } });

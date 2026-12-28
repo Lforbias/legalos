@@ -9,7 +9,7 @@ test("A configuração e os recursos da RUTE permanecem desativados", async ({ p
   await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
   await page.getByRole("button", { name: "Criar conta", exact: true }).click();
   await completeWelcomeOnboarding(page, `Escritório IA ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   await page.goto("/configuracoes");
   await expect(page.getByRole("link", { name: /^IA do escritório/ })).toHaveCount(0);
   await page.goto("/configuracoes/ia");

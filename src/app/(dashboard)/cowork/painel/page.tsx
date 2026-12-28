@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { plural } from "@/lib/format/plural";
 import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
@@ -57,7 +58,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
         <select name="dep" defaultValue={sp.dep ?? ""} aria-label="Departamento" className={sel}><option value="">Todos os departamentos</option>{COWORK_DEPARTMENTS.map((d) => <option key={d} value={d}>{COWORK_DEPARTMENT_LABEL[d]}</option>)}</select>
         <select name="situacao" defaultValue={sp.situacao ?? ""} aria-label="Situação" className={sel}><option value="">Todas as situações</option><option value="TODO">A fazer</option><option value="IN_PROGRESS">Em andamento</option><option value="WAITING">Aguardando</option><option value="OVERDUE">Atrasadas</option><option value="DONE">Concluídas</option></select>
         {sp.processo && UUID.test(sp.processo) ? <input type="hidden" name="processo" value={sp.processo} /> : null}
-        <button type="submit" className="h-9 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-fg">Filtrar</button>
+        <button type="submit" className="inline-flex h-9 items-center rounded-lg border border-border bg-surface px-3.5 text-sm font-medium hover:bg-surface-2">Filtrar</button>
         <Link href="/cowork/painel" className="h-9 px-2 text-sm leading-9 text-muted underline">Limpar</Link>
       </form>
       {sp.processo ? <p className="mb-3 text-xs text-muted">Filtrado por um processo. <Link className="underline" href="/cowork/painel">Remover filtro</Link></p> : null}
@@ -73,7 +74,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
             <thead className="text-left text-[11px] uppercase tracking-wide text-muted"><tr className="border-b border-border">
               <th className="px-4 py-2 font-medium">Pessoa</th><th className="px-3 py-2 font-medium">Departamento</th><th className="px-3 py-2 font-medium">Estado</th>
               <th className="px-3 py-2 text-right font-medium">A fazer</th><th className="px-3 py-2 text-right font-medium">Em andamento</th><th className="px-3 py-2 text-right font-medium">Aguardando</th><th className="px-3 py-2 text-right font-medium">Atrasadas</th><th className="px-3 py-2 text-right font-medium">Concluídas</th>
-              {data.canHours ? <th className="px-3 py-2 text-right font-medium">Horas</th> : null}<th className="px-3 py-2 text-right font-medium">Reuniões</th><th className="px-3 py-2 text-right font-medium">Vindas do Cowork</th>
+              {data.canHours ? <th className="px-3 py-2 text-right font-medium">Horas</th> : null}<th className="px-3 py-2 text-right font-medium">Reuniões</th><th className="px-3 py-2 text-right font-medium">Tarefas vindas do chat</th>
             </tr></thead>
             <tbody>
               {data.rows.length === 0 ? <tr><td colSpan={11} className="px-4 py-8 text-center text-muted">Ninguém corresponde aos filtros.</td></tr> : null}
@@ -96,7 +97,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
         <Card>
           <CardHeader title="Distribuição por departamento" />
           <CardBody>
-            <ul className="space-y-2 text-sm">{data.departments.map((d) => <li key={d.label} className="flex justify-between gap-2"><span>{d.label} <span className="text-xs text-muted">({d.people})</span></span><span className="tabular-nums text-muted">{d.open} abertas · {d.overdue} atrasadas · {d.done} concluídas</span></li>)}</ul>
+            <ul className="space-y-2 text-sm">{data.departments.map((d) => <li key={d.label} className="flex justify-between gap-2"><span>{d.label} <span className="text-xs text-muted">({d.people})</span></span><span className="tabular-nums text-muted">{d.open} {plural(d.open, "aberta", "abertas")} · {d.overdue} {plural(d.overdue, "atrasada", "atrasadas")} · {d.done} {plural(d.done, "concluída", "concluídas")}</span></li>)}</ul>
           </CardBody>
         </Card>
         <TaskList title="Atrasos" rows={data.overdue} empty="Nenhuma tarefa atrasada." />

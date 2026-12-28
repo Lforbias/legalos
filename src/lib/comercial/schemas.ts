@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseMoneyBR } from "@/lib/validation/money";
 import { STAGE_KEYS } from "./stages";
 
 const opt = (max: number) => z.string().trim().max(max).optional().nullable().transform((v) => (v ? v : null));
@@ -18,9 +19,10 @@ export function reaisToCents(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
   const raw = String(v).trim().replace(/[^\d.,-]/g, "");
   if (!raw) return null;
-  const norm = raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw;
-  const n = Number(norm);
-  return Number.isFinite(n) && n >= 0 && n < 100_000_000 ? Math.round(n * 100) : null;
+  const parsed = parseMoneyBR(raw); // "1.490" é mil quatrocentos e noventa, não 1,49
+  if (parsed === null) return null;
+  const n = Number(parsed);
+  return n < 100_000_000 ? Math.round(n * 100) : null;
 }
 export const centsField = z.union([z.string(), z.number(), z.null(), z.undefined()]).default(null).transform((v, ctx) => {
   if (v === null || v === undefined || v === "") return null;

@@ -4,7 +4,7 @@
  *  - Páginas (navegação) e /api: sempre da rede. Sem rede → mostra /offline.html (uma tela genérica, sem dados).
  *  - Somente arquivos estáticos versionados (/_next/static, /pwa) ficam em cache, para abrir o app mais rápido.
  */
-const VERSION = "v2";
+const VERSION = "v3";
 const STATIC_CACHE = `legalos-static-${VERSION}`;
 const OFFLINE_URL = "/offline.html";
 const PRECACHE = [OFFLINE_URL, "/pwa/icon-192.png", "/pwa/icon-512.png"];

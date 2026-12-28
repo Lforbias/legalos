@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { useRouter } from "next/navigation";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
 import { Alert } from "@/components/ui/alert";
@@ -34,17 +35,17 @@ export function SnippetForm({ snippetId, initial }: { snippetId?: string; initia
       <Card>
         <CardBody className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
-            <Field label="Nome" htmlFor="sn-name" error={err("name")}>
+            <Field label="Nome" htmlFor="sn-name" required error={err("name")}>
               <Input id="sn-name" aria-invalid={Boolean(err("name"))} {...form.register("name")} />
             </Field>
-            <Field label="Código (usado nos modelos)" htmlFor="sn-slug" error={err("slug")} hint={slug ? `No modelo, escreva {{autotexto.${slug}}}.` : "Ex.: pedidos-finais"}>
+            <Field label="Código (usado nos modelos)" htmlFor="sn-slug" required error={err("slug")} hint={slug ? `No modelo, escreva {{autotexto.${slug}}}.` : "Ex.: pedidos-finais"}>
               <Input id="sn-slug" aria-invalid={Boolean(err("slug"))} {...form.register("slug")} />
             </Field>
           </div>
           <Field label="Descrição (opcional)" htmlFor="sn-desc" error={err("description")}>
             <Input id="sn-desc" {...form.register("description")} />
           </Field>
-          <Field label="Texto" htmlFor="sn-body" error={err("body")} hint="Pode usar os campos de mesclagem ({{cliente.nome}}, {{processo.numero}}…). Não pode usar outro autotexto.">
+          <Field label="Texto" htmlFor="sn-body" required error={err("body")} hint="Pode usar os campos de mesclagem ({{cliente.nome}}, {{processo.numero}}…). Não pode usar outro autotexto.">
             <Textarea id="sn-body" rows={12} className="font-mono text-[13px]" aria-invalid={Boolean(err("body"))} {...form.register("body")} />
           </Field>
           <label className="flex items-center gap-2 text-sm">
@@ -54,7 +55,7 @@ export function SnippetForm({ snippetId, initial }: { snippetId?: string; initia
       </Card>
       <div className="flex gap-2">
         <Button type="submit" loading={pending}>{snippetId ? "Salvar autotexto" : "Criar autotexto"}</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

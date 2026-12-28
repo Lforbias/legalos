@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import type { Prisma } from "@prisma/client";
 import { hadRecentBilling } from "./chat-billing.service";
 import { systemSendInteractive } from "./whatsapp.service";
@@ -195,7 +196,7 @@ async function onQuestion(c: Ctx) {
 /** "Chatbot: Sim/Não" na conversa. Em Não, nada automático responde este cliente; a equipe continua atendendo normalmente. */
 export async function setConversationBot(ctx: TenantContext, conversationId: string, on: boolean) {
   assertCan(ctx, "whatsapp:write");
-  const c = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { id: true, botPaused: true } });
+  const c = await db.whatsappConversation.findFirst({ where: { AND: [{ id: conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true, botPaused: true } });
   if (!c) throw new NotFoundError("Conversa não encontrada.");
   if (c.botPaused === !on) return { on };
   await db.whatsappConversation.update({ where: { id: conversationId }, data: on ? { botPaused: false, botPausedAt: null, botPausedById: null } : { botPaused: true, botPausedAt: new Date(), botPausedById: ctx.userId } });

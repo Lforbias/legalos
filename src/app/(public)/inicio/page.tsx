@@ -61,8 +61,8 @@ export default function LandingPage() {
                 Conhecer as áreas de atuação <ArrowRight className="h-4 w-4" aria-hidden />
               </a>
             )}
-            <Link href="/login" className={cn(buttonVariants({ variant: "secondary" }), "h-11 gap-2 px-6")}>
-              <UserRound className="h-4 w-4" aria-hidden /> Área do cliente e da equipe
+            <Link href="/login?next=/portal" className={cn(buttonVariants({ variant: "secondary" }), "h-11 gap-2 px-6")}>
+              <UserRound className="h-4 w-4" aria-hidden /> Área do cliente
             </Link>
           </div>
         </section>
@@ -108,7 +108,7 @@ export default function LandingPage() {
               <p className="mt-3 text-sm leading-relaxed text-muted">
                 Se você já é nosso cliente, entre com o acesso que enviamos para consultar o resumo do andamento do seu processo e baixar os documentos compartilhados pela equipe. O acesso é pessoal e exige convite do escritório.
               </p>
-              <Link href="/login" className={cn(buttonVariants({ variant: "primary" }), "mt-6 h-11 gap-2 px-6")}>
+              <Link href="/login?next=/portal" className={cn(buttonVariants({ variant: "primary" }), "mt-6 h-11 gap-2 px-6")} data-testid="landing-portal">
                 <Lock className="h-4 w-4" aria-hidden /> Entrar no portal
               </Link>
             </div>

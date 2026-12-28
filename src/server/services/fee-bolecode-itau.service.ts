@@ -185,6 +185,8 @@ export async function createBolecodeCharge(ctx: TenantContext, entryId: string) 
     await tx.$executeRaw`SELECT id FROM finance_entries WHERE id = ${entryId}::uuid FOR UPDATE`;
     const open = await tx.feePixCharge.findFirst({ where: { organizationId: ctx.organizationId, entryId, status: { in: OPEN_STATUSES } }, select: { id: true, kind: true } });
     if (open) return { conflict: open.kind } as const;
+    const other = await tx.feeCharge.findFirst({ where: { organizationId: ctx.organizationId, entryId, status: { in: ["CREATING", "PENDING", "OVERDUE"] } }, select: { id: true } });
+    if (other) throw new ConflictError("Já existe um boleto ou Pix do Asaas em aberto (ou vencido) para este lançamento. Cancele-o antes de gerar o boleto.");
     const [n] = await tx.$queryRaw<{ n: number }[]>`UPDATE fee_itau_pix_configs SET boleto_next_number = boleto_next_number + 1 WHERE organization_id = ${ctx.organizationId}::uuid RETURNING boleto_next_number - 1 AS n`;
     if (!n || n.n > 99_999_999) throw new ConflictError("Os nossos números do boleto acabaram. Fale com o Itaú.");
     const ourNumber = String(n.n).padStart(8, "0");
@@ -201,7 +203,7 @@ export async function createBolecodeCharge(ctx: TenantContext, entryId: string) 
     r = await itau.createBolecode(cfg, boletoUrls(row), {
       stage: "efetivacao", beneficiaryId: row.beneficiaryId, wallet: row.boletoWallet, ourNumber: reserved.ourNumber, yourNumber: reserved.ourNumber,
       valueCents: remaining, issueDate: today, dueDate, pixKey: row.pixKey, payer: payerOf(client), finePct: Number(row.boletoFinePct), interestPctMonth: Number(row.boletoInterestPct),
-      message: `Honorarios - ${entry.description}`,
+      message: entry.description,
     });
   } catch (e) {
     if (e instanceof itau.ItauPixError && e.status === 0) {

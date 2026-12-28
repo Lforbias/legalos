@@ -13,7 +13,7 @@ test("Evolution mantém navegação de trabalho sem atalhos do Box retirado", as
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca box ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   // Menu da Evolution sem os atalhos do Box retirado
   const shell = page.locator("[data-space]").first();

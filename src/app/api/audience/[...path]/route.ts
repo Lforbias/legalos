@@ -2,11 +2,14 @@ import { unsubscribe } from "@/server/audience/marketing";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { RateLimiter } from "@/lib/security/rate-limit";
+import { CalcError } from "@/lib/calc/num";
+import { logger } from "@/lib/logging/logger";
 import {
   signupSchema,
   originSchema,
   safePublicText,
   publicUrl,
+  PublicError,
 } from "@/lib/audience/policy";
 import {
   begin,
@@ -246,7 +249,7 @@ export async function POST(req: Request, ctx: Context) {
         .parse(i);
       safePublicText(c.body);
       const p = c.post ? await post(c.post) : null;
-      if (c.post && !p) throw new Error("Post não disponível.");
+      if (c.post && !p) throw new PublicError("Post não disponível.");
       await sql(
         "INSERT INTO audience_comments(id,member_id,post_id,tool,body) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5)",
         uid(),
@@ -261,15 +264,19 @@ export async function POST(req: Request, ctx: Context) {
     }
     return NextResponse.json({ error: "Não encontrado." }, { status: 404 });
   } catch (e) {
+    const known =
+      e instanceof z.ZodError
+        ? "Confira os campos informados."
+        : e instanceof PublicError || e instanceof CalcError
+          ? e.message
+          : null;
+    if (!known)
+      logger.error("audience.request_failed", {
+        path,
+        error: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
+      });
     return NextResponse.json(
-      {
-        error:
-          e instanceof z.ZodError
-            ? "Confira os campos informados."
-            : e instanceof Error && !("code" in e)
-              ? e.message
-              : "Não foi possível concluir agora.",
-      },
+      { error: known ?? "Não foi possível concluir agora." },
       { status: 400 },
     );
   }

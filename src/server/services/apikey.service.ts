@@ -11,7 +11,7 @@ import { resolveTenantContext } from "./tenant.service";
 
 /** Escopos da API pública. Cada escopo exige, além disso, a permissão equivalente de quem criou a chave. */
 export const API_SCOPES = {
-  "chat:send": { label: "Chat: enviar mensagem aprovada por pessoa", permission: "whatsapp:write" },
+  "chat:send": { label: "WhatsApp: enviar mensagem aprovada por pessoa", permission: "whatsapp:write" },
   "cases:read": { label: "Ler processos", permission: "cases:read" },
   "court:sync": { label: "Sincronizar eventos de tribunal em processos existentes", permission: "cases:write" },
   "court:documents:write": { label: "Enviar documentos capturados para processos", permission: "documents:write" },

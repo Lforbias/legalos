@@ -66,7 +66,7 @@ test("Welcome: perfil, diagnóstico respondido, retomada salva, presente validad
   await expect(page.getByText("Código inválido ou indisponível.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Reservar benefício" })).toHaveCount(0);
   await expect(page.getByRole("radio", { name: /Escolher assinatura/ })).toBeDisabled();
-  await expect(page.getByText("Checkout em sandbox ainda não está disponível nesta instalação.")).toBeVisible();
+  await expect(page.getByText("Ainda não dá para assinar pelo site.")).toBeVisible();
   await expect(page.getByRole("radio", { name: /Avaliação gratuita/ })).toBeChecked();
   await expect(page.getByText(/Não há cobrança automática ao fim do período/)).toBeVisible();
 
@@ -78,7 +78,7 @@ test("Welcome: perfil, diagnóstico respondido, retomada salva, presente validad
   await page.getByLabel("Nome do escritório", { exact: true }).fill(officeName);
   await page.getByLabel("Cidade (opcional)").fill("Belo Horizonte");
   await create.click();
-  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/);
+  await expect(page).toHaveURL(/\/escritorio\?visao=escritorio/);
   await expect(page.getByTestId("welcome-activation-checklist")).toBeVisible();
   await expect(page.getByRole("link", { name: "Convide alguém da equipe" })).toBeVisible();
 

@@ -8,6 +8,8 @@ import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview"
 import { listCases } from "@/server/services/case.service";
 import { can } from "@/server/context";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
+import { IntimacoesTabs } from "@/modules/intimacoes/tabs";
 
 export const metadata: Metadata = { title: "Acervo judicial" };
 
@@ -38,8 +40,9 @@ export default async function JudicialArchivePage({ searchParams }: { searchPara
 
   return (
     <div className="mx-auto max-w-7xl">
+      <IntimacoesTabs ctx={ctx} current="arquivo" />
       <PageHeader
-        title="Acervo"
+        title="Acervo judicial"
         description="Processos arquivados pelo escritório, preservados fora da carteira ativa."
         actions={
           <Link
@@ -80,7 +83,7 @@ export default async function JudicialArchivePage({ searchParams }: { searchPara
       </form>
 
       <div className="mb-2 flex items-center justify-between gap-3 text-sm text-muted">
-        <p>{result.total} processo(s) no acervo</p>
+        <p>{result.total} {plural(result.total, "processo", "processos")} no acervo</p>
         <p className="inline-flex items-center gap-1" aria-label={`Ordenação ${sort === "asc" ? "crescente" : "decrescente"}`}>
           {sort === "asc" ? <ArrowUp className="h-4 w-4" aria-hidden /> : <ArrowDown className="h-4 w-4" aria-hidden />}
           {sort === "asc" ? "Crescente" : "Decrescente"}

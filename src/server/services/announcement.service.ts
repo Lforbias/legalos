@@ -72,7 +72,7 @@ export async function previewAnnouncement(pc: PlatformCtx, raw: unknown): Promis
 export async function sendAnnouncement(pc: PlatformCtx, raw: unknown, confirmRecipients: number, now = new Date()) {
   await assertPlatform(pc);
   const v = parseInput(raw);
-  if (v.viaPush && !setup()) throw new ValidationError("As chaves de aviso no celular não estão configuradas no servidor (docs/push.md). Envie só pelo sistema ou configure as chaves.", { viaPush: ["Chaves não configuradas."] });
+  if (v.viaPush && !setup()) throw new ValidationError("Os avisos no celular ainda não estão disponíveis. Envie só pelo sistema ou fale com o suporte do LegalOS.", { viaPush: ["Aviso no celular indisponível."] });
   const sentLastHour = await db.announcement.count({ where: { createdById: pc.userId, createdAt: { gte: new Date(now.getTime() - 3_600_000) } } });
   if (sentLastHour >= MAX_PER_HOUR) throw new ConflictError(`Limite de ${MAX_PER_HOUR} comunicados por hora. Aguarde um pouco.`);
   const dup = await db.announcement.findFirst({ where: { title: v.title, audience: v.audience, organizationId: v.audience === "ORG" ? v.organizationId : null, createdAt: { gte: new Date(now.getTime() - DUP_WINDOW_MS) } }, select: { id: true } });

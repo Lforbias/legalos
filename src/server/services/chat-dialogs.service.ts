@@ -8,6 +8,7 @@ import { normalizeWaId } from "@/lib/whatsapp/phone";
 import { chatActionSchema } from "@/modules/whatsapp/automation-schema";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { usersWithConversationAccess } from "./chat-visibility";
 import { runActionsOnConversation } from "./chat-automation.service";
 import { notify } from "./notification.service";
 import { systemSendTemplate, systemSendText, windowAllowsText } from "./whatsapp.service";
@@ -184,7 +185,7 @@ export async function runDialogs(now = new Date()): Promise<Tally> {
         if (!cfg.success || hourIn(tz, now) < cfg.data.sendHour) continue;
         const target = addDays(today, cfg.data.daysBefore);
         const from = new Date(ymdToDate(target).getTime() - 24 * 3600_000), to = new Date(ymdToDate(target).getTime() + 48 * 3600_000);
-        const events = await db.agendaEvent.findMany({ where: { organizationId: d.organizationId, kind: "HEARING", deletedAt: null, clientId: { not: null }, startsAt: { gte: from, lte: to } }, select: { id: true, title: true, startsAt: true, location: true, client: { select: { id: true, name: true, phone: true, deletedAt: true } } }, take: 500 });
+        const events = await db.agendaEvent.findMany({ where: { organizationId: d.organizationId, kind: "HEARING", status: { notIn: ["DONE", "CANCELED"] }, deletedAt: null, clientId: { not: null }, startsAt: { gte: from, lte: to } }, select: { id: true, title: true, startsAt: true, location: true, client: { select: { id: true, name: true, phone: true, deletedAt: true } } }, take: 500 });
         for (const e of events) {
           if (!e.client || e.client.deletedAt) continue;
           const day = todayYmd(tz, e.startsAt);
@@ -268,6 +269,8 @@ export async function delegateToResponsible(organizationId: string, conversation
   if (!member) return null;
   const ok = await db.membership.findFirst({ where: { organizationId, userId: member.userId, status: "ACTIVE" }, select: { id: true } });
   if (!ok) return null;
+  // Conversa de processo sigiloso não vai para quem não a enxerga.
+  if (!(await usersWithConversationAccess(organizationId, c.id, [member.userId])).length) return null;
   const r = await db.whatsappConversation.updateMany({ where: { id: c.id, assignedToId: null }, data: { assignedToId: member.userId, assignedAt: new Date() } });
   if (r.count !== 1) return null;
   await db.whatsappMessage.create({ data: { organizationId, conversationId, direction: "NOTE", type: "text", body: "Conversa entregue ao advogado responsável pelo processo do cliente.", status: "NOTE" } }).catch(() => undefined);

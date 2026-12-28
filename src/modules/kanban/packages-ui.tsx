@@ -9,6 +9,7 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input, Select } from "@/components/ui/form";
 import { deletePackageAction, runPackageAction, savePackageAction } from "./actions";
 import { useRun } from "./use-run";
+import { plural } from "@/lib/format/plural";
 
 export type StepRow = { id?: string; title: string; description: string; dueDays: number; countType: "CALENDAR" | "BUSINESS"; relativeTo: "BASE" | "PREVIOUS_DUE" | "PREVIOUS_DONE"; waitForPrevious: boolean; assigneeMode: "TRIGGER_USER" | "CASE_RESPONSIBLE" | "FIXED"; priority: "LOW" | "NORMAL" | "HIGH" | "URGENT"; assigneeId: string; ask: string };
 export type PackageRow = { id: string; name: string; description: string; active: boolean; steps: StepRow[] };
@@ -91,7 +92,7 @@ export function PackagesAdmin({ rows, members, canEdit }: { rows: PackageRow[]; 
                   ) : null}
                 </div>
                 {p.description ? <p className="text-xs text-muted">{p.description}</p> : null}
-                <ol className="list-decimal pl-5 text-xs text-muted">{p.steps.map((s, i) => <li key={i}>{s.title} <span>({s.dueDays >= 0 ? "+" : ""}{s.dueDays} dias {s.countType==="BUSINESS"?"úteis":"corridos"}; {s.relativeTo==="PREVIOUS_DONE"?"após conclusão anterior":s.relativeTo==="PREVIOUS_DUE"?"do vencimento anterior":"da data base"})</span></li>)}</ol>
+                <ol className="list-decimal pl-5 text-xs text-muted">{p.steps.map((s, i) => <li key={i}>{s.title} <span>({stepWhen(s)})</span></li>)}</ol>
               </li>
             ),
           )}
@@ -99,6 +100,15 @@ export function PackagesAdmin({ rows, members, canEdit }: { rows: PackageRow[]; 
       </CardBody>
     </Card>
   );
+}
+
+/** "1 dia depois do início", "3 dias úteis antes do vencimento anterior". */
+function stepWhen(s: { dueDays: number; countType?: string; relativeTo?: string }) {
+  const n = Math.abs(s.dueDays);
+  const ref = s.relativeTo === "PREVIOUS_DONE" ? "da conclusão anterior" : s.relativeTo === "PREVIOUS_DUE" ? "do vencimento anterior" : "do início";
+  if (!n) return `no mesmo dia ${ref}`;
+  const days = s.countType === "BUSINESS" ? plural(n, "dia útil", "dias úteis") : plural(n, "dia", "dias");
+  return `${n} ${days} ${s.dueDays > 0 ? "depois" : "antes"} ${ref}`;
 }
 
 /** Cartão "Executar pacote" (tela do processo). */
@@ -130,7 +140,7 @@ export function RunPackageCard({ caseId, packages, boards, today, history }: { c
       <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={confirmAgain} onChange={(e) => setConfirmAgain(e.target.checked)} /> já executei este pacote aqui e quero executar de novo</label>
       <Button size="sm" loading={pending} disabled={!pid} onClick={() => run(() => runPackageAction(pid, { caseId, baseDate, answers, boardId, nonWorkingDates: exceptions.split(",").map(x=>x.trim()).filter(Boolean), force: confirmAgain }), undefined, undefined)} data-testid="run-package">Executar pacote</Button>
       {history.length ? (
-        <ul className="border-t border-border pt-2 text-xs text-muted">{history.map((h) => <li key={h.id}>{h.name}: {h.taskCount} tarefa(s) em {h.when}</li>)}</ul>
+        <ul className="border-t border-border pt-2 text-xs text-muted">{history.map((h) => <li key={h.id}>{h.name}: {h.taskCount} {plural(h.taskCount, "tarefa", "tarefas")} em {h.when}</li>)}</ul>
       ) : null}
     </div>
   );

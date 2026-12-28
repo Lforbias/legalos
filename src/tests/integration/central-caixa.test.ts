@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { todayYmd } from "@/lib/dates/ymd";
 import { centralCaptureAlerts, centralScoreboard, closeCentralNotices, djenPublicationDate, exportCentralRows, listCentral, parseCentralQuery, reopenCentralNotice } from "@/server/services/central-judicial.service";
+import { getIndicators } from "@/server/services/insights.service";
 import { makeOrgWithOwner } from "./helpers";
 
 const today = todayYmd("America/Sao_Paulo");
@@ -25,6 +26,22 @@ describe("Central Judicial: caixa de publicações (placar, filtros, concluir, d
     expect(parseCentralQuery({})).toEqual({ status: "pendente", pagina: 1 });
     expect(parseCentralQuery({ status: "xpto", tipo: "diario", vinculada: "talvez", tribunal: "trt2; drop", de: "2026-13-40", ate: "2026-12-09", pagina: "-3" })).toEqual({ status: "pendente", tipo: "diario", ate: "2026-12-09", pagina: 1 });
     expect(parseCentralQuery({ status: "descartada", tribunal: "TRT2", q: "  1001473  " })).toMatchObject({ status: "descartada", tribunal: "TRT2", q: "1001473" });
+  });
+
+  it("cartão 'Publicações distribuídas' do painel Jurídico bate com a lista filtrada", async () => {
+    const C = await makeOrgWithOwner("caixa-C");
+    await notice(C.org.id, { status: "DISTRIBUTED", assigneeId: C.owner.id });
+    await notice(C.org.id, { status: "DISTRIBUTED", assigneeId: C.owner.id, sourceSystem: "pje", originKind: "PRIVATE_COMMUNICATION" });
+    await notice(C.org.id, { status: "DISTRIBUTED" });
+    await notice(C.org.id, { status: "DISTRIBUTED", assigneeId: C.owner.id, sourceSystem: "manual", originKind: null }); // fora da Central
+    await notice(C.org.id, { status: "NEW" });
+    await notice(C.org.id, { status: "PROCESSED", assigneeId: C.owner.id });
+    const ind = await getIndicators(C.ctx);
+    expect(parseCentralQuery({ status: "distribuida", atribuida: "eu" })).toMatchObject({ status: "distribuida", atribuida: "eu" });
+    expect(ind.mine.notices).toBe(2);
+    expect((await listCentral(C.ctx, parseCentralQuery({ status: "distribuida", atribuida: "eu" }))).total).toBe(ind.mine.notices);
+    expect(ind.office.notices).toBe(3);
+    expect((await listCentral(C.ctx, parseCentralQuery({ status: "distribuida" }))).total).toBe(ind.office.notices);
   });
 
   it("data de publicação do DJEN é o dia útil seguinte à disponibilização", () => {

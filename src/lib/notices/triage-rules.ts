@@ -10,9 +10,9 @@ export type TriageGuess = { requirement: string; summary: string; act: ActDef | 
 
 const act = (key: string) => ACTS.find((a) => a.key === key) ?? null;
 
-type Rule = { test: RegExp; requirement: string; key: string | ((ctx: { juizado: boolean; trabalho: boolean }) => string) };
+type Rule = { test: RegExp; not?: RegExp; requirement: string; key: string | ((ctx: { juizado: boolean; trabalho: boolean }) => string) };
 const RULES: Rule[] = [
-  { test: /para (apresentar )?contest|contestar|prazo para contesta|citad[oa]/, requirement: "Citação/intimação para apresentar contestação.", key: "cpc-contestacao" },
+  { test: /para (apresentar )?contest|contestar|prazo para contesta|citad[oa]/, not: /acordao|apelacao civel|(nega|da|deu|negou)\w* (parcial )?provimento/, requirement: "Citação/intimação para apresentar contestação.", key: "cpc-contestacao" },
   { test: /impugna[cç]ao ao cumprimento|intimad[oa] para pagar|cumprimento de senten.*(pagar|prazo)/, requirement: "Intimação no cumprimento de sentença (pagar ou impugnar).", key: "cpc-impugnacao-cumprimento" },
   { test: /embargos? [àa] execu[cç]ao fiscal/, requirement: "Embargos à execução fiscal.", key: "lef-embargos" },
   { test: /(manifest|especific|impugn)\w* .*laudo|laudo pericial|vista do laudo/, requirement: "Manifestação sobre o laudo pericial.", key: "cpc-laudo" },
@@ -31,7 +31,7 @@ export function guessTriage(content: string, ctx: { court?: string | null }): Tr
   const court = norm(ctx.court ?? "");
   const juizado = /juizado|jef|jec|turma recursal/.test(court + " " + t);
   const trabalho = /trt|trabalho|vara do trabalho|tst/.test(court);
-  const hit = RULES.find((r) => r.test.test(t));
+  const hit = RULES.find((r) => r.test.test(t) && !r.not?.test(t));
   const key = hit ? (typeof hit.key === "function" ? hit.key({ juizado, trabalho }) : hit.key) : "";
   const a = key ? act(key) : null;
   let days: number | null = a?.days ?? null;

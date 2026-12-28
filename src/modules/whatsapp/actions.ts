@@ -5,6 +5,8 @@ import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
+import { searchMessages } from "@/server/services/chat-search.service";
+import { connectionOverview } from "@/server/services/whatsapp-connection.service";
 import { connectAccount, deleteQuickReply, removeAccount, saveQuickReply, setAccountEnabled, syncTemplates, updateSettings } from "@/server/services/whatsapp-account.service";
 import { attachMessageToDocuments, caseOptions, createDeadlineFromConversation, createEventFromConversation, createLeadFromConversation, createTaskFromConversation, linkCase, unlinkCase, type CaseOption } from "@/server/services/chat-links.service";
 import { deleteQueue, distributePending, saveQueue, setMyAvailability, transferToQueue } from "@/server/services/chat-queue.service";
@@ -17,10 +19,27 @@ import { sendToClient } from "@/server/services/chat-send.service";
 import { sendPixToConversation } from "@/server/services/chat-pix.service";
 import { billingPreview, removeOptout, saveBillingSettings, sendBillingNow } from "@/server/services/chat-billing.service";
 import { deleteField, deleteLabel, saveField, saveLabel, setConversationLabels, setFieldValues } from "@/server/services/chat-meta.service";
-import { connectQr, disconnectQr, getQrStatus, requestOlderFromPhone, restartQr, type QrStatus } from "@/server/services/whatsapp-qr.service";
-import { addNote, assignConversation, linkClient, readOlderMessages, searchClientsForLink, sendMessage, sendTemplateMessage, setConversationStatus, startClientWhatsapp, startConversation, startLeadWhatsapp } from "@/server/services/whatsapp.service";
+import { connectQr, disconnectQr, getQrStatus, olderRequestStatus, requestOlderFromPhone, restartQr, type QrStatus } from "@/server/services/whatsapp-qr.service";
+import { addNote, assignConversation, linkClient, readOlderMessages, resendMessage, searchClientsForLink, sendMessage, sendTemplateMessage, setConversationStatus, startClientWhatsapp, startConversation, startLeadWhatsapp } from "@/server/services/whatsapp.service";
+
+import { retryMedia } from "@/server/services/whatsapp-media.service";
 
 const text = z.string().max(5000);
+
+export async function olderRequestStatusAction(conversationId: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    return olderRequestStatus(ctx, parse(uuidSchema, conversationId));
+  });
+}
+
+/** Tenta de novo um arquivo que não veio. */
+export async function retryMediaAction(messageId: string) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await retryMedia(ctx, parse(uuidSchema, messageId));
+  });
+}
 
 /** Pede ao celular (QR-Code) as mensagens anteriores às que já estão no LegalOS. */
 export async function requestOlderFromPhoneAction(conversationId: string) {
@@ -52,6 +71,31 @@ export async function sendMessageAction(conversationId: string, body: string): P
     const r = await sendMessage(ctx, parse(uuidSchema, conversationId), parse(text, body));
     revalidatePath("/atendimento");
     return { status: r.status, error: r.error };
+  });
+}
+
+/** Reenvio manual de mensagem que falhou. A tela pede confirmação antes. */
+export async function resendMessageAction(messageId: string): Promise<ActionState<{ status: string; error: string | null }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await resendMessage(ctx, parse(uuidSchema, messageId));
+    revalidatePath("/atendimento");
+    return { status: r.status, error: r.error };
+  });
+}
+
+export async function searchMessagesAction(q: string, opts: { accountId?: string | null; before?: string | null } = {}) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const input = parse(z.object({ q: z.string().max(200), accountId: uuidSchema.nullish(), before: uuidSchema.nullish() }), { q, ...opts });
+    return searchMessages(ctx, input);
+  });
+}
+
+export async function connectionStatusAction() {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    return connectionOverview(ctx);
   });
 }
 
@@ -557,10 +601,10 @@ export async function createTriageRulesAction(input: unknown): Promise<ActionSta
   });
 }
 
-export async function sendToClientAction(input: unknown, source: "case" | "client" | "birthday"): Promise<ActionState<{ status: string; error: string | null }>> {
+export async function sendToClientAction(input: unknown, source: "case" | "client" | "birthday" | "task"): Promise<ActionState<{ status: string; error: string | null }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    const r = await sendToClient(ctx, input, parse(z.enum(["case", "client", "birthday"]), source));
+    const r = await sendToClient(ctx, input, parse(z.enum(["case", "client", "birthday", "task"]), source));
     revalidatePath("/atendimento");
     return { status: r.status, error: r.error };
   });

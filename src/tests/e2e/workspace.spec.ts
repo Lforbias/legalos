@@ -27,18 +27,19 @@ test("workspace connects client folders to multiple cases and original records",
       await database.query('INSERT INTO case_parties (id, organization_id, case_id, client_id, name, role, is_our_client) VALUES ($1,$2,$3,$4,$5,\'PLAINTIFF\',true)', [randomUUID(), org, id, clientId, "Ana Carolina Martins"]);
     }
     await database.query('INSERT INTO tasks (id, organization_id, title, case_id, updated_at) VALUES ($1,$2,$3,$4,now())', [randomUUID(), org, "Conferir documentos da rescisão", first]);
-    await page.getByRole("link", { name: "Abrir LegalOS Desktop", exact: true }).click();
+    await page.getByRole("button", { name: "Menu do usuário" }).click();
+    await page.getByRole("menuitem", { name: "Pastas dos clientes" }).click();
     await expect(page.getByRole("heading", { name: "Qual cliente vamos abrir?", exact: true })).toBeVisible();
     for (const theme of ["light", "dark"]) {
       await page.evaluate((value) => document.documentElement.setAttribute("data-theme", value), theme);
-      await expect(page.getByRole("banner").getByRole("img", { name: "LegalOS Desktop", exact: true }).filter({ visible: true })).toHaveAttribute("src", `/brand/legalos-desktop-${theme}.svg`);
+      await expect(page.getByRole("banner").getByRole("link", { name: "Início das Pastas dos clientes" })).toBeVisible();
     }
     await expect(page.getByRole("navigation", { name: "Navegação Func", exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Ana Carolina Martins", exact: true })).toHaveCount(0);
     await page.screenshot({ path: "/tmp/legalos-desktop-entrada.png", fullPage: true, animations: "disabled" });
     await page.getByRole("textbox", { name: "Nome, CPF ou processo", exact: true }).fill("a");
     await page.getByRole("button", { name: "Buscar cliente", exact: true }).click();
-    await expect(page.getByText("5 pasta(s) encontrada(s)", { exact: true })).toBeVisible();
+    await expect(page.getByText("5 pastas encontradas", { exact: true })).toBeVisible();
     await page.screenshot({ path: "/tmp/legalos-desktop-pastas.png", fullPage: true, animations: "disabled" });
     await page.getByRole("link").filter({ has: page.getByRole("heading", { name: "Ana Carolina Martins", exact: true }) }).click();
     await expect(page.getByRole("heading", { name: "Ana Carolina Martins", exact: true })).toBeVisible();
@@ -55,7 +56,7 @@ test("workspace connects client folders to multiple cases and original records",
     await page.goto("/area-de-trabalho");
     await page.getByRole("textbox", { name: "Nome, CPF ou processo", exact: true }).fill("Bruno");
     await page.getByRole("button", { name: "Buscar cliente", exact: true }).click();
-    await expect(page.getByText("1 pasta(s) encontrada(s)", { exact: true })).toBeVisible();
+    await expect(page.getByText("1 pasta encontrada", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Ana Carolina Martins", exact: true })).toHaveCount(0);
   } finally { await database.end(); }
 });

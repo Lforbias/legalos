@@ -1,3 +1,4 @@
+import { AI_UNAVAILABLE } from "@/lib/ai/unavailable";
 import { randomInt, randomUUID } from "node:crypto";
 import { db } from "@/lib/db/client";
 import { maskSensitive } from "@/lib/ai/mask";
@@ -16,6 +17,7 @@ import { callTool, toolList, type ToolScope } from "./rute-tools.service";
 import { MAX_AUDIO, transcribeAudio } from "./service-session.service";
 import { resolveTenantContext } from "./tenant.service";
 import { getTransport } from "./whatsapp-transport";
+import { notify } from "./notification.service";
 
 /**
  * Assistente do LegalOS no WhatsApp. Quem é da equipe, com o celular cadastrado em Minha conta e a opção ligada,
@@ -88,7 +90,7 @@ function chunks(text: string): string[] {
 }
 
 // ------------------------------------------------------------------ entrada (chamada pela ingestão do WhatsApp)
-type Inbound = { waMessageId: string; waId: string; type: string; text: string | null; fromMe: boolean; media: { mime: string | null; fetch: () => Promise<{ buffer: Buffer; mime: string }> } | null };
+type Inbound = { waMessageId: string; waId: string; type: string; text: string | null; fromMe: boolean; noAutoReply?: boolean; media: { mime: string | null; fetch: () => Promise<{ buffer: Buffer; mime: string }> } | null };
 
 /** Eco de uma resposta enviada pelo assistente (conexão por QR-Code): não vira conversa no Chat. */
 export async function isAgentEcho(waMessageId: string): Promise<boolean> {
@@ -115,6 +117,13 @@ export async function routeToAgent(account: { id: string; organizationId: string
   if (m.fromMe) return isAgentEcho(m.waMessageId);
   const who = await agentMemberFor(account.organizationId, m.waId);
   if (!who) return false;
+  if (m.noAutoReply) {
+    // Pergunta que chegou com atraso: fica registrada (fora do Chat), sem o assistente responder ou executar nada.
+    const question = m.text?.trim() || null;
+    const r = await db.whatsappAgentMessage.createMany({ data: { organizationId: account.organizationId, userId: who.userId, accountId: account.id, waId: m.waId, waMessageId: m.waMessageId, kind: "text", text: question, status: "SKIPPED" }, skipDuplicates: true });
+    if (r.count) await notify({ organizationId: account.organizationId, userId: who.userId, kind: "rute.whatsapp_late", title: "Mensagem ao assistente não respondida", body: `Chegou com atraso e não foi respondida nem executada. ${question ? `Você escreveu: “${question.slice(0, 300)}”` : "Era um áudio ou arquivo."} Se ainda precisar, envie de novo.`, dedupeKey: `rute.whatsapp_late:${m.waMessageId}` });
+    return true;
+  }
   let kind = "text";
   const text = m.text?.trim() || null;
   let mediaKey: string | null = null;
@@ -123,7 +132,7 @@ export async function routeToAgent(account: { id: string; organizationId: string
     try {
       const f = await m.media.fetch();
       if (f.buffer.length <= MAX_AUDIO) {
-        mediaKey = `${account.organizationId}/agent-audio/${randomUUID()}`;
+        mediaKey = `${account.organizationId}/${randomUUID()}`; // o armazenamento só aceita escritório/uuid
         mediaMime = (m.media.mime ?? f.mime).slice(0, 100);
         await putObject(mediaKey, f.buffer);
         kind = "audio";
@@ -140,7 +149,7 @@ export async function routeToAgent(account: { id: string; organizationId: string
 
 // ------------------------------------------------------------------ processamento
 async function reply(msgId: string, organizationId: string, accountId: string, waId: string, text: string) {
-  const t = await getTransport(organizationId, accountId);
+  const t = await getTransport(organizationId, accountId, { offChat: true });
   for (const part of chunks(text)) {
     const id = await t.sendText(waId, part);
     await db.whatsappAgentMessage.update({ where: { id: msgId }, data: { replyMessageIds: { push: id } } });
@@ -267,7 +276,7 @@ export async function processAgentMessage(id: string, now = new Date()): Promise
       return void (await finish("DONE"));
     }
     const provider = toolChatOverride() ?? (await officeToolProvider(m.organizationId));
-    if (!provider) { await send("O escritório ainda não configurou a IA do assistente. Peça a quem administra (RUTE → Situação)."); return void (await finish("FAILED", "sem provedor")); }
+    if (!provider) { await send(AI_UNAVAILABLE); return void (await finish("FAILED", "sem provedor")); }
     const answer = await runAgent(ctx, provider, m.kind === "audio" ? `[áudio transcrito] ${text}` : text, now);
     await send(m.kind === "audio" ? `🎤 _"${text.slice(0, 300)}${text.length > 300 ? "…" : ""}"_\n\n${answer}` : answer);
     await finish("DONE");

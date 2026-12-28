@@ -11,7 +11,7 @@ export function ConversationsCard({ rows, title = "Conversas de WhatsApp" }: { r
   if (rows.length === 0) return null;
   return (
     <Card data-testid="chat-conversations">
-      <CardHeader title={title} description="LegalOS Chat" />
+      <CardHeader title={title} description="WhatsApp" />
       <CardBody className="space-y-2">
         {rows.map((r) => (
           <Link key={r.id} href={`/atendimento?f=${r.status === "OPEN" ? "open" : "closed"}&c=${r.id}`} className="block rounded-md border border-border p-2 text-sm hover:bg-surface-2">

@@ -4,10 +4,12 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ConfirmAction, useConfirm } from "@/components/ui/confirm-action";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { labelStyle } from "./label-style";
 import { deleteFieldAction, deleteLabelAction, deleteQueueAction, distributePendingAction, saveFieldAction, saveLabelAction, saveQueueAction } from "./actions";
 import { connectAction, connectQrAction, deleteQuickReplyAction, qrDisconnectAction, qrRestartAction, qrStatusAction, removeAccountAction, saveQuickReplyAction, setEnabledAction, syncTemplatesAction, updateSettingsAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 type Msg = { tone: "error" | "success"; text: string } | null;
 
@@ -51,6 +53,7 @@ export function ConnectForm({ connected }: { connected: boolean }) {
 }
 
 export function AccountActions({ enabled }: { enabled: boolean }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [msg, setMsg] = React.useState<Msg>(null);
   const [pending, start] = React.useTransition();
@@ -60,8 +63,9 @@ export function AccountActions({ enabled }: { enabled: boolean }) {
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" loading={pending} onClick={() => run(() => setEnabledAction(!enabled))}>{enabled ? "Desligar atendimento" : "Ligar atendimento"}</Button>
-        <Button variant="danger" loading={pending} onClick={() => { if (window.confirm("Remover o número e APAGAR todas as conversas e mensagens? Não dá para desfazer.")) run(removeAccountAction); }}>Remover número e conversas</Button>
+        <Button variant="danger" loading={pending} onClick={async () => { if (await confirm.ask("Remover o número e apagar todas as conversas e mensagens?", "Apagar conversas", "Não dá para desfazer.")) run(removeAccountAction); }}>Remover número e conversas</Button>
       </div>
+      {confirm.dialog}
     </div>
   );
 }
@@ -107,7 +111,7 @@ export function QuickReplies({ items }: { items: { id: string; shortcut: string;
       {items.map((r) => (
         <div key={r.id} className="flex items-start justify-between gap-3 rounded-md border border-border p-2 text-sm">
           <div className="min-w-0"><div className="font-medium">/{r.shortcut} — {r.title}</div><p className="whitespace-pre-wrap break-words text-xs text-muted">{r.body}</p></div>
-          <Button size="sm" variant="danger" loading={pending} onClick={() => start(async () => { const x = await deleteQuickReplyAction(r.id); setMsg(x.ok ? null : { tone: "error", text: x.message ?? "Erro." }); router.refresh(); })}>Excluir</Button>
+          <ConfirmAction label="Excluir" confirmLabel="Excluir resposta" action={() => deleteQuickReplyAction(r.id)} onDone={() => { setMsg(null); router.refresh(); }} />
         </div>
       ))}
       <div className="grid gap-3 md:grid-cols-2">
@@ -133,7 +137,7 @@ export function SyncTemplates() {
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
       <Button variant="secondary" loading={pending} onClick={() => start(async () => {
         const r = await syncTemplatesAction();
-        setMsg(r.ok && r.data ? { tone: "success", text: `${r.data.total} modelo(s) encontrado(s); ${r.data.approved} aprovado(s).` } : { tone: "error", text: r.message ?? "Não foi possível sincronizar." });
+        setMsg(r.ok && r.data ? { tone: "success", text: `${r.data.total} ${plural(r.data.total, "modelo encontrado", "modelos encontrados")}; ${r.data.approved} ${plural(r.data.approved, "aprovado", "aprovados")}.` } : { tone: "error", text: r.message ?? "Não foi possível sincronizar." });
         router.refresh();
       })}>Sincronizar modelos com a Meta</Button>
     </div>
@@ -172,6 +176,7 @@ export function QrConnect({ connected, label: initialLabel }: { connected: boole
 }
 
 export function QrPanel() {
+  const confirm = useConfirm();
   const router = useRouter();
   const [st, setSt] = React.useState<{ state: string; qrDataUrl: string | null; phone: string | null; message: string | null } | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
@@ -209,9 +214,10 @@ export function QrPanel() {
       ) : null}
       <p className="text-xs text-muted">O pareamento preserva as conversas do LegalOS e pode importar até 1.000 mensagens individuais disponíveis no WhatsApp. Conversas encontradas só no histórico aparecem em Encerradas.</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" loading={pending} onClick={() => {if(window.confirm("Gerar novo pareamento? A conexão anterior será encerrada. Conversas, mensagens e vínculos serão preservados. Campanhas em andamento serão pausadas para sua revisão."))run(qrRestartAction);}}>Trocar aparelho ou número (preservar histórico)</Button>
-        <Button variant="danger" loading={pending} onClick={() => { if (window.confirm("Desconectar o WhatsApp deste sistema? As conversas ficam, mas será preciso ler um QR-Code novo para voltar.")) run(qrDisconnectAction); }}>Desconectar o aparelho</Button>
+        <Button variant="secondary" loading={pending} onClick={async () => {if(await confirm.ask("Gerar novo pareamento?", "Gerar novo pareamento", "A conexão anterior será encerrada. Conversas, mensagens e vínculos serão preservados. Campanhas em andamento serão pausadas para sua revisão."))run(qrRestartAction);}}>Trocar aparelho ou número (preservar histórico)</Button>
+        <Button variant="danger" loading={pending} onClick={async () => { if (await confirm.ask("Desconectar o WhatsApp deste sistema?", "Desconectar", "As conversas ficam, mas será preciso ler um QR-Code novo para voltar.")) run(qrDisconnectAction); }}>Desconectar o aparelho</Button>
       </div>
+      {confirm.dialog}
     </div>
   );
 }
@@ -220,6 +226,7 @@ type QueueView = { id: string; name: string; strategy: string; isDefault: boolea
 const STRATEGY_TEXT: Record<string, string> = { ROUND_ROBIN: "Rodízio (quem recebeu há mais tempo)", LEAST_LOAD: "Menor carga (menos conversas abertas)", MANUAL: "Manual (fica na fila até alguém pegar)" };
 
 export function QueuesPanel({ queues, teams, agents }: { queues: QueueView[]; teams: { id: string; name: string }[]; agents: { id: string; name: string; available: boolean; open: number }[] }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [editing, setEditing] = React.useState<string | null>(null);
   const empty = { name: "", teamId: "", strategy: "ROUND_ROBIN", isDefault: false, active: true };
@@ -236,11 +243,11 @@ export function QueuesPanel({ queues, teams, agents }: { queues: QueueView[]; te
           <div className="min-w-0">
             <div className="font-medium">{q.name}{q.isDefault ? " · padrão" : ""}{q.active ? "" : " · desativada"}</div>
             <p className="text-xs text-muted">{q.team ? `Equipe ${q.team.name} (${q.team.members})` : "Todos os atendentes"} · {STRATEGY_TEXT[q.strategy] ?? q.strategy}</p>
-            <p className="text-xs text-muted">{q.open} aberta(s), {q.waiting} esperando atendente</p>
+            <p className="text-xs text-muted">{q.open} {plural(q.open, "aberta", "abertas")}, {q.waiting} esperando atendente</p>
           </div>
           <div className="flex gap-2">
             <Button size="sm" variant="secondary" onClick={() => edit(q)}>Editar</Button>
-            <Button size="sm" variant="danger" loading={pending} onClick={() => { if (window.confirm("Excluir a fila? As conversas ficam, só perdem a fila.")) start(async () => { const r = await deleteQueueAction(q.id); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); }); }}>Excluir</Button>
+            <Button size="sm" variant="danger" loading={pending} onClick={async () => { if (await confirm.ask("Excluir a fila?", "Excluir fila", "As conversas ficam, só perdem a fila.")) start(async () => { const r = await deleteQueueAction(q.id); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); }); }}>Excluir</Button>
           </div>
         </div>
       ))}
@@ -267,11 +274,12 @@ export function QueuesPanel({ queues, teams, agents }: { queues: QueueView[]; te
       <div className="space-y-2">
         <div className="text-sm font-medium">Atendentes</div>
         <ul className="space-y-1 text-sm">
-          {agents.map((a) => <li key={a.id} className="flex justify-between rounded-md border border-border px-2 py-1"><span>{a.name}</span><span className="text-xs text-muted">{a.available ? "Disponível" : "Em pausa"} · {a.open} aberta(s)</span></li>)}
+          {agents.map((a) => <li key={a.id} className="flex justify-between rounded-md border border-border px-2 py-1"><span>{a.name}</span><span className="text-xs text-muted">{a.available ? "Disponível" : "Em pausa"} · {a.open} {plural(a.open, "aberta", "abertas")}</span></li>)}
         </ul>
-        <p className="text-xs text-muted">Cada atendente marca “Disponível” ou “Em pausa” no topo do Chat. Quem está em pausa não recebe conversas novas.</p>
-        <Button variant="secondary" loading={pending} onClick={() => start(async () => { const r = await distributePendingAction(); setMsg(r.ok ? { tone: "success", text: `${r.data?.assigned ?? 0} conversa(s) distribuída(s).` } : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); })}>Distribuir as que estão esperando</Button>
+        <p className="text-xs text-muted">Cada atendente marca “Disponível” ou “Em pausa” no topo do WhatsApp. Quem está em pausa não recebe conversas novas.</p>
+        <Button variant="secondary" loading={pending} onClick={() => start(async () => { const r = await distributePendingAction(); setMsg(r.ok ? { tone: "success", text: `${r.data?.assigned ?? 0} ${plural(r.data?.assigned ?? 0, "conversa distribuída", "conversas distribuídas")}.` } : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); })}>Distribuir as que estão esperando</Button>
       </div>
+      {confirm.dialog}
     </div>
   );
 }
@@ -284,6 +292,7 @@ type LabelView = { id: string; name: string; color: string; uses: number };
 type FieldView = { id: string; name: string; kind: string; options: string[]; active: boolean; uses: number };
 
 export function LabelsPanel({ labels }: { labels: LabelView[] }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [editing, setEditing] = React.useState<string | null>(null);
   const [v, setV] = React.useState({ name: "", color: LABEL_PALETTE[0]! });
@@ -299,7 +308,7 @@ export function LabelsPanel({ labels }: { labels: LabelView[] }) {
           <li key={l.id} className="flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs" style={labelStyle(l.color)}>
             <span>{l.name} · {l.uses}</span>
             <button type="button" className="underline" onClick={() => edit(l)} aria-label={`Editar etiqueta ${l.name}`}>editar</button>
-            <button type="button" className="underline" aria-label={`Excluir etiqueta ${l.name}`} onClick={() => { if (window.confirm("Excluir a etiqueta? Ela sai de todas as conversas.")) start(async () => { const r = await deleteLabelAction(l.id); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); }); }}>excluir</button>
+            <button type="button" className="underline" aria-label={`Excluir etiqueta ${l.name}`} onClick={async () => { if (await confirm.ask("Excluir a etiqueta?", "Excluir etiqueta", "Ela sai de todas as conversas.")) start(async () => { const r = await deleteLabelAction(l.id); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); }); }}>excluir</button>
           </li>
         ))}
       </ul>
@@ -319,11 +328,13 @@ export function LabelsPanel({ labels }: { labels: LabelView[] }) {
           {editing ? <Button variant="secondary" onClick={() => edit(null)}>Cancelar</Button> : null}
         </div>
       </div>
+      {confirm.dialog}
     </div>
   );
 }
 
 export function FieldsPanel({ fields }: { fields: FieldView[] }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const empty = { name: "", kind: "TEXT", options: "", active: true };
   const [editing, setEditing] = React.useState<string | null>(null);
@@ -338,11 +349,11 @@ export function FieldsPanel({ fields }: { fields: FieldView[] }) {
       {fields.map((f) => (
         <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2 text-sm">
           <div className="min-w-0">
-            <span className="font-medium">{f.name}</span> <span className="text-xs text-muted">{KIND_TEXT[f.kind]}{f.kind === "SELECT" ? `: ${f.options.join(", ")}` : ""}{f.active ? "" : " · desativado"} · {f.uses} preenchido(s)</span>
+            <span className="font-medium">{f.name}</span> <span className="text-xs text-muted">{KIND_TEXT[f.kind]}{f.kind === "SELECT" ? `: ${f.options.join(", ")}` : ""}{f.active ? "" : " · desativado"} · {f.uses} {plural(f.uses, "preenchido", "preenchidos")}</span>
           </div>
           <div className="flex gap-2">
             <Button size="sm" variant="secondary" onClick={() => edit(f)}>Editar</Button>
-            <Button size="sm" variant="danger" loading={pending} onClick={() => { if (window.confirm("Excluir o campo? Os valores preenchidos nas conversas serão apagados.")) start(async () => { const r = await deleteFieldAction(f.id); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); }); }}>Excluir</Button>
+            <Button size="sm" variant="danger" loading={pending} onClick={async () => { if (await confirm.ask("Excluir o campo?", "Excluir campo", "Os valores preenchidos nas conversas serão apagados.")) start(async () => { const r = await deleteFieldAction(f.id); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); }); }}>Excluir</Button>
           </div>
         </div>
       ))}
@@ -363,6 +374,7 @@ export function FieldsPanel({ fields }: { fields: FieldView[] }) {
           {editing ? <Button variant="secondary" onClick={() => edit(null)}>Cancelar</Button> : null}
         </div>
       </div>
+      {confirm.dialog}
     </div>
   );
 }

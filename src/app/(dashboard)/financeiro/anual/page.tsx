@@ -6,6 +6,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { FinanceNav } from "@/modules/finance/finance-nav";
+import { ScreenExport } from "@/modules/export/screen-export";
 import { can } from "@/server/context";
 import { annualCashflow, dayBalance } from "@/server/services/finance-report.service";
 import { requireTenant } from "@/server/session";
@@ -16,17 +17,31 @@ const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "
 
 type Block = { lines: { name: string; realized: string[]; expected: string[]; realizedTotal: string; expectedTotal: string }[]; realized: string[]; expected: string[]; realizedTotal: string; expectedTotal: string };
 
+// o "R$" fica no título: dentro das células quebrava o número em telas menores
+const amount = (v: string) => formatMoneyBR(v).replace("R$ ", "");
+const EXPECTED = "italic text-warning";
+
+function Legend() {
+  return (
+    <p className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2 text-xs">
+      <span><span className="font-medium">Recebido ou pago</span> (linha de cima: baixas)</span>
+      <span className={EXPECTED}>Previsto (linha de baixo: em aberto, por vencimento)</span>
+    </p>
+  );
+}
+
 function Table({ title, block }: { title: string; block: Block }) {
   return (
     <Card className="mt-4">
-      <CardHeader title={title} description="Em cada categoria: realizado (baixas) acima, previsto (em aberto por vencimento) abaixo." />
+      <CardHeader title={title} description="Valores em reais (R$), por categoria e mês." />
+      <Legend />
       <div className="overflow-x-auto">
-        <table className="w-full text-xs tabular-nums">
+        <table className="w-full text-xs tabular-nums [&_td>div]:whitespace-nowrap">
           <thead className="text-left text-muted">
             <tr>
               <th className="px-3 py-2 font-medium">Categoria</th>
               {MONTHS.map((m) => <th key={m} className="px-1.5 py-2 text-right font-medium">{m}</th>)}
-              <th className="px-3 py-2 text-right font-medium">Total</th>
+              <th className="sticky right-0 bg-surface px-3 py-2 text-right font-medium">Total</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -36,13 +51,13 @@ function Table({ title, block }: { title: string; block: Block }) {
                 <td className="px-3 py-1.5 align-top">{l.name}</td>
                 {l.realized.map((v, i) => (
                   <td key={i} className="px-1.5 py-1.5 text-right align-top">
-                    <div>{v === "0.00" ? "—" : formatMoneyBR(v)}</div>
-                    <div className="text-muted">{l.expected[i] === "0.00" ? "" : formatMoneyBR(l.expected[i]!)}</div>
+                    <div>{v === "0.00" ? "—" : amount(v)}</div>
+                    <div className={EXPECTED}>{l.expected[i] === "0.00" ? "" : amount(l.expected[i]!)}</div>
                   </td>
                 ))}
-                <td className="px-3 py-1.5 text-right align-top font-medium">
-                  <div>{formatMoneyBR(l.realizedTotal)}</div>
-                  <div className="font-normal text-muted">{formatMoneyBR(l.expectedTotal)}</div>
+                <td className="sticky right-0 bg-surface px-3 py-1.5 text-right align-top font-medium">
+                  <div>{amount(l.realizedTotal)}</div>
+                  <div className={`font-normal ${EXPECTED}`}>{amount(l.expectedTotal)}</div>
                 </td>
               </tr>
             ))}
@@ -50,13 +65,13 @@ function Table({ title, block }: { title: string; block: Block }) {
               <td className="px-3 py-1.5 align-top">Total</td>
               {block.realized.map((v, i) => (
                 <td key={i} className="px-1.5 py-1.5 text-right align-top">
-                  <div>{formatMoneyBR(v)}</div>
-                  <div className="font-normal text-muted">{formatMoneyBR(block.expected[i]!)}</div>
+                  <div>{amount(v)}</div>
+                  <div className={`font-normal ${EXPECTED}`}>{amount(block.expected[i]!)}</div>
                 </td>
               ))}
-              <td className="px-3 py-1.5 text-right align-top">
-                <div>{formatMoneyBR(block.realizedTotal)}</div>
-                <div className="font-normal text-muted">{formatMoneyBR(block.expectedTotal)}</div>
+              <td className="sticky right-0 bg-surface px-3 py-1.5 text-right align-top">
+                <div>{amount(block.realizedTotal)}</div>
+                <div className={`font-normal ${EXPECTED}`}>{amount(block.expectedTotal)}</div>
               </td>
             </tr>
           </tbody>
@@ -76,7 +91,7 @@ export default async function AnnualPage({ searchParams }: { searchParams: Promi
   const [flow, today] = await Promise.all([annualCashflow(ctx, year), dayBalance(ctx, day)]);
   return (
     <div className="mx-auto max-w-7xl">
-      <PageHeader title="Fluxo de caixa anual" description="Realizado e previsto por categoria, mês a mês, e o saldo de cada conta no dia." />
+      <PageHeader title="Fluxo de caixa anual" description="Realizado e previsto por categoria, mês a mês, e o saldo de cada conta no dia." actions={<ScreenExport params={{ tela: "anual", ano: String(year) }} />} />
       <FinanceNav current="anual" />
       <div className="mb-3 flex items-center gap-3 text-sm">
         <Link className="text-primary-text hover:underline" href={`/financeiro/anual?ano=${year - 1}`}>← {year - 1}</Link>
@@ -95,9 +110,9 @@ export default async function AnnualPage({ searchParams }: { searchParams: Promi
           </form>
           <ul className="divide-y divide-border text-sm">
             {today.accounts.map((a) => (
-              <li key={a.id} className="flex items-center justify-between gap-2 py-2">
+              <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-2">
                 <span>{a.name}</span>
-                <span className="tabular-nums"><span className="mr-3 text-xs text-muted">+{formatMoneyBR(a.inflow)} / −{formatMoneyBR(a.outflow)}</span><strong>{formatMoneyBR(a.balance)}</strong></span>
+                <span className="ml-auto flex flex-wrap items-baseline justify-end gap-x-3 tabular-nums"><span className="text-xs text-muted">+{formatMoneyBR(a.inflow)} / −{formatMoneyBR(a.outflow)}</span><strong className="whitespace-nowrap">{formatMoneyBR(a.balance)}</strong></span>
               </li>
             ))}
             <li className="flex items-center justify-between gap-2 py-2 font-medium"><span>Total das contas</span><span className="tabular-nums" data-testid="day-total">{formatMoneyBR(today.totalBalance)}</span></li>
@@ -110,13 +125,13 @@ export default async function AnnualPage({ searchParams }: { searchParams: Promi
       <Table title="A pagar" block={flow.payable} />
 
       <Card className="mt-4">
-        <CardHeader title="Resultado do mês (receber − pagar)" />
+        <CardHeader title="Saldo previsto e realizado por mês (receber − pagar)" description="Valores em reais (R$)." />
         <div className="overflow-x-auto">
-          <table className="w-full text-xs tabular-nums">
+          <table className="w-full text-xs tabular-nums [&_td]:whitespace-nowrap">
             <thead className="text-left text-muted"><tr><th className="px-3 py-2 font-medium" />{MONTHS.map((m) => <th key={m} className="px-1.5 py-2 text-right font-medium">{m}</th>)}</tr></thead>
             <tbody className="divide-y divide-border">
-              <tr><td className="px-3 py-1.5">Realizado</td>{flow.netRealized.map((v, i) => <td key={i} className="px-1.5 py-1.5 text-right">{formatMoneyBR(v)}</td>)}</tr>
-              <tr><td className="px-3 py-1.5">Previsto</td>{flow.netExpected.map((v, i) => <td key={i} className="px-1.5 py-1.5 text-right">{formatMoneyBR(v)}</td>)}</tr>
+              <tr><td className="px-3 py-1.5">Realizado</td>{flow.netRealized.map((v, i) => <td key={i} className="px-1.5 py-1.5 text-right">{amount(v)}</td>)}</tr>
+              <tr className={EXPECTED}><td className="px-3 py-1.5">Previsto</td>{flow.netExpected.map((v, i) => <td key={i} className="px-1.5 py-1.5 text-right">{amount(v)}</td>)}</tr>
             </tbody>
           </table>
         </div>

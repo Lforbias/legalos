@@ -166,7 +166,7 @@ describe("atendimento por WhatsApp — conexão por QR-Code (driver FALSO)", () 
     const conv = await db.whatsappConversation.findFirstOrThrow({ where: { organizationId: A.org.id, waId: MARIA } });
     const r = await sendMessage(A.ctx, conv.id, "Olá, Maria!");
     expect(r.status).toBe("SENT");
-    expect(fakeQr.state.sent.at(-1)).toMatchObject({ chat: MARIA, kind: "text", body: "Olá, Maria!" });
+    expect(fakeQr.state.sent.at(-1)).toMatchObject({ chat: MARIA, kind: "text", body: expect.stringMatching(/^\*.+\*\nOlá, Maria!$/) });
     const row = await db.whatsappMessage.findUniqueOrThrow({ where: { id: r.id } });
     expect(row.waMessageId).toMatch(new RegExp(`^qr:${accountId}:FAKE\\d+$`));
     const rawId = row.waMessageId!.split(":")[2]!;

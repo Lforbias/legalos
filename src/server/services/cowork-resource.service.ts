@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { formatYmd } from "@/lib/dates/ymd";
@@ -89,7 +90,7 @@ export async function resolveCards(ctx: TenantContext, refs: { kind: ResourceKin
   }
   const chatIds = by("CHAT");
   if (chatIds.length && can(ctx, "whatsapp:read")) {
-    const rows = await db.whatsappConversation.findMany({ where: { id: { in: chatIds }, organizationId: org }, select: { id: true, waId: true, contactName: true, client: { select: { name: true } } } });
+    const rows = await db.whatsappConversation.findMany({ where: { AND: [{ id: { in: chatIds }, organizationId: org }, conversationVisibility(ctx)] }, select: { id: true, waId: true, contactName: true, client: { select: { name: true } } } });
     for (const r of rows) found.set(key("CHAT", r.id), { title: chatTitle(r), subtitle: r.waId.startsWith("lid:") ? "WhatsApp" : `WhatsApp · ${formatWaId(r.waId)}`, href: `/atendimento?c=${r.id}` });
   }
   return refs.map((r) => {
@@ -152,7 +153,7 @@ export async function searchShareable(ctx: TenantContext, kind: ResourceKind, q:
     case "CHAT": {
       if (!can(ctx, "whatsapp:read")) return [];
       const rows = await db.whatsappConversation.findMany({
-        where: { organizationId: org, ...(contains ? { OR: [{ contactName: contains }, { client: { name: contains } }, { waId: { contains: term.replace(/\D/g, "") || term } }] } : {}) },
+        where: { AND: [conversationVisibility(ctx)], organizationId: org, ...(contains ? { OR: [{ contactName: contains }, { client: { name: contains } }, { waId: { contains: term.replace(/\D/g, "") || term } }] } : {}) },
         orderBy: { lastMessageAt: { sort: "desc", nulls: "last" } }, take: 8, select: { id: true, waId: true, contactName: true, client: { select: { name: true } } },
       });
       return rows.map((r) => ({ kind, id: r.id, title: chatTitle(r), subtitle: r.waId.startsWith("lid:") ? null : formatWaId(r.waId) }));

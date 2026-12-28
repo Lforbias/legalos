@@ -43,16 +43,16 @@ export type NavItem = {
 };
 
 export const NAV_ITEMS: NavItem[] = [
-  { key: "workspace", label: "Área de Trabalho", href: "/area-de-trabalho", icon: FolderOpen, permission: "clients:read", phase: 2, implemented: true, summary: "Pastas por cliente com casos, processos, atividades, conversas, documentos e financeiro conectados." },
+  { key: "workspace", label: "Pastas dos clientes", href: "/area-de-trabalho", icon: FolderOpen, permission: "clients:read", phase: 2, implemented: true, summary: "Pastas por cliente com casos, processos, atividades, conversas, documentos e financeiro conectados." },
   { key: "cowork", label: "Cowork", href: "/cowork", icon: MessagesSquare, permission: "cowork:read", phase: 13, implemented: true, summary: "Comunicação interna da equipe: canais por departamento, conversas diretas e em grupo, threads, menções, cartões de processos e documentos, reuniões e trabalho gerado das conversas." },
-  { key: "overview", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, phase: 1, implemented: true, summary: "Indicadores e atividade do escritório." },
+  { key: "overview", label: "Início", href: "/escritorio", icon: LayoutDashboard, phase: 1, implemented: true, summary: "Indicadores e atividade do escritório." },
   { key: "indicators", label: "Indicadores", href: "/indicadores", icon: BarChart3, phase: 9, implemented: true, summary: "Atrasados por tipo, movimentação de processos, evolução da carteira, processos por cliente e os seus números." },
   { key: "alerts", label: "Central de alertas", href: "/alertas", icon: Bell, phase: 9, implemented: true, summary: "Processos parados, tarefas, prazos, agenda, financeiro e integrações, com link direto para agir." },
   { key: "cases", label: "Processos e casos", href: "/processos", icon: Scale, permission: "cases:read", phase: 2, implemented: true, summary: "Cadastro de processos, partes, linha do tempo e carteira." },
   { key: "clients", label: "Clientes", href: "/clientes", icon: Users, permission: "clients:read", phase: 2, implemented: true, summary: "Cadastro de pessoas físicas e jurídicas com perfil completo." },
   { key: "whatsapp", label: "Conversas", href: "/atendimento", icon: MessageCircle, permission: "whatsapp:read", phase: 11, implemented: true, summary: "Caixa de conversas do WhatsApp (API oficial da Meta ou QR-Code) ligada aos clientes: responder, atribuir, notas internas, respostas rápidas e modelos." },
-  { key: "chat-settings", label: "Configurar o Chat", href: "/atendimento/configuracoes", icon: Settings, permission: "whatsapp:manage", phase: 11, implemented: true, summary: "Número do WhatsApp, ausência e expediente, respostas rápidas e modelos." },
-  { key: "crm", label: "CRM comercial", href: "/crm", icon: Briefcase, permission: "crm:read", phase: 6, implemented: true, summary: "Funil de leads, propostas e conversão em cliente." },
+  { key: "chat-settings", label: "Configurar o WhatsApp", href: "/atendimento/configuracoes", icon: Settings, permission: "whatsapp:manage", phase: 11, implemented: true, summary: "Número do WhatsApp, ausência e expediente, respostas rápidas e modelos." },
+  { key: "crm", label: "CRM comercial", href: "/crm", icon: Briefcase, permission: "crm:read", phase: 6, implemented: true, summary: "Funil de oportunidades, propostas e conversão em cliente." },
   { key: "tasks", label: "Tarefas", href: "/tarefas", icon: CheckSquare, permission: "tasks:read", phase: 3, implemented: true, summary: "Tarefas com Kanban, comentários e vínculo a processos (automações na Fase 6)." },
   { key: "calendar", label: "Agenda", href: "/agenda", icon: CalendarClock, permission: "deadlines:read", phase: 3, implemented: true, summary: "Calendário mensal com compromissos e prazos." },
   { key: "calculations", label: "Cálculos", href: "/calculos", icon: Calculator, permission: "cases:read", phase: 12, implemented: true, summary: "Atrasados da Justiça Federal, débitos do TJSP, verbas trabalhistas, rescisão e prazos, com planilha pronta e cálculo salvo no processo." },

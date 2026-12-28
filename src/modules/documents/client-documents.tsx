@@ -7,6 +7,7 @@ import { listLinkedDocuments } from "@/server/services/linked-document.service";
 import { formatDateTime } from "@/lib/dates/format";
 import { LinkedDocumentsCard } from "./linked-ui";
 import { DocumentsPanel } from "./documents-panel";
+import { SignaturesPanel } from "@/modules/signatures/signatures-panel";
 
 export async function ClientDocuments({ ctx, clientId, revalidate }: {
   ctx: TenantContext;
@@ -68,6 +69,7 @@ export async function ClientDocuments({ ctx, clientId, revalidate }: {
           when: formatDateTime(document.originalAt ?? document.createdAt, ctx.timezone),
         }))}
       />
+      <SignaturesPanel ctx={ctx} clientId={clientId} />
       {hasDrive ? <ClientDriveFolder clientId={clientId} folder={folder && href ? { name: folder.name, href: href.toString() } : null} canManage={can(ctx, "integrations:manage") && can(ctx, "documents:write")} /> : null}
     </>
   );

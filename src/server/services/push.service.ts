@@ -75,7 +75,7 @@ export async function getPushView(ctx: TenantContext) {
 export async function saveOrgPush(ctx: TenantContext, raw: unknown) {
   assertCan(ctx, "organization:manage");
   const p = orgPushSchema.parse(raw);
-  if (p.enabled && !pushConfigured()) throw new ValidationError("As chaves de aviso ainda não foram configuradas no servidor (veja docs/push.md).", { enabled: ["Chaves não configuradas."] });
+  if (p.enabled && !pushConfigured()) throw new ValidationError("Os avisos no celular ainda não estão disponíveis. Fale com o suporte do LegalOS.", { enabled: ["Aviso no celular indisponível."] });
   const before = await db.pushSettings.findUnique({ where: { organizationId: ctx.organizationId }, select: { enabled: true } });
   await db.pushSettings.upsert({ where: { organizationId: ctx.organizationId }, create: { organizationId: ctx.organizationId, enabled: p.enabled, updatedById: ctx.userId }, update: { enabled: p.enabled, updatedById: ctx.userId } });
   if ((before?.enabled ?? false) !== p.enabled) await audit({ action: p.enabled ? "push.enable" : "push.disable", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "push_settings", meta: ctx.meta });
@@ -117,7 +117,7 @@ const lastTest = new Map<string, number>();
 
 /** Teste enviado só aos aparelhos de quem pediu. Funciona mesmo com o aviso do escritório desligado (é uma ação da própria pessoa). */
 export async function sendTest(ctx: TenantContext, now = new Date()): Promise<{ sent: number; failed: number }> {
-  if (!setup()) throw new ValidationError("As chaves de aviso ainda não foram configuradas no servidor (veja docs/push.md).");
+  if (!setup()) throw new ValidationError("Os avisos no celular ainda não estão disponíveis. Fale com o suporte do LegalOS.");
   const prev = lastTest.get(ctx.userId) ?? 0;
   if (now.getTime() - prev < 20_000) throw new ConflictError("Aguarde alguns segundos antes de testar de novo.");
   lastTest.set(ctx.userId, now.getTime());

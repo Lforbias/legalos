@@ -25,8 +25,8 @@ export async function saveChecklistAction(id: string | null, input: { title: str
 export async function deleteChecklistAction(id: string): Promise<ActionState> {
   return runAction(async () => { const { ctx } = await requireTenant(); await deleteChecklist(ctx, parse(uuidSchema, id)); cfg(); return undefined; });
 }
-export async function sendChecklistAction(conversationId: string, id: string): Promise<ActionState> {
-  return runAction(async () => { const { ctx } = await requireTenant(); await sendChecklist(ctx, parse(uuidSchema, conversationId), parse(uuidSchema, id)); revalidatePath("/atendimento"); return undefined; });
+export async function sendChecklistAction(conversationId: string, id: string): Promise<ActionState<{ status: string }>> {
+  return runAction(async () => { const { ctx } = await requireTenant(); const r = await sendChecklist(ctx, parse(uuidSchema, conversationId), parse(uuidSchema, id)); revalidatePath("/atendimento"); return { status: r.status }; });
 }
 export async function saveChatStatusAction(id: string | null, input: { name: string; color: string }): Promise<ActionState> {
   return runAction(async () => { const { ctx } = await requireTenant(); await saveChatStatus(ctx, id ? parse(uuidSchema, id) : null, input); cfg(); return undefined; });

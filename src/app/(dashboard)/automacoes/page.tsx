@@ -8,10 +8,15 @@ import { buttonVariants as bv } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/dates/format";
 import { RuleControls } from "@/modules/workflows/rule-controls";
+import { RuleTemplates } from "@/modules/workflows/rule-templates";
+import { toScreen } from "@/modules/workflows/placeholders";
+import { SettingsNav } from "@/components/layout/settings-nav";
+import { SETTINGS_ITEMS } from "@/config/settings";
 import { TRIGGER_LABEL, type WorkflowTriggerKey } from "@/modules/workflows/schemas";
 import { can } from "@/server/context";
 import { listRecentRuns, listRules } from "@/server/services/workflow.service";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Automações" };
 
@@ -23,27 +28,28 @@ export default async function AutomationsPage() {
   const [rules, runs] = await Promise.all([listRules(ctx), listRecentRuns(ctx)]);
   return (
     <div className="mx-auto max-w-5xl">
+      <SettingsNav items={SETTINGS_ITEMS} />
       <PageHeader
         title="Automações"
-        description="Regras com condições E/OU para criar tarefas. Cada regra roda uma vez por item e fica registrada."
+        description="Crie tarefas sozinho quando algo acontece no escritório. Cada regra roda uma vez por item e fica registrada."
         actions={<Link href="/automacoes/nova" className={bv({})}><Plus className="h-4 w-4" aria-hidden /> Nova regra</Link>}
       />
       <Card>
         <CardHeader title="Regras" />
-        {rules.length === 0 ? <p className="p-6 text-center text-sm text-muted">Nenhuma regra cadastrada.</p> : null}
+        {rules.length === 0 ? <RuleTemplates /> : null}
         <ul className="divide-y divide-border">
           {rules.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium"><Link href={`/automacoes/${r.id}`} className="text-primary-text hover:underline">{r.name}</Link> {!r.active ? <Badge tone="warning">inativa</Badge> : null}</p>
-                <p className="text-xs text-muted">{TRIGGER_LABEL[r.trigger as WorkflowTriggerKey]} → criar tarefa “{r.taskTitle}” em {r.dueDays} dia(s)</p>
+                <p className="text-xs text-muted">{TRIGGER_LABEL[r.trigger as WorkflowTriggerKey]} → criar tarefa “{toScreen(r.taskTitle, r.trigger as WorkflowTriggerKey)}” em {r.dueDays} {plural(r.dueDays, "dia", "dias")}</p>
               </div>
               <RuleControls id={r.id} active={r.active} />
             </li>
           ))}
         </ul>
       </Card>
-      <Card className="mt-4">
+      {rules.length === 0 && runs.length === 0 ? null : <Card className="mt-4">
         <CardHeader title="Execuções recentes" description="As 50 mais recentes." />
         {runs.length === 0 ? <p className="p-6 text-center text-sm text-muted">Nenhuma execução ainda.</p> : null}
         <ul className="divide-y divide-border">
@@ -58,7 +64,7 @@ export default async function AutomationsPage() {
             </li>
           ))}
         </ul>
-      </Card>
+      </Card>}
     </div>
   );
 }

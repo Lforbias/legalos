@@ -18,7 +18,7 @@ async function register(page: Page, label: string, withOrg: boolean) {
   await page.getByRole("button", { name: "Criar conta" }).click();
   if (withOrg) {
     await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   } else {
     // sem escritório, a pessoa para no início do onboarding Welcome (etapa Perfil)
     await expect(page).toHaveURL(/\/onboarding(?:\?|$)/);
@@ -39,8 +39,9 @@ test("aniversariantes na Central de alertas (com aviso de WhatsApp desconectado)
   await page.goto("/clientes/novo");
   await page.getByLabel("Nome", { exact: false }).first().fill("Maria Aniversariante");
   await page.getByLabel("Telefone / WhatsApp").fill("(71) 98888-7777");
+  await page.getByText("Completar dados", { exact: true }).click();
   await page.getByLabel("Data de nascimento").fill(`1985-${new Date().toISOString().slice(5, 10)}`);
-  await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+  await page.getByRole("button", { name: "Salvar cliente" }).click();
   await expect(page.getByRole("heading", { name: "Maria Aniversariante" })).toBeVisible();
 
   await page.goto("/alertas?aba=aniversarios");
@@ -104,6 +105,6 @@ test("2FA obrigatório: o dono liga, quem não ativou fica preso na tela de ativ
   await page2.getByRole("button", { name: "Ativar verificação em duas etapas" }).click();
   await enableMfa(page2);
   await expect(page2).not.toHaveURL(/\/exigir-2fa/);
-  await expect(page2.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page2.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   await ctx2.close();
 });

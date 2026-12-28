@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Tag, X } from "lucide-react";
 import { setEventTagsAction } from "./monitoring-actions";
+import { safeAction } from "@/lib/safe-action";
 
 /** Etiquetas de um andamento: mostra e, para quem edita, adiciona/remove sem sair da linha do tempo. */
 export function EventTags({ caseId, eventId, tags, canWrite }: { caseId: string; eventId: string; tags: string[]; canWrite: boolean }) {
@@ -12,7 +13,7 @@ export function EventTags({ caseId, eventId, tags, canWrite }: { caseId: string;
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
   const save = (next: string[]) => start(async () => {
-    const r = await setEventTagsAction(caseId, eventId, next);
+    const r = await safeAction(() => setEventTagsAction(caseId, eventId, next));
     if (!r.ok) setError(r.message ?? "Não foi possível salvar a etiqueta.");
     else { setError(null); setList(r.data ?? next); setValue(""); setAdding(false); }
   });

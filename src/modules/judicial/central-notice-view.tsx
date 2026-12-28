@@ -9,6 +9,7 @@ import { calculateDeadline } from "@/lib/deadlines/calculator";
 import { DEADLINE_KINDS } from "@/modules/deadlines/schemas";
 import { useRun } from "@/modules/kanban/use-run";
 import { concludeCentralAction, discardCentralAction, reopenCentralAction } from "./central-actions";
+import { useConflictCheck } from "@/modules/agenda/conflict-check";
 import { addTreatmentAction, type TreatmentInput } from "./central-notice-actions";
 
 type Member = { id: string; name: string | null };
@@ -58,10 +59,11 @@ type TabKey = (typeof TABS)[number]["key"];
 /** Tratamentos da publicação: cada um vira o item de verdade (prazo, agenda, tarefa, histórico) ligado ao processo. */
 export type DeadlineSuggestion = { days: number | null; countType: "BUSINESS" | "CALENDAR" | null; kind: string; actLabel: string | null; basis: string | null; requirement: string; fromText: boolean };
 
-export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultTitle, suggestion, court, responsibleId }: { noticeId: string; hasCase: boolean; startDate: string | null; members: Member[]; defaultTitle: string; suggestion?: DeadlineSuggestion | null; court?: string | null; responsibleId?: string | null }) {
+export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultTitle, suggestion, court, responsibleId, canValidate = false, open = false }: { canValidate?: boolean; open?: boolean; noticeId: string; hasCase: boolean; startDate: string | null; members: Member[]; defaultTitle: string; suggestion?: DeadlineSuggestion | null; court?: string | null; responsibleId?: string | null }) {
   const [tab, setTab] = React.useState<TabKey>(hasCase ? "prazo" : "tarefa");
   const { run, pending, error, done } = useRun();
   const formRef = React.useRef<HTMLFormElement>(null);
+  const conflicts = useConflictCheck();
   const current = TABS.find((t) => t.key === tab)!;
   const blocked = current.needsCase && !hasCase;
 
@@ -83,12 +85,16 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
     const f = new FormData(e.currentTarget);
     const v = (k: string) => String(f.get(k) ?? "");
     let input: TreatmentInput;
-    if (tab === "prazo") input = { tipo: "prazo", title: v("title"), kind: v("kind"), startDate: days ? start : "", days, countType: days ? countType : "", dueDate: due, internalDueDate: v("internalDueDate"), responsibleId: v("responsibleId"), notes: v("notes"), calculationNote: days ? calcNote : "" };
+    const validate = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "validate";
+    if (tab === "prazo") input = { tipo: "prazo", validate, conclude: f.get("conclude") === "on", title: v("title"), kind: v("kind"), startDate: days ? start : "", days, countType: days ? countType : "", dueDate: due, internalDueDate: v("internalDueDate"), responsibleId: v("responsibleId"), notes: v("notes"), calculationNote: days ? calcNote : "" };
     else if (tab === "tarefa") input = { tipo: "tarefa", title: v("title"), description: v("description"), dueDate: v("dueDate"), assigneeId: v("assigneeId"), priority: (v("priority") || "NORMAL") as "NORMAL" };
     else if (tab === "audiencia" || tab === "evento") input = { tipo: tab, title: v("title"), date: v("date"), allDay: f.get("allDay") === "on", startTime: v("startTime"), endTime: v("endTime"), location: v("location"), description: v("description"), assigneeId: v("assigneeId") };
     else if (tab === "historico") input = { tipo: "historico", title: v("title"), description: v("description"), occurredAt: v("occurredAt") };
     else input = { tipo: "comentario", body: v("body") };
-    run(() => addTreatmentAction(noticeId, input), `${current.label} registrado(a).`, () => { formRef.current?.reset(); setDays(""); setDue(null); });
+    const concluding = input.tipo === "prazo" && input.conclude;
+    const save = () => run(() => addTreatmentAction(noticeId, input), `${current.label} registrado(a).${concluding ? " Publicação concluída." : ""}`, () => { formRef.current?.reset(); setDays(""); setDue(null); });
+    if (input.tipo !== "audiencia" && input.tipo !== "evento") return save();
+    void conflicts.confirm({ date: input.date ?? "", allDay: input.allDay ?? false, startTime: input.startTime ?? "", endTime: input.endTime ?? "", userIds: input.assigneeId ? [input.assigneeId] : [] }).then((ok) => { if (ok) save(); });
   };
 
   const memberSelect = (name: string, label: string) => (
@@ -102,6 +108,7 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
 
   return (
     <div className="space-y-3">
+      {conflicts.dialog}
       <div role="tablist" aria-label="Tipo de tratamento" className="flex flex-wrap gap-1.5">
         {TABS.map((t) => (
           <button key={t.key} role="tab" type="button" aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={`rounded-lg border px-3 py-1.5 text-sm ${tab === t.key ? "border-primary bg-primary/10 font-medium text-primary-text" : "border-border hover:bg-surface-2"}`}>{t.label}</button>
@@ -133,12 +140,13 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
               {memberSelect("responsibleId", "Responsável")}
               <Field label="Observações" htmlFor="t-notes"><Textarea id="t-notes" name="notes" rows={2} /></Field>
               {calc ? (
-                <details className="rounded-lg border border-border p-2 text-xs md:col-span-2" open>
+                <details className="rounded-lg border border-border p-2 text-xs md:col-span-2">
                   <summary className="cursor-pointer font-medium">Como a data foi calculada</summary>
                   <p className="mt-1 whitespace-pre-line text-muted">{calc.note}</p>
                 </details>
               ) : null}
-              <p className="text-xs text-muted md:col-span-2">O prazo entra como rascunho e precisa ser validado por uma pessoa em Prazos.</p>
+              {open ? <label className="flex items-center gap-2 text-sm md:col-span-2"><input type="checkbox" name="conclude" defaultChecked className="h-4 w-4 accent-primary" /> Concluir a publicação ao salvar</label> : null}
+              <p className="text-xs text-muted md:col-span-2">{canValidate ? "Confira a data antes de usar “Salvar e validar”. Só “Salvar prazo” deixa como rascunho." : "O prazo entra como rascunho e precisa ser validado por quem tem essa permissão."}</p>
             </>
           ) : null}
           {tab === "tarefa" ? (
@@ -175,7 +183,8 @@ export function TreatmentPanel({ noticeId, hasCase, startDate, members, defaultT
             <div className="md:col-span-2"><Field label="Comentário interno (fica só na publicação)" htmlFor="t-body"><Textarea id="t-body" name="body" rows={3} required minLength={2} /></Field></div>
           ) : null}
           <div className="flex items-center gap-3 md:col-span-2">
-            <Button type="submit" size="sm" loading={pending}>Salvar {current.label.toLowerCase()}</Button>
+            {tab === "prazo" && canValidate ? <Button type="submit" value="validate" size="sm" loading={pending}>Salvar e validar</Button> : null}
+            <Button type="submit" size="sm" variant={tab === "prazo" && canValidate ? "secondary" : undefined} loading={pending}>Salvar {current.label.toLowerCase()}</Button>
             {error ? <span className="text-sm text-danger" role="alert">{error}</span> : null}
             {done ? <span className="text-sm text-success" role="status">{done}</span> : null}
           </div>

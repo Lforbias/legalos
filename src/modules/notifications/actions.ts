@@ -10,7 +10,7 @@ export async function markNotificationReadAction(id: string): Promise<ActionStat
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await markRead(ctx, parse(uuidSchema, id));
-    revalidatePath("/notificacoes");
+    revalidatePath("/alertas");
     return undefined;
   });
 }
@@ -19,7 +19,7 @@ export async function markAllNotificationsReadAction(): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await markAllRead(ctx);
-    revalidatePath("/notificacoes");
+    revalidatePath("/alertas");
     return undefined;
   });
 }

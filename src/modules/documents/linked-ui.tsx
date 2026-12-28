@@ -40,12 +40,15 @@ export function LinkedDocumentsCard({ caseId, clientId, rows, canWrite, title }:
           ))}
         </ul>
         {canWrite ? (
-          <form className="mt-4 grid gap-3 border-t border-border pt-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); add.run(() => caseId ? addLinkedDocumentAction(caseId, v) : addClientLinkedDocumentAction(clientId!, v), "Link adicionado.", () => setV({ name: "", url: "" })); }}>
+          <details className="mt-4 border-t border-border pt-4">
+          <summary className="cursor-pointer text-sm font-medium text-primary-text">Adicionar documento por link</summary>
+          <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); add.run(() => caseId ? addLinkedDocumentAction(caseId, v) : addClientLinkedDocumentAction(clientId!, v), "Link adicionado.", () => setV({ name: "", url: "" })); }}>
             <div className="sm:col-span-2">{add.error ? <Alert tone="error">{add.error}</Alert> : null}{add.done ? <Alert tone="success">{add.done}</Alert> : null}</div>
             <Field label="Nome do documento" htmlFor={`ld-name-${ownerId}`}><Input id={`ld-name-${ownerId}`} value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} maxLength={200} /></Field>
             <Field label="Link (https://…)" htmlFor={`ld-url-${ownerId}`}><Input id={`ld-url-${ownerId}`} value={v.url} onChange={(e) => setV({ ...v, url: e.target.value })} maxLength={1000} /></Field>
             <div className="sm:col-span-2"><Button type="submit" size="sm" loading={add.pending}>Adicionar link</Button></div>
           </form>
+          </details>
         ) : null}
       </CardBody>
     </Card>

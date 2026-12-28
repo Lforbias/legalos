@@ -1,3 +1,4 @@
+import { zonedToUtc } from "@/lib/dates/zoned";
 import type { Prisma } from "@prisma/client";
 import { emitWebhookEvent } from "./webhook.service";
 import { db, type Tx } from "@/lib/db/client";
@@ -26,7 +27,7 @@ import { audit } from "./audit.service";
 import { PAGE_SIZE } from "./client.service";
 import { isUniqueViolation } from "./db-errors";
 import { runWorkflows } from "./workflow.service";
-import { todayYmd } from "@/lib/dates/ymd";
+import { addDays, todayYmd } from "@/lib/dates/ymd";
 import { assertProcessCapacity } from "./plan.service";
 
 /**
@@ -48,6 +49,21 @@ export async function hiddenCaseIds(ctx: TenantContext, client: Tx | typeof db =
   return (await client.case.findMany({ where: { organizationId: ctx.organizationId, NOT: vis }, select: { id: true } })).map((c) => c.id);
 }
 
+/**
+ * Apaga de textos livres (mensagens e registro do robô) o número dos processos sigilosos que esta pessoa não vê,
+ * em qualquer máscara. Devolve também os ids escondidos.
+ */
+export async function hiddenCaseRedactor(ctx: TenantContext) {
+  const hidden = await hiddenCaseIds(ctx);
+  const rows = hidden.length ? await db.case.findMany({ where: { organizationId: ctx.organizationId, id: { in: hidden } }, select: { id: true, number: true } }) : [];
+  const patterns = rows.flatMap((c) => {
+    const digits = (c.number ?? "").replace(/\D/g, "");
+    return [new RegExp(c.id, "g"), ...(digits.length >= 10 ? [new RegExp(digits.split("").join("[.\\-]?"), "g")] : [])];
+  });
+  const redact = <T extends string | null>(text: T): T => (text === null ? text : patterns.reduce<string>((t, p) => t.replace(p, "(processo restrito)"), text) as T);
+  return { hidden, redact };
+}
+
 /** Garante que o processo existe NESTE escritório, não foi excluído e é visível ao usuário. Caso contrário, "não encontrado". */
 export async function assertCaseVisible(ctx: TenantContext, caseId: string, client: Tx | typeof db = db) {
   const found = await client.case.findFirst({
@@ -58,32 +74,54 @@ export async function assertCaseVisible(ctx: TenantContext, caseId: string, clie
   return found;
 }
 
-export type CaseListFilters = {
+export type CaseListFilters = { movedFrom?: string; movedTo?: string; stillFrom?: string; stillTo?: string;
   q?: string;
   status?: (typeof import("@/modules/cases/schemas").CASE_STATUSES)[number];
   area?: string;
   departmentId?: string;
   nature?: (typeof import("@/modules/cases/schemas").CASE_NATURES)[number];
   responsibleId?: string;
+  /** Qualquer vínculo com o processo (responsável, colaborador…): é o que os cartões "meus processos" contam. */
+  memberId?: string;
+  /** Só processos sem nenhuma movimentação nos últimos N dias (cartão "Processos parados"). */
+  idleDays?: number;
   clientId?: string;
   /** 3.0-F1: "only" = só o acervo; padrão = só a carteira ativa (fora do acervo); "all" = tudo. */
   acervo?: "only" | "all";
   sort?: "asc" | "desc";
   page?: number;
+  /** Itens por página (só valores de CASE_PAGE_SIZES; outro valor cai no padrão). */
+  pageSize?: number;
   /** Visão em quadro: traz até 200 processos sem paginação. */
   board?: boolean;
+  /** Ordem escolhida no cabeçalho da lista: título ou valor da causa; "-" inverte. */
+  order?: "titulo" | "-titulo" | "valor" | "-valor";
 };
 
-export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
-  assertCan(ctx, "cases:read");
-  const page = Math.max(1, f.page ?? 1);
+/** Tamanhos de página aceitos na lista de processos. */
+export const CASE_PAGE_SIZES = [10, 20, 50, 100] as const;
+
+/** Filtros da lista de processos, com o sigilo: usados pela tela e pela exportação. */
+export async function caseListWhere(ctx: TenantContext, f: CaseListFilters): Promise<Prisma.CaseWhereInput> {
   const and: Prisma.CaseWhereInput[] = [{ organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)];
   if (f.status) and.push({ status: f.status });
   if (f.area) and.push({ area: f.area });
   if (f.departmentId) and.push({ departmentId: f.departmentId });
   if (f.nature) and.push({ nature: f.nature });
-  if (f.responsibleId) and.push({ members: { some: { userId: f.responsibleId, role: "RESPONSIBLE" } } });
+  // "nenhum" = sem responsável (é o que o cartão "Processos sem responsável" conta)
+  if (f.responsibleId === "nenhum") and.push({ members: { none: { role: "RESPONSIBLE" } } });
+  else if (f.responsibleId) and.push({ members: { some: { userId: f.responsibleId, role: "RESPONSIBLE" } } });
+  if (f.memberId) and.push({ members: { some: { userId: f.memberId } } });
+  if (f.idleDays) and.push({ NOT: { events: { some: { occurredAt: { gte: new Date(Date.now() - f.idleDays * 86_400_000) } } } } });
   if (f.clientId) and.push({ parties: { some: { clientId: f.clientId } } });
+  // "Movimentação" é andamento do tribunal (importado), o mesmo da coluna "Últ. do tribunal"
+  const range = (from?: string, to?: string) => ({ source: "IMPORTED" as const, occurredAt: { ...(from ? { gte: zonedToUtc(from, "00:00", ctx.timezone) } : {}), ...(to ? { lt: zonedToUtc(addDays(to, 1), "00:00", ctx.timezone) } : {}) } });
+  if (f.movedFrom || f.movedTo) {
+    // a ÚLTIMA movimentação cai no intervalo: tem andamento nele e nenhum depois do fim
+    and.push({ events: { some: range(f.movedFrom, f.movedTo) } });
+    if (f.movedTo) and.push({ NOT: { events: { some: range(addDays(f.movedTo, 1)) } } });
+  }
+  if (f.stillFrom || f.stillTo) and.push({ NOT: { events: { some: range(f.stillFrom, f.stillTo) } } });
   if (f.acervo === "only") and.push({ archivedAt: { not: null } });
   else if (f.acervo !== "all") and.push({ archivedAt: null });
   const q = f.q?.trim().slice(0, 80);
@@ -105,29 +143,40 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
     } else if (q.includes(".") || q.includes("-")) or.push({ number: { contains: q } });
     and.push({ OR: or });
   }
-  const where: Prisma.CaseWhereInput = { AND: and };
-  const take = f.board ? 200 : PAGE_SIZE;
-  const [total, rows] = await Promise.all([
-    db.case.count({ where }),
-    db.case.findMany({
-      where,
-      orderBy: f.acervo === "only"
-        ? [{ archivedAt: f.sort ?? "desc" }, { id: "asc" }]
-        : [{ updatedAt: "desc" }, { id: "asc" }],
-      skip: f.board ? 0 : (page - 1) * PAGE_SIZE,
-      take,
-      select: {
-        id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, preStage: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true, courtMonitoring: true,
-        parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
-        members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
-      },
-    }),
-  ]);
+  return { AND: and };
+}
+
+export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
+  assertCan(ctx, "cases:read");
+  const size = (CASE_PAGE_SIZES as readonly number[]).includes(f.pageSize ?? 0) ? (f.pageSize as number) : PAGE_SIZE;
+  let page = Number.isFinite(f.page) ? Math.min(100_000, Math.max(1, Math.trunc(f.page!))) : 1;
+  const where = await caseListWhere(ctx, f);
+  const take = f.board ? 200 : size;
+  const dir = f.order?.startsWith("-") ? "desc" as const : "asc" as const;
+  const chosen: Prisma.CaseOrderByWithRelationInput | null = f.order?.endsWith("titulo") ? { title: dir } : f.order?.endsWith("valor") ? { claimValue: { sort: dir, nulls: "last" } } : null;
+  const orderBy: Prisma.CaseOrderByWithRelationInput[] = chosen ? [chosen, { id: "asc" }] : f.acervo === "only"
+    ? [{ archivedAt: f.sort ?? "desc" }, { id: "asc" }]
+    : [{ updatedAt: "desc" }, { id: "asc" }];
+  const select = {
+    id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, preStage: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true, courtMonitoring: true,
+    parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
+    members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
+  } satisfies Prisma.CaseSelect;
+  const fetchPage = (p: number) => db.case.findMany({ where, orderBy, skip: f.board ? 0 : (p - 1) * size, take, select });
+  // contagem e página em paralelo, com os mesmos filtros; só a página pedida é lida
+  const [total, firstRows] = await Promise.all([db.case.count({ where }), fetchPage(page)]);
+  const pages = f.board ? 1 : Math.max(1, Math.ceil(total / size));
+  let rows = firstRows;
+  if (!f.board && page > pages) {
+    // página fora do intervalo (ex.: filtro encolheu a lista): mostra a última página
+    page = pages;
+    rows = await fetchPage(page);
+  }
   return {
     total,
     page,
     pageSize: take,
-    pages: f.board ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    pages,
     truncated: f.board ? total > rows.length : false,
     items: rows.map((r) => ({ ...r, responsible: r.members[0]?.user ?? null, members: undefined })),
   };
@@ -573,8 +622,16 @@ export async function listCaseOptions(ctx: TenantContext) {
     where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, status: { not: "ARCHIVED" } }, caseVisibility(ctx)] },
     orderBy: { updatedAt: "desc" },
     take: 200,
-    select: { id: true, title: true, number: true },
-  });
+    select: { id: true, title: true, number: true, ...caseClientSelect },
+  }).then((rows) => rows.map(withClient));
+}
+
+/** Cliente do escritório no processo, para o formulário preencher sozinho ao escolher o processo. */
+const caseClientSelect = {
+  parties: { where: { isOurClient: true, client: { deletedAt: null } }, orderBy: { createdAt: "asc" as const }, take: 1, select: { client: { select: { id: true, name: true } } } },
+};
+function withClient({ parties, ...c }: { id: string; title: string; number: string | null; parties: { client: { id: string; name: string } | null }[] }) {
+  return { ...c, client: parties[0]?.client ?? null };
 }
 
 /**
@@ -603,9 +660,9 @@ export async function searchCaseOptions(ctx: TenantContext, opts: { q?: string; 
     },
     orderBy: { updatedAt: "desc" },
     take: 30,
-    select: { id: true, title: true, number: true },
+    select: { id: true, title: true, number: true, ...caseClientSelect },
   });
-  return rows.map((c) => ({ id: c.id, title: c.title, number: c.number }));
+  return rows.map(withClient);
 }
 
 export async function listAssignableMembers(ctx: TenantContext) {
@@ -620,13 +677,25 @@ export async function listAssignableMembers(ctx: TenantContext) {
 
 // ---------- linha do tempo ----------
 
-export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
+/** Total de movimentações do processo (para dizer quantas ainda não estão na tela). */
+export async function countCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
+  assertCan(ctx, "cases:read");
+  await assertCaseVisible(ctx, caseId);
+  return db.caseEvent.count({ where: { caseId, organizationId: ctx.organizationId, kind: { notIn: NON_TIMELINE_KINDS }, ...(source ? { source } : {}) } });
+}
+
+/** Registros antigos de honorários: ficam no banco (e na auditoria), mas fora da linha do tempo. */
+export const NON_TIMELINE_KINDS = ["FEE_ADDED", "FEE_REMOVED"];
+export const CASE_EVENTS_PAGE = 300;
+export const CASE_EVENTS_MAX = 3000;
+
+export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC", limit: number = CASE_EVENTS_PAGE) {
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
   const events = await db.caseEvent.findMany({
-    where: { caseId, organizationId: ctx.organizationId, ...(source ? { source } : {}) },
+    where: { caseId, organizationId: ctx.organizationId, kind: { notIn: NON_TIMELINE_KINDS }, ...(source ? { source } : {}) },
     orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
-    take: 300,
+    take: Math.min(Math.max(Math.floor(limit) || CASE_EVENTS_PAGE, 1), CASE_EVENTS_MAX),
   });
   const ids = [...new Set(events.map((e) => e.createdById).filter((v): v is string => Boolean(v)))];
   const includeDocuments = can(ctx, "documents:read");

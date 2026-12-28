@@ -42,7 +42,7 @@ async function gate(ctx: TenantContext, perm: "whatsapp:read" | "whatsapp:write"
 
 async function requireEnabled(organizationId: string) {
   const s = await db.whatsappExtrasSettings.findUnique({ where: { organizationId }, select: { campaignsEnabled: true } });
-  if (!s?.campaignsEnabled) throw new ConflictError("As campanhas em massa estão desligadas. Quem administra o Chat precisa ligar a chave em Configurações do Chat.");
+  if (!s?.campaignsEnabled) throw new ConflictError("As campanhas em massa estão desligadas. Quem administra o WhatsApp precisa ligar a chave em Configurações do WhatsApp.");
 }
 
 const providerKind = async (organizationId: string, accountId: string) => (await db.whatsappAccount.findFirst({ where: { id: accountId, organizationId }, select: { provider: true } }))?.provider ?? null;
@@ -135,7 +135,7 @@ export async function cancelCampaign(ctx: TenantContext, id: string) {
   await gate(ctx, "whatsapp:write");
   const c = await db.whatsappCampaign.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { createdById: true, status: true } });
   if (!c) throw new NotFoundError("Campanha não encontrada.");
-  if (c.createdById !== ctx.userId && !can(ctx, "whatsapp:manage")) throw new ConflictError("Só quem criou ou quem gerencia o Chat pode cancelar.");
+  if (c.createdById !== ctx.userId && !can(ctx, "whatsapp:manage")) throw new ConflictError("Só quem criou ou quem gerencia o WhatsApp pode cancelar.");
   const r = await db.whatsappCampaign.updateMany({ where: { id, organizationId: ctx.organizationId, status: { in: ["DRAFT", "APPROVED", "SENDING", "PAUSED"] } }, data: { status: "CANCELED", finishedAt: new Date() } });
   if (r.count !== 1) throw new ConflictError("A campanha já terminou.");
   await audit({ action: "whatsapp.campaign_cancel", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_campaign", resourceId: id, meta: ctx.meta });

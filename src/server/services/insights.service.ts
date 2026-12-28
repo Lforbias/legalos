@@ -1,15 +1,21 @@
+import { uuidSchema } from "@/lib/validation/common";
+import { elapsedLabel, isSignatureVeryOverdue } from "@/lib/signatures/elapsed";
+import { SIGNATURE_KIND_LABEL } from "@/modules/signatures/schemas";
+import { overdueSignatures } from "./signature.service";
+import { tasksHref } from "@/lib/agenda-links";
 import { BOX_AVAILABLE } from "@/lib/box-retirement";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { addDays, dateToYmd, todayYmd, ymdToDate } from "@/lib/dates/ymd";
-import { can, type TenantContext } from "@/server/context";
+import { assertCan, can, type TenantContext } from "@/server/context";
 import { birthdaysWithin } from "@/lib/birthdays";
 import { caseVisibility } from "./case.service";
+import { CENTRAL_SOURCES } from "./central-judicial.service";
 
 /**
  * 2.0-F2: indicadores e central de alertas. Tudo é CALCULADO na hora a partir dos dados reais do escritório (sem tabela nova).
  * Cada bloco só aparece (e só consulta) se o perfil tem a permissão de leitura do módulo; processos confidenciais seguem a regra
- * de visibilidade de sempre. Nada aqui altera dados.
+ * de visibilidade de sempre. A única gravação é o "Já vi" dos andamentos, na conta de quem clicou.
  */
 
 const OPEN_TASK: ("TODO" | "IN_PROGRESS" | "WAITING")[] = ["TODO", "IN_PROGRESS", "WAITING"];
@@ -44,6 +50,8 @@ export type Indicators = {
   evolution: { months: { label: string; cases: number; clients: number | null; casesTotal: number }[]; byStatus: { status: string; count: number }[] } | null;
   perClient: { id: string; name: string; cases: number }[] | null;
   mine: { tasksOpen: number | null; tasksOverdue: number | null; deadlinesOpen: number | null; deadlinesOverdue: number | null; deadlinesNext7: number | null; notices: number | null; cases: number | null };
+  /** Mesmos números de `mine`, mas do escritório inteiro (respeitando as permissões e a visibilidade de processos). */
+  office: { tasksOpen: number | null; tasksOverdue: number | null; deadlinesOpen: number | null; deadlinesOverdue: number | null; deadlinesNext7: number | null; notices: number | null; cases: number | null };
 };
 
 export const MOVEMENT_WINDOWS = [7, 30, 60, 90] as const;
@@ -80,11 +88,11 @@ export async function getIndicators(ctx: TenantContext): Promise<Indicators> {
     canFin ? db.financeEntry.aggregate({ where: { ...s.finance, kind: "PAYABLE", dueDate: { lt: s.todayD } }, _count: { _all: true }, _sum: { amount: true, paidAmount: true } }) : null,
     canInbox ? db.courtNotice.count({ where: { ...s.notices, status: "NEW", receivedAt: { lt: new Date(s.todayD.getTime() - 2 * DAY) } } }) : null,
   ]);
-  if (tk !== null) overdue.push({ key: "tasks", label: "Tarefas atrasadas", count: tk, href: "/alertas?aba=tarefas" });
-  if (dl !== null) overdue.push({ key: "deadlines", label: "Prazos vencidos e não cumpridos", count: dl, href: "/alertas?aba=prazos" });
+  if (tk !== null) overdue.push({ key: "tasks", label: "Tarefas atrasadas", count: tk, href: tasksHref({ atrasadas: "1" }, s.today) });
+  if (dl !== null) overdue.push({ key: "deadlines", label: "Prazos vencidos e não cumpridos", count: dl, href: "/prazos?atrasados=1" });
   if (nt !== null) overdue.push({ key: "notices", label: "Publicações novas há mais de 2 dias", count: nt, href: "/alertas?aba=publicacoes" });
-  if (recv) overdue.push({ key: "receivable", label: "Honorários a receber vencidos", count: recv._count._all, amount: num(recv._sum.amount) - num(recv._sum.paidAmount), href: "/alertas?aba=financeiro" });
-  if (pay) overdue.push({ key: "payable", label: "Contas a pagar vencidas", count: pay._count._all, amount: num(pay._sum.amount) - num(pay._sum.paidAmount), href: "/alertas?aba=financeiro" });
+  if (recv) overdue.push({ key: "receivable", label: "Honorários a receber vencidos", count: recv._count._all, amount: num(recv._sum.amount) - num(recv._sum.paidAmount), href: "/financeiro/lancamentos?tipo=receber&status=vencido" });
+  if (pay) overdue.push({ key: "payable", label: "Contas a pagar vencidas", count: pay._count._all, amount: num(pay._sum.amount) - num(pay._sum.paidAmount), href: "/financeiro/lancamentos?tipo=pagar&status=vencido" });
 
   let movement: Indicators["movement"] = null;
   let evolution: Indicators["evolution"] = null;
@@ -131,30 +139,62 @@ export async function getIndicators(ctx: TenantContext): Promise<Indicators> {
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me } }) : null,
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me, dueDate: { lt: s.todayD } } }) : null,
     canDl ? db.deadline.count({ where: { ...s.deadlines, responsibleId: me, dueDate: { gte: s.todayD, lte: in7 } } }) : null,
-    canInbox ? db.courtNotice.count({ where: { ...s.notices, status: "DISTRIBUTED", assigneeId: me } }) : null,
+    canInbox ? db.courtNotice.count({ where: { ...s.notices, AND: [CENTRAL_SOURCES], status: "DISTRIBUTED", assigneeId: me } }) : null,
     canCases ? db.case.count({ where: { AND: [s.caseWhere, { status: "ACTIVE" }, { members: { some: { userId: me } } }] } }) : null,
   ]);
-  return { today: s.today, overdue, movement, evolution, perClient, mine: { tasksOpen: mTk, tasksOverdue: mTkOver, deadlinesOpen: mDl, deadlinesOverdue: mDlOver, deadlinesNext7: mDl7, notices: mNt, cases: mCases } };
+  const [oTk, oDl, oDl7, oNt] = await Promise.all([
+    canTk ? db.task.count({ where: s.tasks }) : null,
+    canDl ? db.deadline.count({ where: s.deadlines }) : null,
+    canDl ? db.deadline.count({ where: { ...s.deadlines, dueDate: { gte: s.todayD, lte: in7 } } }) : null,
+    canInbox ? db.courtNotice.count({ where: { ...s.notices, AND: [CENTRAL_SOURCES], status: "DISTRIBUTED" } }) : null,
+  ]);
+  const office = { tasksOpen: oTk, tasksOverdue: tk, deadlinesOpen: oDl, deadlinesOverdue: dl, deadlinesNext7: oDl7, notices: oNt, cases: movement?.total ?? null };
+  return { today: s.today, overdue, movement, evolution, perClient, office, mine: { tasksOpen: mTk, tasksOverdue: mTkOver, deadlinesOpen: mDl, deadlinesOverdue: mDlOver, deadlinesNext7: mDl7, notices: mNt, cases: mCases } };
 }
 
 // ───────────────────────── Central de alertas ─────────────────────────
 
+// A ordem é a das abas: o que vence vem primeiro (a primeira é a que abre); andamentos, por último, são histórico.
 export const ALERT_TABS = [
-  { key: "publicacoes", label: "Publicações" },
-  { key: "andamentos", label: "Andamentos" },
-  { key: "processos", label: "Processos" },
-  { key: "tarefas", label: "Tarefas" },
   { key: "prazos", label: "Prazos" },
+  { key: "tarefas", label: "Tarefas" },
   { key: "agenda", label: "Agenda" },
+  { key: "publicacoes", label: "Publicações" },
+  { key: "processos", label: "Processos" },
   { key: "financeiro", label: "Financeiro" },
+  { key: "assinaturas", label: "Assinaturas" },
   { key: "integracao", label: "Integrações" },
   { key: "aniversarios", label: "Aniversariantes" },
+  { key: "andamentos", label: "Andamentos" },
 ] as const;
 export type AlertTab = (typeof ALERT_TABS)[number]["key"];
 export const isAlertTab = (v: string): v is AlertTab => ALERT_TABS.some((t) => t.key === v);
 
-export type AlertItem = { id: string; title: string; sub: string | null; when: Date | string | null; whenKind: "date" | "ymd" | "datetime"; href: string; action: string; tone: "danger" | "warning" | "info" | "neutral"; badge?: string };
+export type AlertItem = { id: string; title: string; sub: string | null; when: Date | string | null; whenKind: "date" | "ymd" | "datetime"; href: string; action: string; tone: "danger" | "warning" | "info" | "neutral"; badge?: string; kase?: { id: string; title: string; number: string | null; client: { id: string; name: string } | null } };
 const LIMIT = 50;
+
+// "Já vi" nos andamentos: fica por pessoa, só pelos dias em que o andamento ainda apareceria aqui.
+async function seenAlerts(userId: string): Promise<{ prefs: Record<string, unknown>; seen: Record<string, string> }> {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { notificationPreferences: true } });
+  const prefs = (user?.notificationPreferences ?? {}) as Record<string, unknown>;
+  return { prefs, seen: (prefs.alertsSeen ?? {}) as Record<string, string> };
+}
+
+export async function markEventSeen(ctx: TenantContext, eventId: string): Promise<void> {
+  assertCan(ctx, "cases:read");
+  const id = uuidSchema.parse(eventId);
+  const { prefs, seen } = await seenAlerts(ctx.userId);
+  const cutoff = new Date(Date.now() - 8 * DAY).toISOString();
+  const alertsSeen = { ...Object.fromEntries(Object.entries(seen).filter(([, at]) => at > cutoff)), [id]: new Date().toISOString() };
+  await db.user.update({ where: { id: ctx.userId }, data: { notificationPreferences: { ...prefs, alertsSeen } } });
+}
+
+/** Andamentos dos últimos 7 dias que a pessoa pode ver e ainda não marcou como vistos. */
+async function recentEventsWhere(ctx: TenantContext) {
+  const s = scope(ctx);
+  const seen = Object.keys((await seenAlerts(ctx.userId)).seen);
+  return { organizationId: s.org, occurredAt: { gte: new Date(Date.now() - 7 * DAY) }, case: s.caseOk, ...(seen.length ? { id: { notIn: seen } } : {}) };
+}
 const STALE_DAYS = 60;
 
 function tabPermission(ctx: TenantContext, tab: AlertTab): boolean {
@@ -164,6 +204,7 @@ function tabPermission(ctx: TenantContext, tab: AlertTab): boolean {
     case "tarefas": return can(ctx, "tasks:read");
     case "prazos": case "agenda": return can(ctx, "deadlines:read");
     case "financeiro": return can(ctx, "finance:read");
+    case "assinaturas": return can(ctx, "documents:read");
     case "integracao": return can(ctx, "integrations:manage") || can(ctx, "certificates:manage") || can(ctx, "whatsapp:manage");
     case "aniversarios": return can(ctx, "clients:read");
   }
@@ -183,13 +224,11 @@ function tabParts(ctx: TenantContext, tab: AlertTab): Parts {
           .map((n) => ({ id: n.id, title: n.title, sub: [n.caseNumber, n.court].filter(Boolean).join(" · ") || null, when: n.receivedAt, whenKind: "ymd" as const, href: `/caixa-de-entrada/${n.id}`, action: "Tratar", tone: "warning" as const, badge: "Nova" })),
       };
     }
-    case "andamentos": {
-      const where = { organizationId: s.org, occurredAt: { gte: new Date(Date.now() - 7 * DAY) }, case: s.caseOk };
+    case "andamentos":
       return {
-        items: async () => (await db.caseEvent.findMany({ where, orderBy: { occurredAt: "desc" }, take: LIMIT, select: { id: true, title: true, occurredAt: true, case: { select: { id: true, title: true, number: true } } } }))
-          .map((e) => ({ id: e.id, title: e.title, sub: `${e.case.title}${e.case.number ? ` · ${e.case.number}` : ""}`, when: e.occurredAt, whenKind: "datetime" as const, href: `/processos/${e.case.id}`, action: "Abrir processo", tone: "info" as const })),
+        items: async () => (await db.caseEvent.findMany({ where: await recentEventsWhere(ctx), orderBy: { occurredAt: "desc" }, take: LIMIT, select: { id: true, title: true, occurredAt: true, case: { select: { id: true, title: true, number: true, parties: { where: { isOurClient: true, client: { deletedAt: null } }, take: 1, select: { client: { select: { id: true, name: true } } } } } } } }))
+          .map((e) => ({ id: e.id, title: e.title, sub: `${e.case.title}${e.case.number ? ` · ${e.case.number}` : ""}`, when: e.occurredAt, whenKind: "datetime" as const, href: `/processos/${e.case.id}`, action: "Abrir processo", tone: "info" as const, kase: { id: e.case.id, title: e.case.title, number: e.case.number, client: e.case.parties[0]?.client ?? null } })),
       };
-    }
     case "processos": {
       const stale = new Date(Date.now() - STALE_DAYS * DAY);
       const where = { AND: [s.caseWhere, { status: "ACTIVE" as const }, { createdAt: { lt: stale } }, { events: { none: { occurredAt: { gte: stale } } } }] };
@@ -227,11 +266,29 @@ function tabParts(ctx: TenantContext, tab: AlertTab): Parts {
           .map((f) => ({ id: f.id, title: f.description, sub: `${f.kind === "RECEIVABLE" ? "A receber" : "A pagar"} · saldo ${(num(f.amount) - num(f.paidAmount)).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`, when: f.dueDate, whenKind: "ymd" as const, href: `/financeiro/lancamentos/${f.id}`, action: "Abrir lançamento", tone: (f.dueDate < s.todayD ? "danger" : "warning") as "danger" | "warning", badge: f.dueDate < s.todayD ? "Vencido" : "Vence em breve" })),
       };
     }
+    case "assinaturas":
+      return { items: () => signatureItems(ctx) };
     case "integracao":
       return { items: async () => [] };
     case "aniversarios":
       return { items: async () => [] };
   }
+}
+
+async function signatureItems(ctx: TenantContext): Promise<AlertItem[]> {
+  const { rows } = await overdueSignatures(ctx, LIMIT);
+  const now = new Date();
+  return rows.map((r) => ({
+    id: r.id,
+    title: `${SIGNATURE_KIND_LABEL[r.kind as keyof typeof SIGNATURE_KIND_LABEL] ?? "Documento"} não assinado: ${r.title}`,
+    sub: [`Aguardando ${r.signerName}`, r.client?.name ?? r.case?.title].filter(Boolean).join(" · "),
+    when: r.sentAt,
+    whenKind: "datetime" as const,
+    href: "/assinaturas?status=overdue",
+    action: "Cobrar assinatura",
+    tone: isSignatureVeryOverdue(r, now) ? ("danger" as const) : ("warning" as const),
+    badge: `enviado ${elapsedLabel(r.sentAt, now)}`,
+  }));
 }
 
 async function integrationItems(ctx: TenantContext): Promise<AlertItem[]> {
@@ -262,7 +319,7 @@ async function tabCount(ctx: TenantContext, tab: AlertTab): Promise<number> {
   const in7 = ymdToDate(addDays(s.today, 7));
   switch (tab) {
     case "publicacoes": return db.courtNotice.count({ where: { ...s.notices, status: "NEW" } });
-    case "andamentos": return db.caseEvent.count({ where: { organizationId: s.org, occurredAt: { gte: new Date(Date.now() - 7 * DAY) }, case: s.caseOk } });
+    case "andamentos": return db.caseEvent.count({ where: await recentEventsWhere(ctx) });
     case "processos": {
       const stale = new Date(Date.now() - STALE_DAYS * DAY);
       return db.case.count({ where: { AND: [s.caseWhere, { status: "ACTIVE" }, { createdAt: { lt: stale } }, { events: { none: { occurredAt: { gte: stale } } } }] } });
@@ -270,6 +327,7 @@ async function tabCount(ctx: TenantContext, tab: AlertTab): Promise<number> {
     case "tarefas": return db.task.count({ where: { ...s.tasks, dueDate: { lt: new Date(s.todayD.getTime() + DAY) } } });
     case "prazos": return db.deadline.count({ where: { ...s.deadlines, dueDate: { lte: in7 } } });
     case "agenda": return db.agendaEvent.count({ where: { organizationId: s.org, deletedAt: null, startsAt: { gte: s.todayD, lt: new Date(s.todayD.getTime() + 3 * DAY) }, OR: [{ caseId: null }, { case: s.caseOk }] } });
+    case "assinaturas": return (await overdueSignatures(ctx, 0)).total;
     case "financeiro": return db.financeEntry.count({ where: { ...s.finance, dueDate: { lte: new Date(s.todayD.getTime() + 3 * DAY) } } });
     case "integracao": return (await integrationItems(ctx)).length;
     case "aniversarios": return (await birthdayRows(ctx)).length;

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { sourceSweep } from "@/server/audience/editorial";
 import { marketingSweep } from "@/server/audience/marketing";
+import { withJobRun } from "@/server/job-runs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 export async function POST(req: Request) {
@@ -12,8 +13,10 @@ export async function POST(req: Request) {
     !timingSafeEqual(Buffer.from(s), Buffer.from(given))
   )
     return Response.json({ error: "Não autorizado." }, { status: 401 });
-  return Response.json({
-    editorial: await sourceSweep(),
-    marketing: await marketingSweep(),
-  });
+  return Response.json(
+    await withJobRun("audience", "CRON", async () => ({
+      editorial: await sourceSweep(),
+      marketing: await marketingSweep(),
+    })),
+  );
 }

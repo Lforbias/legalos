@@ -19,3 +19,19 @@ export function syncToDriveSoon(documentId: string): void {
     // fora de requisição: fica para a rotina agendada
   }
 }
+
+/** Depois do cadastro de um cliente: cria a pasta dele sem atrasar nem derrubar o cadastro. A rotina `drive` cobre o que falhar. */
+export function ensureClientFolderSoon(clientId: string): void {
+  try {
+    after(async () => {
+      try {
+        const { ensureClientDriveFolders } = await import("./google-drive.service");
+        await ensureClientDriveFolders({ clientIds: [clientId], limit: 1 });
+      } catch (e) {
+        logger.warn("drive.client_folder_soon_failed", { clientId, error: e instanceof Error ? e.message : String(e) });
+      }
+    });
+  } catch {
+    // fora de requisição: fica para a rotina agendada
+  }
+}

@@ -383,7 +383,7 @@ O serviço `migrate` está no perfil `tools`; `docker compose build` não o reco
 - **Pronto:** caixa de atendimento `/atendimento` e configurações `/atendimento/configuracoes`, webhook assinado (`/api/whatsapp/webhook`), envio de texto/arquivo/modelo, notas, atribuição, vínculo com cliente por telefone, ausência, respostas rápidas, janela de 24 h, token cifrado (entra no `rotate-keys`), `check:prod`, `.env.example`, permissões `whatsapp:read|write|manage` (migração atualiza perfis existentes). Detalhes e limites: `docs/whatsapp.md`.
 - **Verificado:** tsc, eslint, vitest completo (470 testes em 62 arquivos), Playwright completo (33 E2E, incluindo 2 do WhatsApp em servidor próprio na porta 3101) e build, tudo contra um simulador da Graph API. **Nunca testado com a Meta real.**
 - **Não verificado:** versão vigente da Graph API, coexistência app+API, preços, revisão de app da Meta.
-- **Variáveis:** `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (16+), `WHATSAPP_API_VERSION` (padrão v21.0), `WHATSAPP_API_URL` e `WHATSAPP_ALLOW_LOCAL` (só testes).
+- **Variáveis:** `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (16+), `WHATSAPP_API_VERSION` (padrão v27.0), `WHATSAPP_API_URL` e `WHATSAPP_ALLOW_LOCAL` (só testes).
 - **Próximas fases:** tarefa/processo a partir da mensagem, resumo por IA, triagem por menu, avisos a clientes existentes, fluxo visual.
 
 ## LegalOS Chat — lugar próprio (2026-10-20)

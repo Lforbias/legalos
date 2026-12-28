@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/form";
 import { requestReviewAction, decideReviewAction } from "./review-actions";
+import { safeAction } from "@/lib/safe-action";
 
 type Review = { id: string; version: number; status: string; requestedById: string; note: string | null };
 const labels: Record<string, string> = { IN_REVIEW: "Em revisão", APPROVED: "Aprovado", CHANGES_REQUESTED: "Ajustes solicitados", SUPERSEDED: "Substituída por nova versão" };
@@ -16,7 +17,7 @@ export function ReviewPanel({ documentId, version, reviews, canWrite, userId }: 
   const run = (action: () => ReturnType<typeof requestReviewAction>) => {
     setError(undefined);
     start(async () => {
-      const result = await action();
+      const result = await safeAction(action);
       if (!result.ok) setError(result.message);
       else { setNote(""); router.refresh(); }
     });

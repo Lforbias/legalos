@@ -15,6 +15,7 @@ export type ConsolidatedHistoryRow = {
   documentId?: string;
   documentMimeType?: string;
   documentSizeBytes?: number;
+  by?: string;
 };
 
 function canPreview(mimeType?: string) {
@@ -29,7 +30,7 @@ export function ConsolidatedHistoryPanel({ items, timezone }: { items: Consolida
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(18rem,0.82fr)_minmax(0,1.55fr)]">
-      <div className="lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:pr-2">
+      <div className="lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
         {items.length === 0 ? <p className="text-sm text-muted">Sem registros.</p> : null}
         <ol className="relative space-y-2 border-l border-border pl-5">
           {items.map((item, index) => {
@@ -41,7 +42,7 @@ export function ConsolidatedHistoryPanel({ items, timezone }: { items: Consolida
                 <div className={`rounded-lg border p-3 ${isSelected ? "border-primary bg-info-bg" : "border-border bg-surface"}`}>
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge>{item.source}</Badge>
-                    <span className="text-xs text-muted">{formatDateTime(new Date(item.at), timezone)}</span>
+                    <span className="text-xs text-muted">{formatDateTime(new Date(item.at), timezone)}{item.by ? ` · por ${item.by}` : ""}</span>
                   </div>
                   <p className="mt-1 text-sm">
                     {isDocument ? (

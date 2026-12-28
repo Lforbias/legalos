@@ -2,19 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { PanelLeftClose, PanelLeftOpen, ChevronDown, MessagesSquare, X } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, ChevronDown, LayoutDashboard, MessagesSquare, X, Bot } from "lucide-react";
 import * as React from "react";
-import { DEPARTMENTS, EVOLUTION_NAV, type Department } from "@/config/evolution-navigation";
+import { ASSISTANT_HREF, ASSISTANT_PATHS, canOpenDepartment, DEPARTMENTS, departmentItems, departmentOfPath as deptOfPath, EVOLUTION_NAV, navAlias, type Department } from "@/config/evolution-navigation";
 import { NAV_ITEMS } from "@/config/navigation";
 import { useLocalStorageValue } from "@/lib/hooks/use-local-storage";
 import { cn } from "@/lib/utils";
 import { Brand } from "@/components/layout/brand";
-
-function deptOfPath(pathname: string): Department | null {
-  if (pathname === "/escritorio") return "lobby";
-  if (pathname === "/ajuda" || pathname === "/prototipos") return "administracao";
-  return EVOLUTION_NAV.find(({ href }) => pathname === href || pathname.startsWith(`${href}/`))?.department ?? null;
-}
+import { LinkPending } from "@/components/layout/link-pending";
+import { ModalDialog } from "@/components/ui/modal-dialog";
 
 export function EvolutionSidebar({
   visibleKeys,
@@ -32,44 +28,84 @@ export function EvolutionSidebar({
   onCloseMobile: () => void;
 }) {
   const pathname = usePathname();
+  const itemPath = navAlias(pathname);
   const [stored, setStored] = useLocalStorageValue("lo-evo-sidebar", "open");
   const collapsed = stored === "collapsed";
   const toggle = () => setStored(collapsed ? "open" : "collapsed");
-  const activeDept = deptOfPath(pathname);
   const additionalItems = NAV_ITEMS.filter((item) => menuKeys.includes(item.key) &&
-    ["overview", "help", "prototypes"].includes(item.key),
+    ["help", "prototypes"].includes(item.key),
   );
 
   const [selection, setSelection] = React.useState<{ pathname: string; department: Department | null }>();
+  // lembra o departamento da página anterior: Clientes está em dois menus e não deve trocar o que está aberto
+  const [current, setCurrent] = React.useState(() => ({ pathname, department: deptOfPath(pathname) }));
+  if (current.pathname !== pathname) {
+    const preferred = (selection?.pathname === current.pathname ? selection.department : null) ?? current.department;
+    setCurrent({ pathname, department: deptOfPath(pathname, preferred) });
+  }
+  const activeDept = current.pathname === pathname ? current.department : deptOfPath(pathname);
   const openDept = selection?.pathname === pathname ? selection.department : activeDept;
   React.useEffect(() => onCloseMobile(), [pathname, onCloseMobile]);
+  // no computador o menu do celular some, mas o <dialog> modal travaria a página: fecha ao alargar
+  React.useEffect(() => {
+    const wide = window.matchMedia("(min-width: 768px)");
+    const close = () => { if (wide.matches) onCloseMobile(); };
+    wide.addEventListener("change", close);
+    return () => wide.removeEventListener("change", close);
+  }, [onCloseMobile]);
 
-  const departments = (["mesa", "juridico", "atendimento", "comercial", "financeiro", "administracao"] as Department[]);
+  // departamento sem nenhuma tela para este perfil não entra no menu
+  const departments = (["juridico", "atendimento", "comercial", "financeiro", "administracao"] as Department[])
+    .filter((dept) => canOpenDepartment(dept, (n) => visibleKeys.includes(n.key)));
 
   const deptNav = (isCollapsed: boolean) => (
-    <nav aria-label="Navegação Evolution" className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
-      {/* Lobby */}
+    <nav aria-label="Navegação Evolution" className="lo-scroll-more min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-3 [@media(max-height:820px)]:space-y-0 [@media(max-height:820px)]:py-1 [@media(max-height:820px)]:[&_a]:h-8 [@media(max-height:820px)]:[&_button]:h-8">
+      {/* Início */}
       <Link
         href="/escritorio"
         aria-current={pathname === "/escritorio" ? "page" : undefined}
-        title={isCollapsed ? "Meu Escritório" : undefined}
+        title={isCollapsed ? "Início" : undefined}
         className={cn(
-          "group relative flex h-10 items-center gap-3 rounded-lg px-3 text-[13px] transition-colors",
-          activeDept === "lobby" ? "bg-surface-2 font-medium text-fg before:absolute before:bottom-2 before:left-0 before:top-2 before:w-0.5 before:rounded-full before:bg-primary" : "text-muted hover:bg-surface-2 hover:text-fg",
+          "group relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors",
+          pathname === "/escritorio" ? "bg-ink font-medium text-on-ink" : "text-muted hover:bg-surface hover:text-fg",
           isCollapsed && "justify-center px-0",
         )}
       >
-        {React.createElement(DEPARTMENTS.lobby.icon, { className: cn("h-[18px] w-[18px] shrink-0", activeDept === "lobby" ? "text-primary-text" : "text-muted group-hover:text-fg"), "aria-hidden": true })}
-        {isCollapsed ? <span className="sr-only">Lobby</span> : <span className="truncate">Lobby</span>}
+        {isCollapsed ? React.createElement(DEPARTMENTS.lobby.icon, { className: "h-[18px] w-[18px] shrink-0", "aria-hidden": true }) : null}
+        {isCollapsed ? <span className="sr-only">Início</span> : <span className="truncate">Início</span>}
+        <LinkPending className="absolute right-1.5" />
       </Link>
 
-      {additionalItems.filter((item) => item.key === "overview").map((item) => (
-        <Link key={item.key} href={item.href} aria-current={pathname === item.href ? "page" : undefined}
-          className="flex h-9 items-center gap-3 rounded-lg px-3 text-[13px] text-muted hover:bg-surface-2 hover:text-fg">
-          <item.icon className="h-4 w-4 shrink-0" aria-hidden />
-          <span className={isCollapsed ? "sr-only" : "truncate"}>Resumo do escritório</span>
-        </Link>
-      ))}
+      {/* Agenda e Clientes: usados em qualquer área, ficam fora dos departamentos */}
+      {EVOLUTION_NAV.filter((item) => item.top && visibleKeys.includes(item.key)).map((item) => {
+        const active = itemPath === item.href || itemPath.startsWith(`${item.href}/`);
+        return (
+          <Link key={item.key} href={item.href} aria-current={active ? "page" : undefined} title={isCollapsed ? item.label : undefined}
+            className={cn("relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors", active ? "bg-ink font-medium text-on-ink" : "text-muted hover:bg-surface hover:text-fg", isCollapsed && "justify-center px-0")}>
+            {isCollapsed ? <item.icon className="h-[18px] w-[18px] shrink-0" aria-hidden /> : null}
+            <span className={isCollapsed ? "sr-only" : "truncate"}>{item.label}</span>
+            <LinkPending className="absolute right-1.5" />
+          </Link>
+        );
+      })}
+
+      {visibleKeys.includes("evo-juridico-ia") || visibleKeys.includes("evo-financeiro-assistente") ? (() => {
+        const onAssistant = ASSISTANT_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+        return (
+          <Link
+            // leva a tela de onde a pessoa veio, para o assistente oferecer primeiro o que faz sentido ali
+            href={onAssistant ? ASSISTANT_HREF : `${ASSISTANT_HREF}?de=${encodeURIComponent(pathname)}`}
+            aria-current={onAssistant ? "page" : undefined}
+            title={isCollapsed ? "Assistente" : undefined}
+            data-testid="nav-assistant"
+            className={cn("relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors", onAssistant ? "bg-ink font-medium text-on-ink" : "text-muted hover:bg-surface hover:text-fg", isCollapsed && "justify-center px-0")}
+          >
+            {isCollapsed ? <Bot className="h-[18px] w-[18px] shrink-0" aria-hidden /> : null}
+            <span className={isCollapsed ? "sr-only" : "truncate"}>Assistente</span>
+            <LinkPending className="absolute right-1.5" />
+          </Link>
+        );
+      })() : null}
 
       {menuKeys.includes("cowork") ? (
         <Link
@@ -78,28 +114,35 @@ export function EvolutionSidebar({
           title={isCollapsed ? "Cowork" : undefined}
           data-testid="nav-cowork"
           className={cn(
-            "group relative flex h-10 items-center gap-3 rounded-lg px-3 text-[13px] transition-colors",
-            pathname === "/cowork" || pathname.startsWith("/cowork/") ? "bg-surface-2 font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
+            "group relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors",
+            pathname === "/cowork" || pathname.startsWith("/cowork/") ? "bg-ink font-medium text-on-ink" : "text-muted hover:bg-surface hover:text-fg",
             isCollapsed && "justify-center px-0",
           )}
         >
-          <MessagesSquare className="h-[18px] w-[18px] shrink-0" aria-hidden />
+          {isCollapsed ? <MessagesSquare className="h-[18px] w-[18px] shrink-0" aria-hidden /> : null}
           {isCollapsed ? <span className="sr-only">Cowork</span> : <span className="flex-1 truncate">Cowork</span>}
-          {!isCollapsed && coworkBadge > 0 ? <span title={`${coworkBadge} mensagens não lidas`} className="rounded-full bg-primary/10 px-1.5 text-[11px] tabular-nums text-primary-text" data-testid="nav-cowork-badge">{coworkBadge}</span> : null}
+          {!isCollapsed && coworkBadge > 0 ? <span title={`${coworkBadge} mensagens não lidas`} className="rounded-full px-1.5 text-xs font-semibold tabular-nums text-primary" data-testid="nav-cowork-badge">{coworkBadge}</span> : null}
+          <LinkPending className="absolute right-1.5" />
         </Link>
       ) : null}
 
-      {!isCollapsed && <div className="!mt-4 px-3 text-[11px] font-semibold uppercase tracking-wider text-muted/70">Departamentos</div>}
+      {!isCollapsed && <div className="!mt-4 [@media(max-height:820px)]:!mt-2 px-3 text-xs font-semibold uppercase tracking-wider text-muted">Departamentos</div>}
 
       {departments.map((dept) => {
         const info = DEPARTMENTS[dept];
         const isActive = activeDept === dept;
         const subs = [
-          ...EVOLUTION_NAV.filter((n) => n.department === dept && n.key !== `evo-${dept}` && visibleKeys.includes(n.key)),
-          ...additionalItems.filter((item) => item.key !== "overview" && deptOfPath(item.href) === dept),
+          ...departmentItems(dept).filter((n) => visibleKeys.includes(n.key)),
+          ...additionalItems.filter((item) => deptOfPath(item.href) === dept),
         ];
         const isOpen = !isCollapsed && openDept === dept;
-        const Icon = info.icon;
+        const overviewHref = EVOLUTION_NAV.find((n) => n.key === `evo-${dept}`)?.href ?? `/escritorio/${dept}`;
+        const subActive = (href: string) => itemPath === href || (
+          itemPath.startsWith(`${href}/`) &&
+          !subs.some((other) => other.href.startsWith(`${href}/`) && (itemPath === other.href || itemPath.startsWith(`${other.href}/`)))
+        );
+        // Tela que não está no menu (ex.: Cadastros do financeiro) marca a "Visão geral" do departamento.
+        const overviewActive = pathname === overviewHref || (deptOfPath(pathname) === dept && itemPath.startsWith(`${overviewHref}/`) && !subs.some((s) => subActive(s.href)));
         return (
           <div key={dept}>
             <button
@@ -111,8 +154,8 @@ export function EvolutionSidebar({
               title={isCollapsed ? info.name : undefined}
               aria-expanded={isOpen}
               className={cn(
-                "group relative flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[13px] transition-colors",
-                isActive ? "bg-surface-2 font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
+                "group relative flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm transition-colors",
+                isActive ? "bg-ink font-medium text-on-ink" : "text-muted hover:bg-surface hover:text-fg",
                 isCollapsed && "justify-center px-0",
               )}
             >
@@ -120,14 +163,17 @@ export function EvolutionSidebar({
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: info.color }} aria-hidden />
               </span>
               {isCollapsed ? (
-                <span className="sr-only">{info.name}</span>
+                <span className="sr-only">{info.name}{dept === "atendimento" && chatBadge > 0 ? `, ${chatBadge === 1 ? "1 mensagem não lida" : `${chatBadge} mensagens não lidas`}` : ""}</span>
               ) : (
                 <>
-                  <span className="flex-1 truncate text-left">{info.name}</span>
+                  <span className="flex-1 text-left leading-tight">{info.name}</span>
                   {dept === "atendimento" && chatBadge > 0 && (
-                    <span aria-hidden="true" title={`${chatBadge} mensagens não lidas`} className="rounded-full bg-primary/10 px-1.5 text-[11px] tabular-nums text-primary-text">{chatBadge}</span>
+                    <span title={`${chatBadge} mensagens não lidas`} className="rounded-full px-1.5 text-xs font-semibold tabular-nums text-primary">
+                      <span aria-hidden="true">{chatBadge}</span>
+                      <span className="sr-only">, {chatBadge === 1 ? "1 mensagem não lida" : `${chatBadge} mensagens não lidas`}</span>
+                    </span>
                   )}
-                  <ChevronDown aria-hidden className={cn("h-3.5 w-3.5 transition-transform", isOpen && "rotate-180")} />
+                  <ChevronDown aria-hidden className={cn("h-3.5 w-3.5 opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100", isOpen && "rotate-180 opacity-100")} />
                 </>
               )}
             </button>
@@ -135,34 +181,33 @@ export function EvolutionSidebar({
             {isOpen && (
               <div className="ml-4 space-y-0.5 border-l border-border pl-2 pt-1">
                 <Link
-                  href={`/escritorio/${dept}`}
-                  aria-current={pathname === `/escritorio/${dept}` ? "page" : undefined}
+                  href={overviewHref}
+                  aria-current={overviewActive ? "page" : undefined}
                   className={cn(
-                    "flex h-9 items-center gap-3 rounded-lg px-3 text-[12px] transition-colors",
-                    pathname === `/escritorio/${dept}` ? "bg-surface-2 font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
+                    "relative flex h-9 items-center gap-3 rounded-lg px-3 text-[12px] transition-colors",
+                    overviewActive ?"bg-surface-2 font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
                   )}
                 >
-                  <Icon className="h-[16px] w-[16px] shrink-0 text-muted" aria-hidden />
+                  <LayoutDashboard className="h-[16px] w-[16px] shrink-0 text-muted" aria-hidden />
                   <span className="truncate">Visão geral</span>
+                  <LinkPending className="absolute right-1.5" />
                 </Link>
                 {subs.map((item) => {
                   const SubIcon = item.icon;
-                  const active = pathname === item.href || (
-                    pathname.startsWith(`${item.href}/`) &&
-                    !subs.some((other) => other.href.startsWith(`${item.href}/`) && (pathname === other.href || pathname.startsWith(`${other.href}/`)))
-                  );
+                  const active = subActive(item.href);
                   return (
                     <Link
                       key={item.key}
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "flex h-9 items-center gap-3 rounded-lg px-3 text-[12px] transition-colors",
+                        "relative flex h-9 items-center gap-3 rounded-lg px-3 text-[12px] transition-colors",
                         active ? "bg-surface-2 font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
                       )}
                     >
                       <SubIcon className="h-[16px] w-[16px] shrink-0 text-muted" aria-hidden />
                       <span className="truncate">{item.label}</span>
+                      <LinkPending className="absolute right-1.5" />
                     </Link>
                   );
                 })}
@@ -178,15 +223,14 @@ export function EvolutionSidebar({
     <>
       <aside
         className={cn(
-          "hidden shrink-0 flex-col border-r border-border/80 bg-surface transition-[width] duration-200 md:flex",
-          collapsed ? "w-[68px]" : "w-[252px]",
+          "hidden shrink-0 flex-col border-r border-border/80 bg-bg transition-[width] duration-200 md:flex",
+          collapsed ? "w-[68px]" : "w-[232px]",
         )}
       >
-        <div className={cn("flex h-16 items-center border-b border-border/80 px-4", collapsed ? "justify-center" : "justify-between")}>
-          <Link href="/escritorio" aria-label="Meu Escritório">
+        <div className={cn("flex h-16 items-center px-4", collapsed ? "justify-center" : "justify-between")}>
+          <Link href="/escritorio" aria-label="Início">
             <Brand compact={collapsed} />
           </Link>
-          {!collapsed && <span className="rounded-md bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">Evolution</span>}
         </div>
 
         {deptNav(collapsed)}
@@ -196,7 +240,7 @@ export function EvolutionSidebar({
             type="button"
             onClick={toggle}
             aria-label={collapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
-            className={cn("flex h-9 w-full cursor-pointer items-center gap-3 rounded-md px-2.5 text-[13px] text-muted hover:bg-surface-2 hover:text-fg", collapsed && "justify-center px-0")}
+            className={cn("flex h-9 w-full cursor-pointer items-center gap-3 rounded-md px-2.5 text-sm text-muted hover:bg-surface-2 hover:text-fg", collapsed && "justify-center px-0")}
           >
             {collapsed ? <PanelLeftOpen className="h-[18px] w-[18px]" aria-hidden /> : <PanelLeftClose className="h-[18px] w-[18px]" aria-hidden />}
             {collapsed ? null : <span>Recolher</span>}
@@ -205,9 +249,8 @@ export function EvolutionSidebar({
       </aside>
 
       {mobileOpen ? (
-        <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-          <button type="button" aria-label="Fechar menu" className="absolute inset-0 cursor-default bg-black/60" onClick={onCloseMobile} />
-          <aside className="lo-pop absolute inset-y-0 left-0 flex w-72 flex-col border-r border-border bg-surface">
+        <ModalDialog label="Menu" onClose={onCloseMobile} className="lo-pop m-0 h-dvh max-h-none w-72 max-w-[calc(100vw-3rem)] border-r border-border bg-surface p-0 text-fg backdrop:bg-black/60 md:hidden">
+          <div className="flex h-full flex-col [--scroll-bg:var(--surface)]">
             <div className="flex h-14 items-center justify-between border-b border-border px-3">
               <Brand />
               <button type="button" aria-label="Fechar menu" onClick={onCloseMobile} className="cursor-pointer rounded-md p-2 text-muted hover:bg-surface-2">
@@ -215,8 +258,8 @@ export function EvolutionSidebar({
               </button>
             </div>
             {deptNav(false)}
-          </aside>
-        </div>
+          </div>
+        </ModalDialog>
       ) : null}
     </>
   );

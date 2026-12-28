@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import { formatMoneyBR } from "@/lib/validation/money";
@@ -9,7 +10,7 @@ import { useRun } from "@/modules/kanban/use-run";
 import { ReasonAction } from "./reason-action";
 import { cancelInvoiceAction, issueInvoiceAction, setBoletoAction } from "./invoice-actions";
 
-export type ToBillGroup = { clientId: string; clientName: string; total: string; items: { id: string; description: string; amount: string; due: string; installment: string | null }[] };
+export type ToBillGroup = { clientId: string; clientName: string; total: string; items: { id: string; description: string; amount: string; due: string; overdue: boolean; installment: string | null }[] };
 
 export function ToBillList({ groups, canWrite }: { groups: ToBillGroup[]; canWrite: boolean }) {
   const [sel, setSel] = React.useState<Record<string, Set<string>>>({});
@@ -33,14 +34,23 @@ export function ToBillList({ groups, canWrite }: { groups: ToBillGroup[]; canWri
           <section key={g.clientId} className="p-4" aria-label={g.clientName}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-medium">{g.clientName}</h3>
-              <span className="text-xs text-muted tabular-nums">{formatMoneyBR(g.total)} a faturar</span>
+              <span className="flex flex-wrap items-center gap-3">
+                <span className="text-xs text-muted tabular-nums">{formatMoneyBR(g.total)} a faturar</span>
+                {canWrite && g.items.length > 1 ? (
+                  <label className="flex items-center gap-1.5 text-xs">
+                    <input type="checkbox" aria-label={`Marcar todos de ${g.clientName}`} checked={chosen.size === g.items.length} onChange={(e) => setSel((s) => ({ ...s, [g.clientId]: new Set(e.target.checked ? g.items.map((i) => i.id) : []) }))} />
+                    Marcar todos
+                  </label>
+                ) : null}
+              </span>
             </div>
             <ul className="mt-2 space-y-1">
               {g.items.map((i) => (
-                <li key={i.id} className="flex items-center gap-2 text-sm">
+                <li key={i.id} className="flex items-start gap-2 text-sm sm:items-center">
                   {canWrite ? <input type="checkbox" aria-label={`Incluir ${i.description}`} checked={chosen.has(i.id)} onChange={() => toggle(g.clientId, i.id)} /> : null}
-                  <span className="min-w-0 flex-1 truncate">{i.description}{i.installment ? ` (${i.installment})` : ""}</span>
-                  <span className="text-xs text-muted">vence {i.due}</span>
+                  <span className="min-w-0 flex-1 break-words">{i.description}{i.installment ? ` (${i.installment})` : ""}<span className="block text-xs text-muted sm:hidden">{i.due}</span></span>
+                  {i.overdue ? <Badge tone="danger">Vencido</Badge> : null}
+                  <span className="text-xs text-muted max-sm:hidden">{i.due}</span>
                   <span className="tabular-nums">{formatMoneyBR(i.amount)}</span>
                 </li>
               ))}
@@ -49,7 +59,7 @@ export function ToBillList({ groups, canWrite }: { groups: ToBillGroup[]; canWri
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Input className="max-w-xs" aria-label="Observação da fatura" placeholder="Observação (opcional)" maxLength={500} value={notes[g.clientId] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [g.clientId]: e.target.value }))} />
                 <Button size="sm" loading={pending} disabled={chosen.size === 0} onClick={() => run(() => issueInvoiceAction({ clientId: g.clientId, entryIds: [...chosen], notes: notes[g.clientId] }), "Fatura emitida.", () => setSel((s) => ({ ...s, [g.clientId]: new Set() })))}>
-                  Emitir fatura ({chosen.size})
+                  {chosen.size ? `Emitir fatura (${chosen.size})` : "Marque os itens para emitir"}
                 </Button>
               </div>
             ) : null}

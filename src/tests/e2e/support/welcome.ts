@@ -67,5 +67,5 @@ export async function completeWelcomeOnboarding(page: Page, officeName: string, 
   await page.getByLabel("Nome do escritório", { exact: true }).fill(officeName);
   await expect(create).toBeEnabled();
   await create.click();
-  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/);
+  await expect(page).toHaveURL(/\/escritorio\?visao=escritorio/);
 }

@@ -75,6 +75,7 @@ export function AstreaBackupForm() {
                   ))
                 ))}
                 {report.naoImportado.map((line) => <li key={line}>{line}</li>)}
+                {report.equipe && (report.equipe.vinculosCriados > 0 || report.equipe.contasCriadas > 0) ? <li>Equipe: {report.equipe.vinculosCriados} {report.dryRun ? "pessoas entrariam" : "pessoas adicionadas"} no escritório ({report.equipe.contasCriadas} contas novas, sem senha até o convite).</li> : null}
                 {report.usuariosSemVinculo > 0 ? <li>{report.usuariosSemVinculo} usuários do Astrea sem vínculo na equipe.</li> : null}
               </ul>
             </details>

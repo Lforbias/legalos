@@ -35,3 +35,13 @@ describe("prazo com feriados forenses", () => {
     expect(s).toMatchObject({ days: 15, countType: "BUSINESS", kind: "Contestação" });
   });
 });
+
+describe("sugestão de ato em decisão de recurso", () => {
+  it("não sugere contestação quando a publicação é um acórdão que a menciona", () => {
+    const s = deadlineSuggestion("ACÓRDÃO. Apelação cível. A ré apresentou contestação. Negaram provimento ao recurso.", { court: "TRF3" });
+    expect(s.kind).not.toBe("Contestação");
+  });
+  it("continua sugerindo contestação na citação", () => {
+    expect(deadlineSuggestion("Fica a parte ré citada para apresentar contestação.", { court: "TJSP" }).kind).toBe("Contestação");
+  });
+});

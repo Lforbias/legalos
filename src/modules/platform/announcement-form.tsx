@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import type { AnnouncementPreview } from "@/server/services/announcement.service";
 import { previewAnnouncementAction, sendAnnouncementAction } from "./developer-actions";
+import { plural } from "@/lib/format/plural";
 
 type Msg = { tone: "error" | "success"; text: string } | null;
 const errText = (r: { message?: string; fieldErrors?: Record<string, string[] | undefined> }) => (r.fieldErrors ? Object.values(r.fieldErrors).flat().filter(Boolean).join(" ") : "") || r.message || "Não foi possível concluir.";
@@ -30,7 +31,7 @@ export function AnnouncementForm({ orgs }: { orgs: { id: string; name: string }[
     if (!preview) return;
     const r = await sendAnnouncementAction(input, preview.recipients);
     if (r.ok && r.data) {
-      setMsg({ tone: "success", text: `Enviado a ${r.data.recipients} pessoa(s): ${r.data.inApp} no sistema, ${r.data.pushSent} no celular${r.data.pushFailed ? ` (${r.data.pushFailed} aparelho(s) recusaram)` : ""}.` });
+      setMsg({ tone: "success", text: `Enviado a ${r.data.recipients} ${plural(r.data.recipients, "pessoa", "pessoas")}: ${r.data.inApp} no sistema, ${r.data.pushSent} no celular${r.data.pushFailed ? ` (${r.data.pushFailed} ${plural(r.data.pushFailed, "aparelho", "aparelhos")} ${plural(r.data.pushFailed, "recusou", "recusaram")})` : ""}.` });
       setPreview(null);
       setV((x) => ({ ...x, title: "", body: "", link: "" }));
     } else setMsg({ tone: "error", text: errText(r) });
@@ -58,7 +59,7 @@ export function AnnouncementForm({ orgs }: { orgs: { id: string; name: string }[
         <Button variant="secondary" loading={pending} onClick={check} data-testid="ann-check">Conferir quem recebe</Button>
         {preview ? (
           <>
-            <span className="text-sm" data-testid="ann-preview">{preview.recipients} pessoa(s){v.viaPush ? `, ${preview.devices} aparelho(s) com aviso ativado` : ""}.{v.viaPush && !preview.pushConfigured ? " Chaves de aviso não configuradas no servidor." : ""}</span>
+            <span className="text-sm" data-testid="ann-preview">{preview.recipients} {plural(preview.recipients, "pessoa", "pessoas")}{v.viaPush ? `, ${preview.devices} ${plural(preview.devices, "aparelho", "aparelhos")} com aviso ativado` : ""}.{v.viaPush && !preview.pushConfigured ? " Chaves de aviso não configuradas no servidor." : ""}</span>
             <Button loading={pending} onClick={send} data-testid="ann-send">Enviar para {preview.recipients}</Button>
           </>
         ) : null}

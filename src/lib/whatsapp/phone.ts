@@ -35,8 +35,18 @@ export function phoneCandidates(waId: string): string[] {
   return [...out];
 }
 
+/**
+ * Formas com que o MESMO celular brasileiro aparece como conversa (com e sem o nono dígito), sempre com 55.
+ * A primeira é o próprio número. Estrangeiros e `lid:` só casam exatamente.
+ */
+export function waIdVariants(waId: string): string[] {
+  if (!/^55\d{10,11}$/.test(waId)) return [waId];
+  return phoneCandidates(waId).filter((c) => /^55\d{10,11}$/.test(c));
+}
+
 export function formatWaId(waId: string): string {
   if (waId.startsWith("lid:")) return `Contato sem telefone visível (…${onlyDigits(waId).slice(-4)})`;
+  if (waId.startsWith("bsuid:")) return "Contato sem telefone visível";
   const d = onlyDigits(waId);
   if (d.startsWith("55") && (d.length === 13 || d.length === 12)) {
     const ddd = d.slice(2, 4);

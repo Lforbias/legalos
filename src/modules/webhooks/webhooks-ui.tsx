@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -15,6 +16,7 @@ export type DeliveryView = { id: string; endpoint: string; eventType: string; st
 const DELIVERY = { PENDING: ["warning", "Pendente"], SUCCEEDED: ["success", "Entregue"], FAILED: ["warning", "Falhou"] } as const;
 
 export function WebhookList({ items, deliveries, eventLabels }: { items: WebhookView[]; deliveries: DeliveryView[]; eventLabels: Record<string, string> }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [msg, setMsg] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [pending, start] = React.useTransition();
@@ -65,8 +67,8 @@ export function WebhookList({ items, deliveries, eventLabels }: { items: Webhook
             <Button
               variant="danger"
               loading={pending}
-              onClick={() => {
-                if (!window.confirm("Remover este webhook? Entregas pendentes serão canceladas.")) return;
+              onClick={async () => {
+                if (!(await confirm.ask("Remover este webhook?", "Remover webhook", "Entregas pendentes serão canceladas."))) return;
                 start(async () => {
                   const r = await deleteWebhookAction(w.id);
                   setMsg(r.ok ? null : { tone: "error", text: r.message ?? "Não foi possível remover (exige 2FA ativo)." });
@@ -116,6 +118,7 @@ export function WebhookList({ items, deliveries, eventLabels }: { items: Webhook
           </ul>
         </div>
       ) : null}
+      {confirm.dialog}
     </div>
   );
 }

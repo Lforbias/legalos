@@ -36,9 +36,45 @@ export function birthdayText(clientName: string, orgName: string): string {
   return `Olá, ${firstName(clientName)}! A equipe do ${orgName} deseja a você um feliz aniversário, com muita saúde e alegria. Um abraço!`;
 }
 
-export function caseText(clientName: string, orgName: string, caseLabel: string, lastEvent: { title: string; date: string } | null): string {
-  const last = lastEvent ? ` A última movimentação foi em ${lastEvent.date}: ${lastEvent.title}.` : "";
-  return `Olá, ${firstName(clientName)}! Aqui é da equipe do ${orgName}. Passando para falar sobre o seu processo ${caseLabel}.${last} Qualquer dúvida, é só responder esta mensagem.`;
+/** Nome da ação sem número de processo (CNJ, número antigo ou qualquer sequência longa): o título é livre e costuma trazê-lo. */
+export function clientActionName(title: string, numbers: (string | null)[] = []): string {
+  let t = title;
+  for (const n of numbers) if (n?.trim()) t = t.split(n.trim()).join(" ");
+  t = t
+    .replace(/\d{3,7}-?\d{2}\.?\d{4}\.?\d\.?\d{2}\.?\d{4}/g, " ")
+    .replace(/\d[\d./-]{5,}\d/g, " ")
+    .replace(/(?<!\p{L})(autos|processo)?\s*(n[º°]\.?|n\.º|n[uú]mero)(?!\p{L})/giu, " ")
+    .replace(/\(\s*\)|\[\s*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s\-–—:|/,.]+|[\s\-–—:|/,.]+$/g, "");
+  return /^(processo|autos|caso)?$/i.test(t) ? "" : t;
+}
+
+export type CaseMessageInfo = {
+  /** Nome da ação, já sem números. */
+  action: string;
+  judicial: boolean;
+  status: "ACTIVE" | "SUSPENDED" | "ARCHIVED" | "CLOSED";
+  phase: string | null;
+  /** Só texto que um advogado aprovou para o cliente (andamento em linguagem simples). Nunca registro interno. */
+  update: { text: string; date: string } | null;
+  hearing: { date: string; time: string | null } | null;
+};
+
+const STATUS_TEXT: Record<CaseMessageInfo["status"], string> = { ACTIVE: "está em andamento", SUSPENDED: "está suspenso no momento", ARCHIVED: "está arquivado", CLOSED: "está encerrado" };
+
+export function caseText(clientName: string, orgName: string, info: CaseMessageInfo): string {
+  const thing = info.judicial ? "processo" : "caso";
+  const parts = [
+    `Olá, ${firstName(clientName)}! Aqui é da equipe do ${orgName}.`,
+    `Sobre ${info.action ? `o seu ${thing} “${info.action}”` : `o seu ${thing}`}: ele ${STATUS_TEXT[info.status]}${info.phase?.trim() ? `, na fase de ${info.phase.trim()}` : ""}.`,
+  ];
+  if (info.update) parts.push(`Última novidade (${info.update.date}): ${info.update.text.trim().replace(/[.\s]*$/, "")}.`);
+  if (info.status === "ACTIVE" || info.status === "SUSPENDED") {
+    parts.push(info.hearing ? `Próximo passo: audiência em ${info.hearing.date}${info.hearing.time ? ` às ${info.hearing.time}` : ""}.` : "Ainda não há data marcada para o próximo passo; avisamos assim que houver.");
+  }
+  parts.push("Qualquer dúvida, é só responder esta mensagem.");
+  return parts.join(" ");
 }
 
 /** Clientes do processo que podem receber mensagem, cada um com o texto sugerido. Respeita a visibilidade do processo. */
@@ -48,11 +84,25 @@ export async function caseMessageTargets(ctx: TenantContext, caseId: string, org
   const ids = [...new Set(c.parties.filter((p) => p.isOurClient && p.clientId).map((p) => p.clientId!))];
   if (!ids.length) return [];
   const clients = await db.client.findMany({ where: { id: { in: ids }, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, name: true, phone: true } });
-  const last = await db.caseEvent.findFirst({ where: { caseId, organizationId: ctx.organizationId }, orderBy: { occurredAt: "desc" }, select: { title: true, occurredAt: true } });
-  const label = c.number ?? c.legacyNumber ?? c.title;
-  const lastEvent = last ? { title: last.title, date: new Intl.DateTimeFormat("pt-BR", { timeZone: ctx.timezone, dateStyle: "short" }).format(last.occurredAt) } : null;
+  const [update, hearings] = await Promise.all([
+    db.portalUpdate.findFirst({ where: { caseId, organizationId: ctx.organizationId, status: "APPROVED" }, orderBy: { approvedAt: "desc" }, select: { plainText: true, approvedAt: true, createdAt: true } }),
+    db.agendaEvent.findMany({ where: { caseId, organizationId: ctx.organizationId, deletedAt: null, kind: "HEARING", outcome: null, status: { notIn: ["DONE", "CANCELED"] }, startsAt: { gte: new Date() } }, orderBy: { startsAt: "asc" }, take: 20, select: { startsAt: true, allDay: true, clientId: true } }),
+  ]);
+  const date = (d: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: ctx.timezone, dateStyle: "short" }).format(d);
+  const base = {
+    action: clientActionName(c.title, [c.number, c.legacyNumber]),
+    judicial: Boolean(c.number),
+    status: c.status,
+    phase: c.phase,
+    update: update ? { text: update.plainText, date: date(update.approvedAt ?? update.createdAt) } : null,
+  };
   const out: ClientMessageTarget[] = [];
-  for (const cl of clients) out.push({ clientId: cl.id, name: cl.name, blockedReason: await availability(ctx, cl.phone), suggested: caseText(cl.name, orgName, label, lastEvent) });
+  for (const cl of clients) {
+    // audiência marcada para outro cliente do mesmo processo não entra na mensagem deste
+    const h = hearings.find((e) => !e.clientId || e.clientId === cl.id);
+    const hearing = h ? { date: date(h.startsAt), time: h.allDay ? null : new Intl.DateTimeFormat("pt-BR", { timeZone: ctx.timezone, timeStyle: "short" }).format(h.startsAt) } : null;
+    out.push({ clientId: cl.id, name: cl.name, blockedReason: await availability(ctx, cl.phone), suggested: caseText(cl.name, orgName, { ...base, hearing }) });
+  }
   return out;
 }
 
@@ -63,7 +113,7 @@ export async function clientMessageTarget(ctx: TenantContext, clientId: string, 
   return { clientId: cl.id, name: cl.name, blockedReason: await availability(ctx, cl.phone), suggested: kind === "birthday" ? birthdayText(cl.name, orgName) : `Olá, ${firstName(cl.name)}! Aqui é da equipe do ${orgName}. ` };
 }
 
-export type SendSource = "case" | "client" | "birthday";
+export type SendSource = "case" | "client" | "birthday" | "task" | "pending";
 
 export async function sendToClient(ctx: TenantContext, raw: unknown, source: SendSource = "client") {
   assertCan(ctx, "whatsapp:write");

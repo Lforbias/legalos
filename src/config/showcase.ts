@@ -14,7 +14,7 @@ export type ModuleShot = { id: string; label: string; image: string; alt: string
 
 const ALL_MODULES: ModuleShot[] = [
   {
-    id: "processos", label: "Processos", image: "/produto/processo.webp", alt: "Tela de um processo no LegalOS com dados, vínculos e conversa de WhatsApp",
+    id: "processos", label: "Processos", image: "/produto/processo.webp", alt: "Tela de um processo no LegalOS com dados do cliente, do processo e próximas atividades",
     title: "Cada processo, com tudo o que importa num lugar só",
     text: "Dados, partes, linha do tempo, prazos, tarefas e documentos, ligados ao cliente e à conversa de WhatsApp daquele caso.",
     points: ["Número CNJ validado pelo dígito verificador", "Registro de andamentos do processo", "Compartilhamento opcional com o portal do cliente, só do que você marcar", "Processos sigilosos visíveis apenas a quem tem acesso"],
@@ -101,7 +101,7 @@ const ALL_MODULES: ModuleShot[] = [
 
 export const SPACES = [
   { name: "Gestão do escritório", tone: "#7C8CFF", text: "A gestão do escritório: clientes, processos, tarefas, prazos, agenda, documentos, financeiro, CRM e relatórios.", items: ["Clientes e processos", "Tarefas, prazos e agenda", "Financeiro e relatórios", "Portal do cliente"] },
-  { name: "Atendimento", tone: "#e0a800", text: "WhatsApp ligado à rotina jurídica e caixa de e-mail compartilhada, com configuração por escritório.", items: ["Filas, etiquetas, macros e listas salvas", "Copiloto com revisão humana", "Campanhas com aprovação e agendamento", "E-mail IMAP/SMTP e respostas em texto"] },
+  { name: "Atendimento", tone: "#e0a800", text: "WhatsApp ligado à rotina jurídica e caixa de e-mail compartilhada, com configuração por escritório.", items: ["Filas, etiquetas, macros e listas salvas", "Copiloto pós-atendimento com revisão humana", "Campanhas com aprovação e agendamento", "E-mail IMAP/SMTP e respostas em texto"] },
 ] as const;
 
 /** A RUTE já está disponível (6.0). Nasce desligada em cada escritório. */

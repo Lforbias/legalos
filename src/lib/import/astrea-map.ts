@@ -9,7 +9,9 @@ export type Row = Record<string, string>;
 /** O Astrea exporta "null" como texto em alguns campos. */
 export function clean(v: string | undefined): string {
   const t = (v ?? "").trim();
-  return t.toLowerCase() === "null" ? "" : t;
+  // O Astrea grava "null" e "ttcBlank" (marcador interno de campo vazio) em vez de deixar a célula em branco.
+  const k = t.toLowerCase();
+  return k === "null" || k === "ttcblank" ? "" : t;
 }
 
 export function splitList(v: string | undefined): string[] {
@@ -68,6 +70,10 @@ export type ClientDraft = {
   email: string | null;
   phone: string | null;
   birthDate: string | null;
+  rg: string | null;
+  maritalStatus: string | null;
+  nationality: string | null;
+  profession: string | null;
   notes: string | null;
   addressZip: string | null;
   addressStreet: string | null;
@@ -97,7 +103,9 @@ export function mapContact(r: Row): ClientDraft | null {
   const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw) && emailRaw.length <= 254 ? emailRaw : null;
   let phone: string | null = null;
   for (const p of splitList(r["Número dos telefones"])) {
-    const d = onlyDigits(p);
+    let d = onlyDigits(p);
+    // O Astrea grava o número com um zero na frente (ex.: 05511930083376); sem ele são 13 dígitos válidos.
+    if (d.length === 14 && d.startsWith("0")) d = d.slice(1);
     if ([10, 11, 12, 13].includes(d.length)) {
       phone = d;
       break;
@@ -114,11 +122,7 @@ export function mapContact(r: Row): ClientDraft | null {
     const t = clean(v);
     if (t) extra.push(`${label}: ${t}`);
   };
-  add("RG", r["RG"]);
-  add("Estado civil", r["Estado civil"]);
-  add("Nacionalidade", r["Nacionalidade"]);
   add("Naturalidade", r["Naturalidade"]);
-  add("Profissão", r["Ocupação"]);
   add("Mãe", r["Nome da mãe"]);
   add("Pai", r["Nome do pai"]);
   add("Título de eleitor", r["Título de eleitor"] || r["Titulo"]);
@@ -136,6 +140,11 @@ export function mapContact(r: Row): ClientDraft | null {
     email,
     phone,
     birthDate,
+    // Só pessoa física: RG, estado civil, nacionalidade e profissão vão para os campos próprios (não mais para as observações).
+    rg: type === "PERSON" && clean(r["RG"]) ? truncate(clean(r["RG"]), 30) : null,
+    maritalStatus: type === "PERSON" && clean(r["Estado civil"]) ? truncate(clean(r["Estado civil"]), 40) : null,
+    nationality: type === "PERSON" && clean(r["Nacionalidade"]) ? truncate(clean(r["Nacionalidade"]), 60) : null,
+    profession: type === "PERSON" && clean(r["Ocupação"]) ? truncate(clean(r["Ocupação"]), 100) : null,
     notes: notes ? truncate(notes, 4000) : null,
     addressZip: zip.length === 8 ? zip : null,
     addressStreet: first(r["Ruas"]) ? truncate(first(r["Ruas"]), 200) : null,
@@ -266,15 +275,23 @@ export type TaskDraft = {
   assigneeCode: string;
 };
 
+/** Título curto para listas: no máximo `max` caracteres, cortando em palavra inteira (o texto completo vai para a descrição). */
+export function shortTitle(text: string, max = 100): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const base = /\s/.test(cut) ? cut.replace(/\s+\S*$/, "") : text.slice(0, max - 3);
+  return `${base.trimEnd()}…`;
+}
+
 export function mapTask(r: Row): TaskDraft | null {
   const externalId = clean(r["Código"]);
   const text = clean(r["Descrição"]);
   if (!externalId || !text) return null;
   const firstLine = text.split(/\r?\n/)[0]!.trim();
-  const title = truncate(firstLine || text, 200);
+  const title = shortTitle(firstLine || text, 100);
   const comment = clean(r["Comentários"]);
   const author = clean(r["Autor comentário"]);
-  const body = [text.length > title.length || text.includes("\n") ? text : "", comment ? `Comentário${author ? ` (usuário ${author})` : ""}: ${comment}` : ""].filter(Boolean).join("\n\n");
+  const body = [title !== text || text.includes("\n") ? text : "", comment ? `Comentário${author ? ` (usuário ${author})` : ""}: ${comment}` : ""].filter(Boolean).join("\n\n");
   const p = clean(r["Prioridade"]);
   return {
     externalId,
@@ -304,8 +321,17 @@ export type EventDraft = {
   location: string | null;
   description: string | null;
   caseCode: string;
-  canceled: boolean;
+  status: "TODO" | "DONE" | "CANCELED";
 };
+
+/** Situação de audiência/atendimento no Astrea: "Feito" conclui, "Cancelado" cancela; o resto ("Em progresso") fica em aberto. */
+export function eventStatus(v: string | undefined): EventDraft["status"] {
+  const t = clean(v).toLowerCase();
+  return t === "feito" ? "DONE" : t === "cancelado" ? "CANCELED" : "TODO";
+}
+
+/** Qualificação de advogado não é cliente nem vincula cadastro. */
+export const isLawyerQualification = (name: string | undefined) => /advogad/i.test(clean(name));
 
 export function mapHearing(r: Row): EventDraft | null {
   const externalId = clean(r["Código"]);
@@ -325,7 +351,7 @@ export function mapHearing(r: Row): EventDraft | null {
     location: place ? truncate(place, 300) : null,
     description: clean(r["Comentários"]) ? truncate(clean(r["Comentários"]), 4000) : null,
     caseCode: clean(r["Processo"]),
-    canceled: clean(r["Status"]) === "Cancelado",
+    status: eventStatus(r["Status"]),
   };
 }
 
@@ -349,7 +375,7 @@ export function mapEvent(r: Row): EventDraft | null {
     location: null,
     description: truncate([desc.includes("\n") ? desc : "", clean(r["Detalhes"])].filter(Boolean).join("\n\n"), 4000) || null,
     caseCode: clean(r["Processo"]),
-    canceled: clean(r["Status"]) === "Cancelado",
+    status: eventStatus(r["Status"]),
   };
 }
 

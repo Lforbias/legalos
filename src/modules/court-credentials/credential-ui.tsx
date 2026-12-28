@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -99,6 +100,7 @@ export function CredentialForm({ systems, tribunals, certificates, surface = "le
 }
 
 export function CredentialActions({ id, mine, surface = "legacy" }: { id: string; mine: boolean; surface?: "legacy" | "v3" }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [pending, start] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
@@ -122,14 +124,15 @@ export function CredentialActions({ id, mine, surface = "legacy" }: { id: string
         size="sm"
         variant="danger"
         loading={pending}
-        onClick={() => {
-          if (!window.confirm("Remover esta credencial? O segredo cifrado é apagado.")) return;
+        onClick={async () => {
+          if (!(await confirm.ask("Remover esta credencial?", "Remover credencial", "O segredo cifrado é apagado."))) return;
           run(() => surface === "v3" ? deleteBoxV3CredentialAction(id) : deleteCredentialAction(id));
         }}
       >
         Remover
       </Button>
-      {error ? <span className="text-xs text-danger">{error}</span> : null}
+      {error ? <span role="alert" className="text-xs text-danger">{error}</span> : null}
+      {confirm.dialog}
     </div>
   );
 }

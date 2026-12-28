@@ -7,14 +7,14 @@ import { can } from "@/server/context";
 import { listActiveMembers } from "@/server/services/members";
 import { requireTenant } from "@/server/session";
 
-export const metadata: Metadata = { title: "Novo lead" };
+export const metadata: Metadata = { title: "Nova oportunidade" };
 
 export default async function NewLeadPage() {
   const { ctx } = await requireTenant();
   if (!can(ctx, "crm:write")) return <AccessDenied />;
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="Novo lead" />
+      <PageHeader title="Nova oportunidade" />
       <LeadForm initial={EMPTY_LEAD} members={await listActiveMembers(ctx)} />
     </div>
   );

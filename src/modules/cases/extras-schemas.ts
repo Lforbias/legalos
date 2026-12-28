@@ -2,6 +2,8 @@ import { z } from "zod";
 
 const text = (max: number) => z.string().trim().max(max, `Máximo de ${max} caracteres.`);
 
+export const NOTE_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024;
+
 // ---------- campos personalizados ----------
 export const CUSTOM_FIELD_TYPES = ["TEXT", "NUMBER", "DATE", "SELECT"] as const;
 export const CUSTOM_FIELD_TYPE_LABEL: Record<(typeof CUSTOM_FIELD_TYPES)[number], string> = {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -14,6 +15,7 @@ export type ScopeOption = { key: string; label: string; allowed: boolean };
 const STATUS = { ACTIVE: ["success", "Ativa"], EXPIRED: ["warning", "Expirada"], REVOKED: ["warning", "Revogada"], SUSPENDED: ["warning", "Sem acessos disponíveis"] } as const;
 
 export function ApiKeyList({ items, scopeLabels }: { items: ApiKeyView[]; scopeLabels: Record<string, string> }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [msg, setMsg] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
@@ -40,8 +42,8 @@ export function ApiKeyList({ items, scopeLabels }: { items: ApiKeyView[]; scopeL
                 <Button
                   variant="danger"
                   loading={pending}
-                  onClick={() => {
-                    if (!window.confirm("Revogar esta chave? Os sistemas que a usam deixarão de funcionar imediatamente.")) return;
+                  onClick={async () => {
+                    if (!(await confirm.ask("Revogar esta chave?", "Revogar chave", "Os sistemas que a usam deixarão de funcionar imediatamente."))) return;
                     start(async () => {
                       const r = await revokeApiKeyAction(k.id);
                       setMsg(r.ok ? null : (r.message ?? "Não foi possível revogar (exige 2FA ativo)."));
@@ -56,6 +58,7 @@ export function ApiKeyList({ items, scopeLabels }: { items: ApiKeyView[]; scopeL
           </div>
         );
       })}
+      {confirm.dialog}
     </div>
   );
 }

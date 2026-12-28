@@ -120,7 +120,7 @@ export async function startDriveConnect(ctx: TenantContext): Promise<{ url: stri
   await assertMfaEnabled(ctx.userId);
   const g = await load(ctx.organizationId);
   if (!g) throw new NotFoundError("Cadastre o Client ID e o Client Secret primeiro.");
-  return { url: buildAuthUrl({ clientId: g.clientId, redirectUri: redirectUri(), state: makeState(ctx) }) };
+  return { url: buildAuthUrl({ clientId: g.clientId, redirectUri: redirectUri(), state: makeState(ctx), read: !!g.sourceFolderId }) };
 }
 
 export async function finishDriveConnect(ctx: TenantContext, input: { state: string; code: string }, f: FetchFn = fetch) {
@@ -132,7 +132,7 @@ export async function finishDriveConnect(ctx: TenantContext, input: { state: str
   try {
     const t = await exchangeCode({ clientId: g.clientId, clientSecret: secretOf(g), code: input.code, redirectUri: redirectUri() }, f);
     const folderId = await ensureFolder(t.accessToken, g.folderName, f);
-    await db.googleIntegration.update({ where: { organizationId: ctx.organizationId }, data: { refreshTokenEnc: sealBytes(Buffer.from(t.refreshToken, "utf8"), requireKey()), folderId, connectedAt: new Date(), connectedById: ctx.userId, lastError: null } });
+    await db.googleIntegration.update({ where: { organizationId: ctx.organizationId }, data: { refreshTokenEnc: sealBytes(Buffer.from(t.refreshToken, "utf8"), requireKey()), folderId, connectedAt: new Date(), connectedById: ctx.userId, lastError: null, readGranted: t.read } });
   } catch (e) {
     if (e instanceof DriveError) await db.googleIntegration.update({ where: { organizationId: ctx.organizationId }, data: { lastError: e.message.slice(0, 300) } });
     wrap(e);
@@ -152,7 +152,7 @@ async function accessFor(ctx: TenantContext, f: FetchFn) {
   return accessForOrg(ctx.organizationId, f);
 }
 
-async function accessForOrg(organizationId: string, f: FetchFn) {
+export async function accessForOrg(organizationId: string, f: FetchFn) {
   const g = await load(organizationId);
   if (!g?.enabled || !g.refreshTokenEnc) throw new ConflictError("O Google Drive não está ligado neste escritório.");
   try {
@@ -257,6 +257,7 @@ async function readStored(key: string): Promise<Buffer> {
 async function assertSendable(ctx: TenantContext, documentId: string) {
   assertCan(ctx, "documents:write");
   const doc = await loadDocumentChecked(ctx, documentId);
+  if (!doc.caseId && !doc.clientId) throw new ConflictError("Vincule o documento a um cliente ou processo antes de enviar ao Google Drive.");
   if (doc.caseId) {
     const c = await db.case.findFirst({ where: { id: doc.caseId, organizationId: ctx.organizationId }, select: { confidential: true } });
     if (c?.confidential) throw new ConflictError("Documentos de processos sigilosos não vão para o Google Drive.");
@@ -277,7 +278,7 @@ type Parent = { id: string; resourceKey: string | null };
 
 const lockKey = (kind: string, organizationId: string, id: string) => Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${kind}:${organizationId}:${id}`}, 0))`;
 
-async function rootFolder(g: Integration, access: string, f: FetchFn): Promise<string> {
+export async function rootFolder(g: Integration, access: string, f: FetchFn): Promise<string> {
   if (g.folderId) return g.folderId;
   const id = await ensureFolder(access, g.folderName, f);
   await db.googleIntegration.update({ where: { organizationId: g.organizationId }, data: { folderId: id } });
@@ -378,6 +379,64 @@ export async function sendDocumentToDrive(ctx: TenantContext, documentId: string
   return { link: sent.webViewLink, isGoogleDoc: sent.isGoogleDoc };
 }
 
+// ---------------- pasta de todo cliente ativo ----------------
+
+export type DriveFolderBackfillResult = { folders: number; folderFailures: number };
+
+/**
+ * Cria a pasta dos clientes ATIVOS que ainda não têm (mesmo sem documento). Só em escritório com o Drive ligado. Idempotente:
+ * a pasta é procurada no Drive pela marca do cliente antes de criar. Só leva o nome do cliente — nada de processo.
+ * A ordem intercala os escritórios e sorteia dentro de cada um, para que falhas repetidas não travem a fila.
+ */
+export async function ensureClientDriveFolders(opts: { limit?: number; organizationId?: string; clientIds?: string[] } = {}, f: FetchFn = fetch): Promise<DriveFolderBackfillResult> {
+  const out: DriveFolderBackfillResult = { folders: 0, folderFailures: 0 };
+  const limit = Math.min(100, Math.max(1, opts.limit ?? 15));
+  const only = opts.clientIds?.length ? Prisma.sql`AND c.id = ANY(${opts.clientIds}::uuid[])` : Prisma.empty;
+  const org = opts.organizationId ? Prisma.sql`AND c.organization_id = ${opts.organizationId}::uuid` : Prisma.empty;
+  const rows = await db.$queryRaw<{ id: string; organizationId: string }[]>`
+    SELECT id, "organizationId" FROM (
+      SELECT c.id, c.organization_id AS "organizationId", row_number() OVER (PARTITION BY c.organization_id ORDER BY random()) AS turn
+      FROM clients c
+      JOIN google_integrations g ON g.organization_id = c.organization_id AND g.enabled AND g.refresh_token_enc IS NOT NULL
+      JOIN organizations o ON o.id = c.organization_id AND o.deleted_at IS NULL AND o.suspended_at IS NULL
+      LEFT JOIN client_drive_folders d ON d.client_id = c.id
+      WHERE c.deleted_at IS NULL AND c.status = 'ACTIVE' AND d.client_id IS NULL
+      ${only}
+      ${org}
+    ) q
+    ORDER BY turn
+    LIMIT ${limit}`;
+
+  const tokens = new Map<string, { g: Integration; access: string } | null>(); // null = escritório sem acesso nesta rodada
+  for (const row of rows) {
+    try {
+      if (!tokens.has(row.organizationId)) {
+        tokens.set(row.organizationId, null);
+        tokens.set(row.organizationId, await accessForOrg(row.organizationId, f));
+      }
+      const t = tokens.get(row.organizationId);
+      if (!t) continue;
+      if (!(await clientFolder(t.g, t.access, row.id, f))) continue;
+      await audit({ action: "google.client_folder_create", organizationId: row.organizationId, userId: null, resourceType: "client", resourceId: row.id, metadata: { automatic: true } });
+      out.folders++;
+    } catch (e) {
+      out.folderFailures++;
+      logger.warn("drive.client_folder_failed", { clientId: row.id, error: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+    }
+  }
+  return out;
+}
+
+/** Rotina agendada `drive`: documentos pendentes e, em lotes, as pastas dos clientes. Pasta que falha não derruba o envio. */
+export async function runDriveRoutine(opts: { limit?: number } = {}, f: FetchFn = fetch) {
+  const sync = await runDriveAutoSync(opts, f);
+  const folders = await ensureClientDriveFolders({}, f).catch((e): DriveFolderBackfillResult => {
+    logger.warn("drive.client_folders_failed", { error: e instanceof Error ? e.message : String(e) });
+    return { folders: 0, folderFailures: 1 };
+  });
+  return { ...sync, ...folders };
+}
+
 // ---------------- envio automático ----------------
 
 const AUTO_MAX_ATTEMPTS = 8;
@@ -405,6 +464,7 @@ export async function runDriveAutoSync(opts: { limit?: number; documentIds?: str
     LEFT JOIN document_drive_links l ON l.document_id = d.id
     LEFT JOIN document_drive_syncs s ON s.document_id = d.id
     WHERE d.deleted_at IS NULL
+      AND (d.case_id IS NOT NULL OR d.client_id IS NOT NULL)
       AND (c.id IS NULL OR c.confidential = false)
       AND ((l.document_id IS NULL AND (g.auto_sync_from IS NULL OR d.created_at >= g.auto_sync_from))
         OR (l.document_id IS NOT NULL AND l.is_google_doc = false AND l.sent_version < d.current_version))
@@ -468,7 +528,7 @@ export async function getDriveAutoSyncStatus(ctx: TenantContext) {
   assertCan(ctx, "integrations:manage");
   const g = await load(ctx.organizationId);
   const notSentOld = g?.autoSyncFrom
-    ? await db.document.count({ where: { organizationId: ctx.organizationId, deletedAt: null, driveLink: null, createdAt: { lt: g.autoSyncFrom }, OR: [{ caseId: null }, { case: { confidential: false } }] } })
+    ? await db.document.count({ where: { organizationId: ctx.organizationId, deletedAt: null, driveLink: null, createdAt: { lt: g.autoSyncFrom }, OR: [{ caseId: null, clientId: { not: null } }, { case: { confidential: false } }] } })
     : 0;
   const [pending, failed, lastFailure] = await Promise.all([
     db.documentDriveSync.count({ where: { organizationId: ctx.organizationId, status: "PENDING" } }),

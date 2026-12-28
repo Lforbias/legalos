@@ -3,6 +3,7 @@ import { RateLimiter } from "@/lib/security/rate-limit";
 import { uuidSchema } from "@/lib/validation/common";
 import { liveSessions } from "@/lib/whatsapp/qr/live";
 import { can } from "@/server/context";
+import { conversationVisibility } from "@/server/services/chat-visibility";
 import { getTenant } from "@/server/session";
 
 const limiter = new RateLimiter(60, 60_000);
@@ -18,7 +19,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!id.success) return unavailable();
 
   const conversation = await db.whatsappConversation.findFirst({
-    where: { id: id.data, organizationId: tenant.ctx.organizationId, account: { provider: "QR", enabled: true } },
+    where: { AND: [{ id: id.data, organizationId: tenant.ctx.organizationId, account: { provider: "QR", enabled: true } }, conversationVisibility(tenant.ctx)] },
     select: { accountId: true, waId: true },
   });
   if (!conversation) return unavailable();

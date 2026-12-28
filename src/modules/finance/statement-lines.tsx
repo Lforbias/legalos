@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { ignoreStatementLineAction, reconcileStatementLineAction } from "./reconciliation-actions";
+import { safeAction } from "@/lib/safe-action";
 
 type Candidate = { id: string; description: string; amount: string; paidAmount: string; dueDate: string; counterparty: string | null };
 type Line = { id: string; postedOn: string; description: string; amount: string; direction: "RECEIVABLE" | "PAYABLE"; status: "PENDING" | "MATCHED" | "IGNORED"; candidates: Candidate[] };
@@ -18,7 +19,7 @@ function StatementLine({ importId, line, canWrite }: { importId: string; line: L
   const [pending, start] = useTransition();
   const act = (fn: () => Promise<{ ok: boolean; message?: string }>) => start(async () => {
     setError(null);
-    const result = await fn();
+    const result = await safeAction(fn);
     if (!result.ok) setError(result.message ?? "A ação não foi concluída.");
     else router.refresh();
   });

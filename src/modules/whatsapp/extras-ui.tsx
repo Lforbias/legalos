@@ -1,13 +1,16 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmAction, useConfirm } from "@/components/ui/confirm-action";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
 import { summarizeConversationAction } from "@/modules/ai/actions";
 import { addFollowUpAction, addMetaNumberAction, addQrNumberAction, askSurveyAction, cancelScheduledAction, completeFollowUpAction, deleteFormAction, numberQrStatusAction, removeNumberAction, restartNumberQrAction, saveFormAction, scheduleMessageAction, setExtrasSettingsAction, setNumberEnabledAction } from "./extras-actions";
+import { plural } from "@/lib/format/plural";
 
 const fmt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const toIso = (local: string) => { const d = new Date(local); return Number.isNaN(d.getTime()) ? "" : d.toISOString(); };
@@ -17,6 +20,7 @@ const Msg = ({ error, done }: { error: string | null; done: string | null }) => 
 export type NumberRow = { id: string; label: string; provider: "META" | "QR"; isPrimary: boolean; enabled: boolean; phone: string | null; qrState: string | null; conversations: number };
 
 export function NumbersPanel({ numbers, max }: { numbers: NumberRow[]; max: number }) {
+  const confirmation = useConfirm();
   const { run, pending, error, done } = useRun();
   const [kind, setKind] = React.useState<"" | "META" | "QR">("");
   const [f, setF] = React.useState({ label: "", phoneNumberId: "", wabaId: "", token: "", riskAck: false });
@@ -42,11 +46,11 @@ export function NumbersPanel({ numbers, max }: { numbers: NumberRow[]; max: numb
           <li key={n.id} className="space-y-2 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><span className="font-medium">{n.label}</span> {n.isPrimary ? <Badge tone="info">Principal</Badge> : null} <Badge tone={n.provider === "QR" ? "warning" : "success"}>{n.provider === "QR" ? "QR-Code" : "API oficial"}</Badge> {!n.enabled ? <Badge tone="warning">Desligado</Badge> : null}
-                <div className="text-xs text-muted">{n.phone ? `+${n.phone.replace(/\D/g, "")}` : "—"} · {n.conversations} conversa(s){n.qrState ? ` · ${n.qrState}` : ""}</div></div>
+                <div className="text-xs text-muted">{n.phone ? `+${n.phone.replace(/\D/g, "")}` : "—"} · {n.conversations} {plural(n.conversations, "conversa", "conversas")}{n.qrState ? ` · ${n.qrState}` : ""}</div></div>
               {!n.isPrimary ? (
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => setNumberEnabledAction(n.id, !n.enabled), n.enabled ? "Número desligado." : "Número ligado.")}>{n.enabled ? "Desligar" : "Ligar"}</Button>
-                  {n.provider === "QR" && n.enabled ? <Button size="sm" variant="secondary" loading={pending} onClick={() => {if(window.confirm("Refazer pareamento deste número? O histórico será preservado e as campanhas em andamento serão pausadas."))run(() => restartNumberQrAction(n.id), "Gerando novo QR-Code…", () => setQr({ id: n.id, url: null, state: "CONNECTING", msg: null }));}}>Trocar aparelho / reconectar</Button> : null}
+                  {n.provider === "QR" && n.enabled ? <Button size="sm" variant="secondary" loading={pending} onClick={async () => {if(await confirmation.ask("Refazer o pareamento deste número?", "Refazer pareamento", "O histórico será preservado e as campanhas em andamento serão pausadas."))run(() => restartNumberQrAction(n.id), "Gerando novo QR-Code…", () => setQr({ id: n.id, url: null, state: "CONNECTING", msg: null }));}}>Trocar aparelho / reconectar</Button> : null}
                 </div>
               ) : null}
             </div>
@@ -94,6 +98,7 @@ export function NumbersPanel({ numbers, max }: { numbers: NumberRow[]; max: numb
         </div>
       )}
       {extra.length === 0 && numbers.length > 0 ? <p className="text-xs text-muted">Cada conversa fica no número que a recebeu e é respondida por ele. Os modelos aprovados valem para o escritório todo.</p> : null}
+      {confirmation.dialog}
     </div>
   );
 }
@@ -126,6 +131,7 @@ export function ExtrasSettingsPanel({ s }: { s: { scheduledEnabled: boolean; nps
 // ======================= formulários =======================
 export type FormRow = { id: string; name: string; active: boolean; fields: { fieldId: string; name: string; required: boolean }[] };
 export function FormsPanel({ forms, fields }: { forms: FormRow[]; fields: { id: string; name: string }[] }) {
+  const router = useRouter();
   const { run, pending, error, done } = useRun();
   const [name, setName] = React.useState("");
   const [sel, setSel] = React.useState<Record<string, "" | "opt" | "req">>({});
@@ -139,7 +145,7 @@ export function FormsPanel({ forms, fields }: { forms: FormRow[]; fields: { id: 
           {forms.map((f) => (
             <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 p-2">
               <div><span className="font-medium">{f.name}</span><div className="text-xs text-muted">{f.fields.map((x) => `${x.name}${x.required ? "*" : ""}`).join(", ")}</div></div>
-              <Button size="sm" variant="danger" loading={pending} onClick={() => run(() => deleteFormAction(f.id), "Formulário apagado.")}>Apagar</Button>
+              <ConfirmAction label="Excluir" confirmLabel="Excluir formulário" action={() => deleteFormAction(f.id)} onDone={() => router.refresh()} />
             </li>
           ))}
         </ul>
@@ -213,7 +219,7 @@ export function ConversationExtras({ d }: { d: ConversationExtrasData }) {
             <div className="line-clamp-2">{m.body}</div>{m.error ? <div className="text-danger">{m.error}</div> : null}
           </li>
         ))}</ul> : null}
-        {!d.scheduledEnabled ? <p className="text-muted">Desligado. Quem administra o Chat liga em Configurações.</p> : d.canWrite ? (
+        {!d.scheduledEnabled ? <p className="text-muted">Desligado. Quem administra o WhatsApp liga em Configurações.</p> : d.canWrite ? (
           <div className="space-y-1">
             <Textarea aria-label="Mensagem a agendar" rows={3} maxLength={4096} value={sc.text} onChange={(e) => setSc({ ...sc, text: e.target.value })} />
             <Input aria-label="Enviar em" type="datetime-local" value={sc.at} onChange={(e) => setSc({ ...sc, at: e.target.value })} />
@@ -225,7 +231,7 @@ export function ConversationExtras({ d }: { d: ConversationExtrasData }) {
       <section className="space-y-1">
         <h4 className="font-semibold uppercase tracking-wide text-primary-text">Pesquisa de satisfação</h4>
         {d.survey ? <p>{d.survey.status === "ANSWERED" ? `Respondida: nota ${d.survey.score}.` : d.survey.status === "ASKED" ? "Enviada, aguardando resposta." : "Pesquisa anterior expirada."}</p> : null}
-        {!d.npsEnabled ? <p className="text-muted">Desligada. Quem administra o Chat liga em Configurações.</p> : d.canWrite && d.survey?.status !== "ASKED" ? (
+        {!d.npsEnabled ? <p className="text-muted">Desligada. Quem administra o WhatsApp liga em Configurações.</p> : d.canWrite && d.survey?.status !== "ASKED" ? (
           <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => askSurveyAction(d.conversationId), "Pesquisa enviada ao cliente.")}>Enviar pesquisa</Button>
         ) : null}
       </section>

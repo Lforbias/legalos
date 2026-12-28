@@ -33,7 +33,7 @@ export const PERMISSION_GROUPS = [
       { key: "clients:write", label: "Criar e editar clientes" },
       { key: "clients:delete", label: "Excluir clientes" },
       { key: "crm:read", label: "Ver CRM comercial" },
-      { key: "crm:write", label: "Gerir leads e propostas" },
+      { key: "crm:write", label: "Gerir oportunidades e propostas" },
     ],
   },
   {

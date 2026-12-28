@@ -12,22 +12,24 @@ import { audit } from "./audit.service";
  * Caixa de publicações da Central Judicial (no molde do Astrea): placar do dia, alerta de captura, tabela com
  * filtros, ações por linha e em lote. Fontes: DJEN por OAB, intimações dos painéis do PJe/eproc e as importadas do Astrea.
  */
-const CENTRAL_SOURCES: Prisma.CourtNoticeWhereInput = {
+export const CENTRAL_SOURCES: Prisma.CourtNoticeWhereInput = {
   source: "IMPORTED",
   OR: [{ sourceSystem: "djen", originKind: "DJEN_PUBLICATION" }, { sourceSystem: { in: ["pje", "eproc"] }, originKind: "PRIVATE_COMMUNICATION" }, { sourceSystem: "astrea" }],
 };
 const DIARIO: Prisma.CourtNoticeWhereInput = { OR: [{ sourceSystem: "djen" }, { sourceSystem: "astrea" }] };
 const INTIMACAO: Prisma.CourtNoticeWhereInput = { sourceSystem: { in: ["pje", "eproc"] } };
-const OPEN: Prisma.CourtNoticeWhereInput = { status: { notIn: ["PROCESSED", "DISCARDED"] } };
+export const OPEN: Prisma.CourtNoticeWhereInput = { status: { notIn: ["PROCESSED", "DISCARDED"] } };
 
 export const CENTRAL_PAGE_SIZE = 50;
 
-export type CentralStatus = "pendente" | "tratada" | "descartada" | "todas";
+export type CentralStatus = "pendente" | "distribuida" | "tratada" | "descartada" | "todas";
 export type CentralQuery = {
   q?: string;
   status?: CentralStatus;
   tipo?: "diario" | "intimacao";
   vinculada?: "sim" | "nao";
+  /** "eu": só as distribuídas para o próprio usuário (o escopo "Meus" do painel Jurídico). */
+  atribuida?: "eu";
   tribunal?: string;
   responsavel?: string;
   de?: string;
@@ -46,9 +48,10 @@ export function parseCentralQuery(sp: Record<string, string | string[] | undefin
   const responsavel = one("responsavel");
   return {
     ...(q ? { q: q.slice(0, 120) } : {}),
-    status: pick("status", ["pendente", "tratada", "descartada", "todas"] as const) ?? "pendente",
+    status: pick("status", ["pendente", "distribuida", "tratada", "descartada", "todas"] as const) ?? "pendente",
     ...(pick("tipo", ["diario", "intimacao"] as const) ? { tipo: pick("tipo", ["diario", "intimacao"] as const) } : {}),
     ...(pick("vinculada", ["sim", "nao"] as const) ? { vinculada: pick("vinculada", ["sim", "nao"] as const) } : {}),
+    ...(pick("atribuida", ["eu"] as const) ? { atribuida: "eu" as const } : {}),
     ...(tribunal && /^[A-Z0-9]{2,8}$/.test(tribunal) ? { tribunal } : {}),
     ...(responsavel && /^[0-9a-f-]{36}$/i.test(responsavel) ? { responsavel } : {}),
     ...(ymd("de") ? { de: ymd("de") } : {}),
@@ -57,7 +60,7 @@ export function parseCentralQuery(sp: Record<string, string | string[] | undefin
   };
 }
 
-function baseWhere(ctx: TenantContext): Prisma.CourtNoticeWhereInput {
+export function baseWhere(ctx: TenantContext): Prisma.CourtNoticeWhereInput {
   return { organizationId: ctx.organizationId, deletedAt: null, AND: [CENTRAL_SOURCES, { OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] }] };
 }
 
@@ -65,6 +68,8 @@ export function centralWhere(ctx: TenantContext, query: CentralQuery): Prisma.Co
   const and: Prisma.CourtNoticeWhereInput[] = [];
   const status = query.status ?? "pendente";
   if (status === "pendente") and.push(OPEN);
+  if (status === "distribuida") and.push({ status: "DISTRIBUTED" });
+  if (query.atribuida === "eu") and.push({ assigneeId: ctx.userId });
   if (status === "tratada") and.push({ status: "PROCESSED" });
   if (status === "descartada") and.push({ status: "DISCARDED" });
   if (query.tipo === "diario") and.push(DIARIO);
@@ -192,9 +197,9 @@ export function plainRobotMessage(message: string | null | undefined): string {
 /** Problemas de captura que a equipe precisa ver (no lugar de uma caixa vazia que parece "tudo em dia"). */
 export async function centralCaptureAlerts(ctx: TenantContext, now = new Date()) {
   assertCan(ctx, "cases:read");
-  const alerts: { title: string; detail: string; kind: "djen" | "robot" }[] = [];
+  const alerts: { title: string; detail: string; kind: "djen" | "robot"; noOab?: boolean }[] = [];
   const monitors = await db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId }, select: { label: true, oabNumber: true, oabUf: true, enabled: true, lastStatus: true, lastMessage: true, lastSuccessAt: true } });
-  if (!monitors.some((m) => m.enabled)) alerts.push({ kind: "djen", title: "Nenhuma OAB monitorada no DJEN", detail: "Sem OAB ativa, as publicações do Diário não chegam. Cadastre em Integrações → DJEN." });
+  if (!monitors.some((m) => m.enabled)) alerts.push({ kind: "djen", noOab: true, title: "Nenhuma OAB monitorada no DJEN", detail: "Sem OAB ativa, as publicações do Diário não chegam. Cadastre a OAB no monitoramento do DJEN." });
   const STALE_MS = 6 * 3_600_000;
   for (const m of monitors.filter((x) => x.enabled)) {
     const who = `${m.label} (OAB ${m.oabUf} ${m.oabNumber})`;
@@ -368,6 +373,12 @@ export async function linkTreatmentToNotice(ctx: TenantContext, noticeId: string
   const r = kind === "deadline" ? await db.deadline.updateMany({ where, data }) : kind === "task" ? await db.task.updateMany({ where, data }) : await db.agendaEvent.updateMany({ where, data });
   if (r.count !== 1) throw new NotFoundError("Item não encontrado.");
   await audit({ action: "central.notice.treatment", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "court_notice", resourceId: noticeId, metadata: { kind, itemId }, meta: ctx.meta });
+}
+
+/** Prazo ainda em aberto, de mesmo título, já criado a partir desta publicação. */
+export async function openDeadlineFromNotice(ctx: TenantContext, noticeId: string, title: string) {
+  assertCan(ctx, "deadlines:read");
+  return db.deadline.findFirst({ where: { organizationId: ctx.organizationId, sourceNoticeId: noticeId, status: { in: ["DRAFT", "VALIDATED"] }, title: { equals: title.trim(), mode: "insensitive" } }, select: { id: true, title: true } });
 }
 
 /** Garante que a publicação existe e é visível; devolve o processo vinculado (se houver). */

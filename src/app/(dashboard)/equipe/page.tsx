@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { formatMinutes } from "@/modules/timesheet/schemas";
@@ -12,6 +13,7 @@ import { can } from "@/server/context";
 import { listCaseOptions } from "@/server/services/case.service";
 import { listMyTime, teamWorkload } from "@/server/services/team.service";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Equipe e produtividade" };
 
@@ -28,15 +30,45 @@ export default async function TeamPage() {
   const myTotal = mine.reduce((s, e) => s + e.minutes, 0);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <PageHeader title="Equipe e produtividade" description="Carga de trabalho por responsável e registro de horas. Os números vêm de tarefas, prazos e lançamentos reais; itens de processos sigilosos que você não vê não entram na contagem." />
+    <div className="mx-auto max-w-7xl space-y-6">
+      <PageHeader title="Equipe e produtividade" description="Carga de trabalho por responsável e registro de horas. Os números vêm de tarefas, prazos e lançamentos reais; itens de processos sigilosos que você não vê não entram na contagem." actions={can(ctx, "members:read") ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Link href="/configuracoes/equipe" className="text-sm text-primary-text hover:underline">Gerenciar acessos</Link>
+          {can(ctx, "members:invite") ? <Link href="/configuracoes/equipe?convidar=1" className={buttonVariants({ size: "sm" })}>Convidar pessoa</Link> : null}
+        </div>
+      ) : null} />
 
       {team ? <p className="text-sm"><Link href="/equipe/metas" className="text-primary-text hover:underline">Metas mensais e distribuição por peso →</Link></p> : null}
 
       {team ? (
         <Card className="overflow-x-auto">
           <CardHeader title="Carga de trabalho" description={`Em aberto hoje; horas dos últimos ${team.days} dias.`} />
-          <table className="w-full text-sm">
+          {/* tablet e celular: um cartão por pessoa, para nenhuma coluna ficar fora da tela */}
+          <ul className="grid gap-3 p-4 sm:grid-cols-2 xl:hidden">
+            {team.members.map((m) => (
+              <li key={m.userId} className="rounded-lg border border-border p-3 text-sm">
+                <Link href={`/tarefas?responsavel=${m.userId}`} className="font-medium hover:underline">{m.name}</Link>
+                <p className="text-xs text-muted">{m.roleName}</p>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">
+                  {([
+                    ["Prazos vencidos", m.overdueDeadlines, "text-danger"],
+                    ["Sem validação", m.draftDeadlines, ""],
+                    ["Tarefas atrasadas", m.overdueTasks, "text-danger"],
+                    ["Tarefas abertas", m.openTasks, ""],
+                    ["Prazos abertos", m.openDeadlines, ""],
+                    ["Próx. 7 dias", m.next7Deadlines, "text-warning"],
+                    ["Horas", m.minutes ? formatMinutes(m.minutes) : "—", ""],
+                  ] as const).map(([label, value, tone]) => (
+                    <div key={label} className="flex justify-between gap-2">
+                      <dt className="text-xs text-muted">{label}</dt>
+                      <dd className={`tabular-nums ${value ? tone : ""}`}>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            ))}
+          </ul>
+          <table className="hidden w-full text-sm xl:table">
             <caption className="sr-only">Carga de trabalho por membro</caption>
             <thead>
               <tr className="border-b border-border text-left text-xs text-muted">
@@ -69,7 +101,7 @@ export default async function TeamPage() {
             </tbody>
           </table>
           <p className="border-t border-border px-4 py-2 text-xs text-muted">
-            Sem responsável: {team.unassigned.tasks} tarefa(s) e {team.unassigned.deadlines} prazo(s) em aberto.
+            Sem responsável: {team.unassigned.tasks} {plural(team.unassigned.tasks, "tarefa", "tarefas")} e {team.unassigned.deadlines} {plural(team.unassigned.deadlines, "prazo", "prazos")} em aberto.
           </p>
         </Card>
       ) : null}

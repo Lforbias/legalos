@@ -8,6 +8,7 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Input, Select } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
 import { addNoteAction, assignTeamAction, createTeamAction, deleteNoteAction, deleteTeamAction, returnNoticeAction, setTeamMembersAction, snoozeAction, tagsAction, toEntradaAction } from "./flow-actions";
+import { safeAction } from "@/lib/safe-action";
 
 function useRun() {
   const router = useRouter();
@@ -16,10 +17,10 @@ function useRun() {
   const run = (fn: () => Promise<ActionState<unknown>>, after?: () => void) => {
     setError(null);
     start(async () => {
-      const res = await fn();
+      const res = await safeAction(fn);
       if (!res.ok) setError(Object.values(res.fieldErrors ?? {})[0]?.[0] ?? res.message ?? "Não foi possível concluir a operação.");
       else after?.();
-      router.refresh();
+      if (!res.offline) router.refresh();
     });
   };
   return { run, pending, error };
@@ -94,12 +95,12 @@ export function NotesPanel({ id, notes, canWrite, myId, isOwner, fmt }: { id: st
         {notes.map((n, i) => (
           <li key={n.id} className="rounded-md border border-border p-2 text-sm">
             <p className="whitespace-pre-wrap">{n.body}</p>
-            <p className="mt-1 flex items-center justify-between text-xs text-muted">
+            <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted">
               <span>{n.authorName} · {fmt[i]}</span>
               {canWrite && (n.authorId === myId || isOwner) ? (
-                <button type="button" className="underline" disabled={pending} onClick={() => run(() => deleteNoteAction(id, n.id))}>Apagar</button>
+                <ConfirmAction label="Excluir" confirmLabel="Excluir nota" action={() => deleteNoteAction(id, n.id)} />
               ) : null}
-            </p>
+            </div>
           </li>
         ))}
       </ul>

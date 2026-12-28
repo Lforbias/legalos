@@ -41,7 +41,7 @@ export function StatusDonut({ data }: { data: { label: string; value: number; co
 
 export function NewChatsChart({ data }: { data: { label: string; newChats: number; attendances: number }[] }) {
   return (
-    <div className="h-60 w-full" role="img" aria-label="Novos chats e atendimentos iniciados por dia">
+    <div className="h-60 w-full" role="img" aria-label="Conversas novas e atendimentos iniciados por dia">
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 18, right: 12, left: -18, bottom: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="2 4" />
@@ -52,7 +52,7 @@ export function NewChatsChart({ data }: { data: { label: string; newChats: numbe
           <Area type="monotone" dataKey="attendances" name="Atendimentos iniciados" stroke={C.open} fill={C.open} fillOpacity={0.08} strokeWidth={2} isAnimationActive={false}>
             <LabelList dataKey="attendances" position="top" fontSize={11} fill={C.open} />
           </Area>
-          <Area type="monotone" dataKey="newChats" name="Novos chats" stroke={C.inService} fill={C.inService} fillOpacity={0.08} strokeWidth={2} isAnimationActive={false}>
+          <Area type="monotone" dataKey="newChats" name="Conversas novas" stroke={C.inService} fill={C.inService} fillOpacity={0.08} strokeWidth={2} isAnimationActive={false}>
             <LabelList dataKey="newChats" position="top" fontSize={11} fill={C.inService} />
           </Area>
         </AreaChart>
@@ -66,14 +66,14 @@ export function CumulativeChart({ data }: { data: { label: string; cumulative: n
   const min = Math.min(...values), max = Math.max(...values);
   const pad = Math.max(2, Math.ceil((max - min) * 0.3));
   return (
-    <div className="h-56 w-full" role="img" aria-label="Total acumulado de chats por dia">
+    <div className="h-56 w-full" role="img" aria-label="Total acumulado de conversas por dia">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 18, right: 8, left: -8, bottom: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="2 4" />
           <XAxis dataKey="label" {...axis} />
           <YAxis allowDecimals={false} domain={[Math.max(0, min - pad), max + pad]} {...axis} />
           <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--surface-2)" }} />
-          <Bar dataKey="cumulative" name="Chats no total" fill={C.inService} fillOpacity={0.18} stroke={C.inService} radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false}>
+          <Bar dataKey="cumulative" name="Conversas no total" fill={C.inService} fillOpacity={0.18} stroke={C.inService} radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false}>
             <LabelList dataKey="cumulative" position="top" fontSize={11} fill={C.inService} />
           </Bar>
         </BarChart>

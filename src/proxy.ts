@@ -6,7 +6,7 @@ import { liveKitCspOrigins } from "@/server/cowork/livekit";
 import { THEME_SCRIPT_CSP_HASH } from "@/lib/theme-script";
 
 // /api/cron e /api/v1 não usam cookie de sessão: autenticam por conta própria (segredo do agendador / chave de API).
-const PUBLIC_PREFIXES = ["/blog", "/ferramentas", "/comunidade", "/acesso", "/minha-conta", "/transparencia", "/sair-das-novidades", "/api/audience", "/sitemap.xml", "/robots.txt", "/brand", "/inicio", "/produto", "/apresentacao", "/login", "/register", "/forgot-password", "/reset-password", "/accept-invite", "/verify-email", "/api/health", "/api/ready", "/api/cron", "/api/v1", "/api/court-sync", "/api/box-lab", "/api/mcp", "/api/oauth", "/.well-known", "/api/billing/asaas/webhook", "/api/webhooks/fees", "/api/webhooks/pix-itau", "/api/whatsapp/webhook", "/api/cowork/livekit/webhook"];
+const PUBLIC_PREFIXES = ["/blog", "/ferramentas", "/comunidade", "/acesso", "/minha-conta", "/transparencia", "/sair-das-novidades", "/api/audience", "/sitemap.xml", "/robots.txt", "/brand", "/inicio", "/produto", "/apresentacao", "/login", "/register", "/forgot-password", "/reset-password", "/accept-invite", "/verify-email", "/api/health", "/api/ready", "/api/cron", "/api/v1", "/api/court-sync", "/api/box-lab", "/api/mcp", "/api/oauth", "/.well-known", "/api/billing/asaas/webhook", "/api/webhooks/fees", "/api/webhooks/pix-itau", "/api/webhooks/assinaai", "/assinar", "/verificar", "/face-models", "/api/whatsapp/webhook", "/api/cowork/livekit/webhook"];
 
 /**
  * Proxy (middleware do Next 16): correlation id + redirecionamento rápido de visitantes sem cookie.
@@ -35,10 +35,15 @@ function buildCsp(nonce: string): string {
   ].join("; ");
 }
 
+/** Endereço antigo de uma função que saiu: tela clara, com o motivo e a saída. */
+function retiredPage(message: string): string {
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Função removida · LegalOS</title><style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;background:#F5F7FA;color:#151821;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:24px;text-align:center}main{max-width:420px}h1{font-size:20px;margin:0 0 8px}p{color:#606777;margin:0 0 20px}a{display:inline-block;background:#E5243B;color:#fff;border-radius:8px;padding:10px 18px;font-weight:600;text-decoration:none}</style></head><body><main><h1>Essa função não existe mais</h1><p>${message}</p><a href="/">Ir para o início</a></main></body></html>`;
+}
+
 export function proxy(request: NextRequest) {
   const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
   const nonce = btoa(crypto.randomUUID());
-  const preview = /^\/api\/documents\/[0-9a-f-]{36}$/i.test(request.nextUrl.pathname) && request.nextUrl.searchParams.get("inline") === "1";
+  const preview = (/^\/api\/documents\/[0-9a-f-]{36}$/i.test(request.nextUrl.pathname) && request.nextUrl.searchParams.get("inline") === "1") || /^\/assinar\/[A-Za-z0-9_-]{43}\/documento$/.test(request.nextUrl.pathname);
   const csp = preview ? "default-src 'none'; frame-ancestors 'self'" : buildCsp(nonce);
   const headers = new Headers(request.headers);
   headers.set("x-request-id", requestId);
@@ -46,6 +51,8 @@ export function proxy(request: NextRequest) {
   headers.set("content-security-policy", csp);
 
   const { pathname, search } = request.nextUrl;
+  // para o login saber aonde voltar quando a sessão vence (sempre sobrescreve o que veio de fora)
+  headers.set("x-pathname", pathname + search);
   const isLegalMailPreviewPath = ["/caixa-de-entrada/arquivo", "/caixa-de-entrada/entrada"].includes(pathname)
     || /^\/caixa-de-entrada\/entrada\/[0-9a-f-]{36}$/i.test(pathname);
   const isLegalMailPreview = isLegalMailPreviewPath && legalMailArchivePreviewEnabled();
@@ -55,7 +62,7 @@ export function proxy(request: NextRequest) {
   if (!BOX_AVAILABLE && isBoxPath(pathname) && !isLegalMailPreview && !isBoxPilotJobApi) {
     const res = pathname.startsWith("/api/")
       ? NextResponse.json({ error: { code: "box_removed", message: BOX_UNAVAILABLE_MESSAGE } }, { status: 410 })
-      : new NextResponse(BOX_UNAVAILABLE_MESSAGE, { status: 404 });
+      : new NextResponse(retiredPage(BOX_UNAVAILABLE_MESSAGE), { status: 404, headers: { "Content-Type": "text/html; charset=utf-8" } });
     res.headers.set("Cache-Control", "no-store");
     res.headers.set("Content-Security-Policy", csp);
     return res;

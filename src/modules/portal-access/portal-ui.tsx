@@ -10,6 +10,7 @@ import { Field, Input } from "@/components/ui/form";
 import { readCourtOtpQr } from "./otp-qr";
 import { connectPjeAction, deletePortalAccessAction, setPortalAccessEnabledAction, testPortalAccessAction } from "./actions";
 import type { PortalAccessSurface } from "@/server/services/portal-access.service";
+import { safeAction } from "@/lib/safe-action";
 
 export type PortalRowView = {
   id: string;
@@ -63,7 +64,7 @@ export function PjeConnectForm({ targets, hasAccess, surface = "legacy" }: { tar
         setError(undefined);
         setDone(undefined);
         start(async () => {
-          const res = await connectPjeAction({ targets: chosen, document: document_, password, ...(otp.trim() ? { otp: otp.trim() } : {}) }, surface);
+          const res = await safeAction(() => connectPjeAction({ targets: chosen, document: document_, password, ...(otp.trim() ? { otp: otp.trim() } : {}) }, surface));
           if (!res.ok) {
             setError(res.message ?? Object.values(res.fieldErrors ?? {}).flat()[0] ?? "Não foi possível salvar.");
             return;
@@ -155,7 +156,7 @@ function PortalAccessRow({ r, surface }: { r: PortalRowView; surface: PortalAcce
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
-  const act = (fn: () => Promise<{ ok: boolean; message?: string }>) => { setError(undefined); start(async () => { const res = await fn(); if (!res.ok) setError(res.message); else router.refresh(); }); };
+  const act = (fn: () => Promise<{ ok: boolean; message?: string }>) => { setError(undefined); start(async () => { const res = await safeAction(fn); if (!res.ok) setError(res.message); else router.refresh(); }); };
   const working = r.enabled && BUSY.has(r.status);
   return (
     <div className="space-y-2 rounded-xl border border-border p-4">

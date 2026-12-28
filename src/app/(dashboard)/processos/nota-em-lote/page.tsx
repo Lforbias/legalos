@@ -29,7 +29,7 @@ export default async function BulkNotePage({ searchParams }: { searchParams: Pro
         <button type="submit" className={buttonVariants({ variant: "secondary" })}>Buscar</button>
       </form>
       {r.truncated ? <p className="mb-2 text-xs text-warning">Mostrando os 200 processos mais recentes. Refine a busca para achar os demais.</p> : null}
-      <BulkNoteForm key={sp.q ?? ""} options={r.items.map((c) => ({ id: c.id, label: `${c.title} — ${c.number ?? c.legacyNumber ?? "sem número"}` }))} />
+      <BulkNoteForm key={sp.q ?? ""} options={r.items.map((c) => ({ id: c.id, title: c.title, client: c.parties.map((p) => p.client?.name ?? p.name).join(", "), number: c.number ?? c.legacyNumber ?? "sem número" }))} />
     </div>
   );
 }

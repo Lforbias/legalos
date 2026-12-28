@@ -1,3 +1,4 @@
+import { assertConversationVisible } from "./chat-visibility";
 import { emitChatEvent } from "./chat-workbench.service";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
@@ -8,6 +9,7 @@ import { audit } from "./audit.service";
 export async function setServiceStatus(ctx: TenantContext, id: string, raw: string) {
     assertCan(ctx, "whatsapp:write");
     z.uuid().parse(id);
+    await assertConversationVisible(ctx, id);
     const status = z.enum(SERVICE_STATUSES).parse(raw);
     const previous = await db.$transaction(async (tx) => {
         await tx.$executeRaw `SELECT pg_advisory_xact_lock(hashtextextended(${`chat:${id}`},0))`;
@@ -34,14 +36,17 @@ export async function applyInboundLifecycle(organizationId: string, conversation
         if (!c)
             throw new NotFoundError("Conversa não encontrada.");
         // Webhooks da Meta usam segundos; a comparação tolera apenas a fração de segundo local.
-        // Uma mensagem atrasada não deve reabrir um atendimento encerrado depois dela.
-        if (c.lastMessageAt && at.getTime() + 999 < c.lastMessageAt.getTime() || c.closedAt && at.getTime() + 999 < c.closedAt.getTime())
-            return { reassign: false, reopened: false, stale: true };
+        // Uma mensagem atrasada não deve reabrir um atendimento encerrado depois dela, nem contar se uma pessoa já respondeu depois.
+        // Envio automático ou outra mensagem mais nova não a escondem: ela só é marcada como atrasada (`late`).
+        const after = new Date(at.getTime() + 999);
+        if (c.closedAt && c.closedAt > after || await tx.whatsappMessage.findFirst({ where: { conversationId, organizationId, direction: "OUT", automatic: false, status: { in: ["SENT", "DELIVERED", "READ", "PLAYED"] }, createdAt: { gt: after } }, select: { id: true } }))
+            return { reassign: false, reopened: false, stale: true, late: true };
+        const late = Boolean(c.lastMessageAt && c.lastMessageAt > after);
         const t = inboundTransition(c, c.account, at);
         await tx.whatsappConversation.update({ where: { id: c.id }, data: { status: t.status, serviceStatus: t.serviceStatus, closedAt: null, ...(t.reassign ? { assignedToId: null, assignedAt: null } : {}) } });
         if (t.reassign)
             await tx.whatsappMessage.create({ data: { organizationId, conversationId, direction: "NOTE", type: "text", status: "NOTE", automatic: true, body: `Atendimento reiniciado após ${c.account.reopenAfterMinutes} minutos; conversa devolvida à distribuição da fila.` } });
-        return { reassign: t.reassign, reopened: c.status === "CLOSED", stale: false };
+        return { reassign: t.reassign, reopened: c.status === "CLOSED", stale: false, late };
     });
 }
 /** Só uma resposta humana aceita pelo transporte inicia o atendimento. Automações e notas não alteram a situação. */

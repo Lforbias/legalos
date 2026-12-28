@@ -1,9 +1,9 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Pencil } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
+import { RecordBackLink } from "@/components/layout/record-back-link";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants as bv } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { formatMoneyBR } from "@/lib/validation/money";
 import { ActivityForm, ConvertForm, DeleteLeadButton, LostForm, OpenPreCaseForm, ReopenButton, StageSelect } from "@/modules/crm/lead-controls";
 import { CASE_NATURE_LABEL, PRE_STAGE_LABEL, type PreStage } from "@/modules/cases/schemas";
 import { ProposalControls } from "@/modules/crm/proposal-controls";
+import { proposalText } from "@/modules/crm/proposal-text";
 import { ACTIVITY_LABEL, LEAD_STAGE_LABEL, LEAD_STAGE_TONE, PROPOSAL_STATUS_LABEL, type LeadStageKey, type ProposalStatusKey } from "@/modules/crm/schemas";
 import { can } from "@/server/context";
 import { getLead, listLeadCases } from "@/server/services/crm.service";
@@ -24,8 +25,11 @@ import { ClientWhatsappCard } from "@/modules/whatsapp/client-whatsapp-card";
 import { ClientDocuments } from "@/modules/documents/client-documents";
 import { db } from "@/lib/db/client";
 import { requireTenant } from "@/server/session";
+import { recordMetadata } from "@/server/record-metadata";
 
-export const metadata: Metadata = { title: "Lead" };
+export function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  return recordMetadata("Oportunidade", params, async (ctx, id) => (await getLead(ctx, id)).lead.name);
+}
 
 export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
   const { ctx, organization } = await requireTenant();
@@ -48,6 +52,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
 
   return (
     <div className="mx-auto max-w-5xl">
+      <RecordBackLink href="/crm">CRM / Oportunidades</RecordBackLink>
       <PageHeader
         title={l.name}
         description={l.interest ?? undefined}
@@ -83,7 +88,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
 
           {leadCases.length > 0 || (stage === "WON" && l.clientId && can(ctx, "cases:write")) ? (
             <Card>
-              <CardHeader title="Casos e processos" description="Nascidos deste lead. O pré-processual segue para processo judicial quando a ação for distribuída." />
+              <CardHeader title="Casos e processos" description="Nascidos desta oportunidade. O pré-processual segue para processo judicial quando a ação for distribuída." />
               <ul className="divide-y divide-border">
                 {leadCases.map((c) => (
                   <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
@@ -118,8 +123,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                     <p className="text-xs text-muted">{formatMoneyBR(p.amount.toString())}{p.validUntil ? ` · válida até ${formatYmd(dateToYmd(p.validUntil))}` : ""}</p>
                   </div>
                   <div className="flex items-start gap-2">
+                    <Link href={`/crm/${l.id}/propostas/${p.id}?ver=1`} className={bv({ variant: "ghost", size: "sm" })}>Ver proposta</Link>
                     {canWrite && p.status === "DRAFT" ? <Link href={`/crm/${l.id}/propostas/${p.id}`} className={bv({ variant: "ghost", size: "sm" })}>Editar</Link> : null}
-                    {canWrite ? <ProposalControls id={p.id} status={p.status} /> : null}
+                    {canWrite ? <ProposalControls id={p.id} status={p.status} context={{ title: p.title, amount: p.amount.toString().replace(".", ","), text: proposalText(p, l.name).replace(/^# /, ""), phone: l.phone, email: l.email, leadId: l.id, clientId: l.clientId, canConvert: open && can(ctx, "clients:write"), canFee: can(ctx, "finance:write"), canDocument: can(ctx, "documents:write") }} /> : null}
                   </div>
                 </li>
               ))}
@@ -151,9 +157,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                   <CardBody><StageSelect leadId={l.id} stage={l.stage} /></CardBody>
                 </Card>
                 {can(ctx, "clients:write") ? (
-                  <Card><CardBody><ConvertForm canReadClients={can(ctx, "clients:read")} canWriteCases={can(ctx, "cases:write")} defaultCaseTitle={defaultCaseTitle} leadId={l.id} type={l.type} /></CardBody></Card>
+                  <div id="ganhou" className="scroll-mt-4"><Card><CardBody><ConvertForm canReadClients={can(ctx, "clients:read")} canWriteCases={can(ctx, "cases:write")} defaultCaseTitle={defaultCaseTitle} leadId={l.id} type={l.type} /></CardBody></Card></div>
                 ) : null}
-                <Card><CardBody><LostForm leadId={l.id} /></CardBody></Card>
+                <div id="perdeu" className="scroll-mt-4"><Card><CardBody><LostForm leadId={l.id} /></CardBody></Card></div>
               </>
             ) : null}
             {stage === "LOST" ? <ReopenButton leadId={l.id} /> : null}

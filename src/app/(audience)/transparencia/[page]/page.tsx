@@ -26,8 +26,9 @@ export default async function Legal({
           <div className="aud-card warning">
             <h3>Minuta para revisão jurídica</h3>
             <p>
-              Cadastro e participação permanecem fechados até a aprovação desta
-              versão pela assessoria jurídica e a configuração dos responsáveis.
+              O cadastro da conta gratuita e a participação na comunidade
+              permanecem fechados até a aprovação desta versão pela assessoria
+              jurídica e a configuração dos responsáveis.
             </p>
           </div>
         )}

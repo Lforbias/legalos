@@ -14,7 +14,7 @@ Caixa de conversas dentro do LegalOS, ligada ao cadastro de clientes, usando a *
 
 ## Como ligar (quando houver conta na Meta)
 1. Meta for Developers: criar app tipo Business, adicionar o produto WhatsApp, anotar **ID do número de telefone**, **ID da conta do WhatsApp Business** e gerar um **token permanente** (usuário do sistema). Anotar a **chave secreta do app**.
-2. `.env.production`: `WHATSAPP_APP_SECRET=<chave secreta do app>`, `WHATSAPP_VERIFY_TOKEN=$(openssl rand -hex 16)`, opcional `WHATSAPP_API_VERSION` (padrão v21.0 — confirme a vigente no painel). Reinicie o app. `npm run check:prod` confere.
+2. `.env.production`: `WHATSAPP_APP_SECRET=<chave secreta do app>`, `WHATSAPP_VERIFY_TOKEN=$(openssl rand -hex 16)`, opcional `WHATSAPP_API_VERSION` (padrão v27.0; a v21.0 sai do ar em 21/01/2027. Se o `.env.production` já fixa uma versão antiga, atualize ou apague a linha). Reinicie o app. `npm run check:prod` confere.
 3. Na Meta → WhatsApp → Configuração → Webhook: URL `https://SEU-DOMINIO/api/whatsapp/webhook`, token de verificação = `WHATSAPP_VERIFY_TOKEN`, assinar o campo `messages`.
 4. No LegalOS: Atendimento → Configurações → colar ID do número, ID da conta e token (exige 2FA). Conferido na Meta antes de gravar.
 5. Criar/aprovar modelos no painel da Meta e usar “Sincronizar modelos”.

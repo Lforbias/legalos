@@ -17,7 +17,7 @@ async function register(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 }
 
 test("3.0-F4: importar processos por número, com inválidos e repetidos anotados", async ({ page }) => {
@@ -45,7 +45,7 @@ test("3.0-F4: importar processos por número, com inválidos e repetidos anotado
   await expect(rows.getByText("Cadastrado", { exact: true })).toHaveCount(2);
   await expect(rows.getByText("Repetido", { exact: true })).toHaveCount(1);
   await expect(rows.getByText("Inválido", { exact: true })).toHaveCount(2);
-  await expect(page.getByText("2 cadastrado(s)")).toBeVisible();
+  await expect(page.getByText("2 cadastrados")).toBeVisible();
 
   // os processos estão na lista
   await page.goto("/processos");

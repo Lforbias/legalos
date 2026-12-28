@@ -3,12 +3,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
+import { SettingsNav } from "@/components/layout/settings-nav";
+import { SETTINGS_ITEMS } from "@/config/settings";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatWaId } from "@/lib/whatsapp/phone";
 import { can } from "@/server/context";
 import { requireTenant } from "@/server/session";
+import { CopyProposalButton } from "@/modules/crm/copy-button";
 import { getAccount, listQuickReplies, listTemplatesLocal, webhookConfigured, whatsappKeyAvailable } from "@/server/services/whatsapp-account.service";
 import { listAgents, listQueues, listTeamsForQueues } from "@/server/services/chat-queue.service";
 import { getBot } from "@/server/services/chat-bot.service";
@@ -35,7 +39,7 @@ import { HistoryCsvImport } from "@/modules/whatsapp/history-import-ui";
 import { hasModule } from "@/server/services/org-security.service";
 import { AccountActions, AwayForm, ConnectForm, FieldsPanel, LabelsPanel, QrConnect, QrPanel, QueuesPanel, QuickReplies, SyncTemplates } from "@/modules/whatsapp/settings-ui";
 
-export const metadata: Metadata = { title: "Configurações do Chat" };
+export const metadata: Metadata = { title: "Configurações do WhatsApp" };
 export const dynamic = "force-dynamic";
 
 export default async function AtendimentoConfigPage() {
@@ -56,11 +60,13 @@ export default async function AtendimentoConfigPage() {
   const [campaigns, campClients] = account && campaignsOn ? await Promise.all([listCampaigns(ctx), can(ctx,"clients:read")?db.client.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, phone: { not: null } }, orderBy: { name: "asc" }, select: { id: true, name: true }, take: 100 }):Promise.resolve([])]) : [[], []];
   const keyOk = whatsappKeyAvailable();
   const hookOk = webhookConfigured();
+  const webhookUrl = process.env.APP_URL ? `${process.env.APP_URL.replace(/\/$/, "")}/api/whatsapp/webhook` : null;
   const isQr = account?.provider === "QR";
   return (
     <div className="mx-auto max-w-5xl space-y-5" data-testid="wa-config">
-      <PageHeader title="Configurações do Chat" description="Número do WhatsApp (API oficial da Meta ou QR-Code), ausência, respostas rápidas e modelos." actions={<Link className="text-sm underline" href="/atendimento">Voltar às conversas</Link>} />
-      <nav aria-label="Assuntos das configurações do Chat" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <SettingsNav items={SETTINGS_ITEMS} />
+      <PageHeader title="Configurações do WhatsApp" description="Número do WhatsApp (API oficial da Meta ou QR-Code), ausência, respostas rápidas e modelos." actions={<Link className="text-sm underline" href="/atendimento">Voltar às conversas</Link>} />
+      <nav aria-label="Assuntos das configurações do WhatsApp" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {[
           { id: "chat-conexao", title: "Números e conexão", description: "WhatsApp e credenciais do escritório" },
           ...(account ? [
@@ -73,8 +79,16 @@ export default async function AtendimentoConfigPage() {
           ] : []),
         ].map((item) => <a key={item.id} href={`#${item.id}`} className="rounded-xl border border-border bg-surface px-4 py-4 transition-colors hover:border-primary/40 hover:bg-surface-2/40 focus-visible:outline-2 focus-visible:outline-primary"><span className="block text-sm font-medium">{item.title}</span><span className="mt-1 block text-xs leading-5 text-muted">{item.description}</span></a>)}
       </nav>
-      {!keyOk ? <Alert tone="warning">Falta a chave do cofre (CERT_ENCRYPTION_KEY): não é possível guardar o token com segurança.</Alert> : null}
-      {!hookOk && account?.provider !== "QR" ? <Alert tone="warning">Faltam as variáveis WHATSAPP_APP_SECRET e WHATSAPP_VERIFY_TOKEN (16+ caracteres): o sistema não consegue receber mensagens da Meta. Nada é simulado.</Alert> : null}
+      {!keyOk || (!hookOk && account?.provider !== "QR") ? (
+        <Alert tone="warning">
+          <p>Ainda não dá para {!keyOk ? "conectar um número" : "receber mensagens"}. Falta uma etapa da instalação.</p>
+          <Link href="/ajuda" className={`${buttonVariants({ size: "sm", variant: "secondary" })} mt-2`}>Pedir ajuda</Link>
+          <details className="mt-2 text-xs"><summary className="cursor-pointer">Detalhe técnico (para o administrador do sistema)</summary>
+            {!keyOk ? <p className="mt-1">Falta a variável CERT_ENCRYPTION_KEY (chave do cofre): sem ela o token não é guardado com segurança.</p> : null}
+            {!hookOk && account?.provider !== "QR" ? <p className="mt-1">Faltam as variáveis WHATSAPP_APP_SECRET e WHATSAPP_VERIFY_TOKEN (16+ caracteres) para receber mensagens da Meta. Nada é simulado.</p> : null}
+          </details>
+        </Alert>
+      ) : null}
       <Card id="chat-conexao" className="scroll-mt-5">
         <CardHeader title="Número conectado" action={account ? (account.enabled ? <Badge tone="success">Ligado</Badge> : <Badge tone="warning">Desligado</Badge>) : <Badge tone="warning">Não conectado</Badge>} />
         <CardBody className="space-y-4 text-sm">
@@ -95,7 +109,15 @@ export default async function AtendimentoConfigPage() {
             <CardHeader title="Opção padrão: API oficial da Meta" action={!isQr && account ? <Badge tone="success">Em uso</Badge> : undefined} />
             <CardBody className="space-y-3 text-sm">
               <p>Recomendada: sem risco de banimento, com modelos aprovados e janela de 24 horas. Exige uma conta na Meta (API de Nuvem do WhatsApp).</p>
-              <Alert tone="info">No painel da Meta, cadastre o webhook com a URL <code>https://SEU-DOMINIO/api/whatsapp/webhook</code>, o token de verificação igual a WHATSAPP_VERIFY_TOKEN e assine o campo <code>messages</code>.</Alert>
+              <Alert tone="info">
+                {webhookUrl ? (
+                  <span className="flex flex-col items-start gap-2">
+                    <span>No painel da Meta, cole este endereço em “Webhook”, informe o token de verificação (peça ao suporte) e assine o campo <code>messages</code>.</span>
+                    <code className="break-all select-all">{webhookUrl}</code>
+                    <CopyProposalButton text={webhookUrl} />
+                  </span>
+                ) : "Peça ao suporte para conectar o número pela Meta."}
+              </Alert>
               <ConnectForm connected={!!account && !isQr} />
             </CardBody>
           </Card>
@@ -111,7 +133,7 @@ export default async function AtendimentoConfigPage() {
       {account ? (
         <>
           <Card>
-            <CardHeader title="Números do escritório" description="Vários números no mesmo Chat. Cada conversa fica no número que a recebeu." action={<Badge tone="info">{numbers.length} de {MAX_NUMBERS}</Badge>} />
+            <CardHeader title="Números do escritório" description="Vários números no mesmo WhatsApp. Cada conversa fica no número que a recebeu." action={<Badge tone="info">{numbers.length} de {MAX_NUMBERS}</Badge>} />
             <CardBody><NumbersPanel numbers={numbers.map((n) => ({ id: n.id, label: n.label, provider: n.provider, isPrimary: n.isPrimary, enabled: n.enabled, phone: n.phone, qrState: n.qrState, conversations: n.conversations }))} max={MAX_NUMBERS} /></CardBody>
           </Card>
           <Card id="chat-importacao" className="scroll-mt-5">
@@ -121,7 +143,7 @@ export default async function AtendimentoConfigPage() {
           <Card id="chat-rotina" className="scroll-mt-5"><CardHeader title="Situação automática do atendimento" description="Regras por número; status personalizados continuam disponíveis separadamente."/><CardBody className="space-y-3">{numbers.map(n=><LifecycleAccountForm key={n.id} account={n}/>)}</CardBody></Card>
           {switches ? (
             <Card>
-              <CardHeader title="Liga e desliga das automações" description="Controle central de tudo o que o Chat faz sozinho." />
+              <CardHeader title="Liga e desliga das automações" description="Controle central de tudo o que o WhatsApp faz sozinho." />
               <CardBody><SwitchesPanel sw={switches} /></CardBody>
             </Card>
           ) : null}
@@ -175,7 +197,7 @@ export default async function AtendimentoConfigPage() {
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title="Automações do Chat" description="Quando acontecer algo na conversa, o sistema faz as ações sozinho." />
+            <CardHeader title="Automações do WhatsApp" description="Quando acontecer algo na conversa, o sistema faz as ações sozinho." />
             <CardBody>
               <AutomationsPanel
                 automations={automations}
@@ -241,7 +263,7 @@ export default async function AtendimentoConfigPage() {
               <p>Só modelos aprovados pela Meta podem iniciar conversa ou responder depois de 24 horas sem mensagem do cliente. Crie e aprove os modelos no painel da Meta e sincronize aqui.</p>
               <SyncTemplates />
               {templates.map((t) => (
-                <div key={t.id} className="rounded-md border border-border p-2"><div className="font-medium">{t.name} ({t.language}) <Badge tone={t.status === "APPROVED" ? "success" : "neutral"}>{t.status}</Badge></div><p className="whitespace-pre-wrap text-xs text-muted">{t.body}</p></div>
+                <div key={t.id} className="rounded-md border border-border p-2"><div className="font-medium">{t.name} ({t.language}) <Badge tone={t.status === "APPROVED" ? "success" : "neutral"}>{({ APPROVED: "Aprovado", PENDING: "Em análise", IN_APPEAL: "Em análise", REJECTED: "Recusado", PAUSED: "Pausado", DISABLED: "Desativado" } as Record<string, string>)[t.status] ?? t.status}</Badge></div><p className="whitespace-pre-wrap text-xs text-muted">{t.body}</p></div>
               ))}
               </>}
             </CardBody>

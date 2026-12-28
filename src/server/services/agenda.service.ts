@@ -15,7 +15,13 @@ function assertWrite(ctx: TenantContext) {
   if (!can(ctx, "deadlines:write") && !can(ctx, "tasks:write")) assertCan(ctx, "deadlines:write");
 }
 
-const visible = (ctx: TenantContext): Prisma.AgendaEventWhereInput => ({ OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] });
+/** Audiência só é criada, alterada, concluída ou excluída por quem mexe em prazos; para os demais é consulta. */
+export const canEditEvent = (ctx: TenantContext, kind: string) => can(ctx, "deadlines:write") || (kind !== "HEARING" && can(ctx, "tasks:write"));
+export function assertEditEvent(ctx: TenantContext, kind: string) {
+  if (!canEditEvent(ctx, kind)) assertCan(ctx, "deadlines:write");
+}
+
+export const visibleEvents = (ctx: TenantContext): Prisma.AgendaEventWhereInput => ({ OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] });
 
 function present<T extends { startsAt: Date; endsAt: Date | null }>(ctx: TenantContext, e: T) {
   const s = utcToZoned(e.startsAt, ctx.timezone);
@@ -30,7 +36,7 @@ export async function listEvents(ctx: TenantContext, fromYmd: string, toYmd: str
     where: {
       AND: [
         { organizationId: ctx.organizationId, deletedAt: null, startsAt: { gte: zonedToUtc(fromYmd, "00:00", ctx.timezone), lt: zonedToUtc(addDays(toYmd, 1), "00:00", ctx.timezone) } },
-        visible(ctx),
+        visibleEvents(ctx),
       ],
     },
     orderBy: [{ startsAt: "asc" }, { id: "asc" }],
@@ -43,7 +49,7 @@ export async function listEvents(ctx: TenantContext, fromYmd: string, toYmd: str
 export async function getEvent(ctx: TenantContext, id: string) {
   assertRead(ctx);
   const e = await db.agendaEvent.findFirst({
-    where: { AND: [{ id, organizationId: ctx.organizationId, deletedAt: null }, visible(ctx)] },
+    where: { AND: [{ id, organizationId: ctx.organizationId, deletedAt: null }, visibleEvents(ctx)] },
     include: { case: { select: { id: true, title: true } }, client: { select: { id: true, name: true } } },
   });
   if (!e) throw new NotFoundError("Compromisso não encontrado.");
@@ -74,6 +80,7 @@ async function validateLinks(ctx: TenantContext, d: ReturnType<typeof toData>) {
 export async function createEvent(ctx: TenantContext, raw: EventInput) {
   assertWrite(ctx);
   const data = toData(ctx, eventSchema.parse(raw));
+  assertEditEvent(ctx, data.kind);
   await validateLinks(ctx, data);
   return db.$transaction(async (tx) => {
     const e = await tx.agendaEvent.create({ data: { ...data, organizationId: ctx.organizationId, createdById: ctx.userId } });
@@ -86,17 +93,24 @@ export async function createEvent(ctx: TenantContext, raw: EventInput) {
 export async function updateEvent(ctx: TenantContext, id: string, raw: EventInput) {
   assertWrite(ctx);
   const data = toData(ctx, eventSchema.parse(raw));
-  await getEvent(ctx, id);
+  const current = await getEvent(ctx, id);
+  assertEditEvent(ctx, current.kind);
+  assertEditEvent(ctx, data.kind);
   await validateLinks(ctx, data);
+  // mudou a data ou o horário: o resultado registrado era da audiência anterior
+  const moved = current.startsAt.getTime() !== data.startsAt.getTime();
+  // foi o resultado que encerrou: remarcada para o futuro, a audiência volta a ficar em aberto na agenda
+  const reopen = moved && current.outcome !== null && current.status === "DONE" && data.startsAt > new Date();
   await db.$transaction(async (tx) => {
-    await tx.agendaEvent.update({ where: { id }, data });
+    await tx.agendaEvent.update({ where: { id }, data: { ...data, ...(moved ? { outcome: null, outcomeNote: null, outcomeAt: null, outcomeById: null } : {}), ...(reopen ? { status: "TODO", completedAt: null } : {}) } });
+    if (reopen) await audit({ action: "agenda.status", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "agenda_event", resourceId: id, metadata: { from: "DONE", to: "TODO" }, meta: ctx.meta }, tx);
     await audit({ action: "agenda.update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "agenda_event", resourceId: id, meta: ctx.meta }, tx);
   });
 }
 
 export async function deleteEvent(ctx: TenantContext, id: string) {
   assertWrite(ctx);
-  await getEvent(ctx, id);
+  assertEditEvent(ctx, (await getEvent(ctx, id)).kind);
   await db.$transaction(async (tx) => {
     await tx.agendaEvent.update({ where: { id }, data: { deletedAt: new Date() } });
     await audit({ action: "agenda.delete", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "agenda_event", resourceId: id, meta: ctx.meta }, tx);
@@ -107,6 +121,7 @@ export async function deleteEvent(ctx: TenantContext, id: string) {
 export async function changeEventStatus(ctx: TenantContext, id: string, status: "TODO" | "IN_PROGRESS" | "WAITING" | "DONE" | "CANCELED") {
   assertWrite(ctx);
   const current = await getEvent(ctx, id);
+  assertEditEvent(ctx, current.kind);
   if (!["TODO", "IN_PROGRESS", "WAITING", "DONE", "CANCELED"].includes(status)) throw new ValidationError("Situação inválida.");
   await db.$transaction(async tx => {
     const updated = await tx.agendaEvent.updateMany({ where: { id, organizationId: ctx.organizationId, deletedAt: null, updatedAt: current.updatedAt }, data: { status, completedAt: status === "DONE" ? current.completedAt ?? new Date() : null } });

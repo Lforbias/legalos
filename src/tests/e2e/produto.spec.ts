@@ -14,7 +14,7 @@ test("site /produto: landing de lançamento com contagem, departamentos, formul�
   // sem WhatsApp configurado, o botão não aparece (nada inventado)
   await expect(page.getByTestId("cta-whatsapp")).toHaveCount(0);
 
-  for (const slug of ["mesa", "juridico", "atendimento", "comercial", "financeiro", "administracao"]) await expect(page.getByTestId(`home-area-${slug}`)).toHaveCount(1);
+  for (const slug of ["juridico", "atendimento", "comercial", "financeiro", "administracao"]) await expect(page.getByTestId(`home-area-${slug}`)).toHaveCount(1);
   await expect(page.getByTestId("home-rute")).toContainText("Uma pessoa decide");
   await expect(page.getByText(/LegalOS Func|LegalOS Box|Func e Chat/)).toHaveCount(0);
   const shot = page.getByRole("img", { name: /Lobby do LegalOS/ });
@@ -73,7 +73,9 @@ test("LegalOS Desktop tem apresentação pública própria e diferencia entrega 
 
 test("site /produto: sem contato configurado não inventa telefone nem e-mail e o botão leva ao login", async ({ page }) => {
   await page.goto("/produto/contato");
-  await expect(page.getByRole("heading", { name: "Contato em breve" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Deixe seu contato e nós falamos com você" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Registrar interesse/ })).toBeVisible();
+  await expect(page.getByText(/nesta instalação/)).toHaveCount(0);
   await expect(page.locator('a[href^="mailto:"]')).toHaveCount(0);
   await expect(page.locator('a[href^="https://wa.me"]')).toHaveCount(0);
   await page.getByRole("link", { name: "Entrar no sistema", exact: true }).first().click();
@@ -91,7 +93,7 @@ test("apresentação pública: capítulos com telas reais, roadmap, sem preços 
   expect(res?.status()).toBe(200);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("O escritório inteiro");
   await expect(page.getByText(/Lançamento em 05\.01\.2027/)).toBeVisible();
-  for (const id of ["mesa", "juridico", "atendimento", "financeiro", "gestao", "cowork"]) {
+  for (const id of ["agenda", "juridico", "atendimento", "financeiro", "gestao", "cowork"]) {
     const ch = page.getByTestId(`apres-${id}`);
     await expect(ch).toHaveCount(1);
     const img = ch.getByRole("img");
@@ -99,7 +101,7 @@ test("apresentação pública: capítulos com telas reais, roadmap, sem preços 
     await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
   }
   await expect(page.locator("#rute")).toContainText("Uma pessoa decide");
-  await expect(page.locator("#roadmap")).toContainText("Central Judicial");
+  await expect(page.locator("#roadmap")).toContainText("Captura de publicações");
   // funcionalidades especiais
   await expect(page.getByTestId("apres-especial")).toHaveCount(6);
   await expect(page.getByTestId("apres-especial").filter({ hasText: "Google Drive integrado" })).toContainText("Disponível");

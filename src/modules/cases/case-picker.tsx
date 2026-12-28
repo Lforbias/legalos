@@ -4,7 +4,8 @@ import { X } from "lucide-react";
 import * as React from "react";
 import { Input } from "@/components/ui/form";
 
-type Item = { id: string; title: string; number: string | null };
+type Client = { id: string; name: string };
+type Item = { id: string; title: string; number: string | null; client?: Client | null };
 const labelOf = (c: Item) => (c.number ? `${c.title} (${c.number})` : c.title);
 
 /**
@@ -24,7 +25,7 @@ export function CasePicker({
   value: string;
   label: string;
   clientId?: string | null;
-  onChange: (id: string, label: string) => void;
+  onChange: (id: string, label: string, client?: Client | null) => void;
   disabled?: boolean;
   invalid?: boolean;
 }) {
@@ -66,7 +67,7 @@ export function CasePicker({
   if (value) {
     return (
       <div className="flex h-9 items-center justify-between rounded-md border border-border bg-surface-2 px-3 text-sm">
-        <span className="truncate">{label || "Processo selecionado"}</span>
+        <span className="min-w-0 truncate">{label || "Processo selecionado"}</span>
         {!disabled ? (
           <button type="button" aria-label="Remover processo selecionado" onClick={() => onChange("", "")} className="ml-2 cursor-pointer text-muted hover:text-fg">
             <X className="h-4 w-4" aria-hidden />
@@ -103,7 +104,7 @@ export function CasePicker({
               role="option"
               aria-selected={false}
               onClick={() => {
-                onChange(c.id, labelOf(c));
+                onChange(c.id, labelOf(c), c.client);
                 setOpen(false);
                 setQ("");
               }}

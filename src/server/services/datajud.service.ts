@@ -1,9 +1,12 @@
-import { runCapability } from "@/server/judicial/orchestrator";
-import { DatajudError, testDatajudKey } from "@/lib/datajud/client";
+import { after } from "next/server";
+import { Prisma } from "@prisma/client";
+import { datajudAlias, datajudApiKey, DatajudError, fetchDatajud, movementKey, testDatajudKey, type DatajudInstance, type DatajudResult } from "@/lib/datajud/client";
 import { db } from "@/lib/db/client";
-import { datajudAlias, datajudApiKey, fetchDatajud, movementKey, type DatajudResult } from "@/lib/datajud/client";
+import { logger } from "@/lib/logging/logger";
 import { ConflictError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
+import { recordAppError } from "@/server/job-runs";
+import { runCapability } from "@/server/judicial/orchestrator";
 import { audit } from "./audit.service";
 import { assertCaseVisible } from "./case.service";
 
@@ -14,7 +17,8 @@ import { assertCaseVisible } from "./case.service";
  * que grava a evidência de funcionamento usada pela matriz de cobertura do Box 3.0.
  */
 export type DatajudStatus = { keyConfigured: boolean; orgEnabled: boolean; lastTest: { at: Date; ok: boolean; reason: string | null } | null };
-export type DatajudSyncResult = { alias: string; found: boolean; total: number; imported: number; classe: string | null; orgaoJulgador: string | null };
+export type DatajudSyncResult = { alias: string; found: boolean; total: number; imported: number; classe: string | null; orgaoJulgador: string | null; warning: string | null };
+export type DatajudCaseState = { queued: boolean; running: boolean; syncedAt: Date | null; attemptedAt: Date | null; nextAt: Date | null; error: string | null; warning: string | null; instances: DatajudInstance[] };
 
 export async function datajudStatus(ctx: TenantContext): Promise<DatajudStatus> {
   assertCan(ctx, "cases:read");
@@ -31,61 +35,206 @@ export async function setOrgDatajudEnabled(ctx: TenantContext, enabled: boolean)
   await audit({ action: enabled ? "datajud.enable" : "datajud.disable", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "organization", resourceId: ctx.organizationId, meta: ctx.meta });
 }
 
-/** Busca os andamentos públicos no DataJud e importa só os novos (idempotente). Processos sigilosos nunca são consultados. */
-export async function syncCaseFromDatajud(ctx: TenantContext, caseId: string, fetcher?: (cnj: string) => Promise<DatajudResult>): Promise<DatajudSyncResult> {
-  assertCan(ctx, "cases:write");
-  await assertCaseVisible(ctx, caseId);
-  const org = await db.organization.findUnique({ where: { id: ctx.organizationId }, select: { datajudEnabled: true } });
+/** Consulta em andamento há mais tempo que isso foi interrompida (cada uma dura no máximo 5 minutos). */
+const STALE_MS = 10 * 60_000;
+/** Intervalo entre consultas automáticas de um processo que deu certo. */
+const REFRESH_MS = 24 * 3_600_000;
+/** Resultado parcial: volta logo para completar. */
+const PARTIAL_RETRY_MS = 3_600_000;
+/** Falhou: 30 min, 1 h, 2 h… até 1 dia. */
+const failureRetryMs = (failures: number) => Math.min(REFRESH_MS, 30 * 60_000 * 2 ** Math.max(0, failures - 1));
+
+type Fetcher = (cnj: string) => Promise<DatajudResult>;
+type Actor = { organizationId: string; userId: string | null; meta?: TenantContext["meta"] };
+
+/** Confere se o processo pode ser consultado e devolve o número CNJ. */
+async function assertSyncable(organizationId: string, caseId: string) {
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { datajudEnabled: true } });
   if (!org?.datajudEnabled) throw new ConflictError("A consulta ao DataJud está desligada neste escritório.");
-  const key = datajudApiKey();
-  const c = await db.case.findFirstOrThrow({ where: { id: caseId, organizationId: ctx.organizationId }, select: { number: true, confidential: true } });
+  const c = await db.case.findFirstOrThrow({ where: { id: caseId, organizationId }, select: { number: true, confidential: true, datajudSyncedAt: true, datajudClass: true, datajudCourtUnit: true, updatedAt: true } });
   if (c.confidential) throw new ValidationError("Processos sigilosos não são consultados em serviços externos.");
   if (!c.number) throw new ValidationError("Informe o número CNJ do processo para consultar o DataJud.");
   if (!datajudAlias(c.number)) throw new ValidationError("Este tribunal não é coberto pelo DataJud.");
-  const cnj = c.number;
+  return { ...c, number: c.number };
+}
 
-  let r: DatajudResult;
+/** Faz uma consulta, grava os andamentos novos e deixa registrado o que aconteceu (sucesso, aviso ou erro). */
+async function performSync(actor: Actor, caseId: string, fetcher?: Fetcher): Promise<DatajudSyncResult> {
+  const { organizationId, userId, meta } = actor;
+  const c = await assertSyncable(organizationId, caseId);
+  const cnj = c.number;
+  const key = datajudApiKey();
+  const saveState = (data: Omit<Prisma.CaseDatajudStateUncheckedCreateInput, "caseId" | "organizationId">) =>
+    db.caseDatajudState.upsert({ where: { caseId }, create: { caseId, organizationId, ...data }, update: data });
+  const fail = async (code: string, message: string) => {
+    const prev = await db.caseDatajudState.findUnique({ where: { caseId }, select: { failures: true } });
+    const failures = (prev?.failures ?? 0) + 1;
+    const now = new Date();
+    await saveState({ queuedAt: null, queuedById: null, startedAt: null, attemptedAt: now, nextAt: new Date(now.getTime() + failureRetryMs(failures)), failures, errorCode: code, errorMessage: message.slice(0, 500), warning: null });
+    // A rotina insiste sozinha: na auditoria entram os pedidos de pessoas e a primeira falha de cada sequência.
+    if (userId || failures === 1) await audit({ action: "datajud.sync_failed", organizationId, userId, resourceType: "case", resourceId: caseId, metadata: { reason: code }, meta });
+  };
+
   try {
-    r = await runCapability(
+    const r = await runCapability(
       {
-        organizationId: ctx.organizationId,
+        organizationId,
         connectorKey: "datajud",
         operation: "getCase",
         accessMethod: "OFFICIAL_API",
         courtCode: datajudAlias(cnj) ?? "*",
         outcomeOf: (res: DatajudResult) => ({
-          outcome: res.found ? "PASSED" : "INCONCLUSIVE",
-          summary: res.found ? `Processo localizado; ${res.movements.length} andamento(s) recebido(s).` : "Processo não localizado no DataJud.",
+          outcome: res.found && !res.warning ? "PASSED" : "INCONCLUSIVE",
+          summary: res.found ? `Processo localizado; ${res.movements.length} andamento(s) recebido(s).${res.warning ? " Resposta parcial." : ""}` : "Processo não localizado no DataJud.",
           details: { found: res.found, movements: res.movements.length },
         }),
       },
       () => (fetcher ? fetcher(cnj) : fetchDatajud(cnj, key)),
     );
+    let imported = 0;
+    if (r.found && r.movements.length) {
+      const rows = r.movements.map((m) => ({
+        organizationId,
+        caseId,
+        source: "IMPORTED" as const,
+        kind: "DATAJUD_MOVEMENT",
+        title: m.name,
+        description: m.complements.length ? m.complements.join("; ") : null,
+        occurredAt: m.at,
+        externalKey: movementKey(m),
+        createdById: userId,
+      }));
+      imported = (await db.caseEvent.createMany({ data: rows, skipDuplicates: true })).count;
+    }
+    const classe = r.found ? r.classe : c.datajudClass;
+    const unit = r.found ? r.orgaoJulgador : c.datajudCourtUnit;
+    const changed = imported > 0 || classe !== c.datajudClass || unit !== c.datajudCourtUnit;
+    // Consulta sem novidade não "atualiza" o processo (senão a rotina embaralharia as listas por data de alteração).
+    await db.case.update({ where: { id: caseId }, data: { datajudSyncedAt: new Date(), datajudClass: classe, datajudCourtUnit: unit, ...(changed ? {} : { updatedAt: c.updatedAt }) } });
+    const warning = r.warning ?? (r.found ? null : "O DataJud não retornou este processo. Ele pode não estar publicado ainda ou ser sigiloso.");
+    const now = new Date();
+    await saveState({ queuedAt: null, queuedById: null, startedAt: null, attemptedAt: now, nextAt: new Date(now.getTime() + (r.warning ? PARTIAL_RETRY_MS : REFRESH_MS)), failures: 0, errorCode: null, errorMessage: null, warning, ...(r.found ? { instances: (r.instances ?? []) as Prisma.InputJsonValue } : {}) });
+    if (userId || imported > 0) await audit({ action: "datajud.sync", organizationId, userId, resourceType: "case", resourceId: caseId, metadata: { alias: r.alias, found: r.found, imported, partial: Boolean(r.warning) }, meta });
+    return { alias: r.alias, found: r.found, total: r.movements.length, imported, classe: r.classe, orgaoJulgador: r.orgaoJulgador, warning: r.warning ?? null };
+  } catch (e) {
+    if (e instanceof DatajudError) {
+      await fail(e.code, e.message);
+      throw new ConflictError(e.message);
+    }
+    await fail("INTERNAL", "Erro interno ao gravar os andamentos. Já foi registrado; o sistema vai tentar de novo.");
+    await recordAppError("datajud", e);
+    throw e;
   }
-  catch (e) {
-    if (!(e instanceof DatajudError)) throw e;
-    await audit({ action: "datajud.sync_failed", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { reason: e.code }, meta: ctx.meta });
-    throw new ConflictError(e.message);
+}
+
+/** Consulta e espera o resultado (pode levar minutos). A tela usa `requestDatajudSync`, que não espera. */
+export async function syncCaseFromDatajud(ctx: TenantContext, caseId: string, fetcher?: Fetcher): Promise<DatajudSyncResult> {
+  assertCan(ctx, "cases:write");
+  await assertCaseVisible(ctx, caseId);
+  return performSync({ organizationId: ctx.organizationId, userId: ctx.userId, meta: ctx.meta }, caseId, fetcher);
+}
+
+/** Trava o processo para uma consulta; `false` quando outra já está rodando. */
+async function claim(organizationId: string, caseId: string): Promise<boolean> {
+  await db.caseDatajudState.createMany({ data: [{ caseId, organizationId }], skipDuplicates: true });
+  const r = await db.caseDatajudState.updateMany({ where: { caseId, organizationId, OR: [{ startedAt: null }, { startedAt: { lt: new Date(Date.now() - STALE_MS) } }] }, data: { startedAt: new Date() } });
+  return r.count === 1;
+}
+
+export type DatajudJobOutcome = "OK" | "PARTIAL" | "FAILED" | "BUSY" | "SKIPPED";
+
+/** Uma consulta em segundo plano (pedido da tela ou rotina). Nunca lança: o que deu errado fica gravado no processo. */
+export async function runDatajudJob(organizationId: string, caseId: string, fetcher?: Fetcher): Promise<DatajudJobOutcome> {
+  if (!(await claim(organizationId, caseId))) return "BUSY";
+  const state = await db.caseDatajudState.findUniqueOrThrow({ where: { caseId }, select: { queuedById: true } });
+  let outcome: DatajudJobOutcome;
+  let message: string;
+  try {
+    const r = await performSync({ organizationId, userId: state.queuedById }, caseId, fetcher);
+    outcome = r.warning ? "PARTIAL" : "OK";
+    message = r.warning ?? (r.found ? `${r.imported} andamento(s) novo(s) de ${r.total}.` : "Não encontrado no DataJud (pode ser sigiloso ou ainda não indexado).");
+  } catch (e) {
+    message = e instanceof ConflictError || e instanceof ValidationError ? e.message : "Erro interno ao consultar o DataJud.";
+    outcome = e instanceof ValidationError ? "SKIPPED" : "FAILED";
+    // Recusas anteriores à consulta (desligado, sigiloso, sem número) também aparecem na tela e saem da fila.
+    await db.caseDatajudState.updateMany({ where: { caseId, startedAt: { not: null } }, data: { startedAt: null, queuedAt: null, queuedById: null, attemptedAt: new Date(), nextAt: new Date(Date.now() + 7 * REFRESH_MS), errorCode: "CONFIG", errorMessage: message.slice(0, 500) } });
+    if (!(e instanceof ConflictError || e instanceof ValidationError)) logger.error("datajud.job_failed", { caseId, error: e instanceof Error ? e.message : String(e) });
   }
-  let imported = 0;
-  if (r.found && r.movements.length) {
-    const rows = r.movements.map((m) => ({
-      organizationId: ctx.organizationId,
-      caseId,
-      source: "IMPORTED" as const,
-      kind: "DATAJUD_MOVEMENT",
-      title: m.name,
-      description: m.complements.length ? m.complements.join("; ") : null,
-      occurredAt: m.at,
-      externalKey: movementKey(m),
-      createdById: ctx.userId,
-    }));
-    const res = await db.caseEvent.createMany({ data: rows, skipDuplicates: true });
-    imported = res.count;
+  // Fecha os itens de importação em lote que esperavam esta consulta.
+  await db.caseImportItem.updateMany({ where: { organizationId, caseId, syncStatus: "PARTIAL" }, data: { syncStatus: outcome === "FAILED" || outcome === "SKIPPED" ? "FAILED" : "OK", syncMessage: message.slice(0, 200) } });
+  return outcome;
+}
+
+/** Roda depois de a resposta sair. Fora de uma requisição (rotina, scripts) `after` não existe: a rotina `datajud` pega da fila. */
+function startSoon(organizationId: string, caseId: string): void {
+  try {
+    after(() => runDatajudJob(organizationId, caseId).catch((e) => logger.warn("datajud.start_failed", { caseId, error: e instanceof Error ? e.message : String(e) })));
+  } catch {
+    // fora de requisição: fica na fila
   }
-  await db.case.update({ where: { id: caseId }, data: { datajudSyncedAt: new Date(), ...(r.found ? { datajudClass: r.classe, datajudCourtUnit: r.orgaoJulgador } : {}) } });
-  await audit({ action: "datajud.sync", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { alias: r.alias, found: r.found, imported }, meta: ctx.meta });
-  return { alias: r.alias, found: r.found, total: r.movements.length, imported, classe: r.classe, orgaoJulgador: r.orgaoJulgador };
+}
+
+/** Põe o processo na fila e devolve na hora: ninguém fica preso na tela esperando o CNJ. */
+export async function requestDatajudSync(ctx: TenantContext, caseId: string): Promise<void> {
+  assertCan(ctx, "cases:write");
+  await assertCaseVisible(ctx, caseId);
+  await assertSyncable(ctx.organizationId, caseId);
+  const data = { queuedAt: new Date(), queuedById: ctx.userId };
+  await db.caseDatajudState.upsert({ where: { caseId }, create: { caseId, organizationId: ctx.organizationId, ...data }, update: data });
+  startSoon(ctx.organizationId, caseId);
+}
+
+export async function datajudCaseState(ctx: TenantContext, caseId: string): Promise<DatajudCaseState> {
+  assertCan(ctx, "cases:read");
+  await assertCaseVisible(ctx, caseId);
+  const c = await db.case.findFirstOrThrow({ where: { id: caseId, organizationId: ctx.organizationId }, select: { datajudSyncedAt: true, datajudState: true } });
+  const s = c.datajudState;
+  const running = Boolean(s?.startedAt && s.startedAt.getTime() > Date.now() - STALE_MS);
+  return { queued: Boolean(s?.queuedAt) && !running, running, syncedAt: c.datajudSyncedAt, attemptedAt: s?.attemptedAt ?? null, nextAt: s?.nextAt ?? null, error: s?.errorMessage ?? null, warning: s?.warning ?? null, instances: Array.isArray(s?.instances) ? (s.instances as unknown as DatajudInstance[]) : [] };
+}
+
+export type DatajudRoutineResult = { selected: number; ok: number; partial: number; failed: number; skipped: number; busy: number };
+
+/**
+ * Rotina automática: primeiro os pedidos da tela, depois os processos há mais tempo sem consulta. Fica de fora quem é
+ * sigiloso, encerrado, do acervo, desvinculado do tribunal ou de escritório com DataJud desligado (pedido da tela em
+ * processo encerrado ou desvinculado continua valendo). Para de começar consultas novas quando o tempo do lote acaba.
+ */
+export async function runDatajudRoutine(opts: { limit?: number; concurrency?: number; budgetMs?: number; fetcher?: Fetcher; organizationId?: string } = {}): Promise<DatajudRoutineResult> {
+  const { limit = 40, concurrency = 2, budgetMs = 4 * 60_000, fetcher } = opts;
+  const now = new Date();
+  const stale = new Date(now.getTime() - STALE_MS);
+  const due = await db.$queryRaw<{ id: string; organizationId: string }[]>`
+    SELECT c.id, c.organization_id AS "organizationId"
+    FROM cases c
+    JOIN organizations o ON o.id = c.organization_id
+    LEFT JOIN case_datajud_states s ON s.case_id = c.id
+    WHERE o.datajud_enabled AND o.deleted_at IS NULL AND o.suspended_at IS NULL
+      AND c.deleted_at IS NULL AND NOT c.confidential AND c.number IS NOT NULL AND c.number <> ''
+      AND (s.started_at IS NULL OR s.started_at < ${stale})
+      AND (s.queued_at IS NOT NULL OR (
+        c.status NOT IN ('CLOSED', 'ARCHIVED') AND c.archived_at IS NULL AND c.court_monitoring
+        AND (s.next_at IS NULL OR s.next_at <= ${now})
+      ))
+      ${opts.organizationId ? Prisma.sql`AND c.organization_id = ${opts.organizationId}::uuid` : Prisma.empty}
+    ORDER BY s.queued_at ASC NULLS LAST, COALESCE(s.attempted_at, c.datajud_synced_at) ASC NULLS FIRST, c.created_at ASC
+    LIMIT ${limit}`;
+  const total: DatajudRoutineResult = { selected: due.length, ok: 0, partial: 0, failed: 0, skipped: 0, busy: 0 };
+  const key = { OK: "ok", PARTIAL: "partial", FAILED: "failed", SKIPPED: "skipped", BUSY: "busy" } as const;
+  const deadline = Date.now() + budgetMs;
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, due.length) }, async () => {
+    while (next < due.length && Date.now() < deadline) {
+      const it = due[next++]!;
+      try {
+        total[key[await runDatajudJob(it.organizationId, it.id, fetcher)]]++;
+      } catch (e) {
+        total.failed++;
+        await recordAppError("datajud", e);
+      }
+    }
+  }));
+  return total;
 }
 
 /** Uso exclusivamente no servidor; a chave nunca é devolvida ao navegador. */

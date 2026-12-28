@@ -19,6 +19,7 @@ import { listTasks } from "@/server/services/task.service";
 import { listTaskLabels, listTaskTypes, pointsReport } from "@/server/services/task-extras.service";
 import { LabelBadge } from "@/modules/tasks/extras-ui";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export type TaskSearchParams = { etapa?: string; etiqueta?: string; tipo?: string; q?: string; status?: string; responsavel?: string; atrasadas?: string; visao?: string };
 const BOARD_COLUMNS = ["TODO", "IN_PROGRESS", "WAITING", "DONE"] as const;
@@ -153,7 +154,7 @@ export async function TasksWorkspace({ searchParams, basePath = "/tarefas", embe
         <label className="flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium text-muted">
           <input type="checkbox" name="atrasadas" value="1" defaultChecked={overdue} className="h-4 w-4 accent-primary" /> Só atrasadas
         </label>
-        <button type="submit" className={buttonVariants({ variant: "secondary" })}>Aplicar filtros</button>
+        <button type="submit" className={buttonVariants({ variant: "secondary" })}>Filtrar</button>
       </form>
 
       {points.length ? (
@@ -162,7 +163,7 @@ export async function TasksWorkspace({ searchParams, basePath = "/tarefas", embe
           <ul className="mt-2 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
             {points.map((p) => (
               <li key={p.userId ?? "none"} className="flex items-center justify-between rounded bg-surface-2/60 px-2 py-1">
-                <span>{p.name}</span><span className="text-xs text-muted">{p.points} pt · {p.tasks} tarefa(s)</span>
+                <span>{p.name}</span><span className="text-xs text-muted">{p.points} pt · {p.tasks} {plural(p.tasks, "tarefa", "tarefas")}</span>
               </li>
             ))}
           </ul>
@@ -196,9 +197,9 @@ export async function TasksWorkspace({ searchParams, basePath = "/tarefas", embe
         </div>
       ) : (
         <Card className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="block w-full text-sm md:table">
             <caption className="sr-only">Lista de tarefas</caption>
-            <thead>
+            <thead className="hidden md:table-header-group">
               <tr className="border-b border-border text-left text-xs text-muted">
                 <th scope="col" className="px-4 py-2 font-medium">Tarefa</th>
                 <th scope="col" className="px-3 py-2 font-medium">Vencimento</th>
@@ -207,13 +208,13 @@ export async function TasksWorkspace({ searchParams, basePath = "/tarefas", embe
                 <th scope="col" className="px-3 py-2 font-medium">Situação</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="block md:table-row-group">
               {result.items.map((t) => {
                 const due = t.dueDate ? dateToYmd(t.dueDate) : null;
                 const ds = dueState(due, t.status !== "DONE" && t.status !== "CANCELED", ctx.timezone);
                 return (
-                  <tr key={t.id} className="border-b border-border last:border-0">
-                    <td className="px-4 py-2.5">
+                  <tr key={t.id} className="block border-b border-border py-2 last:border-0 md:table-row md:py-0">
+                    <td className="block px-4 py-1 md:table-cell md:py-2.5">
                       <Link href={`/tarefas/${t.id}`} className="font-medium hover:underline">{t.title}</Link>
                       {t.case ? <p className="text-xs text-muted">{t.case.title}</p> : null}
                       {t.type || t.labels.length ? (
@@ -223,12 +224,12 @@ export async function TasksWorkspace({ searchParams, basePath = "/tarefas", embe
                         </div>
                       ) : null}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="block px-4 py-1 before:content-['Vencimento:_'] md:table-cell md:px-3 md:py-2.5 md:before:content-none">
                       {due ? <Badge tone={DUE_TONE[ds]}>{formatYmd(due)}{DUE_LABEL[ds] ? ` · ${DUE_LABEL[ds]}` : ""}</Badge> : <span className="text-muted">—</span>}
                     </td>
-                    <td className="px-3 py-2.5"><Badge tone={PRIORITY_TONE[t.priority]}>{TASK_PRIORITY_LABEL[t.priority]}</Badge></td>
-                    <td className="px-3 py-2.5 text-muted">{t.assigneeName ?? "—"}</td>
-                    <td className="px-3 py-2.5 text-xs">{t.stage?.name ?? TASK_STATUS_LABEL[t.status]}</td>
+                    <td className="block px-4 py-1 before:content-['Prioridade:_'] md:table-cell md:px-3 md:py-2.5 md:before:content-none"><Badge tone={PRIORITY_TONE[t.priority]}>{TASK_PRIORITY_LABEL[t.priority]}</Badge></td>
+                    <td className="block px-4 py-1 text-muted before:content-['Responsável:_'] md:table-cell md:px-3 md:py-2.5 md:before:content-none">{t.assigneeName ?? "—"}</td>
+                    <td className="block px-4 py-1 text-xs before:content-['Situação:_'] md:table-cell md:px-3 md:py-2.5 md:before:content-none">{t.stage?.name ?? TASK_STATUS_LABEL[t.status]}</td>
                   </tr>
                 );
               })}

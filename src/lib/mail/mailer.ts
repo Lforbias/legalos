@@ -1,7 +1,8 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { logger } from "@/lib/logging/logger";
 
-export type MailMessage = { to: string; subject: string; text: string; html?: string };
+/** `sensitive`: o corpo tem link/código de uso pessoal — nem o driver de console o registra em log. */
+export type MailMessage = { to: string; subject: string; text: string; html?: string; sensitive?: boolean; attachments?: { filename: string; content: Buffer; contentType: string }[] };
 
 export interface Mailer {
   readonly name: string;
@@ -19,7 +20,7 @@ class ConsoleMailer implements Mailer {
   readonly name = "console";
   readonly delivers = false;
   async send(message: MailMessage) {
-    const includeBody = process.env.NODE_ENV !== "production";
+    const includeBody = process.env.NODE_ENV !== "production" && !message.sensitive;
     logger.info("mail.not_delivered_console_driver", { to: message.to, subject: message.subject, ...(includeBody ? { body: message.text } : {}) });
   }
 }
@@ -60,7 +61,7 @@ class SmtpMailer implements Mailer {
   async send(message: MailMessage) {
     // Evita injeção de cabeçalhos: destinatário e assunto não podem ter quebra de linha.
     if (/[\r\n]/.test(message.to) || /[\r\n]/.test(message.subject)) throw new Error("Cabeçalho de e-mail inválido.");
-    await this.transport.sendMail({ from: this.cfg.from, to: message.to, subject: message.subject, text: message.text, ...(message.html ? { html: message.html } : {}) });
+    await this.transport.sendMail({ from: this.cfg.from, to: message.to, subject: message.subject, text: message.text, ...(message.html ? { html: message.html } : {}), ...(message.attachments ? { attachments: message.attachments } : {}) });
   }
 }
 

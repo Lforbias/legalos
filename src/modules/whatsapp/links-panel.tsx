@@ -8,6 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/form";
+import { todayYmd } from "@/lib/dates/ymd";
 import { attachToDocumentsAction, createDeadlineFromChatAction, createEventFromChatAction, createLeadFromChatAction, createTaskFromChatAction, linkCaseAction, unlinkCaseAction, searchCasesAction } from "./actions";
 
 export type Links = {
@@ -24,11 +25,10 @@ const errText = (r: R, fallback: string) => {
   const f = r.fieldErrors ? Object.values(r.fieldErrors).flat().filter(Boolean).join(" ") : "";
   return r.message && r.message !== "Corrija os campos destacados." ? r.message : f || r.message || fallback;
 };
-const today = () => new Date().toISOString().slice(0, 10);
-const LABEL = { case: "Vincular processo", task: "Criar tarefa", event: "Marcar compromisso", deadline: "Cadastrar prazo", lead: "Criar lead no CRM" } as const;
+const LABEL = { case: "Vincular processo", task: "Criar tarefa", event: "Marcar compromisso", deadline: "Cadastrar prazo", lead: "Criar oportunidade no CRM" } as const;
 
 /** Ligações da conversa com o resto do sistema e atalhos para criar tarefa, compromisso, prazo e lead sem sair do atendimento. */
-export function ChatActions({ chatId, title, links, targetCaseId, setTargetCaseId, can, team, me, panel, setPanel, onMsg }: { chatId: string; title: string; links: Links; targetCaseId: string; setTargetCaseId: (id: string) => void; can: Can; team: { id: string; name: string }[]; me: string; panel: Panel; setPanel: (p: Panel) => void; onMsg: (m: { tone: "error" | "success"; text: string } | null) => void }) {
+export function ChatActions({ chatId, title, links, targetCaseId, setTargetCaseId, can, team, me, panel, setPanel, onMsg, timeZone = "America/Sao_Paulo" }: { timeZone?: string; chatId: string; title: string; links: Links; targetCaseId: string; setTargetCaseId: (id: string) => void; can: Can; team: { id: string; name: string }[]; me: string; panel: Panel; setPanel: (p: Panel) => void; onMsg: (m: { tone: "error" | "success"; text: string } | null) => void }) {
   const router = useRouter();
   const setMsg = onMsg;
   const [pending, start] = React.useTransition();
@@ -37,6 +37,8 @@ export function ChatActions({ chatId, title, links, targetCaseId, setTargetCaseI
 
   const [f, setF] = React.useState({ title: panel?.seed ?? "", date: "", time: "09:00", endTime: "", kind: "MEETING", priority: "NORMAL", assignee: me, notes: "", interest: "", name: "" });
   const [q, setQ] = React.useState("");
+  // "hoje" no fuso do escritório: em UTC, depois das 21h já seria amanhã
+  const today = todayYmd(timeZone);
   const [opts, setOpts] = React.useState<{ id: string; number: string | null; title: string }[]>([]);
   const wantsCases = panel?.kind === "case";
   React.useEffect(() => {
@@ -54,7 +56,7 @@ export function ChatActions({ chatId, title, links, targetCaseId, setTargetCaseI
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
         <span>Cliente: {links.client ? <Link className="underline" href={`/clientes/${links.client.id}`}>{links.client.name}</Link> : "não vinculado"}</span>
         <span className="flex flex-wrap items-center gap-x-1">Processos: {linkedCases.length ? linkedCases.map((item, index) => <span key={item.id}>{index ? ", " : null}<Link className="underline" href={`/processos/${item.id}`}>{item.number ?? item.title}</Link></span>) : "não vinculado"}</span>
-        {links.lead ? <span>Lead: <Link className="underline" href={`/crm/${links.lead.id}`}>{links.lead.name}</Link></span> : null}
+        {links.lead ? <span>Oportunidade: <Link className="underline" href={`/crm/${links.lead.id}`}>{links.lead.name}</Link></span> : null}
       </div>
       {linkedCases.length > 0 ? (
         <label className="block max-w-xl space-y-1 text-xs">
@@ -91,7 +93,7 @@ export function ChatActions({ chatId, title, links, targetCaseId, setTargetCaseI
       {panel?.kind === "task" ? (
         <div className="grid gap-2 md:grid-cols-2" data-testid="wa-panel-task">
           <Input aria-label="Título da tarefa" className="md:col-span-2" placeholder={`Ex.: Retornar ligação para ${title}`} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-          <Input aria-label="Prazo da tarefa" type="date" min={today()} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <Input aria-label="Prazo da tarefa" type="date" min={today} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <Select aria-label="Responsável pela tarefa" value={f.assignee} onChange={(e) => setF({ ...f, assignee: e.target.value })}>{team.map((u) => <option key={u.id} value={u.id}>{u.name}{u.id === me ? " (eu)" : ""}</option>)}</Select>
           <Select aria-label="Prioridade" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}><option value="LOW">Baixa</option><option value="NORMAL">Normal</option><option value="HIGH">Alta</option><option value="URGENT">Urgente</option></Select>
           <Textarea aria-label="Detalhes da tarefa" className="md:col-span-2" rows={2} placeholder="Detalhes (opcional). A mensagem e o link da conversa vão junto." value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
@@ -103,7 +105,7 @@ export function ChatActions({ chatId, title, links, targetCaseId, setTargetCaseI
         <div className="grid gap-2 md:grid-cols-2" data-testid="wa-panel-event">
           <Input aria-label="Título do compromisso" className="md:col-span-2" placeholder="Ex.: Reunião com o cliente" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
           <Select aria-label="Tipo de compromisso" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="MEETING">Reunião</option><option value="HEARING">Audiência</option><option value="DILIGENCE">Diligência</option><option value="OTHER">Outro</option></Select>
-          <Input aria-label="Data do compromisso" type="date" min={today()} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <Input aria-label="Data do compromisso" type="date" min={today} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <Input aria-label="Início" type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} />
           <Input aria-label="Término" type="time" value={f.endTime} onChange={(e) => setF({ ...f, endTime: e.target.value })} />
           <div className="md:col-span-2"><Button size="sm" disabled={needsTargetCase} loading={pending} onClick={() => run(() => createEventFromChatAction(chatId, { title: f.title, date: f.date, kind: f.kind as "MEETING", startTime: f.time, endTime: f.endTime, caseId: targetCaseId || null, messageId: msgId }), "Compromisso marcado na Agenda.")}>Marcar na Agenda</Button></div>
@@ -121,9 +123,9 @@ export function ChatActions({ chatId, title, links, targetCaseId, setTargetCaseI
 
       {panel?.kind === "lead" ? (
         <div className="grid gap-2 md:grid-cols-2" data-testid="wa-panel-lead">
-          <Input aria-label="Nome do lead" placeholder={title} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          <Input aria-label="Nome da oportunidade" placeholder={title} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
           <Input aria-label="Interesse" placeholder="Ex.: Aposentadoria por invalidez" value={f.interest} onChange={(e) => setF({ ...f, interest: e.target.value })} />
-          <div className="md:col-span-2"><Button size="sm" loading={pending} onClick={() => run(() => createLeadFromChatAction(chatId, { name: f.name || undefined, interest: f.interest || undefined }), "Lead criado no CRM, com origem WhatsApp.")}>Criar lead</Button></div>
+          <div className="md:col-span-2"><Button size="sm" loading={pending} onClick={() => run(() => createLeadFromChatAction(chatId, { name: f.name || undefined, interest: f.interest || undefined }), "Oportunidade criada no CRM, com origem WhatsApp.")}>Criar oportunidade</Button></div>
         </div>
       ) : null}
     </div>

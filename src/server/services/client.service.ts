@@ -6,10 +6,13 @@ import { clientSchema, contactSchema, toClientData, type ClientInput, type Conta
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { isUniqueViolation } from "./db-errors";
+import { ensureClientFolderSoon } from "./drive-sync-hook";
 
 export const PAGE_SIZE = 20;
 
 export type ClientListFilters = {
+  /** Ordem pelo nome; "-nome" = Z a A. */
+  order?: "nome" | "-nome";
   q?: string;
   status?: "PROSPECT" | "ACTIVE" | "INACTIVE";
   type?: "PERSON" | "COMPANY";
@@ -17,7 +20,7 @@ export type ClientListFilters = {
   page?: number;
 };
 
-function listWhere(ctx: TenantContext, f: ClientListFilters): Prisma.ClientWhereInput {
+export function listWhere(ctx: TenantContext, f: ClientListFilters): Prisma.ClientWhereInput {
   const where: Prisma.ClientWhereInput = { organizationId: ctx.organizationId, deletedAt: null };
   if (f.status) where.status = f.status;
   if (f.type) where.type = f.type;
@@ -44,7 +47,7 @@ export async function listClients(ctx: TenantContext, filters: ClientListFilters
     db.client.count({ where }),
     db.client.findMany({
       where,
-      orderBy: [{ name: "asc" }, { id: "asc" }],
+      orderBy: [{ name: filters.order === "-nome" ? "desc" : "asc" }, { id: "asc" }],
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       select: {
@@ -110,6 +113,7 @@ export async function createClient(ctx: TenantContext, raw: ClientInput) {
       metadata: { type: client.type },
       meta: ctx.meta,
     });
+    ensureClientFolderSoon(client.id);
     return client;
   } catch (err) {
     if (isUniqueViolation(err)) throw new ConflictError("Já existe um cliente com este documento neste escritório.");

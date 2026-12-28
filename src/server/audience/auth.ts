@@ -9,6 +9,7 @@ import {
   publicUrl,
 } from "@/lib/audience/policy";
 import { sql, db, uid, type Member, settings } from "./store";
+import { PublicError } from "@/lib/audience/policy";
 const COOKIE =
   process.env.NODE_ENV === "production"
     ? "__Host-legalos_audience"
@@ -46,11 +47,11 @@ export async function viewer(): Promise<Member | null> {
 }
 export async function requireViewer(pilot = false): Promise<Member> {
   const m = await viewer();
-  if (!m) throw new Error("Entre na sua conta gratuita para continuar.");
+  if (!m) throw new PublicError("Entre na sua conta gratuita para continuar.");
   if (pilot) {
     const s = await settings();
     if (!s.community_enabled || !s.legal_approved || !m.invited)
-      throw new Error(
+      throw new PublicError(
         "A comunidade está em piloto fechado. É necessário um convite.",
       );
   }
@@ -71,7 +72,7 @@ export async function begin(
   google = false,
 ) {
   if (!(await settings()).legal_approved)
-    throw new Error(
+    throw new PublicError(
       "O cadastro abrirá após a revisão dos termos e da política de privacidade.",
     );
   const token = generateToken(),
@@ -94,7 +95,7 @@ export async function begin(
       !process.env.AUDIENCE_GOOGLE_CLIENT_ID ||
       !process.env.AUDIENCE_GOOGLE_CLIENT_SECRET
     )
-      throw new Error("Login Google ainda não configurado. Use seu e-mail.");
+      throw new PublicError("Login Google ainda não configurado. Use seu e-mail.");
     const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     u.search = new URLSearchParams({
       client_id: process.env.AUDIENCE_GOOGLE_CLIENT_ID,
@@ -110,7 +111,7 @@ export async function begin(
     return { url: u.toString() };
   }
   if (!getMailer().delivers)
-    throw new Error(
+    throw new PublicError(
       "O envio de links de acesso ainda não está configurado. Tente novamente mais tarde.",
     );
   const link = publicUrl(
@@ -122,7 +123,7 @@ export async function begin(
     text: `Abra o link no mesmo navegador em que solicitou o acesso. Ele expira em 15 minutos e só funciona uma vez.\n\n${link}\n\nSe não foi você, ignore este e-mail.`,
   });
   if (!delivered.delivered)
-    throw new Error(
+    throw new PublicError(
       "Não foi possível enviar o link agora. Tente novamente mais tarde.",
     );
   return {
@@ -133,7 +134,7 @@ export async function begin(
 async function attempt(token: string) {
   const browser = (await cookies()).get(browserCookie)?.value;
   if (!browser)
-    throw new Error("Abra o link no navegador em que iniciou o acesso.");
+    throw new PublicError("Abra o link no navegador em que iniciou o acesso.");
   const a = (
     await sql<Attempt>(
       "SELECT * FROM audience_auth WHERE token_hash=$1 AND browser_hash=$2 AND expires_at>now()",
@@ -142,7 +143,7 @@ async function attempt(token: string) {
     )
   )[0];
   if (!a)
-    throw new Error("O link expirou ou já foi utilizado. Solicite outro.");
+    throw new PublicError("O link expirou ou já foi utilizado. Solicite outro.");
   return a;
 }
 async function finish(
@@ -155,7 +156,7 @@ async function finish(
       "DELETE FROM audience_auth WHERE token_hash=$1 AND expires_at>now() RETURNING *",
       a.token_hash,
     );
-    if (!consumed.length) throw new Error("Este acesso já foi utilizado.");
+    if (!consumed.length) throw new PublicError("Este acesso já foi utilizado.");
     const existing = await t.$queryRawUnsafe<
       (Member & { google_sub: string | null; blocked: boolean })[]
     >(
@@ -164,9 +165,9 @@ async function finish(
     );
     const old = existing[0];
     if (old?.blocked)
-      throw new Error("Esta conta foi bloqueada pela moderação.");
+      throw new PublicError("Esta conta foi bloqueada pela moderação.");
     if (old?.google_sub && identity.sub && old.google_sub !== identity.sub)
-      throw new Error("Identidade Google diferente da conta cadastrada.");
+      throw new PublicError("Identidade Google diferente da conta cadastrada.");
     const id = old?.id ?? uid();
     await t.$executeRawUnsafe(
       `INSERT INTO audience_members(id,email,name,google_sub,origin,unsubscribe_hash,invited) VALUES($1::uuid,$2,$3,$4,$5,$6,EXISTS(SELECT 1 FROM audience_invites WHERE email=$2)) ON CONFLICT(email) DO UPDATE SET google_sub=coalesce(audience_members.google_sub,excluded.google_sub),invited=audience_members.invited OR excluded.invited`,
@@ -222,12 +223,12 @@ async function finish(
 }
 export async function emailFinish(token: string) {
   const a = await attempt(token);
-  if (!a.email || a.verifier) throw new Error("Link inválido.");
+  if (!a.email || a.verifier) throw new PublicError("Link inválido.");
   return finish(a, { email: a.email, name: a.name });
 }
 export async function googleFinish(state: string, code: string) {
   const a = await attempt(state);
-  if (!a.verifier) throw new Error("Estado inválido.");
+  if (!a.verifier) throw new PublicError("Estado inválido.");
   const r = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -242,21 +243,21 @@ export async function googleFinish(state: string, code: string) {
     signal: AbortSignal.timeout(15000),
   });
   if (!r.ok)
-    throw new Error("O Google recusou a autenticação. Tente novamente.");
+    throw new PublicError("O Google recusou a autenticação. Tente novamente.");
   const tokens = await r.json();
   const user = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
     headers: { authorization: `Bearer ${tokens.access_token}` },
     signal: AbortSignal.timeout(15000),
   });
   if (!user.ok)
-    throw new Error("Não foi possível confirmar a identidade Google.");
+    throw new PublicError("Não foi possível confirmar a identidade Google.");
   const data = await user.json();
   if (
     data.email_verified !== true ||
     typeof data.sub !== "string" ||
     typeof data.email !== "string"
   )
-    throw new Error("Confirme seu e-mail no Google antes de continuar.");
+    throw new PublicError("Confirme seu e-mail no Google antes de continuar.");
   return finish(a, {
     email: data.email.toLowerCase(),
     name: String(data.name ?? data.email).slice(0, 100),

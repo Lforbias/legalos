@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { FOUNDERS, getFounder } from "@/config/founders";
+import { founderPhotoExists, initials } from "@/lib/founder-photo";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -24,7 +25,9 @@ export default async function FounderProfile({ params }: Props) {
     <Link href="/produto/fundadores" className="inline-flex items-center gap-2 text-xs text-muted transition hover:text-fg"><ArrowLeft className="h-3.5 w-3.5" aria-hidden />Todos os co-founders</Link>
     <section className="mt-10 grid gap-10 md:grid-cols-[1fr_1.1fr] md:items-center md:gap-20">
       <div className="relative aspect-[4/5] overflow-hidden rounded-2xl bg-white">
-        <Image src={person.image} alt={person.name} fill preload sizes="(max-width: 767px) 100vw, (max-width: 1280px) 45vw, 550px" className="object-cover" style={{ objectPosition: person.position }} />
+        {founderPhotoExists(person.image)
+          ? <Image src={person.image} alt={person.name} fill preload sizes="(max-width: 767px) 100vw, (max-width: 1280px) 45vw, 550px" className="object-cover" style={{ objectPosition: person.position }} />
+          : <span role="img" aria-label={person.name} className="absolute inset-0 flex items-center justify-center bg-surface-2 text-7xl font-medium text-muted">{initials(person.name)}</span>}
       </div>
       <div>
         <p className="text-xs uppercase tracking-[.2em] text-muted">{person.role}</p>

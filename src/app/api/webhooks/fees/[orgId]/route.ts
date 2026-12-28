@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logging/logger";
+import { recordAppError } from "@/server/job-runs";
 import { FeeWebhookAuthError, handleFeeWebhook } from "@/server/services/fee-charge.service";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
     return NextResponse.json({ ok: true, status: r.status });
   } catch (e) {
     if (e instanceof FeeWebhookAuthError) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+    await recordAppError("baixa:asaas", e);
     logger.error("fee.webhook_failed", { error: e instanceof Error ? e.message : String(e) });
     return NextResponse.json({ error: "Falha ao processar." }, { status: 500 });
   }

@@ -5,25 +5,29 @@ import { ConflictError } from "@/lib/permissions/check";
 import { decryptSecret, mfaKey } from "@/lib/security/totp";
 import { formatCnj, isValidCnj } from "@/lib/validation/br-documents";
 import { assertCan, type TenantContext } from "@/server/context";
-import { canImportLegalMail } from "@/server/legalmail-access";
+import { canSyncLegalMailHistory } from "@/server/legalmail-access";
 import { audit } from "./audit.service";
 import { assertCaseVisible } from "./case.service";
 
 const MAX_PAGES = 80;
 const PAGE_SIZE = 50;
-const MAX_MOVEMENTS = 50;
+const MAX_MOVEMENTS = 500;
+/** Tipos que contam como andamento/peça do processo; "anexo" (documentos diversos) fica de fora. */
+const IMPORTED_TYPES = new Set(["movimentacao", "principal"]);
 
 const lawsuitSchema = z.object({
   idprocessos: z.number().int().positive(),
   numero_processo: z.string(),
   nome_classe: z.string().nullish(),
 });
+// O LegalMail devolve os números como texto ("1455345") e os itens do processo como tipo "principal" ou "anexo".
 const movementSchema = z.object({
-  idmovimentacoes: z.number().int().positive(),
-  fk_processo: z.number().int().positive(),
-  data_movimentacao: z.string().refine(isYmd),
-  tipo: z.literal("movimentacao"),
+  idmovimentacoes: z.coerce.number().int().positive(),
+  fk_processo: z.coerce.number().int().positive(),
+  data_movimentacao: z.string(),
+  tipo: z.string(),
   titulo: z.string(),
+  id: z.string().nullish(),
   texto: z.string().nullish(),
 });
 
@@ -40,9 +44,16 @@ async function getLegalMailList(path: "all" | "case-files", key: string, params:
   return body as unknown[];
 }
 
-export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, fetcher: typeof fetch = fetch, selectedId?: number) {
+type Candidate = { id: number; className: string | null; total: number | null; latest: string | null };
+export type LegalMailHistoryResult = {
+  found: boolean; total: number; imported: number;
+  candidates?: Candidate[];
+  diagnostic?: { rawCount: number; types: string[]; rejected: number; rejectedFields: string[] };
+};
+
+export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, fetcher: typeof fetch = fetch, selectedId?: number): Promise<LegalMailHistoryResult> {
   assertCan(ctx, "cases:write");
-  if (!(await canImportLegalMail(ctx))) throw new ConflictError("A captura judicial pelo LegalMail foi removida do LegalOS.");
+  if (!(await canSyncLegalMailHistory(ctx))) throw new ConflictError("A importação de histórico pelo LegalMail não está liberada para este escritório.");
   const local = await assertCaseVisible(ctx, caseId);
   const cnj = local.number && isValidCnj(local.number) ? formatCnj(local.number) : null;
   if (!cnj) throw new ConflictError("Cadastre um número CNJ válido neste processo.");
@@ -74,12 +85,23 @@ export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, f
     if (results.length < PAGE_SIZE) break;
     if (page === MAX_PAGES - 1) throw new ConflictError("Não foi possível verificar todo o acervo do LegalMail nesta consulta.");
   }
+  let diagnostic: { rawCount: number; types: string[]; rejected: number; rejectedFields: string[] } | undefined;
   async function readMovements(processId: number) {
     const raw = await getLegalMailList("case-files", key, { idprocessos: String(processId) }, signal, fetcher);
-    return raw
-      .map((item) => movementSchema.safeParse(item))
-      .flatMap((item) => item.success && item.data.fk_processo === processId ? [item.data] : [])
+    const parsed = raw.map((item) => movementSchema.safeParse(item));
+    const movements = parsed
+      .flatMap((item) => item.success && item.data.fk_processo === processId && IMPORTED_TYPES.has(item.data.tipo) && isYmd(item.data.data_movimentacao) ? [item.data] : [])
       .sort((a, b) => b.data_movimentacao.localeCompare(a.data_movimentacao) || b.idmovimentacoes - a.idmovimentacoes);
+    // Só para explicar uma consulta vazia: tipos e nomes de campos (nunca o conteúdo) do que o LegalMail devolveu.
+    const typeOf = (item: unknown) => (item && typeof item === "object" && typeof (item as { tipo?: unknown }).tipo === "string" ? (item as { tipo: string }).tipo : "sem tipo");
+    const firstRejected = raw.find((_, i) => !parsed[i]!.success);
+    diagnostic = {
+      rawCount: raw.length,
+      types: [...new Set(raw.map(typeOf))].slice(0, 8),
+      rejected: raw.length - movements.length,
+      rejectedFields: firstRejected && typeof firstRejected === "object" ? Object.keys(firstRejected as object).slice(0, 20) : [],
+    };
+    return movements;
   }
 
   if (selectedId !== undefined && !matched.has(selectedId)) {
@@ -106,13 +128,13 @@ export async function syncLegalMailHistory(ctx: TenantContext, caseId: string, f
         source: "IMPORTED" as const,
         kind: "LEGALMAIL_MOVEMENT",
         title: entry.titulo.trim().slice(0, 200) || "Movimentação",
-        description: entry.texto?.trim().slice(0, 20000) || null,
+        description: [entry.id?.trim() ? `Autos, ${entry.id.trim()}` : null, entry.texto?.trim().slice(0, 20000) || null].filter(Boolean).join("\n") || null,
         occurredAt: ymdToDate(entry.data_movimentacao),
         externalKey: `legalmail:${entry.idmovimentacoes}`,
       })),
       skipDuplicates: true,
     });
     await audit({ action: "legalmail.history_synced", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { imported, total: movements.length }, meta: ctx.meta }, tx);
-    return { found: true, total: movements.length, imported };
+    return { found: true, total: movements.length, imported, diagnostic: movements.length === 0 ? diagnostic : undefined };
   });
 }

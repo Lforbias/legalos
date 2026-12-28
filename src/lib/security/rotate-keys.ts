@@ -8,7 +8,7 @@ export type RotateReport = { mfa: { userMfa: number; webhooks: number; datajud: 
 
 /**
  * Troca as chaves de cifra em repouso SEM perder dados: abre cada segredo com a chave antiga e regrava com a nova.
- * MFA_ENCRYPTION_KEY protege: segredos do 2FA, segredos de webhooks e chaves DataJud por escritório. CERT_ENCRYPTION_KEY protege: certificados
+ * MFA_ENCRYPTION_KEY protege: segredos do 2FA, segredos de webhooks, chaves DataJud por escritório e links de convite do portal. CERT_ENCRYPTION_KEY protege: certificados
  * (arquivo e senha), as credenciais das conexões PJe/MNI, as credenciais dos tribunais por usuário, o cofre de senhas de clientes, o token do WhatsApp e as credenciais/certificado da API Pix do Itaú. Tudo ou nada: numa única transação; se QUALQUER segredo não
  * abrir com a chave antiga, nada é gravado (evita meia-troca). Com `apply: false` só confere e conta.
  */
@@ -40,6 +40,17 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
     for (const org of datajud) {
       const v = re("DataJud do escritório", org.id, org.datajudApiKeyEnc!);
       if (v) work.push(tx => tx.organization.update({ where: { id: org.id }, data: { datajudApiKeyEnc: v } }));
+    }
+    // Cópia descartável do link de convite do portal: se não abrir, apaga (dá para convidar de novo) em vez de travar a troca.
+    const invites = await db.invitation.findMany({ where: { tokenEnc: { not: null } }, select: { id: true, tokenEnc: true } });
+    for (const i of invites) {
+      let v: string | null = null;
+      try {
+        v = encryptSecret(decryptSecret(i.tokenEnc!, old), next);
+      } catch {
+        v = null;
+      }
+      work.push((tx) => tx.invitation.updateMany({ where: { id: i.id, tokenEnc: i.tokenEnc }, data: { tokenEnc: v } }));
     }
     report.mfa = { userMfa: mfas.length, webhooks: hooks.length, datajud: datajud.length };
   }
@@ -83,6 +94,24 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
         work.push((tx) => tx.whatsappQrAuth.update({ where: { accountId_key: { accountId: q.accountId, key: q.key } }, data: { valueEnc: v } }));
       } catch {
         failures.push(`WhatsApp QR ${q.accountId}/${q.key}: não abre com a chave de cofre antiga`);
+      }
+    }
+    const queued = await db.whatsappHistoryQueue.findMany({ select: { accountId: true, waMessageId: true, payloadEnc: true } });
+    for (const q of queued) {
+      try {
+        const v = sealBytes(openBytes(q.payloadEnc, old), next);
+        work.push((tx) => tx.whatsappHistoryQueue.updateMany({ where: { accountId: q.accountId, waMessageId: q.waMessageId }, data: { payloadEnc: v } }));
+      } catch {
+        failures.push(`Fila de histórico do WhatsApp ${q.accountId}: não abre com a chave de cofre antiga`);
+      }
+    }
+    const refs = await db.whatsappMessage.findMany({ where: { mediaRef: { not: null } }, select: { id: true, mediaRef: true } });
+    for (const r of refs) {
+      try {
+        const v = sealBytes(openBytes(r.mediaRef!, old), next);
+        work.push((tx) => tx.whatsappMessage.updateMany({ where: { id: r.id }, data: { mediaRef: v } }));
+      } catch {
+        failures.push(`Arquivo pendente do WhatsApp ${r.id}: não abre com a chave de cofre antiga`);
       }
     }
     const [courtCreds, clientCreds] = await Promise.all([db.courtCredential.findMany({ select: { id: true, secretEnc: true } }), db.clientCredential.findMany({ select: { id: true, secretEnc: true } })]);

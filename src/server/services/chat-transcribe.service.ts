@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { getTranscriber } from "@/lib/ai/gemini";
 import { AiProviderError } from "@/lib/ai/provider";
@@ -30,7 +31,7 @@ async function toBuffer(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
 export async function transcribeMessage(ctx: TenantContext, messageId: string): Promise<{ text: string; cached: boolean }> {
   assertCan(ctx, "whatsapp:read");
   assertCan(ctx, "ai:use");
-  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, organizationId: ctx.organizationId }, select: { id: true, mediaKey: true, mediaMime: true, mediaSize: true } });
+  const m = await db.whatsappMessage.findFirst({ where: { id: messageId, organizationId: ctx.organizationId, conversation: conversationVisibility(ctx) }, select: { id: true, mediaKey: true, mediaMime: true, mediaSize: true } });
   if (!m) throw new NotFoundError("Mensagem não encontrada.");
   const done = await db.whatsappTranscript.findUnique({ where: { messageId } });
   if (done) return { text: done.text, cached: true };
@@ -39,7 +40,7 @@ export async function transcribeMessage(ctx: TenantContext, messageId: string): 
   if (!MIME_OK.includes(mime)) throw new ValidationError("Formato de áudio não suportado para transcrição.");
   if ((m.mediaSize ?? 0) > MAX_AUDIO_BYTES) throw new ValidationError("Áudio grande demais para transcrever (limite de 10 MB).");
   const sw = await db.whatsappExtrasSettings.findUnique({ where: { organizationId: ctx.organizationId }, select: { transcribeEnabled: true } });
-  if (!sw?.transcribeEnabled) throw new ConflictError("A transcrição de áudio está desligada. Quem administra o Chat liga em Configurações.");
+  if (!sw?.transcribeEnabled) throw new ConflictError("A transcrição de áudio está desligada. Quem administra o WhatsApp liga em Configurações.");
   await assertModule(ctx.organizationId, "ia");
   const org = await db.organization.findUnique({ where: { id: ctx.organizationId }, select: { aiEnabled: true } });
   if (!org?.aiEnabled) throw new ConflictError("A IA está desligada neste escritório. Peça a quem administra as integrações para ligá-la (o áudio é enviado ao Google).");
@@ -65,6 +66,7 @@ export async function transcribeMessage(ctx: TenantContext, messageId: string): 
 export async function transcriptsFor(ctx: TenantContext, messageIds: string[]): Promise<Record<string, string>> {
   assertCan(ctx, "whatsapp:read");
   if (!messageIds.length) return {};
-  const rows = await db.whatsappTranscript.findMany({ where: { organizationId: ctx.organizationId, messageId: { in: messageIds } }, select: { messageId: true, text: true } });
+  const visible = await db.whatsappMessage.findMany({ where: { organizationId: ctx.organizationId, id: { in: messageIds }, conversation: conversationVisibility(ctx) }, select: { id: true } });
+  const rows = await db.whatsappTranscript.findMany({ where: { organizationId: ctx.organizationId, messageId: { in: visible.map((m) => m.id) } }, select: { messageId: true, text: true } });
   return Object.fromEntries(rows.map((r) => [r.messageId, r.text]));
 }

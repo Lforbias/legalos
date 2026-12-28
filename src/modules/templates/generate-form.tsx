@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmLeave } from "@/components/forms/leave-guard";
+import { CaseSearchField, caseLabelOf } from "@/modules/cases/case-search-field";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
@@ -45,7 +47,7 @@ export function GenerateForm({
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Card>
         <CardBody className="grid gap-4 md:grid-cols-2">
-          <Field label="Modelo" htmlFor="gen-template" error={err("templateId")}>
+          <Field label="Modelo" htmlFor="gen-template" required error={err("templateId")}>
             <Select id="gen-template" aria-invalid={Boolean(err("templateId"))} {...form.register("templateId")}>
               <option value="">Escolha um modelo…</option>
               {templates.map((t) => (
@@ -72,16 +74,11 @@ export function GenerateForm({
             </Select>
           </Field>
           {target === "case" ? (
-            <Field label="Processo" htmlFor="gen-case" error={err("caseId")} hint="Lista os 200 processos mais recentes que você pode ver.">
-              <Select id="gen-case" aria-invalid={Boolean(err("caseId"))} {...form.register("caseId")}>
-                <option value="">Escolha o processo…</option>
-                {cases.map((c) => (
-                  <option key={c.id} value={c.id}>{c.title}{c.number ? ` — ${c.number}` : ""}</option>
-                ))}
-              </Select>
+            <Field label="Processo" htmlFor="gen-case" required error={err("caseId")} hint="Busque pelo nome ou pelo número do processo.">
+              <CaseSearchField id="gen-case" value={form.watch("caseId") ?? ""} initialLabel={caseLabelOf(cases, form.getValues("caseId") ?? "")} invalid={Boolean(err("caseId"))} onChange={(v) => form.setValue("caseId", v, { shouldDirty: true })} />
             </Field>
           ) : (
-            <Field label="Cliente" htmlFor="gen-client" error={err("clientId")}>
+            <Field label="Cliente" htmlFor="gen-client" required error={err("clientId")}>
               <ClientPicker
                 id="gen-client"
                 value={clientId}
@@ -96,7 +93,7 @@ export function GenerateForm({
           )}
         </CardBody>
       </Card>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" loading={pending}>Gerar documento (.docx)</Button>
         <Button
           variant="secondary"
@@ -117,7 +114,7 @@ export function GenerateForm({
         >
           Pré-visualizar em PDF
         </Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

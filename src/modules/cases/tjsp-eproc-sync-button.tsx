@@ -1,8 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { plural } from "@/lib/format/plural";
 
 type BoxJob = {
   id: string;
@@ -14,7 +13,8 @@ type BoxJob = {
 
 const BUSY = new Set(["QUEUED", "RUNNING"]);
 
-export function TjspEprocSyncButton({ caseId }: { caseId: string }) {
+/** Consulta ao TJSP/eproc do processo: o botão "Atualizar do tribunal" a dispara junto com o DataJud. */
+export function useTjspEprocSync(caseId: string, enabled: boolean) {
   const [job, setJob] = useState<BoxJob | null>(null);
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -27,6 +27,7 @@ export function TjspEprocSyncButton({ caseId }: { caseId: string }) {
   }, [caseId]);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     async function loadLatest() {
       try {
@@ -40,7 +41,7 @@ export function TjspEprocSyncButton({ caseId }: { caseId: string }) {
     }
     void loadLatest();
     return () => { cancelled = true; };
-  }, [caseId]);
+  }, [caseId, enabled]);
   useEffect(() => {
     if (!job || !BUSY.has(job.status)) return;
     const timer = setInterval(() => { void refresh().catch((e) => setError(e.message)); }, 3_000);
@@ -66,19 +67,19 @@ export function TjspEprocSyncButton({ caseId }: { caseId: string }) {
     }
   }
 
-  const busy = loading || Boolean(job && BUSY.has(job.status));
+  const running = Boolean(job && BUSY.has(job.status));
+  return { startSync, loading, busy: loading || running, running, error, job };
+}
+
+export function TjspEprocSyncStatus({ job, error, timeZone }: { job: BoxJob | null; error?: string; timeZone: string }) {
   return (
-    <div className="flex flex-col items-start gap-2">
-      <Button variant="secondary" size="sm" onClick={startSync} disabled={busy} loading={loading}>
-        <RefreshCw className="h-4 w-4" aria-hidden />
-        {job && BUSY.has(job.status) ? "Consultando TJSP/eproc…" : "Sincronizar TJSP/eproc"}
-      </Button>
+    <>
       {error ? <Alert tone="error">{error}</Alert> : null}
-      {job ? <p className="max-w-md text-xs text-muted" aria-live="polite">
-        {job.message ?? `Job ${job.status.toLowerCase()}`}
-        {job.progress?.events !== undefined ? ` · ${job.progress.events} evento(s)` : ""}
-        {job.progress?.documents !== undefined ? ` · ${job.progress.transferredDocuments ?? 0}/${job.progress.documents} documento(s) enviados` : ""}
+      {job ? <p className="text-xs text-muted" aria-live="polite">
+        TJSP/eproc ({new Date(job.createdAt).toLocaleString("pt-BR", { timeZone, dateStyle: "short", timeStyle: "short" })}): {job.message ?? `Job ${job.status.toLowerCase()}`}
+        {job.progress?.events !== undefined ? ` · ${job.progress.events} ${plural(job.progress.events, "evento", "eventos")}` : ""}
+        {job.progress?.documents !== undefined ? ` · ${job.progress.transferredDocuments ?? 0}/${job.progress.documents} ${plural(job.progress.documents, "documento", "documentos")} enviados` : ""}
       </p> : null}
-    </div>
+    </>
   );
 }

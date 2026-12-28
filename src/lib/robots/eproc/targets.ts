@@ -34,6 +34,21 @@ export const EPROC_PORTAL_TARGETS: readonly EprocPortalTarget[] = [
 
 export const getEprocPortalTarget = (key: string) => EPROC_PORTAL_TARGETS.find((target) => target.key === key) ?? null;
 
+/** Tribunais em que o robô sabe buscar os processos no eproc; nos demais ele só confirma o login. */
+export const EPROC_CASE_SYNC_COURTS: ReadonlySet<string> = new Set(["TJSP", "TJMG", "TRF2"]);
+
+/** Seções judiciárias (2 primeiros dígitos da origem no número CNJ) dos tribunais federais com um eproc de 1º grau por UF. */
+export const EPROC_SECTIONS: Record<string, Record<string, string>> = {
+  TRF2: { "50": "trf2-es-1g", "51": "trf2-rj-1g" },
+  TRF4: { "70": "trf4-pr-1g", "71": "trf4-rs-1g", "72": "trf4-sc-1g" },
+};
+
+/** Destino de 1º grau indicado pelo próprio número do processo (null = o número não diz). */
+export function eprocSectionTargetKey(courtCode: string, cnj: string | null | undefined): string | null {
+  const digits = (cnj ?? "").replace(/\D/g, "");
+  return digits.length === 20 ? EPROC_SECTIONS[courtCode]?.[digits.slice(16, 18)] ?? null : null;
+}
+
 const OFFICIAL_ORIGIN = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.jus\.br$/;
 
 /**

@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
-import type { EprocPortalTarget } from "@/lib/robots/eproc/targets";
+import { EPROC_CASE_SYNC_COURTS, type EprocPortalTarget } from "@/lib/robots/eproc/targets";
 import type { TenantContext } from "@/server/context";
 import { sanitizeError } from "@/server/job-runs";
 import { ingestCourtSync } from "@/server/services/court-sync-ingest.service";
@@ -20,7 +20,6 @@ import { MAX_DOCUMENT_BYTES } from "@/server/services/document.service";
  * escritório + processo + destino, e só é gravado DEPOIS da ingestão — então ele reflete o que realmente está no LegalOS.
  */
 
-const SUPPORTED = new Set(["TJSP", "TJMG", "TRF2"]);
 /** Rodadas de captura de anexos por trabalho (cada rodada baixa um lote). Mantém o trabalho abaixo do limite de 10 min. */
 const MAX_ROUNDS = Math.max(1, Math.min(10, Number(process.env.EPROC_CASE_SYNC_ROUNDS ?? 4) || 4));
 const TIME_BUDGET_MS = 6 * 60_000;
@@ -77,7 +76,7 @@ export async function syncEprocCase(opts: {
   const { page, target, ctx, caseId, jobId, onProgress } = opts;
   const rounds = Math.max(1, Math.min(MAX_ROUNDS, opts.maxRounds ?? MAX_ROUNDS));
   const base: CaseSyncSummary = { caseId, processNumber: null, status: "failed", events: 0, insertedEvents: 0, documents: 0, transferredDocuments: 0, failedDocuments: 0, pendingDocuments: 0, courtSyncId: null, message: "" };
-  if (!SUPPORTED.has(target.courtCode)) return { ...base, message: `A sincronização de processos ainda não está disponível para ${target.label}.` };
+  if (!EPROC_CASE_SYNC_COURTS.has(target.courtCode)) return { ...base, message: `A sincronização de processos ainda não está disponível para ${target.label}.` };
 
   const kase = await db.case.findFirst({ where: { id: caseId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, number: true } });
   if (!kase?.number || digits(kase.number).length !== 20) return { ...base, message: "O processo não tem número CNJ válido para consultar." };

@@ -1,6 +1,7 @@
 import { db } from "@/lib/db/client";
 import { addDays, todayYmd } from "@/lib/dates/ymd";
 import { NotFoundError } from "@/lib/permissions/check";
+import { roleLabel } from "@/lib/permissions/roles";
 import { parseDuration, timeEntrySchema, type TimeEntryInput } from "@/modules/timesheet/schemas";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
@@ -68,7 +69,7 @@ export async function teamWorkload(ctx: TenantContext, days = 30): Promise<{ mem
   const dlWhere = { organizationId: org, status: { in: ["DRAFT", "VALIDATED"] as ("DRAFT" | "VALIDATED")[] }, case: vis };
 
   const [members, tasks, tasksLate, dls, dlsLate, dlsDraft, dls7, hours, unTasks, unDls] = await Promise.all([
-    db.membership.findMany({ where: { organizationId: org, status: "ACTIVE" }, select: { user: { select: { id: true, name: true } }, role: { select: { name: true } } }, orderBy: { user: { name: "asc" } } }),
+    db.membership.findMany({ where: { organizationId: org, status: "ACTIVE" }, select: { user: { select: { id: true, name: true } }, role: { select: { name: true, key: true } } }, orderBy: { user: { name: "asc" } } }),
     db.task.groupBy({ by: ["assigneeId"], where: taskWhere, _count: { _all: true } }),
     db.task.groupBy({ by: ["assigneeId"], where: { ...taskWhere, dueDate: { lt: today } }, _count: { _all: true } }),
     db.deadline.groupBy({ by: ["responsibleId"], where: dlWhere, _count: { _all: true } }),
@@ -86,7 +87,7 @@ export async function teamWorkload(ctx: TenantContext, days = 30): Promise<{ mem
     members: members.map((m) => ({
       userId: m.user.id,
       name: m.user.name,
-      roleName: m.role.name,
+      roleName: roleLabel(m.role),
       openTasks: n(tasks, "assigneeId", m.user.id),
       overdueTasks: n(tasksLate, "assigneeId", m.user.id),
       openDeadlines: n(dls, "responsibleId", m.user.id),

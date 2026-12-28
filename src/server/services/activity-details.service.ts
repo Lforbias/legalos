@@ -4,9 +4,9 @@ import { NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { ACTIVITY_KINDS, type ActivityKind } from "./activity.service";
 import { getTask } from "./task.service";
-import { getEvent } from "./agenda.service";
+import { assertEditEvent, getEvent } from "./agenda.service";
 import { getDeadline } from "./deadline.service";
-import { assertActiveMember } from "./case.service";
+import { assertCollaborator } from "./collaborator-guard";
 import { userNames } from "./members";
 import { audit } from "./audit.service";
 
@@ -17,7 +17,10 @@ export async function activityAccess(ctx: TenantContext, kind: ActivityKind, id:
     else if (kind === "DEADLINE") assertCan(ctx,"deadlines:write");
     else if (!ctx.permissions.has("tasks:write")) assertCan(ctx,"deadlines:write");
   }
-  return kind === "TASK" ? getTask(ctx,id) : kind === "EVENT" ? getEvent(ctx,id) : getDeadline(ctx,id);
+  if (kind !== "EVENT") return kind === "TASK" ? getTask(ctx,id) : getDeadline(ctx,id);
+  const event = await getEvent(ctx,id);
+  if (write) assertEditEvent(ctx,event.kind);
+  return event;
 }
 export async function activityDetails(ctx: TenantContext, kind: ActivityKind, id: string) {
   await activityAccess(ctx,kind,id);
@@ -54,12 +57,7 @@ export async function setChecklistItem(ctx: TenantContext, itemId: string, done:
 }
 export async function addActivityCollaborator(ctx: TenantContext, kind: ActivityKind, id: string, userId: string) {
   const target=await activityAccess(ctx,kind,id,true); z.uuid().parse(userId);
-  await assertActiveMember(ctx,userId);
-  if(target.caseId){
-    const kase=await db.case.findFirst({where:{id:target.caseId,organizationId:ctx.organizationId},select:{confidential:true,members:{where:{userId},select:{id:true}}}});
-    const m=await db.membership.findFirst({where:{organizationId:ctx.organizationId,userId,status:"ACTIVE"},select:{role:{select:{permissions:true}}}});
-    if(kase?.confidential && !kase.members.length && !m?.role.permissions.includes("organization:manage")) throw new ValidationError("A pessoa precisa ter acesso ao processo sigiloso antes de participar da atividade.");
-  }
+  await assertCollaborator(ctx,target.caseId,userId);
   await db.$transaction(async tx=>{
     await tx.activityCollaborator.createMany({data:[{organizationId:ctx.organizationId,activityKind:kind,activityId:id,userId}],skipDuplicates:true});
     await audit({action:"activity.collaborator_add",organizationId:ctx.organizationId,userId:ctx.userId,resourceType:kind.toLowerCase(),resourceId:id,metadata:{collaboratorId:userId},meta:ctx.meta},tx);

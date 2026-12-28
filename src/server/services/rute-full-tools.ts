@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
 import { formatYmd, isYmd, todayYmd } from "@/lib/dates/ymd";
@@ -12,6 +13,8 @@ import type { ToolDef } from "./rute-tools.service";
 import { createProposal, PROPOSAL_SCHEMAS, type ProposalKind } from "./rute-proposal.service";
 import { accountBalances, cashflow, getEntry } from "./finance.service";
 import { monthlyCostCenterResult, overdueAging } from "./finance-report.service";
+import { assistantOverview, listReviewItems, REVIEW_KIND_LABEL } from "./bpo.service";
+import { balanceSheet, incomeStatement, periodChecklist, thirdPartyOverview, trialBalance } from "./ledger.service";
 import { listFeeCharges, listFeeContracts } from "./fee-charge.service";
 import { listInvoices, listToBill } from "./fee-invoice.service";
 import { feeForecast } from "./fee-forecast.service";
@@ -33,7 +36,7 @@ import { FULL_INTERNAL_FIELDS } from "./rute-full-operations";
  * Gravações são sempre propor_* (confirmação humana); as ações diretas equivalentes ficam em rute-action-tools.
  */
 
-function read<S extends z.ZodType<Record<string, unknown>>>(name: string, title: string, permission: PermissionKey, description: string, schema: S, run: (ctx: TenantContext, args: z.output<S>) => Promise<unknown>, subject?: ToolDef["subject"]): ToolDef {
+export function read<S extends z.ZodType<Record<string, unknown>>>(name: string, title: string, permission: PermissionKey, description: string, schema: S, run: (ctx: TenantContext, args: z.output<S>) => Promise<unknown>, subject?: ToolDef["subject"]): ToolDef {
   return { name, title, permission, description, scope: "read", schema,
     input: z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as ToolDef["input"],
     ...(subject ? { subject } : {}),
@@ -79,6 +82,34 @@ const READS: ToolDef[] = [
     return { mes, centros: rows.map((r) => ({ id: r.id, nome: r.name, emitido_receitas: brl(r.issuedIn), emitido_despesas: brl(r.issuedOut), resultado_competencia: brl(r.issuedNet), recebido: brl(r.received), pago: brl(r.paid), resultado_caixa: brl(r.cashNet) })) };
   }),
   // Honorários
+  read("assistente_bpo", "Painel do assistente de BPO financeiro", "finance:read", "Resumo do assistente de BPO: quantos itens aguardam decisão (por tipo), caixa projetado dos próximos 45 dias (e quando fica negativo), honorários em atraso, resultado do mês por competência e imposto estimado. Use para 'como está o financeiro', 'o que preciso resolver no financeiro'.", z.object({}), async (ctx) => {
+    const o = await assistantOverview(ctx);
+    return { aguardando: o.total, por_tipo: Object.fromEntries(Object.entries(o.counts).map(([k, v]) => [REVIEW_KIND_LABEL[k as keyof typeof REVIEW_KIND_LABEL], v])), caixa: { hoje: brl(o.cash.start), menor_saldo: brl(o.cash.minBalance), fica_negativo_em: o.cash.firstNegative, saldo_em_45_dias: brl(o.cash.endBalance) }, honorarios_em_atraso: { titulos: o.overdueReceivable.count, total: brl(o.overdueReceivable.total) }, mes: { receitas: brl(o.monthRevenue), despesas: brl(o.monthExpense), resultado: brl(o.monthResult) }, imposto_estimado: { regime: o.tax.regime, valor: brl(o.tax.total), aliquota_efetiva_pct: o.tax.effectivePct, aviso: "Estimativa orientativa; confirmar com o contador." } };
+  }),
+  read("fila_revisao_bpo", "Fila de revisão do assistente de BPO", "finance:read", "Itens que o assistente de BPO propõe e aguardam decisão humana: extrato a classificar, cobranças em atraso (com texto sugerido), lançamentos sem categoria/cliente, NFS-e sem número, possíveis duplicidades, risco de caixa e fechamento do mês. Só leitura: aprovar/recusar é feito na tela do financeiro.", z.object({ tipo: z.enum(["CLASSIFY_STATEMENT_LINE", "OVERDUE_RECEIVABLE", "MISSING_LINK", "MISSING_NFSE", "CASH_RISK", "DUPLICATE_SUSPECT", "PERIOD_BLOCKER"]).optional() }), async (ctx, a) => {
+    const items = await listReviewItems(ctx, { kind: a.tipo, status: "PENDING" });
+    return { total: items.length, itens: items.slice(0, 25).map((i) => ({ id: i.id, tipo: REVIEW_KIND_LABEL[i.kind], titulo: i.title, valor: brl(i.amount), confianca: i.confidence })) };
+  }),
+  read("balancete", "Balancete contábil", "finance:read", "Balancete do período por conta contábil (saldo anterior, débitos, créditos, saldo final) e se débitos = créditos. Use para 'balancete', 'razão', 'contabilidade do mês'.", z.object({ de: ymd, ate: ymd }), async (ctx, a) => {
+    const r = await trialBalance(ctx, { from: a.de, to: a.ate });
+    return { de: brDate(r.from), ate: brDate(r.to), fecha: r.balanced, total_debitos: brl(r.totalDebit), total_creditos: brl(r.totalCredit), contas: r.rows.filter((x) => !x.synthetic).map((x) => ({ conta: `${x.code} ${x.name}`, debitos: brl(x.debit), creditos: brl(x.credit), saldo_final: brl(x.closing) })) };
+  }),
+  read("dre", "DRE por competência", "finance:read", "Demonstração do resultado do período por competência: receitas e despesas por conta, resultado e margem. Dinheiro de terceiros não entra. Use para 'DRE', 'lucro do mês', 'quanto o escritório deu de resultado'.", z.object({ de: ymd, ate: ymd }), async (ctx, a) => {
+    const r = await incomeStatement(ctx, { from: a.de, to: a.ate });
+    return { de: brDate(r.from), ate: brDate(r.to), receitas: brl(r.totalRevenue), despesas: brl(r.totalExpense), resultado: brl(r.result), margem_pct: r.margin, contas_receita: r.revenue.map((l) => ({ conta: `${l.code} ${l.name}`, total: brl(l.total) })), contas_despesa: r.expense.map((l) => ({ conta: `${l.code} ${l.name}`, total: brl(l.total) })) };
+  }),
+  read("balanco_patrimonial", "Balanço patrimonial", "finance:read", "Balanço (ativo, passivo, patrimônio líquido) em uma data, com o resultado acumulado ainda não encerrado.", z.object({ em: ymd }), async (ctx, a) => {
+    const r = await balanceSheet(ctx, a.em);
+    return { em: brDate(r.asOf), fecha: r.balanced, ativo: brl(r.totalAssets), passivo: brl(r.totalLiabilities), patrimonio_liquido: brl(r.totalEquity), resultado_acumulado: brl(r.accumulatedResult) };
+  }),
+  read("dinheiro_de_terceiros", "Dinheiro de terceiros (clientes)", "finance:read", "Quanto o escritório guarda de cada cliente (alvarás, depósitos, valores de terceiros), total devido, saldo da conta de terceiros no razão e se os dois conferem. Use para 'quanto tenho do cliente X', 'saldo de terceiros'.", z.object({}), async (ctx) => {
+    const r = await thirdPartyOverview(ctx);
+    return { total_devido_aos_clientes: brl(r.total), saldo_conta_de_terceiros: brl(r.custodyBank), confere: r.consistent, clientes: r.clients.slice(0, 40).map((c) => ({ cliente: c.name, saldo: brl(c.balance), ultimo_movimento: brDate(c.last) })) };
+  }),
+  read("fechamento_do_mes", "Conferência de fechamento do mês", "finance:read", "Situação do mês contábil (aberto/fechado) e a lista de conferências do fechamento: o que bloqueia e o que é só aviso.", z.object({ mes: z.string().regex(/^\d{4}-\d{2}$/, "Use AAAA-MM.") }), async (ctx, a) => {
+    const r = await periodChecklist(ctx, a.mes);
+    return { mes: a.mes, situacao: r.status === "CLOSED" ? "fechado" : "aberto", pode_fechar: r.canClose, conferencias: r.checks.map((c) => ({ item: c.label, ok: c.ok, bloqueia: c.blocker, detalhe: c.detail })) };
+  }),
   read("listar_cobrancas_honorarios", "Cobranças Pix/boleto de um lançamento", "finance:read", "Cobranças (Pix ou boleto pelo Asaas) já geradas para um lançamento a receber, com situação e links. Use antes de propor nova cobrança: só pode haver uma pendente por lançamento.", z.object({ entryId: z.uuid() }), async (ctx, a) => {
     await getEntry(ctx, a.entryId);
     const rows = await listFeeCharges(ctx, a.entryId);
@@ -158,8 +189,8 @@ const READS: ToolDef[] = [
     return { dias: a.dias, total_minutos: rows.reduce((n, r) => n + r.minutes, 0), registros: rows.slice(0, 100).map((r) => ({ id: r.id, data: brDate(r.entryDate), minutos: r.minutes, descricao: r.description, processo_id: r.caseId, processo: r.caseTitle })) };
   }),
   // Atendimento
-  read("transcrever_audio_chat", "Transcrever áudio do Chat", "whatsapp:read", "Transcreve um áudio recebido no Chat/WhatsApp (id da mensagem em ler_conversa_chat, tipo audio). Usa IA do escritório e consome créditos na primeira vez; depois devolve a transcrição guardada. Exige transcrição ligada nas configurações do Chat.", z.object({ messageId: z.uuid() }), async (ctx, a) => {
-    const m = await db.whatsappMessage.findFirst({ where: { id: a.messageId, organizationId: ctx.organizationId, conversation: { OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] } }, select: { id: true } });
+  read("transcrever_audio_chat", "Transcrever áudio do WhatsApp", "whatsapp:read", "Transcreve um áudio recebido no WhatsApp/WhatsApp (id da mensagem em ler_conversa_chat, tipo audio). Usa IA do escritório e consome créditos na primeira vez; depois devolve a transcrição guardada. Exige transcrição ligada nas configurações do WhatsApp.", z.object({ messageId: z.uuid() }), async (ctx, a) => {
+    const m = await db.whatsappMessage.findFirst({ where: { id: a.messageId, organizationId: ctx.organizationId, conversation: { OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }], AND: [conversationVisibility(ctx)] } }, select: { id: true } });
     if (!m) throw new NotFoundError("Mensagem não encontrada.");
     const r = await transcribeMessage(ctx, m.id);
     return { mensagem_id: m.id, transcricao: r.text, ja_existia: r.cached };
@@ -176,7 +207,7 @@ function proposalInput(kind: ProposalKind, descriptions: Record<string, string>)
   return schema;
 }
 
-const propose = (name: string, title: string, kind: ProposalKind, permission: PermissionKey, description: string, fields: Record<string, string> = {}): ToolDef => ({
+export const propose = (name: string, title: string, kind: ProposalKind, permission: PermissionKey, description: string, fields: Record<string, string> = {}): ToolDef => ({
   name, title, scope: "propose", permission, proposalKind: kind,
   description: `${description} NÃO executa nada: registra uma proposta que uma pessoa precisa confirmar no cartão da conversa ou em RUTE → Propostas.`,
   input: proposalInput(kind, fields), schema: z.record(z.string(), z.unknown()),

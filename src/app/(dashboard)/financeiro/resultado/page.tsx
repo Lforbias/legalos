@@ -28,34 +28,34 @@ export default async function FinanceResultPage({ searchParams }: { searchParams
       <form method="get" className="mb-4 flex flex-wrap items-center gap-2">
         <label htmlFor="finance-month" className="text-sm">Mês</label>
         <Input type="month" id="finance-month" name="mes" defaultValue={month} required className="w-auto" />
-        <Button type="submit" size="sm">Consultar</Button>
+        <Button type="submit" size="sm" variant="secondary">Filtrar</Button>
       </form>
       <Card>
         <CardHeader title="Lançado e realizado" description="Lançado usa a data de emissão dos registros ativos. Realizado usa a data de baixa e exclui estornos." />
         <div className="overflow-x-auto">
-          <table className="w-full whitespace-nowrap text-sm tabular-nums">
-            <thead className="text-right text-xs text-muted">
+          <table className="w-full text-xs tabular-nums xl:text-sm [&_td]:whitespace-nowrap">
+            <thead className="text-right align-bottom text-xs leading-tight text-muted">
               <tr>
-                <th scope="col" className="px-4 py-2 text-left">Centro de custo</th>
-                <th scope="col" className="px-3 py-2">A receber lançado</th>
-                <th scope="col" className="px-3 py-2">A pagar lançado</th>
-                <th scope="col" className="px-3 py-2">Resultado lançado</th>
-                <th scope="col" className="px-3 py-2">Recebido</th>
-                <th scope="col" className="px-3 py-2">Pago</th>
-                <th scope="col" className="px-4 py-2">Resultado de caixa</th>
+                <th scope="col" className="px-2 py-2 text-left">Centro de custo</th>
+                <th scope="col" className="px-2 py-2">A receber lançado</th>
+                <th scope="col" className="px-2 py-2">A pagar lançado</th>
+                <th scope="col" className="px-2 py-2">Resultado lançado</th>
+                <th scope="col" className="px-2 py-2">Recebido</th>
+                <th scope="col" className="px-2 py-2">Pago</th>
+                <th scope="col" className="px-2 py-2">Resultado de caixa</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {rows.length === 0 ? <tr><td colSpan={7} className="p-6 text-center text-muted">Sem lançamentos ou baixas neste mês.</td></tr> : null}
               {rows.map((row) => (
                 <tr key={row.id ?? "sem-centro"} className="text-right">
-                  <th scope="row" className="px-4 py-2 text-left font-medium">{row.name}</th>
-                  <td className="px-3 py-2">{formatMoneyBR(row.issuedIn)}</td>
-                  <td className="px-3 py-2">{formatMoneyBR(row.issuedOut)}</td>
-                  <td className="px-3 py-2 font-medium">{formatMoneyBR(row.issuedNet)}</td>
-                  <td className="px-3 py-2">{formatMoneyBR(row.received)}</td>
-                  <td className="px-3 py-2">{formatMoneyBR(row.paid)}</td>
-                  <td className="px-4 py-2 font-medium">{formatMoneyBR(row.cashNet)}</td>
+                  <th scope="row" className="px-2 py-2 text-left font-medium">{row.name}</th>
+                  <td className="px-2 py-2">{formatMoneyBR(row.issuedIn)}</td>
+                  <td className="px-2 py-2">{formatMoneyBR(row.issuedOut)}</td>
+                  <td className="px-2 py-2 font-medium">{formatMoneyBR(row.issuedNet)}</td>
+                  <td className="px-2 py-2">{formatMoneyBR(row.received)}</td>
+                  <td className="px-2 py-2">{formatMoneyBR(row.paid)}</td>
+                  <td className="px-2 py-2 font-medium">{formatMoneyBR(row.cashNet)}</td>
                 </tr>
               ))}
             </tbody>

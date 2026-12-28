@@ -1,7 +1,7 @@
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { EVOLUTION_EPROC_JOB_ORIGIN, EVOLUTION_EPROC_SYSTEM, assertEvolutionJudicialLoginEnabled } from "@/lib/evolution-judicial-login";
-import { EPROC_PORTAL_TARGETS, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
+import { EPROC_CASE_SYNC_COURTS, EPROC_PORTAL_TARGETS, EPROC_SECTIONS, eprocSectionTargetKey, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 import { isValidCnj, onlyDigits } from "@/lib/validation/br-documents";
 import { assertCan, type TenantContext } from "@/server/context";
 import { assertCaseVisible, caseVisibility } from "./case.service";
@@ -13,7 +13,7 @@ import { audit } from "./audit.service";
  * documentos no próprio processo. Resposta no formato que o botão do processo já entende.
  */
 
-/** J.TR do CNJ → tribunal (só os que têm captura eproc validada no adaptador). */
+/** J.TR do CNJ → tribunal (só os que têm captura eproc validada no adaptador: EPROC_CASE_SYNC_COURTS). */
 const JTR_TO_COURT: Record<string, string> = { "826": "TJSP", "813": "TJMG", "402": "TRF2" };
 
 function courtOf(kase: { number: string | null; court: string | null }): string | null {
@@ -23,9 +23,13 @@ function courtOf(kase: { number: string | null; court: string | null }): string 
   return d.length === 20 ? JTR_TO_COURT[d.slice(13, 16)] ?? null : null;
 }
 
-/** 1º grau por padrão; acervo de 2º grau importado guarda o destino no evento de importação (fora do escopo do beta). */
-function targetKeyFor(court: string) {
-  return EPROC_PORTAL_TARGETS.find((t) => t.courtCode === court && t.degree === "1")?.key ?? null;
+/**
+ * 1º grau por padrão; acervo de 2º grau importado guarda o destino no evento de importação (fora do escopo do beta).
+ * Com um eproc por UF (TRF2), o número CNJ escolhe o destino; se ele não disser, vale qualquer um que esteja conectado.
+ */
+function targetKeysFor(court: string, number: string) {
+  const bySection = eprocSectionTargetKey(court, number);
+  return bySection ? [bySection] : EPROC_PORTAL_TARGETS.filter((t) => t.courtCode === court && t.degree === "1").map((t) => t.key);
 }
 
 async function pickAccess(ctx: TenantContext, targetKey: string) {
@@ -46,10 +50,15 @@ export async function requestEprocCaseSync(ctx: TenantContext, caseId: string) {
   if (!kase) throw new NotFoundError("Processo não encontrado.");
   if (!kase.number || !isValidCnj(kase.number)) throw new ValidationError("Este processo não tem um número CNJ válido para consultar no tribunal.");
   const court = courtOf(kase);
-  const targetKey = court ? targetKeyFor(court) : null;
-  if (!targetKey || !getEprocPortalTarget(targetKey)) throw new ConflictError("A sincronização pelo eproc está disponível, neste beta, para processos do TJSP.");
-  const access = await pickAccess(ctx, targetKey);
-  if (!access) throw new ConflictError("Conecte o eproc deste tribunal em Integrações (certificado + autenticador) e valide o login antes de sincronizar.");
+  const keys = court && EPROC_CASE_SYNC_COURTS.has(court) ? targetKeysFor(court, kase.number) : [];
+  if (!keys.length) throw new ConflictError(`A busca de processos pelo eproc ainda não está disponível para este tribunal (só ${[...EPROC_CASE_SYNC_COURTS].join(", ")}).`);
+  let targetKey = keys[0]!;
+  let access: Awaited<ReturnType<typeof pickAccess>> = null;
+  for (const key of keys) {
+    access = await pickAccess(ctx, key);
+    if (access) { targetKey = key; break; }
+  }
+  if (!access) throw new ConflictError(`Conecte o ${getEprocPortalTarget(targetKey)!.label} em Fontes e conexões (certificado + autenticador) e valide o login antes de sincronizar.`);
 
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`eproc-case-sync:${ctx.organizationId}:${caseId}`}))`;
@@ -61,7 +70,7 @@ export async function requestEprocCaseSync(ctx: TenantContext, caseId: string) {
     const job = await tx.robotJob.create({
       data: {
         organizationId: ctx.organizationId,
-        accessId: access.id,
+        accessId: access!.id,
         kind: "SYNC_CASE",
         message: "Na fila: aguardando o robô entrar no tribunal com o certificado do cofre.",
         summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, caseId, requestedBy: ctx.userId, terminalEvents: [{ at: new Date().toISOString(), level: "INFO", message: "Sincronização do processo solicitada." }] },
@@ -130,6 +139,9 @@ export function cnjLikeForCourt(court: string): string | null {
  */
 export async function eprocCaseIds(organizationId: string, court: string, targetKey: string, degree: "1" | "2" = "1") {
   const like = degree === "1" ? cnjLikeForCourt(court) : null;
+  // TRF2/TRF4: o número diz a seção; o que é de outra UF não entra no lote deste destino.
+  const others = Object.entries(EPROC_SECTIONS[court] ?? {}).filter(([, key]) => key !== targetKey).map(([section]) => section);
+  const otherSections = others.length ? `\\.4\\.0[0-9]\\.(${others.join("|")})[0-9]{2}$` : null;
   const rows = await db.$queryRaw<{ id: string }[]>`
     SELECT c.id FROM cases c
     WHERE c.organization_id = ${organizationId}::uuid AND c.deleted_at IS NULL AND c.number IS NOT NULL AND c.court_monitoring
@@ -137,7 +149,7 @@ export async function eprocCaseIds(organizationId: string, court: string, target
         (lower(coalesce(c.court_system, '')) = 'eproc' AND upper(coalesce(c.court, '')) LIKE ${`%${court}%`})
         OR EXISTS (SELECT 1 FROM eproc_case_sync_states s WHERE s.case_id = c.id AND s.organization_id = c.organization_id AND s.target = ${targetKey})
         OR EXISTS (SELECT 1 FROM case_events e WHERE e.case_id = c.id AND e.organization_id = c.organization_id AND e.external_key LIKE ${`eproc-portfolio:${targetKey}:%`})
-        OR (${like}::text IS NOT NULL AND c.number LIKE ${like ?? ""} AND c.status <> 'CLOSED')
+        OR (${like}::text IS NOT NULL AND c.number LIKE ${like ?? ""} AND c.status <> 'CLOSED' AND (${otherSections}::text IS NULL OR c.number !~ ${otherSections ?? ""}))
       )
     ORDER BY
       -- 1º os que com certeza estão neste eproc (acervo do advogado ou já sincronizados). Os demais (ex.: monitorados só
@@ -184,6 +196,7 @@ export async function requestEprocBatchSync(ctx: TenantContext, accessId: string
   if (!["CONNECTED", "SYNCING"].includes(access.status)) throw new ConflictError("Valide o login do tribunal antes de sincronizar os processos.");
   const target = getEprocPortalTarget(access.target);
   if (!target) throw new ConflictError("Destino eproc desconhecido.");
+  if (!EPROC_CASE_SYNC_COURTS.has(target.courtCode)) throw new ConflictError(`A busca de processos ainda não está disponível para ${target.label}; neste tribunal o robô só confirma o login.`);
   const caseIds = await eprocCaseIds(ctx.organizationId, target.courtCode, target.key, target.degree);
   if (!caseIds.length) throw new ConflictError("Nenhum processo deste tribunal no LegalOS. Importe o acervo primeiro.");
   const open = await db.robotJob.findFirst({

@@ -17,6 +17,7 @@ import { assertRuteOn } from "./rute-settings.service";
 import { createTask } from "./task.service";
 import { sendToClient } from "./chat-send.service";
 import { FULL_INTERNAL_FIELDS, FULL_TARGET_FIELDS } from "./rute-full-operations";
+import { SECTOR_TARGET_FIELDS } from "./rute-sector-operations";
 
 /**
  * 6.0-F3/F9 — propostas da IA. A IA (pelo MCP ou pelo assistente) nunca grava: ela cria uma PROPOSTA em nome da pessoa que a conectou.
@@ -157,7 +158,7 @@ export async function updateProposal(ctx: TenantContext, id: string, payload: un
   if (p.status !== "PENDING") throw new ConflictError("Esta proposta já foi decidida.");
   assertCan(ctx, KINDS[p.kind].permission);
   const changes = payload as Record<string, unknown>;
-  for (const key of ["caseId", "clientId", "taskId", "eventId", "packageId", "petitionId", "expectedUpdatedAt", "targetTitle", "collaboratorName", "stageId", "stageName", "workflowPreview", ...FULL_TARGET_FIELDS, ...FULL_INTERNAL_FIELDS]) {
+  for (const key of ["caseId", "clientId", "taskId", "eventId", "packageId", "petitionId", "expectedUpdatedAt", "targetTitle", "collaboratorName", "stageId", "stageName", "workflowPreview", ...FULL_TARGET_FIELDS, ...SECTOR_TARGET_FIELDS, ...FULL_INTERNAL_FIELDS]) {
     if (Object.hasOwn(changes, key) && changes[key] !== p.payload[key]) throw new ValidationError("O registro de destino e a versão da proposta não podem ser alterados. Crie uma nova proposta.");
   }
   const clean = parsePayload(p.kind, { ...p.payload, ...changes });

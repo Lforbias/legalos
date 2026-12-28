@@ -94,7 +94,7 @@ export function ImportForm() {
       {res ? (
         <div className="space-y-1 rounded-md border border-border bg-surface-2 p-3 text-sm">
           <p>{res.created} novos · {res.updated} atualizados · {res.enriched} consultados na Receita.</p>
-          {res.errors.map((x) => <p key={x} className="text-xs text-danger">{x}</p>)}
+          {res.errors.map((x) => <p key={x} role="alert" className="text-xs text-danger">{x}</p>)}
           {res.notes.map((x) => <p key={x} className="text-xs text-warning">{x}</p>)}
         </div>
       ) : null}

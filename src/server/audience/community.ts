@@ -5,6 +5,7 @@ import {
   safePublicText,
 } from "@/lib/audience/policy";
 import { sql, uid, db, type Member } from "./store";
+import { PublicError } from "@/lib/audience/policy";
 export async function createQuestion(member: Member, input: unknown) {
   const i = questionSchema.parse(input);
   safePublicText(i.title + " " + i.body + " " + i.tribunal);
@@ -31,7 +32,7 @@ export async function createReply(member: Member, input: unknown) {
       `SELECT id FROM audience_questions WHERE id=$1::uuid AND status='approved' FOR SHARE`,
       i.id,
     );
-    if (!q.length) throw new Error("Pergunta não disponível.");
+    if (!q.length) throw new PublicError("Pergunta não disponível.");
     await t.$executeRawUnsafe(
       `INSERT INTO audience_replies(id,question_id,member_id,body,source_url) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5)`,
       uid(),
@@ -62,9 +63,9 @@ export async function mark(member: Member, input: unknown) {
         i.id,
       )
     )[0];
-    if (!target) throw new Error("Conteúdo não disponível.");
+    if (!target) throw new PublicError("Conteúdo não disponível.");
     if (i.kind !== "save" && target.member_id === member.id)
-      throw new Error("Você não pode votar na própria publicação.");
+      throw new PublicError("Você não pode votar na própria publicação.");
     await t.$executeRawUnsafe(
       "SELECT pg_advisory_xact_lock(hashtext($1))",
       member.id + i.id + i.kind,
@@ -102,7 +103,7 @@ export async function accept(member: Member, input: unknown) {
       )
     )[0];
     if (!r)
-      throw new Error(
+      throw new PublicError(
         "Somente quem perguntou pode escolher uma resposta aprovada.",
       );
     await t.$executeRawUnsafe(

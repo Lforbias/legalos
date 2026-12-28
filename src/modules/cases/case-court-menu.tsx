@@ -6,10 +6,14 @@ import { useRouter } from "next/navigation";
 import { GitBranch, MoreHorizontal, NotebookPen, Pencil, Power, Rss, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { changeCaseStatusAction } from "./actions";
+import { StatusControl } from "./case-panels";
+import { AcervoButton } from "./extras-ui";
 import { setCourtMonitoringAction } from "./monitoring-actions";
+import { safeAction } from "@/lib/safe-action";
 
-/** Menu do processo (como no Astrea): histórico manual, desdobramento, vincular/desvincular do tribunal, encerrar, editar. */
-export function CaseCourtMenu({ caseId, monitoring, closed, canWrite }: { caseId: string; monitoring: boolean; closed: boolean; canWrite: boolean }) {
+/** Menu "Ações" do processo: ações extras (`children`), situação e acervo (único lugar), histórico manual, desdobramento, vincular/desvincular do tribunal, encerrar, editar. */
+export function CaseCourtMenu({ caseId, monitoring, status, inAcervo, canWrite, children }: { caseId: string; monitoring: boolean; status: string; inAcervo: boolean; canWrite: boolean; children?: React.ReactNode }) {
+  const closed = status === "CLOSED";
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [confirm, setConfirm] = React.useState<null | "unlink" | "close">(null);
@@ -22,20 +26,27 @@ export function CaseCourtMenu({ caseId, monitoring, closed, canWrite }: { caseId
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
-  if (!canWrite) return null;
+  if (!canWrite && !React.Children.toArray(children).length) return null;
   const act = (fn: () => Promise<{ ok: boolean; message?: string }>) => start(async () => {
     setError(null);
-    const r = await fn();
+    const r = await safeAction(fn);
     if (!r.ok) setError(r.message ?? "Não foi possível concluir.");
     else { setOpen(false); setConfirm(null); router.refresh(); }
   });
   const item = "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-surface-2";
   return (
     <div ref={ref} className="relative">
-      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><MoreHorizontal className="h-4 w-4" aria-hidden />Gerenciar</Button>
-      {open ? (
-        <div role="menu" className="absolute right-0 z-20 mt-1 w-72 rounded-lg border border-border bg-surface p-1 shadow-lg">
-          <Link role="menuitem" className={item} href={`/processos/${caseId}?aba=andamentos#nova-anotacao`} onClick={() => setOpen(false)}><NotebookPen className="h-4 w-4" aria-hidden />Adicionar histórico manual</Link>
+      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><MoreHorizontal className="h-4 w-4" aria-hidden />Ações</Button>
+      {/* sempre montado: os botões de consulta guardam o andamento mesmo com o menu fechado */}
+      <div role="menu" className={`absolute left-0 z-20 mt-1 max-h-[70vh] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-lg sm:left-auto sm:right-0 ${open ? "" : "hidden"}`}>
+        {React.Children.toArray(children).length ? <div className="flex flex-col items-stretch gap-1 border-b border-border p-1">{children}</div> : null}
+        {open && canWrite ? <>
+          <div className="space-y-2 border-b border-border px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 text-sm"><span aria-hidden>Situação</span><StatusControl caseId={caseId} status={status} canWrite={canWrite} /></div>
+            <p className="text-xs text-muted">Cada alteração é registrada na linha do tempo e na auditoria.</p>
+            <AcervoButton caseId={caseId} inAcervo={inAcervo} />
+          </div>
+          <Link role="menuitem" className={item} href={`/processos/${caseId}?aba=historico&nota=1#nova-anotacao`} onClick={() => setOpen(false)}><NotebookPen className="h-4 w-4" aria-hidden />Adicionar histórico manual</Link>
           <Link role="menuitem" className={item} href={`/processos/${caseId}?aba=recursos`} onClick={() => setOpen(false)}><GitBranch className="h-4 w-4" aria-hidden />Criar desdobramento (recurso ou apenso)</Link>
           {monitoring ? (
             confirm === "unlink" ? (
@@ -57,8 +68,8 @@ export function CaseCourtMenu({ caseId, monitoring, closed, canWrite }: { caseId
           ) : null}
           <Link role="menuitem" className={item} href={`/processos/${caseId}/editar`} onClick={() => setOpen(false)}><Pencil className="h-4 w-4" aria-hidden />Editar dados</Link>
           {error ? <p role="alert" className="px-2.5 py-1 text-xs text-danger">{error}</p> : null}
-        </div>
-      ) : null}
+        </> : null}
+      </div>
     </div>
   );
 }
@@ -66,6 +77,6 @@ export function CaseCourtMenu({ caseId, monitoring, closed, canWrite }: { caseId
 /** Ícone "vinculado ao tribunal" (lista e cabeçalho). */
 export function CourtLinkBadge({ monitoring }: { monitoring: boolean }) {
   return monitoring
-    ? <span title="Vinculado ao tribunal: andamentos buscados automaticamente" className="inline-flex items-center gap-1 text-xs text-success"><Rss className="h-3.5 w-3.5" aria-hidden /><span className="sr-only">Vinculado ao tribunal</span></span>
-    : <span title="Desvinculado do tribunal: andamentos não são buscados" className="inline-flex items-center gap-1 text-xs text-muted"><Rss className="h-3.5 w-3.5 opacity-40" aria-hidden /><span className="sr-only">Desvinculado do tribunal</span></span>;
+    ? <span title="Vinculado ao tribunal: andamentos buscados automaticamente" className="inline-flex items-center gap-1 text-xs text-success"><Rss className="h-3.5 w-3.5" aria-hidden />Acompanhando</span>
+    : <span title="Desvinculado do tribunal: andamentos não são buscados" className="inline-flex items-center gap-1 text-xs text-muted"><Rss className="h-3.5 w-3.5" aria-hidden />Sem acompanhar</span>;
 }

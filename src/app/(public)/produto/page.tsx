@@ -6,19 +6,19 @@ import { Countdown } from "@/modules/launch/countdown";
 import { InterestForm } from "@/modules/launch/interest-form";
 import { contact } from "./_parts";
 import { canSignUp } from "./site-shell";
-import s from "./landing.module.css";
+import s from "./dwarf.module.css";
 
 export const dynamic = "force-dynamic";
 
-const LETTERS = ["L", "E", "G", "A", "L", "O", "S"];
-
 const NOTES = [
-  { when: "08:02 · Minha Mesa", text: "Você tem 3 prazos nesta semana. O de quinta ainda não foi conferido." },
+  { when: "08:02 · Agenda", text: "Você tem 3 prazos nesta semana. O de quinta ainda não foi conferido." },
   { when: "10:30 · Atendimento", text: "A cliente perguntou do processo. O último andamento foi ontem." },
   { when: "16:45 · Cowork", text: "Reunião da equipe às 17h, na sala do processo." },
 ];
 
-export default function LaunchLanding() {
+export default async function LaunchLanding({ searchParams }: { searchParams: Promise<{ estande?: string }> }) {
+  // a chamada do estande aparece só para quem chega pelo QR do evento (/produto?estande=1)
+  const fromStand = Boolean((await searchParams).estande);
   const now = new Date().getTime();
   const launched = launchCountdown(new Date(now), LAUNCH_AT).done;
   const signUp = canSignUp();
@@ -26,10 +26,9 @@ export default function LaunchLanding() {
 
   return (
     <div className={s.page}>
-      <div className={s.grain} aria-hidden="true" />
       <a href="#interesse" className={s.srOnly}>Ir para o formulário de interesse</a>
       <p className={`${s.bar} ${s.mono}`}>
-        {launched ? <strong>O LegalOS chegou</strong> : <><strong>Lançamento em {LAUNCH_LABEL}</strong> · Conheça o LegalOS no nosso estande</>}
+        {launched ? <strong>O LegalOS chegou</strong> : <><strong>Lançamento em {LAUNCH_LABEL}</strong> · {fromStand ? "Conheça o LegalOS no nosso estande" : <a href="#interesse" style={{ color: "inherit", textDecoration: "underline" }}>Peça uma demonstração</a>}</>}
       </p>
 
       <header className={s.hero}>
@@ -46,15 +45,11 @@ export default function LaunchLanding() {
           </div>
         </nav>
 
-        <div className={s.word} aria-hidden="true">
-          {LETTERS.map((l, i) => <span key={i} style={{ animationDelay: `${i * 80}ms` }}>{l}</span>)}
-        </div>
-        <div className={s.planet} aria-hidden="true" />
-        <div className={s.mark} aria-hidden="true"><i className={s.block} /><i className={`${s.block} ${s.dot}`} /><i className={s.block} /><i className={s.block} /></div>
+        <span className={s.watermark} aria-hidden="true">LegalOS</span>
 
         <div className={s.heroFoot}>
           <div>
-            <h1 className={s.heroTitle}>O sistema operacional do escritório de advocacia</h1>
+            <h1 className={s.heroTitle}>O sistema operacional <em>do escritório de advocacia</em></h1>
             <ul className={`${s.chips} ${s.mono}`} aria-label="Destaques">
               <li className={s.chip}>Por departamentos</li>
               <li className={s.chip}>RUTE · IA supervisionada</li>
@@ -76,7 +71,7 @@ export default function LaunchLanding() {
           <div className={`${s.wrap} ${s.split}`}>
             <div>
               <p className={`${s.kicker} ${s.mono}`}>01 / Produto</p>
-              <h2 id="produto-titulo" className={s.h2}>Cada área no seu lugar. Todas conversando.</h2>
+              <h2 id="produto-titulo" className={s.h2}>Cada área no seu lugar. <em>Todas conversando.</em></h2>
               <p className={s.lead}>Processos, prazos, atendimento por WhatsApp, CRM, financeiro e a equipe num só sistema, organizado do jeito que o escritório trabalha.</p>
               <p style={{ marginTop: 28 }}><a className={`${s.btn} ${s.btnRed}`} href="#interesse">Quero conhecer →</a></p>
             </div>
@@ -90,25 +85,26 @@ export default function LaunchLanding() {
         <section id="departamentos" className={s.section} aria-labelledby="dep-titulo">
           <div className={s.wrap}>
             <p className={`${s.kicker} ${s.mono}`}>02 / Departamentos</p>
-            <h2 id="dep-titulo" className={s.h2}>O menu segue a rotina do escritório.</h2>
+            <h2 id="dep-titulo" className={s.h2}>O menu segue a <em>rotina do escritório.</em></h2>
             <ul className={s.grid}>
-              {OFFICE_AREAS.map((d) => {
+              {OFFICE_AREAS.map((d, i) => {
                 const info = areaInfo(d);
                 return (
                   <li key={d} className={s.cell} data-testid={`home-area-${d}`}>
-                    <span className={s.swatch} style={{ background: info.color }} aria-hidden="true" />
+                    <span className={s.num} aria-hidden="true">{String(i + 1).padStart(2, "0")}<i className={s.swatch} style={{ background: info.color }} /></span>
                     <div><h3>{info.name}</h3><p>{info.summary}</p></div>
                   </li>
                 );
               })}
             </ul>
+            <p style={{ marginTop: 28 }}><Link className={`${s.btn} ${s.btnLine}`} href="/produto/recursos">Ver todos os recursos</Link></p>
           </div>
         </section>
 
-        <section className={`${s.section} ${s.dark}`} aria-labelledby="rute-titulo" data-testid="home-rute">
+        <section id="rute" className={`${s.section} ${s.dark}`} aria-labelledby="rute-titulo" data-testid="home-rute">
           <div className={s.wrap}>
             <p className={`${s.kicker} ${s.mono}`}>03 / Inteligência</p>
-            <h2 id="rute-titulo" className={s.h2}>A RUTE propõe.<br />Uma pessoa decide.</h2>
+            <h2 id="rute-titulo" className={s.h2}>A RUTE propõe.<br /><em>Uma pessoa decide.</em></h2>
             <p className={s.lead}>A IA do escritório consulta o sistema com as permissões de quem pergunta e mostra de onde tirou cada resposta. Nada é criado ou enviado sem confirmação.</p>
             <ul className={s.notes} aria-label="Exemplos ilustrativos">
               {NOTES.map((n) => <li key={n.when} className={s.note}><span className={s.mono}>{n.when}</span><p>{n.text}</p></li>)}
@@ -121,7 +117,7 @@ export default function LaunchLanding() {
           <div className={`${s.wrap} ${s.split}`} style={{ alignItems: "start" }}>
             <div>
               <p className={`${s.kicker} ${s.mono}`}>04 / Lançamento · {LAUNCH_LABEL}</p>
-              <h2 id="interesse-titulo" className={s.h2}>Seja um dos primeiros escritórios.</h2>
+              <h2 id="interesse-titulo" className={s.h2}>Seja um dos <em>primeiros escritórios.</em></h2>
               <p className={s.lead}>Deixe seu contato e o nosso comercial fala com você antes do lançamento, com uma demonstração no seu escritório.</p>
             </div>
             <InterestForm s={{ form: s.form, row: s.row, field: s.field, input: s.input, error: s.error, consent: s.consent, trap: s.trap, btn: s.btn, btnRed: s.btnRed, done: s.done, mono: s.mono }} />
@@ -134,8 +130,14 @@ export default function LaunchLanding() {
         <nav aria-label="Rodapé">
           <Link href="/login">Entrar</Link>
           {signUp ? <Link href="/register">Criar conta</Link> : null}
+          <Link href="/produto/recursos">Recursos</Link>
+          <Link href="/blog">Blog</Link>
+          <Link href="/ferramentas">Ferramentas</Link>
+          <Link href="/produto/sobre">Sobre</Link>
           <Link href="/produto/seguranca">Segurança</Link>
           <Link href="/produto/contato">Contato</Link>
+          <Link href="/transparencia/privacidade">Privacidade</Link>
+          <Link href="/transparencia/termos">Termos</Link>
         </nav>
         <span>© {new Date().getFullYear()} LegalOS</span>
       </footer>

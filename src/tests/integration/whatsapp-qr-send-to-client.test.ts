@@ -31,7 +31,7 @@ describe("Falar com o cliente pelo WhatsApp conectado por QR-Code", () => {
     expect(conv.id).toBeTruthy();
     const r = await sendToClient(A.ctx, { clientId, text: "Olá, Luciano! Novidade no seu processo." }, "client");
     expect(r.error).toBeNull();
-    expect(sent).toEqual([{ accountId, waId: "5511955550002", body: "Olá, Luciano! Novidade no seu processo." }]);
+    expect(sent).toEqual([{ accountId, waId: "5511955550002", body: expect.stringMatching(/^\*.+\*\nOlá, Luciano! Novidade no seu processo\.$/) }]);
     expect(r.conversationId).toBe(conv.id);
   });
 

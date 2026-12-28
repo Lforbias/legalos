@@ -1,5 +1,8 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
+import { PERMISSION_LABELS, type PermissionKey } from "@/lib/permissions/catalog";
+import { SENSITIVE_LABELS } from "@/lib/permissions/templates";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +15,7 @@ const fmt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: 
 export type CredentialView = { id: string; system: string; label: string; updatedAt: string; lastRevealedAt: string | null; lastRevealedBy: string | null };
 
 export function VaultPanel({ clientId, items, systems, canRead, canManage }: { clientId: string; items: CredentialView[]; systems: readonly string[]; canRead: boolean; canManage: boolean }) {
+  const confirm = useConfirm();
   const { run, pending, error, done } = useRun();
   const [adding, setAdding] = React.useState(false);
   const [f, setF] = React.useState({ system: systems[0] ?? "", label: "", login: "", password: "", notes: "" });
@@ -45,7 +49,7 @@ export function VaultPanel({ clientId, items, systems, canRead, canManage }: { c
                   <div className="text-xs text-muted">{c.lastRevealedAt ? `Última abertura: ${c.lastRevealedBy ?? "—"} em ${fmt(c.lastRevealedAt)}` : "Nunca aberta"}</div></div>
                 <div className="flex gap-2">
                   {canRead ? <Button size="sm" variant="secondary" onClick={() => { setOpen(open === c.id ? null : c.id); setRerr(null); setCode(""); }}>Ver senha</Button> : null}
-                  {canManage ? <Button size="sm" variant="danger" loading={pending} onClick={() => { if (window.confirm("Apagar esta credencial? Não dá para desfazer.")) run(() => deleteCredentialAction(clientId, c.id), "Credencial apagada."); }}>Apagar</Button> : null}
+                  {canManage ? <Button size="sm" variant="danger" loading={pending} onClick={async () => { if (await confirm.ask("Apagar esta credencial?", "Apagar credencial", "Não dá para desfazer.")) run(() => deleteCredentialAction(clientId, c.id), "Credencial apagada."); }}>Apagar</Button> : null}
                 </div>
               </div>
               {open === c.id ? (
@@ -84,6 +88,7 @@ export function VaultPanel({ clientId, items, systems, canRead, canManage }: { c
           </div>
         ) : <Button size="sm" onClick={() => setAdding(true)}>Guardar nova credencial</Button>
       ) : null}
+      {confirm.dialog}
     </div>
   );
 }
@@ -121,7 +126,7 @@ export function AccessTools({ templates, review, existing, canManage }: { templa
                   <tr key={r.userId} className={r.atRisk ? "bg-danger/10" : ""}>
                     <td className="p-2">{r.name}<div className="text-muted">{r.email}</div></td>
                     <td className="p-2">{r.role}</td>
-                    <td className="p-2">{r.sensitive.length ? r.sensitive.join(", ") : "—"}</td>
+                    <td className="p-2">{r.sensitive.length ? r.sensitive.map((p) => SENSITIVE_LABELS[p as PermissionKey] ?? PERMISSION_LABELS[p] ?? p).join(", ") : "—"}</td>
                     <td className="p-2">{r.mfaEnabled ? "Ligado" : "Desligado"}</td>
                   </tr>
                 ))}

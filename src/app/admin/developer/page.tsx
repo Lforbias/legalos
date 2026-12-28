@@ -10,7 +10,8 @@ import { PHASES_2, PHASES_3, PHASES_4, PHASES_5, PHASES_6, PHASES_7, RELEASES, T
 import { requirePlatform } from "@/server/platform";
 import { listAnnouncements } from "@/server/services/announcement.service";
 import { listOrganizations } from "@/server/services/platform.service";
-import { INTEGRATION_TESTS, SWITCH_LABELS, apiOverview, errorsOverview, jobsOverview, recentJobRuns, switchesOverview, systemOverview, type JobState, type SwitchKeyP } from "@/server/services/developer.service";
+import { INTEGRATION_TESTS, SWITCH_LABELS, apiOverview, errorsOverview, jobsOverview, openOpsAlerts, recentJobRuns, switchesOverview, systemOverview, type JobState, type SwitchKeyP } from "@/server/services/developer.service";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Administração — developer" };
 export const dynamic = "force-dynamic";
@@ -100,7 +101,7 @@ async function Comunicados({ pc }: { pc: PC }) {
 }
 
 async function Saude({ pc }: { pc: PC }) {
-  const [sys, jobs, runs] = await Promise.all([systemOverview(pc), jobsOverview(pc), recentJobRuns(pc, undefined, 25)]);
+  const [sys, jobs, runs, alerts] = await Promise.all([systemOverview(pc), jobsOverview(pc), recentJobRuns(pc, undefined, 25), openOpsAlerts(pc)]);
   return (
     <>
       <Card>
@@ -111,10 +112,20 @@ async function Saude({ pc }: { pc: PC }) {
             <span>Migrações: {sys.migrations ? <Badge tone="success">aplicadas</Badge> : <Badge tone="danger">pendentes</Badge>}</span>
             <span>Agendador: {jobs.cronConfigured ? <Badge tone="success">CRON_SECRET definido</Badge> : <Badge tone="danger">CRON_SECRET ausente — rotinas paradas</Badge>}</span>
           </p>
-          <p className="text-muted">Node {sys.runtime.node} · ambiente {sys.runtime.env} · no ar há {sys.runtime.uptimeMin} min · memória {sys.runtime.rssMb} MB · {sys.orgs} escritório(s) · fila de e-mails: {sys.queueMail} · fila de webhooks: {sys.queueHooks}</p>
+          <p className="text-muted">Node {sys.runtime.node} · ambiente {sys.runtime.env} · no ar há {sys.runtime.uptimeMin} min · memória {sys.runtime.rssMb} MB · {sys.orgs} {plural(sys.orgs, "escritório", "escritórios")} · fila de e-mails: {sys.queueMail} · fila de webhooks: {sys.queueHooks}</p>
           <ul className="grid gap-1 sm:grid-cols-2">
             {sys.flags.map((f) => <li key={f.name}>{f.configured ? <Badge tone="success">configurado</Badge> : <Badge tone="warning">ausente</Badge>} <span className="ml-1">{f.name}</span></li>)}
           </ul>
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader title="Avisos abertos" description="Rotina parada ou com falha, baixa de pagamento com erro ou item preso. Os administradores da plataforma recebem um e-mail quando abre e outro quando normaliza." />
+        <CardBody className="text-sm">
+          {alerts.length ? (
+            <ul className="space-y-1">
+              {alerts.map((a) => <li key={a.key}><Badge tone="danger">aberto</Badge> <span className="ml-1">{a.label}</span> <span className="text-muted">· desde {when(a.openedAt)}{a.notifiedAt ? "" : " · e-mail ainda não enviado"}</span></li>)}
+            </ul>
+          ) : <p className="text-muted">Nenhum aviso aberto.</p>}
         </CardBody>
       </Card>
       <Card className="overflow-x-auto">
@@ -179,7 +190,7 @@ async function Api({ pc }: { pc: PC }) {
       <Card>
         <CardHeader title="Webhooks" description="Endereços de saída dos escritórios e a fila de entregas." />
         <CardBody className="space-y-3 text-sm">
-          <p className="flex flex-wrap gap-6"><span>Endereços: <strong>{a.webhooks.endpoints}</strong> ({a.webhooks.disabled} desligado(s))</span><span>Entregues (7 d): <strong>{a.webhooks.delivered7}</strong></span><span>Falhas (7 d): <strong>{a.webhooks.failed7}</strong></span><span>Na fila: <strong>{a.webhooks.pending}</strong>{a.webhooks.overdue ? <> · <Badge tone="warning">{a.webhooks.overdue} atrasada(s)</Badge></> : null}</span></p>
+          <p className="flex flex-wrap gap-6"><span>Endereços: <strong>{a.webhooks.endpoints}</strong> ({a.webhooks.disabled} {plural(a.webhooks.disabled, "desligado", "desligados")})</span><span>Entregues (7 d): <strong>{a.webhooks.delivered7}</strong></span><span>Falhas (7 d): <strong>{a.webhooks.failed7}</strong></span><span>Na fila: <strong>{a.webhooks.pending}</strong>{a.webhooks.overdue ? <> · <Badge tone="warning">{a.webhooks.overdue} {plural(a.webhooks.overdue, "atrasada", "atrasadas")}</Badge></> : null}</span></p>
           {a.webhooks.problems.length ? (
             <div className="overflow-x-auto">
               <table className="w-full">

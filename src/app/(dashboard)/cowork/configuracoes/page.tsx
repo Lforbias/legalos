@@ -47,10 +47,6 @@ export default async function CoworkSettingsPage() {
               </table>
             </div>
           </Card>
-          <Card>
-            <CardHeader title="Agentes de IA" description="Preparado na arquitetura, ainda não disponível." />
-            <CardBody className="text-sm text-muted">Nenhum agente de IA participa do Cowork. A estrutura já separa autores humanos de agentes e registra tudo em auditoria; os agentes departamentais (Comercial, Atendimento, Jurídico e Financeiro) só serão habilitados numa fase futura, com escopo restrito, aprovação humana e possibilidade de suspensão.</CardBody>
-          </Card>
         </>
       ) : null}
     </div>

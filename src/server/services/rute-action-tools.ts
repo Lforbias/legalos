@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { CASE_STATUSES } from "@/modules/cases/schemas";
+import { changeCaseStatus } from "./case.service";
 import type { ToolDef } from "./rute-tools.service";
 import { OPERATION_KINDS, OPERATION_SCHEMAS, prepareOperation, executeOperation, type OperationKind } from "./rute-operations.service";
 import { createTask } from "./task.service";
@@ -84,5 +86,19 @@ ACTION_TOOLS.push({
     const task = await createTask(ctx, createTaskInput.parse(args));
     await audit({ action: "rute.action_execute", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "task", resourceId: task.id, metadata: { tool: "criar_tarefa", via: origin.via, connection: origin.connection }, meta: ctx.meta });
     return { executed: true, operation: "criar_tarefa", type: "task", id: task.id, href: `/tarefas/${task.id}` };
+  },
+});
+
+const caseStatusInput = z.object({ id: z.uuid(), status: z.enum(CASE_STATUSES) });
+ACTION_TOOLS.push({
+  name: "alterar_situacao_processo", title: "Alterar situação do processo", scope: "execute", permission: "cases:write",
+  description: "Muda DIRETAMENTE a situação de um caso ou processo: ACTIVE (ativo, inclusive reativar um encerrado), SUSPENDED, ARCHIVED ou CLOSED (encerrado). Fica registrado no histórico. Confira o processo com buscar_processos antes.",
+  schema: caseStatusInput,
+  input: z.toJSONSchema(caseStatusInput, { io: "input" }) as ToolDef["input"],
+  run: async (ctx, args, origin) => {
+    const { id, status } = caseStatusInput.parse(args);
+    await changeCaseStatus(ctx, id, status);
+    await audit({ action: "rute.action_execute", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: id, metadata: { tool: "alterar_situacao_processo", status, via: origin.via, connection: origin.connection }, meta: ctx.meta });
+    return { executed: true, operation: "alterar_situacao_processo", type: "case", id, href: `/processos/${id}` };
   },
 });

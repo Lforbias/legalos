@@ -6,6 +6,8 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { extractDocumentTextAction, extractPendingTextsAction } from "./actions";
+import { safeAction } from "@/lib/safe-action";
+import { plural } from "@/lib/format/plural";
 
 const LABEL = { EXTRACTED: "Texto extraído", EMPTY: "Sem texto reconhecido", UNAVAILABLE: "Extração indisponível", FAILED: "Falhou" } as const;
 const TONE = { EXTRACTED: "success", EMPTY: "warning", UNAVAILABLE: "warning", FAILED: "danger" } as const;
@@ -43,7 +45,7 @@ export function TextPanel({ documentId, info, canWrite }: { documentId: string; 
           loading={pending}
           onClick={() =>
             start(async () => {
-              const r = await extractDocumentTextAction(documentId);
+              const r = await safeAction(() => extractDocumentTextAction(documentId));
               if (!r.ok) setError(r.message ?? "Não foi possível extrair.");
               else {
                 setError(null);
@@ -72,16 +74,16 @@ export function ExtractPendingButton() {
         loading={pending}
         onClick={() =>
           start(async () => {
-            const r = await extractPendingTextsAction();
+            const r = await safeAction(() => extractPendingTextsAction());
             if (!r.ok || !r.data) setMsg({ tone: "error", text: r.message ?? "Não foi possível extrair." });
             else {
-              setMsg({ tone: "success", text: r.data.processed === 0 ? "Nada pendente." : `${r.data.processed} processado(s), ${r.data.extracted} com texto, ${r.data.failed} com falha. Restam ${r.data.remaining}.` });
+              setMsg({ tone: "success", text: r.data.processed === 0 ? "Nada pendente." : `${r.data.processed} ${plural(r.data.processed, "processado", "processados")}, ${r.data.extracted} com texto, ${r.data.failed} com falha. Restam ${r.data.remaining}.` });
               router.refresh();
             }
           })
         }
       >
-        Extrair texto dos pendentes (10 por vez)
+        Ler o texto agora
       </Button>
       {msg ? <span role="status" className={msg.tone === "error" ? "text-xs text-danger" : "text-xs text-muted"} data-testid="pending-result">{msg.text}</span> : null}
     </div>

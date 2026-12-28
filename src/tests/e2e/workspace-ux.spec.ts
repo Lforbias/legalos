@@ -8,7 +8,7 @@ test("Navegação organizada, configurações por assunto e RUTE desativada", as
   await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
   await page.getByRole("button", { name: "Criar conta", exact: true }).click();
   await completeWelcomeOnboarding(page, `Escritório UX ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "Navegação Evolution", exact: true });
   await nav.getByRole("button", { name: "Jurídico", exact: true }).click();
   await expect(nav.getByRole("link", { name: "Processos", exact: true })).toBeVisible();

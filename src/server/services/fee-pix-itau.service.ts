@@ -14,6 +14,7 @@ import { audit } from "./audit.service";
 import { cancelBolecode, checkBolecode, settleCreatingBolecode } from "./fee-bolecode-itau.service";
 import { appUrl } from "./auth.service";
 import { notify } from "./notification.service";
+import { moneyAlertRecipients, warnOpenCharges } from "./open-charges.service";
 
 /**
  * Cobrança Pix de honorários pela API Pix do Itaú (conta DO ESCRITÓRIO). Nasce desligada.
@@ -265,6 +266,8 @@ export async function createPixCharge(ctx: TenantContext, entryId: string, kind:
     await tx.$executeRaw`SELECT id FROM finance_entries WHERE id = ${entryId}::uuid FOR UPDATE`;
     const open = await tx.feePixCharge.findFirst({ where: { organizationId: ctx.organizationId, entryId, status: { in: OPEN_STATUSES } }, select: { id: true } });
     if (open) return null;
+    const other = await tx.feeCharge.findFirst({ where: { organizationId: ctx.organizationId, entryId, status: { in: ["CREATING", "PENDING", "OVERDUE"] } }, select: { id: true } });
+    if (other) throw new ConflictError("Já existe um boleto ou Pix do Asaas em aberto (ou vencido) para este lançamento. Cancele-o antes de gerar o Pix.");
     return tx.feePixCharge.create({ data: { organizationId: ctx.organizationId, entryId, clientId: client.id, txid, kind, value: valor, dueDate: kind === "COBV" ? ymdToDate(vencimento) : null, status: "CREATING", pixCopiaECola: "", createdById: ctx.userId }, select: { id: true } });
   });
   if (!reserved) throw new ConflictError("Já existe um Pix em aberto para este lançamento. Cancele-o antes de gerar outro.");
@@ -346,8 +349,8 @@ export async function checkPixCharge(ctx: TenantContext, chargeId: string) {
 export type Source = "WEBHOOK" | "RECONCILE" | "CHECK";
 
 export async function notifyAdmins(orgId: string, title: string, link: string, key: string) {
-  const admins = await db.membership.findMany({ where: { organizationId: orgId, role: { key: { in: ["OWNER", "ADMIN"] } } }, select: { userId: true }, take: 5 });
-  await notify(admins.map((a) => ({ organizationId: orgId, userId: a.userId, kind: "finance", title, link, dedupeKey: `${key}:${a.userId}` })));
+  const admins = await moneyAlertRecipients(orgId);
+  await notify(admins.map((userId) => ({ organizationId: orgId, userId, kind: "finance", title, link, dedupeKey: `${key}:${userId}` })));
 }
 
 /**
@@ -393,6 +396,7 @@ export async function settlePix(cfgRow: FeeItauPixConfig, ch: FeePixCharge, pix:
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return "duplicate";
     throw e;
   }
+  await warnOpenCharges(orgId, ch.entryId, null);
   if (outcome === "recorded_only" || (outcome === "paid" && received !== cents(ch.value))) {
     await notifyAdmins(orgId, via === "BOLETO" ? "Boleto Itaú pago com valor diferente do esperado (ou lançamento já quitado/cancelado): confira a baixa" : "Pix Itaú recebido com valor diferente do esperado (ou lançamento já quitado/cancelado): confira a baixa", `/financeiro/lancamentos/${ch.entryId}`, `pixdiff:${pix.endToEndId}`);
   }

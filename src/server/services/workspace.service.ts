@@ -1,3 +1,4 @@
+import { conversationVisibility } from "./chat-visibility";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { assertCan, can, type TenantContext } from "@/server/context";
@@ -29,6 +30,15 @@ export async function listWorkspaceFolders(ctx: TenantContext, filters: ClientLi
   return { total, page, pageSize: 20, pages: Math.max(1, Math.ceil(total / 20)), items: clients.map(c => ({ id: c.id, name: c.name, document: c.document, status: c.status, type: c.type, tags: c.tags, cases: can(ctx, "cases:read") ? [...new Map(c.parties.map(p => [p.case.id, p.case])).values()] : [] })) };
 }
 
+/** Pastas abertas há pouco, na ordem informada. Só as do próprio escritório e não excluídas. */
+export async function listRecentFolders(ctx: TenantContext, ids: string[]) {
+  assertCan(ctx, "clients:read");
+  const wanted = [...new Set(ids.filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))].slice(0, 6);
+  if (!wanted.length) return [];
+  const rows = await db.client.findMany({ where: { id: { in: wanted }, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, name: true } });
+  return wanted.flatMap((id) => rows.filter((r) => r.id === id));
+}
+
 export async function getClientWorkspace(ctx: TenantContext, clientId: string) {
   const client = await getClient(ctx, clientId);
   const org = ctx.organizationId;
@@ -40,7 +50,7 @@ export async function getClientWorkspace(ctx: TenantContext, clientId: string) {
   const documentAccess = documentVisibilityWhere(ctx);
   const docsWhere = { AND: [{ organizationId: org, deletedAt: null }, relation, visibleLink, documentAccess ?? { id: { in: [] as string[] } }] };
   const noticesWhere = { organizationId: org, deletedAt: null, case: relatedCase };
-  const chatsWhere = { AND: [{ organizationId: org }, relation, visibleLink] };
+  const chatsWhere = { AND: [{ organizationId: org }, relation, visibleLink, conversationVisibility(ctx)] };
   // Financial entries store raw IDs, not Prisma client/case relations.
   const directFinance = can(ctx, "finance:read") ? await db.financeEntry.findMany({ where: { organizationId: org, clientId, caseId: { not: null } }, distinct: ["caseId"], select: { caseId: true } }) : [];
   const financeCases = can(ctx, "finance:read") ? await db.case.findMany({ where: { AND: [cv, { OR: [{ parties: { some: { organizationId: org, clientId } } }, { id: { in: directFinance.map(f => f.caseId!).filter(Boolean) } }] }] }, select: { id: true, parties: { where: { organizationId: org, clientId }, select: { id: true } } } }) : [];

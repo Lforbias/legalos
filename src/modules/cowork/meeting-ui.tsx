@@ -1,11 +1,13 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { actionItemAction, attendanceAction, createMeetingAction, meetingStatusAction, minutesAction, participantsAction, respondMeetingAction } from "./actions";
 import { SharePicker } from "./composer";
+import { useConflictCheck } from "@/modules/agenda/conflict-check";
 import { ATTENDANCE_LABEL, RSVP_LABEL, WORK_PURPOSE_LABEL, WORK_PURPOSES, type WorkPurpose } from "./constants";
 import { PeoplePicker } from "./dialogs";
 import type { Person } from "./types";
@@ -28,12 +30,16 @@ export function MeetingForm({ people, meId, channels, defaultChannelId, canAgend
   const [requestKey] = React.useState(newNonce);
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
+  const conflicts = useConflictCheck();
   return (
+    <>
+    {conflicts.dialog}
     <form
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
         start(async () => {
+          if (addToAgenda && canAgenda && !(await conflicts.confirm({ date, allDay: false, startTime, endTime, userIds: [meId, ...participants.filter((p) => p !== meId)] }))) return;
           const r = await createMeetingAction({ title, description, date, startTime, endTime, participantIds: participants, channelId, caseId: caseRef?.id ?? "", addToAgenda, requestKey });
           // Carregamento completo: a página da reunião precisa da política de câmera/tela do próprio documento.
           // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa intencional (política de câmera do documento)
@@ -49,7 +55,7 @@ export function MeetingForm({ people, meId, channels, defaultChannelId, canAgend
         <label className="block"><span className={labelCls}>Início</span><input type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className={inputCls} /></label>
         <label className="block"><span className={labelCls}>Término</span><input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className={inputCls} /></label>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block">
           <span className={labelCls}>Conversa vinculada (opcional)</span>
           <select value={channelId} onChange={(e) => setChannelId(e.target.value)} className={inputCls}>
@@ -77,12 +83,14 @@ export function MeetingForm({ people, meId, channels, defaultChannelId, canAgend
       <div className="flex justify-end"><Button type="submit" loading={pending} data-testid="meeting-submit">Agendar reunião</Button></div>
       {pickCase ? <SharePicker kinds={["CASE"]} onClose={() => setPickCase(false)} onPick={(r) => { setCaseRef({ id: r.resourceId, title: r.title }); setPickCase(false); }} /> : null}
     </form>
+    </>
   );
 }
 
 type Participant = { userId: string; name: string; isHost: boolean; rsvp: keyof typeof RSVP_LABEL; attendance: keyof typeof ATTENDANCE_LABEL };
 
 export function MeetingControls({ id, status, isParticipant, myRsvp, canAdmin }: { id: string; status: string; isParticipant: boolean; myRsvp: string | null; canAdmin: boolean }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
@@ -98,8 +106,9 @@ export function MeetingControls({ id, status, isParticipant, myRsvp, canAdmin }:
       ) : null}
       {canAdmin && status === "SCHEDULED" ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => meetingStatusAction(id, "start"))} data-testid="meeting-start">Iniciar</Button> : null}
       {canAdmin && open ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => meetingStatusAction(id, "end"))} data-testid="meeting-end">Encerrar</Button> : null}
-      {canAdmin && status === "SCHEDULED" ? <Button size="sm" variant="danger" loading={pending} onClick={() => { if (window.confirm("Cancelar a reunião? Os participantes serão avisados.")) run(() => meetingStatusAction(id, "cancel")); }}>Cancelar reunião</Button> : null}
+      {canAdmin && status === "SCHEDULED" ? <Button size="sm" variant="danger" loading={pending} onClick={async () => { if (await confirm.ask("Cancelar a reunião?", "Cancelar reunião", "Os participantes serão avisados.")) run(() => meetingStatusAction(id, "cancel")); }}>Cancelar reunião</Button> : null}
       {error ? <span className="text-sm text-danger" role="alert">{error}</span> : null}
+      {confirm.dialog}
     </div>
   );
 }

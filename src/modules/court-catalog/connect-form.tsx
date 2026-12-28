@@ -12,10 +12,12 @@ export function ConnectAdapterForm({
   targets,
   certificates,
   onDone,
+  onCancel,
 }: {
   targets: AvailableTarget[];
   certificates: { id: string; label: string }[];
   onDone?: () => void;
+  onCancel?: () => void;
 }) {
   const router = useRouter();
   const [selectedTarget, setSelectedTarget] = useState("");
@@ -23,7 +25,6 @@ export function ConnectAdapterForm({
   const [otpNote, setOtpNote] = useState<string>();
   const [certificateId, setCertificateId] = useState("");
   const [error, setError] = useState<string>();
-  const [done, setDone] = useState<string>();
   const [pending, start] = useTransition();
   const otpFileRef = useRef<HTMLInputElement>(null);
 
@@ -43,7 +44,6 @@ export function ConnectAdapterForm({
         event.preventDefault();
         if (!selected) return;
         setError(undefined);
-        setDone(undefined);
         start(async () => {
           const input: ConnectAdapterInput = {
             adapterKey: selected.adapterKey,
@@ -65,9 +65,6 @@ export function ConnectAdapterForm({
           setOtp("");
           setOtpNote(undefined);
           setCertificateId("");
-          setDone(
-            "Salvo. O teste de conexão foi colocado na fila. O resultado aparece quando o worker processar.",
-          );
           router.refresh();
           onDone?.();
         });
@@ -95,7 +92,7 @@ export function ConnectAdapterForm({
 
       {selected && (
         <>
-          <Field label="Certificado digital A1" htmlFor="adapter-certificate" hint="Escolha um certificado válido do cofre ou cadastre um arquivo .pfx/.p12 acima.">
+          <Field label="Certificado digital A1" htmlFor="adapter-certificate" hint="Escolha um certificado válido. Para usar outro, envie-o em “Certificados”.">
             <Select id="adapter-certificate" value={certificateId} onChange={(e) => setCertificateId(e.target.value)} required disabled={pending || certificates.length === 0}>
               <option value="">Selecione o certificado…</option>
               {certificates.map((certificate) => <option key={certificate.id} value={certificate.id}>{certificate.label}</option>)}
@@ -104,7 +101,7 @@ export function ConnectAdapterForm({
 
           <div className="rounded-xl border border-border p-3 text-xs text-muted">
             Login somente por certificado digital A1. A senha é a do arquivo .pfx/.p12, solicitada apenas ao cadastrar o certificado no cofre.
-            Certificado A3 em token físico/cartão não pode ser usado pelo navegador remoto do Legal OS.
+            Certificado A3 (token ou cartão) não funciona.
           </div>
 
           <Field
@@ -115,7 +112,7 @@ export function ConnectAdapterForm({
             <Input
               id="adapter-otp"
               type="password"
-              required
+              required={otpRequired}
               value={otp}
               onChange={(e) => { setOtp(e.target.value); setOtpNote(undefined); }}
               autoComplete="off"
@@ -154,16 +151,14 @@ export function ConnectAdapterForm({
 
           <div className="rounded-xl border border-dashed border-border p-3 text-xs text-muted">
             <p>
-              O teste usa o login oficial do destino escolhido; ainda não foi homologado. CAPTCHA, bloqueio ou
-              autenticação que exija ação humana interrompem o teste; não há tentativa de
-              contornar esses controles. O resultado só aparece após o worker verificar o acesso.
+              Salvar faz um login real no tribunal para testar o acesso. Se o tribunal pedir CAPTCHA ou outra ação sua,
+              o teste para; o LegalOS não contorna esses controles.
             </p>
           </div>
         </>
       )}
 
       {error ? <Alert tone="error">{error}</Alert> : null}
-      {done ? <Alert tone="success">{done}</Alert> : null}
 
       <div className="flex flex-wrap gap-2">
         <Button
@@ -173,6 +168,7 @@ export function ConnectAdapterForm({
         >
           Salvar e conectar
         </Button>
+        {onCancel ? <Button type="button" variant="ghost" disabled={pending} onClick={onCancel}>Cancelar</Button> : null}
       </div>
     </form>
   );

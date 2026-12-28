@@ -127,6 +127,9 @@ export async function listConnectionsAction() {
       },
       include: { jobs: { orderBy: { createdAt: "desc" }, take: 1, select: { status: true, summary: true } } },
     });
+    // O registro do robô cita números de processo: os sigilosos que esta pessoa não vê saem do texto.
+    const { hiddenCaseRedactor } = await import("@/server/services/case.service");
+    const { redact } = await hiddenCaseRedactor(ctx);
     const connections: ConnectionInfo[] = accesses.map((a) => {
       const eprocTarget = a.system === EVOLUTION_EPROC_SYSTEM ? getEprocPortalTarget(a.target) : null;
       const pjeTarget = a.system === "pje" ? PJE_TARGETS.find((target) => target.key === a.target) : null;
@@ -138,12 +141,12 @@ export async function listConnectionsAction() {
         adapterKey: a.system === "pje" ? "pje-portal" : a.system,
         hasConnection: true,
         status: a.status,
-        statusMessage: a.statusMessage,
+        statusMessage: redact(a.statusMessage),
         enabled: a.enabled,
-        terminalEvents: terminalEventsFrom(a.jobs[0]?.summary),
+        terminalEvents: terminalEventsFrom(a.jobs[0]?.summary).map((e) => ({ ...e, message: redact(e.message) })),
         lastJobStatus: a.jobs[0]?.status ?? null,
         eprocReports: a.system === EVOLUTION_EPROC_SYSTEM && a.target === "tjmg-1g"
-          ? eprocReportsFrom(a.jobs[0]?.summary)
+          ? eprocReportsFrom(a.jobs[0]?.summary).map((report) => ({ ...report, rows: report.rows.map((row) => ({ ...row, processNumber: redact(row.processNumber), event: redact(row.event) })) }))
           : [],
       };
     });
