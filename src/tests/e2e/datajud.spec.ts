@@ -96,7 +96,7 @@ test("DataJud no processo: o clique não prende a tela, a falha aparece em portu
     await expect(panel).toContainText(/A última consulta ao DataJud falhou.*recusou a chave/, { timeout: 20_000 });
     status = 200;
     await page.getByRole("button", { name: "Atualizar do tribunal" }).click();
-    await expect(panel).toContainText("atualizado em", { timeout: 20_000 });
+    await expect(panel).toContainText("consultado em", { timeout: 20_000 });
     await expect(panel).toContainText("2º grau");
     await expect(panel).not.toContainText("falhou");
     await page.screenshot({ path: "test-results/datajud-painel.png" });
