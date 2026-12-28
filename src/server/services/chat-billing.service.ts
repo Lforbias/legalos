@@ -289,11 +289,14 @@ async function claim(organizationId: string, entryId: string, clientId: string |
 export async function handleBillingReply(organizationId: string, conversationId: string, waId: string, text: string | null, quiet = false): Promise<boolean> {
   try {
     if (!text || !STOP_WORDS.includes(norm(text))) return false;
-    const recent = await db.whatsappBillingSend.findFirst({ where: { conversationId, organizationId, status: "SENT", createdAt: { gt: new Date(Date.now() - 14 * 24 * 3600_000) } }, select: { id: true } });
-    if (!recent) return false;
+    const since = { gt: new Date(Date.now() - 14 * 24 * 3600_000) };
+    const recent = await db.whatsappBillingSend.findFirst({ where: { conversationId, organizationId, status: "SENT", createdAt: since }, select: { id: true } });
+    // PARAR também vale para o lembrete de documentos: mesma lista.
+    if (!recent && !(await db.documentReminderSend.findFirst({ where: { conversationId, organizationId, status: "SENT", createdAt: since }, select: { id: true } }))) return false;
+    const about = recent ? "de cobrança" : "de documentos";
     await db.whatsappBillingOptout.upsert({ where: { organizationId_waId: { organizationId, waId } }, create: { organizationId, waId, source: "REPLY" }, update: {} });
-    await db.whatsappMessage.create({ data: { organizationId, conversationId, direction: "NOTE", type: "text", body: "O cliente pediu para não receber mais lembretes automáticos de cobrança. Registrado.", status: "NOTE" } });
-    if (!quiet) await systemSendText(organizationId, conversationId, "Certo! Não enviaremos mais lembretes automáticos de cobrança por aqui. Se precisar de algo, é só chamar.").catch(() => undefined);
+    await db.whatsappMessage.create({ data: { organizationId, conversationId, direction: "NOTE", type: "text", body: `O cliente pediu para não receber mais lembretes automáticos ${about}. Registrado.`, status: "NOTE" } });
+    if (!quiet) await systemSendText(organizationId, conversationId, `Certo! Não enviaremos mais lembretes automáticos ${about} por aqui. Se precisar de algo, é só chamar.`).catch(() => undefined);
     return true;
   } catch (e) {
     logger.error("whatsapp.billing_reply_failed", { error: e instanceof Error ? e.message : String(e) });
@@ -303,7 +306,8 @@ export async function handleBillingReply(organizationId: string, conversationId:
 
 /** Houve cobrança enviada a esta conversa há pouco? (o menu de triagem não deve responder a "já paguei"). */
 export async function hadRecentBilling(conversationId: string, days = 3): Promise<boolean> {
-  return (await db.whatsappBillingSend.count({ where: { conversationId, status: "SENT", createdAt: { gt: new Date(Date.now() - days * 24 * 3600_000) } } })) > 0;
+  const where = { conversationId, status: "SENT", createdAt: { gt: new Date(Date.now() - days * 24 * 3600_000) } };
+  return (await db.whatsappBillingSend.count({ where })) > 0 || (await db.documentReminderSend.count({ where })) > 0;
 }
 
 export { BILLING_KIND_LABEL };

@@ -5,6 +5,7 @@ import { dateToYmd, diffDays, formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { NotFoundError } from "@/lib/permissions/check";
 import { can, type TenantContext } from "@/server/context";
 import { caseVisibility } from "./case.service";
+import { syncLimitationAlerts } from "./limitation.service";
 
 export type NotifyInput = {
   organizationId: string;
@@ -145,7 +146,7 @@ export async function syncDueNotifications(ctx: TenantContext, now = new Date(),
       });
     }
   }
-  const created = await notify(out);
+  const created = (await notify(out)) + (await syncLimitationAlerts(ctx, now));
   // O aviso de estágio anterior do mesmo prazo/tarefa deixa de contar como não lido.
   for (const n of out) {
     await db.notification.updateMany({

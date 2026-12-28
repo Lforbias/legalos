@@ -12,6 +12,7 @@ import { LEAD_STAGES, LEAD_STAGE_LABEL, type LeadStageKey } from "@/modules/crm/
 import { StageSelect } from "@/modules/crm/lead-controls";
 import { can } from "@/server/context";
 import { listLeads } from "@/server/services/crm.service";
+import { listClocks } from "@/server/services/limitation.service";
 import { listActiveMembers } from "@/server/services/members";
 import { requireTenant } from "@/server/session";
 
@@ -29,6 +30,9 @@ export default async function CrmPage({ searchParams }: { searchParams: Promise<
   const canConvert = can(ctx, "clients:write");
   const filtered = Boolean(sp.q?.trim() || sp.responsavel);
   const sums = new Map(result.summary.map((s) => [s.stage, { count: s._count._all, sum: s._sum.estimatedValue?.toString() ?? "0.00" }]));
+  // o primeiro de cada oportunidade é o mais apertado
+  const clocks = new Map<string, Awaited<ReturnType<typeof listClocks>>[number]>();
+  for (const c of await listClocks(ctx, { leadIds: result.items.map((i) => i.id), openOnly: true })) if (c.leadId && !clocks.has(c.leadId)) clocks.set(c.leadId, c);
   const byStage = (s: LeadStageKey) => result.items.filter((i) => i.stage === s);
 
   return (
@@ -73,6 +77,7 @@ export default async function CrmPage({ searchParams }: { searchParams: Promise<
                       {l.estimatedValue ? formatMoneyBR(l.estimatedValue.toString()) : "sem valor"}{l.ownerName ? ` · ${l.ownerName}` : ""}
                     </p>
                     {l.nextActionDate ? <p className="text-xs text-muted">Próximo contato: {formatYmd(dateToYmd(l.nextActionDate))}</p> : null}
+                    {clocks.has(l.id) && s !== "LOST" ? <p className={`text-xs font-medium ${(clocks.get(l.id)!.daysLeft ?? 0) <= 30 ? "text-danger" : "text-warning"}`} data-testid="crm-limitation">{clocks.get(l.id)!.text}</p> : null}
                     {canWrite && s !== "WON" && s !== "LOST" ? <div className="mt-2">
                       <StageSelect leadId={l.id} stage={l.stage} compact />
                       <p className="mt-1 flex gap-3 text-xs">

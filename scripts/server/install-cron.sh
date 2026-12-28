@@ -28,6 +28,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 */2 * * * *  root $S/cron-call.sh drive
 17 * * * *   root $S/cron-call.sh billing
 7 * * * *    root $S/cron-call.sh whatsapp-billing
+22 * * * *   root $S/cron-call.sh document-reminders
 4-59/15 * * * * root $S/cron-call.sh pix-itau
 */5 * * * *  root $S/cron-call.sh chat-sla
 * * * * *  root $S/cron-call.sh chat-extras

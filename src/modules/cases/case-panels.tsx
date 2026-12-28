@@ -57,7 +57,10 @@ export function StatusControl({ caseId, status, canWrite }: { caseId: string; st
         className="h-8 w-auto text-xs"
         onChange={(e) => {
           setError(null);
-          setNext(e.target.value === status ? null : e.target.value);
+          const value = e.target.value;
+          // encerrar ou arquivar passa pela porta de saída, que confere as pontas soltas
+          if ((value === "CLOSED" || value === "ARCHIVED") && status !== "CLOSED" && status !== "ARCHIVED") return router.push(`/processos/${caseId}/encerrar?situacao=${value}`);
+          setNext(value === status ? null : value);
         }}
       >
         {CASE_STATUSES.map((s) => (

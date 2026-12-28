@@ -19,6 +19,7 @@ export const JOBS = {
   robots: { label: "Leitura dos portais dos tribunais (robô)", everyMin: 15, manual: false },
   esaj: { label: "Andamentos do TJSP pela consulta pública do e-SAJ", everyMin: 10, manual: false },
   "whatsapp-billing": { label: "Lembretes de cobrança no WhatsApp", everyMin: 60, manual: false },
+  "document-reminders": { label: "Lembretes de documentos que faltam (WhatsApp)", everyMin: 60, manual: false },
   "pix-itau": { label: "Conferência dos Pix Itaú em aberto (baixa se o webhook falhar)", everyMin: 15, manual: false },
   "itau-statement": { label: "Extrato Itaú automático na conciliação (a cada 6 horas por escritório)", everyMin: 15, manual: false },
   bpo: { label: "Assistente de BPO financeiro (rotina diária, semanal e mensal)", everyMin: 1440, manual: false },

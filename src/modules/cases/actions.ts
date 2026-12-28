@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
-import { can } from "@/server/context";
+import { can, type TenantContext } from "@/server/context";
+import { ConflictError } from "@/lib/permissions/check";
+import { closingSchema, isClosing } from "@/server/services/case-closing.service";
 import { requireTenant } from "@/server/session";
 import { clientTimeline } from "@/server/services/client-timeline.service";
 import { markEmailCase } from "@/server/services/email-links.service";
@@ -15,6 +17,8 @@ import {
   addParty,
   archiveCase,
   changeCaseStatus,
+  closeCase,
+  getCase,
   changePreStage,
   createCase,
   promoteToJudicial,
@@ -31,6 +35,12 @@ const touch = (id: string) => {
   revalidatePath("/processos");
   revalidatePath(`/processos/${id}`);
 };
+
+/** Na tela, encerrar ou arquivar passa sempre pela porta de saída (que pergunta dos originais). */
+async function refuseClosingHere(ctx: TenantContext, id: string, status: string) {
+  const current = await getCase(ctx, id);
+  if (isClosing(current.status, status)) throw new ConflictError("Para encerrar ou arquivar, use Ações › Encerrar processo.");
+}
 
 /** Painel "Linha completa" (do processo ou do cliente): só é montado quando a pessoa abre. */
 export async function fullTimelineAction(target: { caseId: string } | { clientId: string }): Promise<ActionState<{ items: HistoryItem[]; timezone: string; pending: number; canMark: boolean }>> {
@@ -65,7 +75,9 @@ export async function createCaseAction(input: unknown): Promise<ActionState<{ id
 export async function updateCaseAction(id: string, input: unknown): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    await updateCase(ctx, parse(uuidSchema, id), parse(caseSchema, input));
+    const data = parse(caseSchema, input);
+    await refuseClosingHere(ctx, parse(uuidSchema, id), data.status);
+    await updateCase(ctx, parse(uuidSchema, id), data);
     touch(id);
     return undefined;
   });
@@ -74,7 +86,18 @@ export async function updateCaseAction(id: string, input: unknown): Promise<Acti
 export async function changeCaseStatusAction(id: string, status: string): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
-    await changeCaseStatus(ctx, parse(uuidSchema, id), parse(z.enum(CASE_STATUSES), status));
+    const next = parse(z.enum(CASE_STATUSES), status);
+    await refuseClosingHere(ctx, parse(uuidSchema, id), next);
+    await changeCaseStatus(ctx, parse(uuidSchema, id), next);
+    touch(id);
+    return undefined;
+  });
+}
+
+export async function closeCaseAction(id: string, status: string, input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await closeCase(ctx, parse(uuidSchema, id), parse(z.enum(["CLOSED", "ARCHIVED"]), status), parse(closingSchema, input));
     touch(id);
     return undefined;
   });

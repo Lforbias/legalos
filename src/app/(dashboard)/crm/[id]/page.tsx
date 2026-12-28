@@ -19,11 +19,13 @@ import { CASE_NATURE_LABEL, PRE_STAGE_LABEL, type PreStage } from "@/modules/cas
 import { ProposalControls } from "@/modules/crm/proposal-controls";
 import { proposalText } from "@/modules/crm/proposal-text";
 import { ACTIVITY_LABEL, LEAD_STAGE_LABEL, LEAD_STAGE_TONE, PROPOSAL_STATUS_LABEL, type LeadStageKey, type ProposalStatusKey } from "@/modules/crm/schemas";
+import { LimitationCard } from "@/modules/limitation/card";
 import { can } from "@/server/context";
 import { getLead, listLeadCases } from "@/server/services/crm.service";
 import { ClientWhatsappCard } from "@/modules/whatsapp/client-whatsapp-card";
 import { ClientDocuments } from "@/modules/documents/client-documents";
 import { db } from "@/lib/db/client";
+import { listIntakeLawyers } from "@/server/services/case-intake.service";
 import { requireTenant } from "@/server/session";
 import { recordMetadata } from "@/server/record-metadata";
 
@@ -49,6 +51,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const stage = l.stage as LeadStageKey;
   const open = stage !== "WON" && stage !== "LOST";
   const canWrite = can(ctx, "crm:write");
+  const lawyers = open && can(ctx, "cases:read") && can(ctx, "cases:write") ? await listIntakeLawyers(ctx) : [];
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -82,6 +85,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               {l.notes ? <p className="md:col-span-2 whitespace-pre-wrap">{l.notes}</p> : null}
             </CardBody>
           </Card>
+
+          <LimitationCard ctx={ctx} leadId={l.id} offerNew={stage !== "LOST"} />
 
           {!l.clientId || client ? <ClientWhatsappCard ctx={ctx} leadId={l.id} client={client ?? { id: null, name: l.name, phone: l.phone }} /> : null}
           {client ? <ClientDocuments ctx={ctx} clientId={client.id} revalidate={`/crm/${l.id}`} /> : null}
@@ -157,7 +162,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                   <CardBody><StageSelect leadId={l.id} stage={l.stage} /></CardBody>
                 </Card>
                 {can(ctx, "clients:write") ? (
-                  <div id="ganhou" className="scroll-mt-4"><Card><CardBody><ConvertForm canReadClients={can(ctx, "clients:read")} canWriteCases={can(ctx, "cases:write")} defaultCaseTitle={defaultCaseTitle} leadId={l.id} type={l.type} /></CardBody></Card></div>
+                  <div id="ganhou" className="scroll-mt-4"><Card><CardBody><ConvertForm lawyers={lawyers} canReadClients={can(ctx, "clients:read")} canWriteCases={can(ctx, "cases:write")} defaultCaseTitle={defaultCaseTitle} leadId={l.id} type={l.type} /></CardBody></Card></div>
                 ) : null}
                 <div id="perdeu" className="scroll-mt-4"><Card><CardBody><LostForm leadId={l.id} /></CardBody></Card></div>
               </>

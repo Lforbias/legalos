@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { BOX_AVAILABLE } from "@/lib/box-retirement";
 import { CASE_NATURE_LABEL, type PreStage } from "@/modules/cases/schemas";
 import { PreStageControl, PromoteToJudicialForm } from "@/modules/cases/pre-case-ui";
@@ -11,7 +12,9 @@ import { RecordBackLink } from "@/components/layout/record-back-link";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { LimitationCard } from "@/modules/limitation/card";
 import { CaseSectionsNav } from "@/modules/cases/case-sections-nav";
+import { CaseIntakePanel } from "@/modules/case-intake/panel";
 import { formatDate, formatDateTime } from "@/lib/dates/format";
 import { formatPhone } from "@/lib/format/phone";
 import { NotFoundError } from "@/lib/permissions/check";
@@ -213,11 +216,13 @@ export default async function CaseDetailPage({
           </div>
         ))}
       </dl>
+      <CaseIntakePanel ctx={ctx} caseId={c.id} preCase={c.nature === "CASE" && c.status === "ACTIVE" && Boolean(c.preStage) && c.preStage !== "RESOLVIDO_SEM_ACAO"} />
       <CaseSectionsNav base={`/processos/${c.id}`} current={tab} tabs={tabs} />
 
       {tab === "resumo" ? (
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="order-first lg:col-span-3"><CaseStandingCard ctx={ctx} caseId={c.id} orgName={organization.name} /></div>
+          <div className="order-first empty:hidden lg:col-span-3"><LimitationCard ctx={ctx} caseId={c.id} leadId={c.leadId} offerNew={c.nature === "CASE" && c.status !== "CLOSED" && c.status !== "ARCHIVED"} /></div>
           <div className="order-first empty:hidden lg:col-span-3"><SettlementPanel ctx={ctx} caseId={c.id} orgName={organization.name} onlyIfRelevant /></div>
           <div className="space-y-4 lg:col-span-2">
           {clientCards.map((person) => (
@@ -292,7 +297,7 @@ export default async function CaseDetailPage({
                 <CardBody className="space-y-2">
                   <p className="text-xs">{c.sharedWithPortal ? "Compartilhado com o portal." : "Não compartilhado."}</p>
                   <CaseShareToggle caseId={c.id} shared={c.sharedWithPortal} />
-                  <Link href={`/processos/${c.id}?aba=portal`} className={buttonVariants({ size: "sm", variant: "secondary" })}>Portal do cliente: andamentos em linguagem simples</Link>
+                  <Link href={`/processos/${c.id}?aba=portal`} className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "h-auto max-w-full whitespace-normal py-1.5 text-center")}>Portal do cliente: andamentos em linguagem simples</Link>
                 </CardBody>
               </Card>
             ) : null}

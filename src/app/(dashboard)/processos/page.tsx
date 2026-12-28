@@ -75,6 +75,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <CaseActionsMenu canWrite={canWrite} total={result.total} exportFilters={filtered ? exportQuery({ q: sp.q, status, area, natureza: nature, departamento: departmentId, responsavel: responsibleId, membro: memberId, parados: idleDays ? String(idleDays) : undefined, acervo: sp.acervo, ...movement }) : ""} />
+            <Link href="/processos/passagens" className={buttonVariants({ variant: "ghost" })}>Casos para aceitar</Link>
             {can(ctx, "organization:manage") ? <Link href="/processos/departamentos" className={buttonVariants({ variant: "ghost" })}>Departamentos</Link> : null}
             <div className="inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Modo de visualização">
               <Link href={viewHref("tabela")} aria-current={!board ? "page" : undefined} className={cn("flex h-8 items-center gap-1.5 rounded px-2.5 text-xs", !board ? "bg-surface-3 font-medium" : "text-muted hover:text-fg")}>

@@ -38,6 +38,8 @@ import { db } from "@/lib/db/client";
 import { AntiFraudPanel } from "@/modules/whatsapp/antifraud-ui";
 import { defaultWarning, getAntiFraud, REPLY_UNKNOWN, replyKnown } from "@/server/services/antifraud.service";
 import { HistoryCsvImport } from "@/modules/whatsapp/history-import-ui";
+import { DocumentReminderCard } from "@/modules/documents/request-ui";
+import { getReminderSettings } from "@/server/services/document-request.service";
 import { hasModule } from "@/server/services/org-security.service";
 import { AccountActions, AwayForm, ConnectForm, FieldsPanel, LabelsPanel, QrConnect, QrPanel, QueuesPanel, QuickReplies, SyncTemplates } from "@/modules/whatsapp/settings-ui";
 
@@ -184,6 +186,7 @@ export default async function AtendimentoConfigPage() {
               </CardBody>
             </Card>
           ) : null}
+          <DocumentReminderCard settings={await getReminderSettings(ctx)} templates={templates.filter((t) => t.status === "APPROVED" && t.variableCount <= 3).map((t) => ({ id: t.id, name: t.name }))} />
           {antiFraud ? (
             <Card id="chat-antigolpe" className="scroll-mt-5">
               <CardHeader title="Selo contra o golpe do falso advogado" description="Confere chave Pix, Copia e Cola e telefone que o cliente receber. Tudo nasce desligado." />

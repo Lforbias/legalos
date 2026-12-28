@@ -106,13 +106,13 @@ function AreaSelect({ id, value, onChange, disabled }: { id: string; value: stri
   );
 }
 
-export function ConvertForm({ leadId, type, canReadClients = false, canWriteCases = false, defaultCaseTitle = "" }: { leadId: string; type: "PERSON" | "COMPANY"; canReadClients?: boolean; canWriteCases?: boolean; defaultCaseTitle?: string }) {
+export function ConvertForm({ leadId, type, canReadClients = false, canWriteCases = false, defaultCaseTitle = "", lawyers = [] }: { leadId: string; type: "PERSON" | "COMPANY"; canReadClients?: boolean; canWriteCases?: boolean; defaultCaseTitle?: string; lawyers?: { id: string; name: string }[] }) {
   const [existing, setExisting] = React.useState(false);
   const [clientLabel, setClientLabel] = React.useState("");
   const router = useRouter();
   const { form, submit, pending, message } = useServerForm<ConvertInput, { clientId: string; caseId: string | null }>({
     schema: convertSchema,
-    defaultValues: { document: "", existingClientId: "", openCase: false, caseTitle: defaultCaseTitle, caseArea: "" },
+    defaultValues: { document: "", existingClientId: "", openCase: false, caseTitle: defaultCaseTitle, caseArea: "", lawyerId: "", told: "", promised: "" },
     action: (v) => convertLeadAction(leadId, v),
     onSuccess: (d) => {
       if (d?.caseId) router.push(`/processos/${d.caseId}`);
@@ -142,6 +142,26 @@ export function ConvertForm({ leadId, type, canReadClients = false, canWriteCase
                 <AreaSelect id="conv-case-area" value={form.watch("caseArea") ?? ""} disabled={pending} onChange={(v) => form.setValue("caseArea", v)} />
               </Field>
               <p className="text-xs text-muted">O caso começa em “Análise inicial”, já com o cliente como parte e ligado a esta oportunidade.</p>
+              {lawyers.length ? (
+                <>
+                  <Field label="Passar para um advogado (opcional)" htmlFor="conv-lawyer" hint="Ele precisa aceitar. Até lá, o caso continua com você.">
+                    <Select id="conv-lawyer" disabled={pending} {...form.register("lawyerId")}>
+                      <option value="">Ficar comigo</option>
+                      {lawyers.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                    </Select>
+                  </Field>
+                  {form.watch("lawyerId") ? (
+                    <>
+                      <Field label="O que o cliente contou" htmlFor="conv-told" required error={fieldError(form, "told")}>
+                        <Textarea id="conv-told" rows={3} {...form.register("told")} />
+                      </Field>
+                      <Field label="O que foi prometido" htmlFor="conv-promised">
+                        <Textarea id="conv-promised" rows={2} {...form.register("promised")} />
+                      </Field>
+                    </>
+                  ) : null}
+                </>
+              ) : null}
             </>
           ) : null}
         </div>

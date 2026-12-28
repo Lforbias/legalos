@@ -27,7 +27,7 @@ export function pendingChargeText(i: { clientName: string; orgName: string; titl
 }
 
 /** Pediu para parar de receber, ou o contato está bloqueado no número do escritório. */
-async function refusal(organizationId: string, phone: string | null): Promise<string | null> {
+export async function refusal(organizationId: string, phone: string | null): Promise<string | null> {
   const waId = phone ? normalizeWaId(phone) : null;
   if (!waId) return null; // telefone inválido já é explicado pelo envio
   const variants = waIdVariants(waId);

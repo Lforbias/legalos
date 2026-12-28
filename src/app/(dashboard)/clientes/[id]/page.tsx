@@ -19,6 +19,7 @@ import { CLIENT_STATUS_LABEL, CLIENT_TYPE_LABEL } from "@/modules/clients/schema
 import { MemoForm } from "@/modules/clients/memo-form";
 import { canWriteMemo, listClientMemos, memoRecipients } from "@/server/services/client-memo.service";
 import { ClientDocuments } from "@/modules/documents/client-documents";
+import { DocumentRequestsSection } from "@/modules/documents/request-section";
 import { can } from "@/server/context";
 import { listCasesForClient } from "@/server/services/case.service";
 import { getClient } from "@/server/services/client.service";
@@ -220,8 +221,13 @@ export default async function ClientDetailPage({ params, searchParams }: { param
         return <VaultPanel clientId={client.id} systems={VAULT_SYSTEMS} canRead={can(ctx, "vault:read")} canManage={can(ctx, "vault:manage")} items={items.map((c) => ({ id: c.id, system: c.system, label: c.label, updatedAt: c.updatedAt.toISOString(), lastRevealedAt: c.lastRevealedAt?.toISOString() ?? null, lastRevealedBy: c.lastRevealedBy }))} />;
       })() : null}
 
+      {tab === "documentos" ? <DocumentRequestsSection ctx={ctx} clientId={client.id} orgName={organization.name} /> : null}
+
       {tab === "documentos" ? (
-        <ClientDocuments ctx={ctx} clientId={client.id} revalidate={`/clientes/${client.id}`} />
+        <>
+          <p className="mb-3 text-sm"><Link href={`/clientes/${client.id}/conversas`} className="underline">Conversas exportadas do celular do cliente</Link></p>
+          <ClientDocuments ctx={ctx} clientId={client.id} revalidate={`/clientes/${client.id}`} />
+        </>
       ) : null}
     </div>
   );
