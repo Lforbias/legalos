@@ -21,6 +21,8 @@ export class DjenError extends Error {
 }
 
 export const DJEN_PAGE_SIZE = 50;
+/** Monitoramentos de cliente rodam 1 vez por dia (são muitos e o Diário é público, não precisa de 30 em 30 min). */
+export const CLIENT_MONITOR_INTERVAL_MS = Math.max(1, Number(process.env.DJEN_CLIENT_INTERVAL_HOURS ?? 20) || 20) * 3600_000;
 const MAX_PAGES = 40;
 const DEFAULT_BASE = "https://comunicaapi.pje.jus.br/api/v1";
 
@@ -99,10 +101,12 @@ export function parseDjenItem(raw: unknown): DjenItem | null {
   const o = raw as Record<string, unknown>;
   const id = pick(o, "id", "numeroComunicacao", "numero_comunicacao");
   const texto = pick(o, "texto", "conteudo");
-  if (!id || !texto) return null;
-  const proc = pick(o, "numero_processo", "numeroProcesso");
   const ativo = o["ativo"];
   const status = (pick(o, "status") ?? "").toLowerCase();
+  const cancelada = ativo === false || status.includes("cancel");
+  // cancelamento sem teor ainda serve: é o que marca a publicação já capturada
+  if (!id || (!texto && !cancelada)) return null;
+  const proc = pick(o, "numero_processo", "numeroProcesso");
   return {
     id,
     hash: pick(o, "hash"),
@@ -113,9 +117,9 @@ export function parseDjenItem(raw: unknown): DjenItem | null {
     tipoComunicacao: pick(o, "tipoComunicacao", "tipo_comunicacao"),
     tipoDocumento: pick(o, "tipoDocumento", "tipo_documento"),
     numeroProcesso: proc ? onlyDigits(proc) : null,
-    texto,
+    texto: texto ?? "",
     link: pick(o, "link"),
-    cancelada: ativo === false || status.includes("cancel"),
+    cancelada,
     lawyers: lawyersOf(o),
     rawHash: hashRaw(raw),
   };
@@ -123,8 +127,6 @@ export function parseDjenItem(raw: unknown): DjenItem | null {
 
 /** Por OAB (numeroOab + ufOab) ou por frase exata no teor (`texto`: nome, CPF/CNPJ). Nunca os dois vazios. */
 export type DjenQuery = { numeroOab?: string; ufOab?: string; texto?: string; inicio: string; fim: string; siglaTribunal?: string };
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function urlFor(q: DjenQuery, page: number, pageSize: number): string {
   // parâmetro desconhecido é ignorado em silêncio pelo DJEN (devolveria o dia inteiro): só OAB ou `texto`, nunca vazio
@@ -150,10 +152,21 @@ export function djenFailureFor(status: number, body: string, headers?: Record<st
   return new DjenError(`O DJEN respondeu HTTP ${status}.`, "INVALID_RESPONSE", false);
 }
 
+export type DjenRef = { id: string | null; link: string | null };
+
+export const djenSleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Há próxima página? Só para quando o total informado foi atingido ou a página veio vazia (a fonte pode entregar menos que o pedido). */
+export const djenHasNext = (page: { rawCount: number; reportedTotal: number | null }, fetched: number) => page.rawCount > 0 && (page.reportedTotal === null || fetched < page.reportedTotal);
+
 export type DjenPage = {
   items: DjenItem[];
   /** Itens brutos que não puderam ser interpretados. */
   skipped: number;
+  /** Identificador e link dos itens ignorados, para alguém conferir no Diário. */
+  skippedRefs: DjenRef[];
+  /** A fonte devolveu 429 antes de responder: quem pagina deve ir mais devagar. */
+  throttled: boolean;
   /** Itens brutos desta página (antes de filtrar). */
   rawCount: number;
   /** Total informado pelo serviço, quando informa (campo `count`). */
@@ -169,6 +182,7 @@ export async function fetchDjenPage(q: DjenQuery, page: number, http: DjenHttp =
   const pageSize = opts.pageSize ?? DJEN_PAGE_SIZE;
   const url = urlFor(q, page, pageSize);
   let body = "";
+  let throttled = false;
   for (let attempt = 0; ; attempt++) {
     let r: Awaited<ReturnType<DjenHttp>>;
     try {
@@ -176,7 +190,7 @@ export async function fetchDjenPage(q: DjenQuery, page: number, http: DjenHttp =
     } catch (e) {
       if (e instanceof DjenError) throw e;
       if (attempt >= retries) throw new DjenError("Falha de comunicação com o DJEN.", e instanceof Error && e.name === "TimeoutError" ? "TIMEOUT" : "UNAVAILABLE", true);
-      await sleep(Math.min(8000, 500 * 2 ** attempt) * (pause === 0 ? 0 : 1));
+      await djenSleep(Math.min(8000, 500 * 2 ** attempt) * (pause === 0 ? 0 : 1));
       continue;
     }
     if (r.status >= 200 && r.status < 300) {
@@ -185,8 +199,11 @@ export async function fetchDjenPage(q: DjenQuery, page: number, http: DjenHttp =
     }
     const err = djenFailureFor(r.status, r.body, r.headers);
     if (!err.retryable || attempt >= retries) throw err;
-    const wait = err.retryAfterSec ? Math.min(30, err.retryAfterSec) * 1000 : Math.min(8000, 500 * 2 ** attempt);
-    await sleep(wait * (pause === 0 ? 0 : 1));
+    // 429 pede recuo de verdade: espera maior que a de um 5xx
+    const limited = err.code === "RATE_LIMITED";
+    throttled ||= limited;
+    const wait = err.retryAfterSec ? Math.min(60, err.retryAfterSec) * 1000 : limited ? Math.min(30_000, 3000 * 2 ** attempt) : Math.min(8000, 500 * 2 ** attempt);
+    await djenSleep(wait * (pause === 0 ? 0 : 1));
   }
   let json: unknown;
   try {
@@ -197,14 +214,17 @@ export async function fetchDjenPage(q: DjenQuery, page: number, http: DjenHttp =
   const obj = typeof json === "object" && json !== null ? (json as { items?: unknown; count?: unknown }) : {};
   if (!Array.isArray(obj.items)) throw new DjenError("Resposta do DJEN em formato inesperado (sem lista de itens).", "INVALID_RESPONSE");
   const items: DjenItem[] = [];
-  let skipped = 0;
+  const skippedRefs: DjenRef[] = [];
   for (const raw of obj.items) {
     const it = parseDjenItem(raw);
     if (it) items.push(it);
-    else skipped++;
+    else {
+      const o = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+      skippedRefs.push({ id: pick(o, "id", "numeroComunicacao", "numero_comunicacao"), link: pick(o, "link") });
+    }
   }
   const rt = typeof obj.count === "number" && Number.isFinite(obj.count) && obj.count >= 0 ? Math.floor(obj.count) : null;
-  return { items, skipped, rawCount: obj.items.length, reportedTotal: rt, hasMore: obj.items.length >= pageSize };
+  return { items, skipped: skippedRefs.length, skippedRefs, throttled, rawCount: obj.items.length, reportedTotal: rt, hasMore: obj.items.length >= pageSize };
 }
 
 /** Pergunta mínima (1 item) para saber se o serviço responde de verdade a uma consulta por OAB. Não grava nada. */
@@ -227,8 +247,8 @@ export async function fetchDjen(q: DjenQuery, http: DjenHttp = defaultHttp, opts
     skipped += p.skipped;
     rawCount += p.rawCount;
     if (p.reportedTotal !== null) reportedTotal = p.reportedTotal;
-    if (!p.hasMore) return { items, skipped, reportedTotal, rawCount };
-    if (pause) await sleep(pause);
+    if (!djenHasNext({ rawCount: p.rawCount, reportedTotal }, rawCount)) return { items, skipped, reportedTotal, rawCount };
+    if (pause) await djenSleep(p.throttled ? pause * 4 : pause);
   }
   throw new DjenError("Janela com resultados demais para uma sincronização; reduza o período.", "INVALID_RESPONSE");
 }

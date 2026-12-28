@@ -86,7 +86,8 @@ describe("eproc no ciclo automático e na Central Judicial", () => {
     const before = (await countCentralNotices(a.ctx)).tribunais;
     await db.robotJob.create({ data: { organizationId: a.org.id, accessId, kind: "SYNC_PORTFOLIO", summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN } } });
     const c = (await claimNextJob(new Date(), { organizationId: a.org.id }))!;
-    expect(await runJob(c.id, deps(null))).toEqual({ status: "DONE" });
+    // lista não lida é rodada parcial, não sucesso
+    expect(await runJob(c.id, deps(null))).toEqual({ status: "FAILED" });
     expect((await countCentralNotices(a.ctx)).tribunais).toBe(before);
     expect(JSON.stringify((await db.robotJob.findUniqueOrThrow({ where: { id: c.id } })).summary)).toMatch(/não encontrada no painel/);
   });

@@ -39,6 +39,7 @@ describe("e-SAJ na fila com o Box desligado", () => {
     const { jobId } = await enableEsaj(a.ctx);
     const later = new Date(Date.now() + 20 * 60_000);
     expect((await claimNextJob(later, { organizationId: a.org.id }))?.id).toBe(jobId);
+    await db.jobRun.deleteMany({ where: { job: "robot-heartbeat" } }); // sinal deixado por outros testes
     expect((await linkageOverview(a.ctx, later)).workerStalled).toBe(false);
   });
 

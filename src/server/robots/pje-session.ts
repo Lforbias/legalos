@@ -50,12 +50,12 @@ function requireKey(): Buffer {
 }
 
 /** Guarda (cifrada) a sessão do contexto logado: navegador depois do login, ou o contexto HTTP depois de uma checagem. */
-export async function savePjeSession(args: { accessId: string; organizationId: string; context: BrowserContext | APIRequestContext; target: PjeTarget; painelUserId?: number | null; loggedIn?: boolean; now?: Date }) {
+export async function savePjeSession(args: { accessId: string; organizationId: string; context: BrowserContext | APIRequestContext; target: PjeTarget; painelUserId?: number | null; loggedIn?: boolean; now?: Date; /** O login só funcionou saindo direto pelo servidor: a checagem usa a mesma rota. */ direct?: boolean }) {
   const now = args.now ?? new Date();
   const state = await args.context.storageState();
   const cookies = pjeSessionCookies(state.cookies as StoredCookie[], args.target);
   if (!cookies.length) return;
-  const cookiesEnc = sealBytes(Buffer.from(JSON.stringify(cookies), "utf8"), requireKey());
+  const cookiesEnc = sealBytes(Buffer.from(JSON.stringify(args.direct ? { direct: true, cookies } : cookies), "utf8"), requireKey());
   const expiresAt = pjeSessionExpiry(cookies, args.target, now);
   const painel = args.painelUserId ?? undefined;
   await db.portalSession.upsert({
@@ -65,15 +65,16 @@ export async function savePjeSession(args: { accessId: string; organizationId: s
   });
 }
 
-export type LivePjeSession = { cookies: StoredCookie[]; painelUserId: number; expiresAt: Date; loggedInAt: Date };
+export type LivePjeSession = { cookies: StoredCookie[]; painelUserId: number; expiresAt: Date; loggedInAt: Date; direct?: boolean };
 
 /** Sessão utilizável (não expirada e com o id do painel); senão `null` (precisa de login com navegador). */
 export async function loadPjeSession(accessId: string, now: Date = new Date()): Promise<LivePjeSession | null> {
   const row = await db.portalSession.findUnique({ where: { accessId } });
   if (!row || !row.painelUserId || row.expiresAt.getTime() - EXPIRY_MARGIN_MS <= now.getTime()) return null;
   try {
-    const cookies = JSON.parse(openBytes(row.cookiesEnc, requireKey()).toString("utf8")) as StoredCookie[];
-    return { cookies, painelUserId: row.painelUserId, expiresAt: row.expiresAt, loggedInAt: row.loggedInAt };
+    const saved = JSON.parse(openBytes(row.cookiesEnc, requireKey()).toString("utf8")) as StoredCookie[] | { direct: boolean; cookies: StoredCookie[] };
+    const { cookies, direct } = Array.isArray(saved) ? { cookies: saved, direct: false } : saved;
+    return { cookies, painelUserId: row.painelUserId, expiresAt: row.expiresAt, loggedInAt: row.loggedInAt, ...(direct ? { direct: true } : {}) };
   } catch {
     return null;
   }
@@ -85,7 +86,7 @@ export async function dropPjeSession(accessId: string) {
 
 /** Contexto só de rede (sem Chromium) com a sessão guardada; sai pelo mesmo proxy do login, quando houver. */
 export async function openPjeHttpSession(session: LivePjeSession, targetKey?: string): Promise<{ request: APIRequestContext; close: () => Promise<void> }> {
-  const proxy = proxyAppliesTo(targetKey) ? parseProxyUrl(process.env.ROBOT_PJE_PROXY) : null;
+  const proxy = !session.direct && proxyAppliesTo(targetKey) ? parseProxyUrl(process.env.ROBOT_PJE_PROXY) : null;
   const request = await playwrightRequest.newContext({
     storageState: { cookies: session.cookies, origins: [] },
     userAgent: browserUserAgent("140.0.0.0"),

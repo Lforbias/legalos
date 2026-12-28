@@ -13,6 +13,7 @@ import type { PjeIdentitySummary } from "@/server/services/portal-access.service
 import { EPROC_CASE_SYNC_COURTS } from "@/lib/robots/eproc/targets";
 import { ConnectAdapterForm } from "./connect-form";
 import { PortalCertificateUpload } from "./portal-certificate-upload";
+import { RevokeCertificateButton } from "@/modules/certificates/certificate-ui";
 import { plural } from "@/lib/format/plural";
 
 function statusBadge(status: string | null, enabled: boolean) {
@@ -299,7 +300,8 @@ function EnableTargetButton({ targetKey, onDone }: { targetKey: string; onDone: 
 
 const TARGET_ID = (t: { adapterKey: string; targetKey: string }) => `${t.adapterKey}:${t.targetKey}`;
 
-export function ConnectionPanel({ timezone, court, edit }: { timezone: string; court?: string; edit?: string }) {
+/** `certificateIds` vem do servidor: quando muda (certificado revogado), a lista é lida de novo. */
+export function ConnectionPanel({ timezone, court, edit, certificateIds }: { timezone: string; court?: string; edit?: string; certificateIds?: string }) {
   const [targets, setTargets] = useState<AvailableTarget[]>([]);
   const [pilotEnabled, setPilotEnabled] = useState(false);
   const [connections, setConnections] = useState<ConnectionInfo[]>([]);
@@ -334,7 +336,7 @@ export function ConnectionPanel({ timezone, court, edit }: { timezone: string; c
       .finally(() => setLoading(false));
   }, []);
 
-  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => { reload(); }, [reload, certificateIds]);
 
   useEffect(() => {
     const busy = connections.some((c) => c.hasConnection && c.enabled && BUSY.has(c.status ?? "")) || Boolean(identity?.esaj?.enabled && BUSY.has(identity.esaj.status));
@@ -420,7 +422,7 @@ export function ConnectionPanel({ timezone, court, edit }: { timezone: string; c
             {certificates.length ? (
               <>
                 <ul className="space-y-1 text-sm">
-                  {certificates.map((c) => <li key={c.id} className="flex items-center gap-2"><KeyRound className="h-4 w-4 shrink-0 text-muted" />{c.label}</li>)}
+                  {certificates.map((c) => <li key={c.id} className="flex flex-wrap items-center gap-2"><KeyRound className="h-4 w-4 shrink-0 text-muted" /><span className="min-w-0 flex-1 break-words">{c.label}</span><RevokeCertificateButton id={c.id} surface="portal" /></li>)}
                 </ul>
                 {uploading ? (
                   <>

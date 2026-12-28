@@ -5,6 +5,7 @@ import { plural } from "@/lib/format/plural";
 
 type BoxJob = {
   id: string;
+  label?: string;
   status: string;
   message: string | null;
   progress: { events?: number; documents?: number; transferredDocuments?: number; failedDocuments?: number } | null;
@@ -13,7 +14,7 @@ type BoxJob = {
 
 const BUSY = new Set(["QUEUED", "RUNNING"]);
 
-/** Consulta ao TJSP/eproc do processo: o botão "Atualizar do tribunal" a dispara junto com o DataJud. */
+/** Consulta ao eproc do processo: o botão "Atualizar do tribunal" a dispara junto com o DataJud. */
 export function useTjspEprocSync(caseId: string, enabled: boolean) {
   const [job, setJob] = useState<BoxJob | null>(null);
   const [error, setError] = useState<string>();
@@ -76,7 +77,7 @@ export function TjspEprocSyncStatus({ job, error, timeZone }: { job: BoxJob | nu
     <>
       {error ? <Alert tone="error">{error}</Alert> : null}
       {job ? <p className="text-xs text-muted" aria-live="polite">
-        TJSP/eproc ({new Date(job.createdAt).toLocaleString("pt-BR", { timeZone, dateStyle: "short", timeStyle: "short" })}): {job.message ?? `Job ${job.status.toLowerCase()}`}
+        {job.label ?? "eproc"} ({new Date(job.createdAt).toLocaleString("pt-BR", { timeZone, dateStyle: "short", timeStyle: "short" })}): {job.message ?? `Job ${job.status.toLowerCase()}`}
         {job.progress?.events !== undefined ? ` · ${job.progress.events} ${plural(job.progress.events, "evento", "eventos")}` : ""}
         {job.progress?.documents !== undefined ? ` · ${job.progress.transferredDocuments ?? 0}/${job.progress.documents} ${plural(job.progress.documents, "documento", "documentos")} enviados` : ""}
       </p> : null}

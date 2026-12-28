@@ -123,12 +123,19 @@ function brDate(v: string | null): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+const NOT_FOUND_TEXT = /N(?:ã|&atilde;)o existem informa/i;
+/** Marcas de uma página de consulta de verdade; nela, um script de reCAPTCHA é só parte do site, não um bloqueio. */
+const KNOWN_PAGE = /codigoProcesso:|id="numeroProcesso"|containerMovimentacao|tabelaTodasMovimentacoes|CursorMovimentacoes|N(?:ã|&atilde;)o existem informa/i;
+
 /** Lê a página show.do. Lança EsajError quando o processo não existe, está em segredo ou a página não é de processo. */
 export function parseEsajShow(html: string, expectedCnj: string): EsajHeader {
   const codigo = html.match(/codigoProcesso:\s*'([^']*)'/)?.[1] ?? null;
   const queryCodigo = html.match(/queryString\s*=\s*'[^']*processo\.codigo=([A-Z0-9]+)/)?.[1] ?? null;
   if (codigo === "" && queryCodigo) throw new EsajError("Processo em segredo de justiça: a consulta pública pede a senha do processo.", "SECRET");
-  if (!codigo) throw new EsajError("O e-SAJ não encontrou esse processo na consulta pública do 1º grau.", "NOT_FOUND");
+  if (!codigo) {
+    if (NOT_FOUND_TEXT.test(html)) throw new EsajError("O e-SAJ não encontrou esse processo na consulta pública do 1º grau.", "NOT_FOUND");
+    throw new EsajError("A página do e-SAJ não foi reconhecida (o site pode ter mudado ou estar em manutenção).", "PARSE", true);
+  }
   const number = byId(html, "numeroProcesso")?.match(/\d{7}-\d{2}\.\d{4}\.8\.26\.\d{4}/)?.[0] ?? null;
   if (!number || number.replace(/\D/g, "") !== expectedCnj.replace(/\D/g, "")) {
     throw new EsajError("A página do e-SAJ não corresponde ao número consultado.", "PARSE");
@@ -184,7 +191,7 @@ function assertPage(r: EsajHttpResponse) {
   if (r.status === 403 || r.status === 429) throw new EsajError(`O e-SAJ recusou o acesso agora (HTTP ${r.status}).`, "BLOCKED", true);
   if (r.status >= 500) throw new EsajError(`O e-SAJ está fora do ar (HTTP ${r.status}).`, "HTTP", true);
   if (r.status !== 200) throw new EsajError(`Resposta inesperada do e-SAJ (HTTP ${r.status}).`, "HTTP", true);
-  if (/captcha/i.test(r.url) || /g-recaptcha|hcaptcha/i.test(r.body)) throw new EsajError("O e-SAJ pediu verificação humana; a leitura fica para depois.", "BLOCKED", true);
+  if (/captcha/i.test(r.url) || (/g-recaptcha|hcaptcha/i.test(r.body) && !KNOWN_PAGE.test(r.body))) throw new EsajError("O e-SAJ pediu verificação humana; a leitura fica para depois.", "BLOCKED", true);
 }
 
 export type EsajReadResult = {
@@ -216,6 +223,7 @@ export async function esajReadProcess(cnj: string, opts: {
   let cursor: string | null = null;
   let pages = 0;
   let stoppedAtKnown = false;
+  let cutShort = false;
   do {
     await pause();
     const u = new URL(`${ESAJ_BASE}/cpopg/carregarMovimentacoesAjax.do`);
@@ -225,6 +233,11 @@ export async function esajReadProcess(cnj: string, opts: {
     assertPage(page);
     const parsed = parseEsajMovements(page.body);
     pages++;
+    // Sem nenhuma linha reconhecida não dá para dizer que "não há novidade": é erro, nunca leitura em dia.
+    if (!parsed.movements.length) {
+      if (pages > 1 && !page.body.trim()) { cutShort = true; break; }
+      throw new EsajError("A lista de movimentações do e-SAJ não foi reconhecida (o site pode ter mudado ou estar em manutenção).", "PARSE", true);
+    }
     for (const m of parsed.movements) {
       if (opts.known?.has(m.externalId)) { stoppedAtKnown = true; break; }
       if (seen.has(m.externalId)) continue;
@@ -234,5 +247,5 @@ export async function esajReadProcess(cnj: string, opts: {
     if (stoppedAtKnown) break;
     cursor = parsed.nextCursor && parsed.nextCursor !== cursor ? parsed.nextCursor : null;
   } while (cursor && pages < maxPages);
-  return { header, movements, reachedEnd: !stoppedAtKnown && !cursor, stoppedAtKnown, pages };
+  return { header, movements, reachedEnd: !stoppedAtKnown && !cutShort && !cursor, stoppedAtKnown, pages };
 }

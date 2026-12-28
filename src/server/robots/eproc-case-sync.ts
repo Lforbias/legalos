@@ -47,7 +47,7 @@ type LookupResult = {
   data?: Record<string, unknown> & { processNumber?: string; events?: unknown[]; incremental?: { pendingDocuments?: unknown[]; documentsSaved?: unknown[] } };
 };
 
-type SyncState = { documents?: Record<string, { status?: string; lastError?: string | null; sizeBytes?: number; sha256?: string }> } & Record<string, unknown>;
+type SyncState = { documents?: Record<string, { label?: string; eventNumber?: string; status?: string; lastError?: string | null; sizeBytes?: number; sha256?: string }> } & Record<string, unknown>;
 
 async function loadState(organizationId: string, caseId: string, target: string): Promise<SyncState | null> {
   const rows = await db.$queryRaw<{ state: SyncState }[]>`SELECT state FROM eproc_case_sync_states WHERE organization_id = ${organizationId}::uuid AND case_id = ${caseId}::uuid AND target = ${target}`;
@@ -148,7 +148,7 @@ export async function syncEprocCase(opts: {
 
   let receipt: Awaited<ReturnType<typeof ingestCourtSync>>;
   try {
-    receipt = await ingestCourtSync(ctx, caseId, contract);
+    receipt = await ingestCourtSync(ctx, caseId, contract, { degree: target.degree === "2" ? "2g" : "1g" });
   } catch (error) {
     logger.warn("robot.eproc_case_ingest_failed", { jobId, error: sanitizeError(error) });
     const msg = error instanceof Error ? error.message : "Falha ao gravar os eventos no LegalOS.";
@@ -187,7 +187,12 @@ export async function syncEprocCase(opts: {
   for (const [documentKey, bytes] of captured) {
     const entry = state?.documents?.[documentKey];
     try {
-      if (bytes.length > MAX_DOCUMENT_BYTES) throw new Error("Arquivo acima do limite de 8 MB do LegalOS.");
+      if (bytes.length > MAX_DOCUMENT_BYTES) {
+        // "skipped" = não adianta baixar de novo todo dia; o arquivo é listado na mensagem para pegar no eproc.
+        if (entry) { entry.status = "skipped"; entry.lastError = "LegalOS: arquivo acima do limite de 8 MB."; }
+        failed += 1;
+        continue;
+      }
       await ingestCourtDocument(ctx, receipt.id, documentKey, bytes);
       transferred += 1;
     } catch (error) {
@@ -206,9 +211,14 @@ export async function syncEprocCase(opts: {
   const pending = docs.filter((d) => d.status === "pending").length;
   const failedTotal = docs.filter((d) => d.status === "failed" || d.status === "skipped").length;
   const status = contract.sync.status === "complete" && !failed ? "complete" : "partial";
+  const tooBig = docs.filter((d) => d.status === "skipped").map((d) => `${d.label ?? "documento"} (evento ${d.eventNumber ?? "?"})`);
+  const notes = [
+    tooBig.length ? `Não entraram por serem grandes demais (baixe no eproc): ${tooBig.slice(0, 3).join(", ")}${tooBig.length > 3 ? ` e mais ${tooBig.length - 3}` : ""}.` : "",
+    last.data.completeEventHistory === false ? "A lista de eventos do eproc veio incompleta; confira o processo no tribunal." : "",
+  ].filter(Boolean).join(" ");
   const message = status === "complete"
     ? `Sincronizado: ${contract.events.length} evento(s) e todos os ${contract.documents.length} documento(s) no LegalOS.`
-    : `Sincronização parcial: ${contract.events.length} evento(s); ${transferred} documento(s) novos salvos agora; ${pending} pendente(s) e ${failedTotal} com falha. Rode de novo para continuar a retrocarga.`;
+    : `Sincronização parcial: ${contract.events.length} evento(s); ${transferred} documento(s) novos salvos agora; ${pending} pendente(s) e ${failedTotal} com falha. ${notes || "Rode de novo para continuar a retrocarga."}`;
   return {
     ...base,
     status,

@@ -34,6 +34,16 @@ export type JobKey = keyof typeof JOBS;
 /** Depois de quanto tempo sem rodar a rotina conta como atrasada: 3× o intervalo (mín. 15 min); nas diárias, 3 h de folga. */
 export const lateAfterMs = (everyMin: number) => Math.max(15, Math.min(everyMin * 3, everyMin + 180)) * 60_000;
 
+/** Sinal de vida do robô dos tribunais: o worker grava uma linha em job_runs a cada 60 s. */
+export const ROBOT_HEARTBEAT_JOB = "robot-heartbeat";
+export const ROBOT_DEAD_MS = 10 * 60_000;
+
+/** Último sinal do robô; `null` se ele nunca deu sinal. */
+export async function lastRobotHeartbeat(): Promise<Date | null> {
+  const r = await db.jobRun.findFirst({ where: { job: ROBOT_HEARTBEAT_JOB }, orderBy: { startedAt: "desc" }, select: { startedAt: true } });
+  return r?.startedAt ?? null;
+}
+
 /** Mensagem técnica curta e mascarada: sem e-mails, sem sequências longas de dígitos (CPF/CNPJ/CNJ), sem pilha. */
 export function sanitizeError(err: unknown): string {
   const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);

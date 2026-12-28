@@ -12,6 +12,11 @@ const documentRequestTimeoutMs = 10_000;
 const documentCaptureTimeoutMs = 15_000;
 const documentCaptureBatchSize = Math.max(1, Math.min(20, Number(process.env.BOX_LAB_DOCUMENTS_PER_SYNC ?? 5) || 5));
 
+const searchPatterns = {
+  notFound: String.raw`processo\s+(n[ãa]o\s+(foi\s+)?encontrado|inexistente)|nenhum\s+(processo|registro)\s+(foi\s+)?encontrado|n[ãa]o\s+h[áa]\s+processos?|processo\s+n[ãa]o\s+localizado`,
+  restricted: String.raw`sem\s+permiss[ãa]o|acesso\s+negado|segredo\s+de\s+justi[çc]a|sigilos`,
+};
+
 function digits(value) {
   return value.replace(/\D/g, '');
 }
@@ -53,6 +58,19 @@ function summarizeNonPdfResponse(bytes) {
           ? 'documento indisponível'
           : 'página HTML retornada pelo tribunal';
   return `${category}${title ? `; título=${JSON.stringify(title)}` : ''}`;
+}
+
+/**
+ * HTML que é tela do sistema (login, sessão expirada, erro), e não a peça. As frases só valem em páginas curtas:
+ * uma decisão pode falar em "acesso negado" sem ser tela de erro.
+ */
+export function isCourtSystemPage(bytes) {
+  const sample = bytes.subarray(0, 200_000).toString('utf8');
+  if (/<input\b[^>]*type\s*=\s*["']?password|id\s*=\s*["']frmLogin["']|class\s*=\s*["'][^"']*(g-recaptcha|h-captcha)/i.test(sample)) return true;
+  const title = sample.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/[:\s]+/g, ' ').trim() ?? '';
+  if (/^(eproc[ -]*)?(login|autentica[çc][ãa]o|erro\b|sess[ãa]o (expirada|encerrada)|acesso negado)/i.test(title)) return true;
+  const text = sample.replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return text.length < 600 && /sess[ãa]o (expirada|expirou|encerrada|inv[áa]lida)|fa[çc]a (o )?login|acesso negado|sem permiss[ãa]o|link sem assinatura|n[ãa]o sou um rob[ôo]|erro (inesperado|interno)|indispon[íi]vel no momento/i.test(text);
 }
 
 function valueAfterLabel(text, label) {
@@ -304,20 +322,30 @@ export class EprocBrowserSession {
       stage = 'preencher o número do processo';
       await search.fill(displayCnj(processNumber));
       stage = 'enviar a pesquisa ao eproc';
+      // A tela de onde a pesquisa sai pode já ter "nenhum registro encontrado" num quadro qualquer: isso não conta.
+      // A marca some quando o eproc carrega a página do resultado.
+      await this.page.evaluate(({ notFound, restricted }) => {
+        const text = (document.body?.innerText ?? '').slice(0, 20000);
+        window.__legalosBeforeSearch = {
+          notFound: (text.match(new RegExp(notFound, 'gi')) ?? []).length,
+          restricted: (text.match(new RegExp(restricted, 'gi')) ?? []).length,
+        };
+      }, searchPatterns);
       await search.press('Enter');
       stage = 'aguardar o resultado do processo';
       // Termina assim que a capa do processo aparece OU o eproc avisa que não achou: um processo que não está neste
       // sistema (ex.: ainda no e-SAJ ou físico) não pode prender a sessão por 2 minutos.
       const outcome = await this.page.waitForFunction(
-        (expectedDigits) => {
+        ({ expectedDigits, notFound, restricted }) => {
           const cover = document.querySelector('#fldCapa');
           if (cover && cover.innerText.replace(/\D/g, '').includes(expectedDigits)) return 'found';
           const text = (document.body?.innerText ?? '').slice(0, 20000);
-          if (/processo\s+(n[ãa]o\s+(foi\s+)?encontrado|inexistente)|nenhum\s+(processo|registro)\s+(foi\s+)?encontrado|n[ãa]o\s+h[áa]\s+processos?|processo\s+n[ãa]o\s+localizado/i.test(text)) return 'not_found';
-          if (/sem\s+permiss[ãa]o|acesso\s+negado|segredo\s+de\s+justi[çc]a|sigilos/i.test(text) && !cover) return 'restricted';
+          const before = window.__legalosBeforeSearch;
+          if ((text.match(new RegExp(notFound, 'gi')) ?? []).length > (before?.notFound ?? 0)) return 'not_found';
+          if (!cover && (text.match(new RegExp(restricted, 'gi')) ?? []).length > (before?.restricted ?? 0)) return 'restricted';
           return false;
         },
-        expected,
+        { expectedDigits: expected, ...searchPatterns },
         { timeout: processLookupTimeoutMs },
       ).then((handle) => handle.jsonValue());
       if (outcome === 'not_found') {
@@ -403,46 +431,6 @@ export class EprocBrowserSession {
       const processKey = this.tribunal === 'TJSP' ? expected : `${this.tribunal}:${expected}`;
       const now = new Date().toISOString();
       let syncState = this.syncStates.get(processKey);
-      if (!completeEventHistory) {
-        if (syncState) {
-          syncState.lastCheckedAt = now;
-          syncState.lastHistoryComplete = false;
-          await this.persist();
-        }
-        return {
-          status: 'succeeded',
-          message: 'A lista de eventos parece incompleta; o ponto de sincronização não foi avançado para evitar perder eventos.',
-          data: {
-            source: `${this.tribunal} eproc`,
-            processNumber: displayCnj(displayedCnj),
-            class: valueAfterLabel(extracted.cover, 'Classe da ação'),
-            competence: valueAfterLabel(extracted.cover, 'Competência'),
-            filedAt: valueAfterLabel(extracted.cover, 'Data de autuação'),
-            caseStatus: valueAfterLabel(extracted.cover, 'Situação'),
-            courtUnit: valueAfterLabel(extracted.cover, 'Órgão Julgador'),
-            eventCount: allEvents.length,
-            eventNumberCeiling: highestEventNumber,
-            documentCount: allEvents.reduce((total, event) => total + event.documents.length, 0),
-            completeEventHistory: false,
-            events: serializeUnstoredEvents(),
-            incremental: {
-              mode: syncState ? 'incomplete' : 'baseline_pending',
-              baselineEventNumber: syncState?.baselineEventNumber ?? null,
-              previousLastSeenEventNumber: syncState?.lastSeenEventNumber ?? null,
-              lastSeenEventNumber: syncState?.lastSeenEventNumber ?? null,
-              currentEventCount: allEvents.length,
-              completeEventHistory: false,
-              newEvents: [],
-              documentsSaved: [],
-              pendingDocuments: [],
-              message: 'A tabela precisa apresentar o histórico completo antes de sincronizar anexos.',
-            },
-            retrievedAt: now,
-            readOnly: true,
-          },
-        };
-      }
-
       let mode = 'incremental';
       if (!syncState) {
         mode = 'baseline';
@@ -451,7 +439,7 @@ export class EprocBrowserSession {
           initializedAt: now,
           lastCheckedAt: now,
           baselineEventNumber: highestEventNumber,
-          lastSeenEventNumber: highestEventNumber,
+          lastSeenEventNumber: completeEventHistory ? highestEventNumber : 0,
           historicalEventCursor: highestEventNumber,
           baselineSource: 'first_successful_lookup',
           events: {},
@@ -484,268 +472,261 @@ export class EprocBrowserSession {
       };
       let returnedEvents = serializeUnstoredEvents();
 
-      if (mode === 'incremental' && !completeEventHistory) {
-        syncState.lastCheckedAt = now;
-        syncState.lastHistoryComplete = false;
-        await this.persist();
-        incremental.message = 'A lista do eproc parece incompleta; não avancei o ponto de sincronização para não pular eventos.';
-      } else {
-        const newlyObserved = mode === 'baseline'
-          ? []
-          : allEvents.filter((event) => Number(event.number) > previousLastSeenEventNumber)
-            .sort((a, b) => Number(a.number) - Number(b.number));
+      const newlyObserved = mode === 'baseline'
+        ? []
+        : allEvents.filter((event) => Number(event.number) > previousLastSeenEventNumber)
+          .sort((a, b) => Number(a.number) - Number(b.number));
 
-        const registerEvent = (event, discoveredAt = now) => {
-          const eventNumber = String(Number(event.number));
-          const eventRecord = {
-            number: eventNumber,
-            date: event.date,
-            description: event.description,
-            discoveredAt,
-            documents: [],
-          };
-          for (const remoteDocument of event.documents) {
-            const documentKey = createHash('sha256')
-              .update(`${this.tribunal}|EPROC|${processKey}|${remoteDocument.remoteDocumentId}`)
-              .digest('hex');
-            eventRecord.documents.push(documentKey);
-            const existingDocument = syncState.documents[documentKey];
-            if (!existingDocument) {
-              const extension = remoteDocument.type === 'pdf' ? 'pdf' : 'html';
-              syncState.documents[documentKey] = {
-                documentKey,
-                processNumber: displayCnj(processNumber),
-                eventNumber,
-                remoteDocumentId: remoteDocument.remoteDocumentId,
-                label: remoteDocument.label,
-                fileName: `${eventNumber}_${remoteDocument.label.replace(/[^\p{L}\p{N}._-]+/gu, '_').slice(0, 80) || 'documento'}.${extension}`,
-                expectedType: remoteDocument.type,
-                status: 'pending',
-                attempts: 0,
-                discoveredAt,
-                historical: Number(eventNumber) <= previousLastSeenEventNumber,
-                readOnly: true,
-              };
-            } else if (existingDocument.expectedType !== remoteDocument.type) {
-              const previousType = existingDocument.expectedType;
-              existingDocument.expectedType = remoteDocument.type;
-              const extension = remoteDocument.type === 'pdf' ? 'pdf' : 'html';
-              existingDocument.fileName = existingDocument.fileName.replace(/\.(?:pdf|html?)$/i, `.${extension}`);
-              if (previousType === 'html' && remoteDocument.type === 'pdf'
-                && ['saved', 'failed'].includes(existingDocument.status)) {
-                existingDocument.status = 'pending';
-                existingDocument.attempts = 0;
-                existingDocument.lastAttemptAt = null;
-                existingDocument.lastError = null;
-                delete existingDocument.savedAt;
-                delete existingDocument.sizeBytes;
-                delete existingDocument.sha256;
-                delete existingDocument.contentType;
-                delete existingDocument.downloadPath;
-              }
-            }
-          }
-          syncState.events[eventNumber] = eventRecord;
-          return eventRecord;
-        };
-
-        // Register every event and attachment before downloading. This makes
-        // the returned JSON complete even when a document download fails.
-        syncState.events ??= {};
-        syncState.documents ??= {};
-        const knownEvents = new Set(Object.keys(syncState.events));
-        for (const event of allEvents) {
-          registerEvent(event);
-          if (!knownEvents.has(String(Number(event.number)))) incremental.historicalEventsScanned += 1;
-        }
-        syncState.historicalEventCursor = 0;
-        incremental.historicalEventCursor = 0;
-        incremental.historicalBackfillComplete = true;
-
-        const currentDocumentLinks = new Map();
-        for (const event of allEvents) {
-          for (const remoteDocument of event.documents) {
-            const documentKey = createHash('sha256')
-              .update(`${this.tribunal}|EPROC|${processKey}|${remoteDocument.remoteDocumentId}`)
-              .digest('hex');
-            currentDocumentLinks.set(documentKey, remoteDocument);
-          }
-        }
-
-        const allPendingEntries = Object.values(syncState.documents)
-          .filter((document) => document.status === 'pending' || document.status === 'failed')
-          .sort((a, b) => Number(a.attempts ?? 0) - Number(b.attempts ?? 0)
-            || Date.parse(a.lastAttemptAt ?? a.discoveredAt ?? 0) - Date.parse(b.lastAttemptAt ?? b.discoveredAt ?? 0)
-            || Number(b.eventNumber) - Number(a.eventNumber));
-        const pendingEntries = allPendingEntries.slice(0, documentCaptureBatchSize);
-        let completedDocumentAttempts = 0;
-        const reportDocumentProgress = async (document) => {
-          completedDocumentAttempts += 1;
-          const message = `Processando anexos do eproc: lote ${completedDocumentAttempts}/${pendingEntries.length} de ${allPendingEntries.length} pendentes · evento #${document.eventNumber} · ${document.label}.`;
-          try { await onProgress?.(message); } catch { /* Progress reporting must not interrupt document capture. */ }
-        };
-        for (const document of pendingEntries) {
-          document.attempts += 1;
-          document.lastAttemptAt = new Date().toISOString();
-          const remoteDocument = currentDocumentLinks.get(document.documentKey);
-          if (!remoteDocument) {
-            incremental.pendingDocuments.push({
-              documentKey: document.documentKey,
-              eventNumber: document.eventNumber,
-              fileName: document.fileName,
-              status: document.status,
-              message: 'O anexo não apareceu na lista atual do eproc; será verificado de novo na próxima consulta.',
-            });
-            await reportDocumentProgress(document);
-            continue;
-          }
-
-          try {
-            const fetched = await this.fetchEventDocument(remoteDocument.href, remoteDocument.type);
-          if (fetched.bytes.length > maxDocumentBytes) throw Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
-            const bytes = fetched.bytes;
-            if (!bytes.length) throw new Error('O eproc retornou um documento vazio.');
-            const contentType = fetched.contentType;
-            if (remoteDocument.type === 'pdf' && !hasPdfSignature(bytes)) {
-              throw new Error('A resposta do eproc não parece ser um PDF válido.');
-            }
-
-            await this.saveDocument(document.documentKey, bytes);
-            document.status = 'saved';
-            document.savedAt = new Date().toISOString();
-            document.sizeBytes = bytes.length;
-            document.sha256 = createHash('sha256').update(bytes).digest('hex');
-            document.contentType = contentType || (remoteDocument.type === 'pdf' ? 'application/pdf' : 'text/html');
-            document.downloadPath = `/api/v1/box/documents/${document.documentKey}`;
-            document.lastError = null;
-            incremental.documentsSaved.push({
-              documentKey: document.documentKey,
-              eventNumber: document.eventNumber,
-              label: document.label,
-              fileName: document.fileName,
-              contentType: document.contentType,
-              sizeBytes: document.sizeBytes,
-              sha256: document.sha256,
-              downloadPath: document.downloadPath,
-              savedAt: document.savedAt,
-            });
-            if (document.historical) incremental.historicalDocumentsSaved += 1;
-            incremental.documentsUpdated.push({
-              eventNumber: document.eventNumber,
-              label: document.label,
-              fileName: document.fileName,
-              status: document.status,
-              historical: Boolean(document.historical),
-              sizeBytes: document.sizeBytes,
-              downloadPath: document.downloadPath,
-              lastError: null,
-            });
-            await this.persist();
-            await reportDocumentProgress(document);
-          } catch (error) {
-            document.status = error.permanent ? 'skipped' : 'failed';
-            document.lastError = String(error?.message ?? error).slice(0, 1000);
-            document.lastAttemptAt = new Date().toISOString();
-            incremental.pendingDocuments.push({
-              documentKey: document.documentKey,
-              eventNumber: document.eventNumber,
-              fileName: document.fileName,
-              status: document.status,
-              message: document.lastError,
-            });
-            incremental.documentsUpdated.push({
-              eventNumber: document.eventNumber,
-              label: document.label,
-              fileName: document.fileName,
-              status: document.status,
-              historical: Boolean(document.historical),
-              lastError: document.lastError,
-            });
-            await this.persist();
-            await reportDocumentProgress(document);
-          }
-        }
-        if (allPendingEntries.length > pendingEntries.length) {
-          incremental.pendingDocuments.push({
-            status: 'pending',
-            message: `${allPendingEntries.length - pendingEntries.length} anexo(s) aguardam os próximos lotes de captura.`,
-          });
-        }
-
-        incremental.newEvents = newlyObserved.map((event) => ({
-          number: String(Number(event.number)),
+      const registerEvent = (event, discoveredAt = now) => {
+        const eventNumber = String(Number(event.number));
+        const eventRecord = {
+          number: eventNumber,
           date: event.date,
           description: event.description,
-          documents: (syncState.events[String(Number(event.number))]?.documents ?? []).map((documentKey) => {
-            const doc = syncState.documents[documentKey];
-            return {
+          discoveredAt,
+          documents: [],
+        };
+        for (const remoteDocument of event.documents) {
+          const documentKey = createHash('sha256')
+            .update(`${this.tribunal}|EPROC|${processKey}|${remoteDocument.remoteDocumentId}`)
+            .digest('hex');
+          eventRecord.documents.push(documentKey);
+          const existingDocument = syncState.documents[documentKey];
+          if (!existingDocument) {
+            const extension = remoteDocument.type === 'pdf' ? 'pdf' : 'html';
+            syncState.documents[documentKey] = {
               documentKey,
-              label: doc.label,
-              fileName: doc.fileName,
-              status: doc.status,
-              sizeBytes: doc.sizeBytes ?? null,
-              sha256: doc.sha256 ?? null,
-              downloadPath: doc.downloadPath ?? null,
-              lastError: doc.lastError ?? null,
-            };
-          }),
-        }));
-
-        returnedEvents = allEvents.map((event) => ({
-          number: String(Number(event.number)),
-          date: event.date,
-          description: event.description,
-          documents: event.documents.map((remoteDocument) => {
-            const documentKey = createHash('sha256')
-              .update(`${this.tribunal}|EPROC|${processKey}|${remoteDocument.remoteDocumentId}`)
-              .digest('hex');
-            const document = syncState.documents[documentKey];
-            return {
-              documentKey,
+              processNumber: displayCnj(processNumber),
+              eventNumber,
+              remoteDocumentId: remoteDocument.remoteDocumentId,
               label: remoteDocument.label,
-              type: remoteDocument.type,
-              fileName: document?.fileName ?? null,
-              status: document?.status ?? 'pending',
-              sizeBytes: document?.sizeBytes ?? null,
-              sha256: document?.sha256 ?? null,
-              downloadPath: document?.downloadPath ?? null,
-              lastError: document?.lastError ?? null,
+              fileName: `${eventNumber}_${remoteDocument.label.replace(/[^\p{L}\p{N}._-]+/gu, '_').slice(0, 80) || 'documento'}.${extension}`,
+              expectedType: remoteDocument.type,
+              status: 'pending',
+              attempts: 0,
+              discoveredAt,
+              historical: Number(eventNumber) <= previousLastSeenEventNumber,
+              readOnly: true,
             };
-          }),
-        }));
+          } else if (existingDocument.expectedType !== remoteDocument.type) {
+            const previousType = existingDocument.expectedType;
+            existingDocument.expectedType = remoteDocument.type;
+            const extension = remoteDocument.type === 'pdf' ? 'pdf' : 'html';
+            existingDocument.fileName = existingDocument.fileName.replace(/\.(?:pdf|html?)$/i, `.${extension}`);
+            if (previousType === 'html' && remoteDocument.type === 'pdf'
+              && ['saved', 'failed'].includes(existingDocument.status)) {
+              existingDocument.status = 'pending';
+              existingDocument.attempts = 0;
+              existingDocument.lastAttemptAt = null;
+              existingDocument.lastError = null;
+              delete existingDocument.savedAt;
+              delete existingDocument.sizeBytes;
+              delete existingDocument.sha256;
+              delete existingDocument.contentType;
+              delete existingDocument.downloadPath;
+            }
+          }
+        }
+        syncState.events[eventNumber] = eventRecord;
+        return eventRecord;
+      };
 
-        const pendingTotal = Object.values(syncState.documents).filter((document) => document.status === 'pending' || document.status === 'failed').length;
-        if (completeEventHistory) {
-          syncState.lastSeenEventNumber = Math.max(previousLastSeenEventNumber, highestEventNumber);
-          syncState.lastHistoryComplete = true;
-        }
-        syncState.lastCheckedAt = new Date().toISOString();
-        syncState.lastSuccessfulRequestAt = syncState.lastCheckedAt;
-        syncState.currentEventCount = allEvents.length;
-        syncState.pendingDocumentCount = pendingTotal;
-        incremental.lastSeenEventNumber = syncState.lastSeenEventNumber;
-        const historicalPending = Object.values(syncState.documents).filter((document) => document.historical && (document.status === 'pending' || document.status === 'failed')).length;
-        const backfillProgress = incremental.historicalBackfillComplete
-          ? 'A varredura dos eventos históricos terminou.'
-          : `A retrocarga continua pelos eventos anteriores a ${syncState.historicalEventCursor + 1}.`;
-        const documentBatchSummary = allPendingEntries.length
-          ? `Lote de anexos tentado: ${pendingEntries.length}/${allPendingEntries.length}.`
-          : '';
-        if (mode === 'baseline') {
-          incremental.message = `Histórico completo: ${allEvents.length} evento(s); ${incremental.documentsSaved.length} documento(s) salvo(s) nesta consulta; ${pendingTotal} anexo(s) pendente(s). ${documentBatchSummary} ${backfillProgress}`;
-        } else if (newlyObserved.length) {
-          incremental.message = `${newlyObserved.length} evento(s) novo(s); ${incremental.documentsSaved.length} documento(s) salvo(s) nesta consulta, incluindo ${incremental.historicalDocumentsSaved} histórico(s); ${pendingTotal} anexo(s) pendente(s) no total. ${documentBatchSummary} ${backfillProgress}`;
-        } else if (incremental.historicalDocumentsSaved) {
-          incremental.message = `${incremental.historicalDocumentsSaved} documento(s) histórico(s) salvo(s); ${historicalPending} histórico(s) pendente(s). ${documentBatchSummary} ${backfillProgress}`;
-        } else if (pendingTotal) {
-          incremental.message = `Nenhum evento novo; ${allEvents.length} evento(s) no histórico e ${incremental.documentsSaved.length} documento(s) salvo(s) nesta consulta. ${pendingTotal} anexo(s) pendente(s). ${documentBatchSummary} ${backfillProgress}`;
-        } else if (!incremental.historicalBackfillComplete) {
-          incremental.message = `Nenhum evento novo. ${backfillProgress}`;
-        } else {
-          incremental.message = `Nenhum evento novo desde o evento ${syncState.lastSeenEventNumber}.`;
-        }
-        await this.persist();
+      // Register every event and attachment before downloading. This makes
+      // the returned JSON complete even when a document download fails.
+      syncState.events ??= {};
+      syncState.documents ??= {};
+      const knownEvents = new Set(Object.keys(syncState.events));
+      for (const event of allEvents) {
+        registerEvent(event);
+        if (!knownEvents.has(String(Number(event.number)))) incremental.historicalEventsScanned += 1;
       }
+      syncState.historicalEventCursor = 0;
+      incremental.historicalEventCursor = 0;
+      incremental.historicalBackfillComplete = true;
+
+      const currentDocumentLinks = new Map();
+      for (const event of allEvents) {
+        for (const remoteDocument of event.documents) {
+          const documentKey = createHash('sha256')
+            .update(`${this.tribunal}|EPROC|${processKey}|${remoteDocument.remoteDocumentId}`)
+            .digest('hex');
+          currentDocumentLinks.set(documentKey, remoteDocument);
+        }
+      }
+
+      const allPendingEntries = Object.values(syncState.documents)
+        .filter((document) => document.status === 'pending' || document.status === 'failed')
+        .sort((a, b) => Number(a.attempts ?? 0) - Number(b.attempts ?? 0)
+          || Date.parse(a.lastAttemptAt ?? a.discoveredAt ?? 0) - Date.parse(b.lastAttemptAt ?? b.discoveredAt ?? 0)
+          || Number(b.eventNumber) - Number(a.eventNumber));
+      const pendingEntries = allPendingEntries.slice(0, documentCaptureBatchSize);
+      let completedDocumentAttempts = 0;
+      const reportDocumentProgress = async (document) => {
+        completedDocumentAttempts += 1;
+        const message = `Processando anexos do eproc: lote ${completedDocumentAttempts}/${pendingEntries.length} de ${allPendingEntries.length} pendentes · evento #${document.eventNumber} · ${document.label}.`;
+        try { await onProgress?.(message); } catch { /* Progress reporting must not interrupt document capture. */ }
+      };
+      for (const document of pendingEntries) {
+        document.attempts += 1;
+        document.lastAttemptAt = new Date().toISOString();
+        const remoteDocument = currentDocumentLinks.get(document.documentKey);
+        if (!remoteDocument) {
+          incremental.pendingDocuments.push({
+            documentKey: document.documentKey,
+            eventNumber: document.eventNumber,
+            fileName: document.fileName,
+            status: document.status,
+            message: 'O anexo não apareceu na lista atual do eproc; será verificado de novo na próxima consulta.',
+          });
+          await reportDocumentProgress(document);
+          continue;
+        }
+
+        try {
+          const fetched = await this.fetchEventDocument(remoteDocument.href, remoteDocument.type);
+        if (fetched.bytes.length > maxDocumentBytes) throw Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
+          const bytes = fetched.bytes;
+          if (!bytes.length) throw new Error('O eproc retornou um documento vazio.');
+          const contentType = fetched.contentType;
+          if (remoteDocument.type === 'pdf' && !hasPdfSignature(bytes)) {
+            throw new Error('A resposta do eproc não parece ser um PDF válido.');
+          }
+
+          await this.saveDocument(document.documentKey, bytes);
+          document.status = 'saved';
+          document.savedAt = new Date().toISOString();
+          document.sizeBytes = bytes.length;
+          document.sha256 = createHash('sha256').update(bytes).digest('hex');
+          document.contentType = contentType || (remoteDocument.type === 'pdf' ? 'application/pdf' : 'text/html');
+          document.downloadPath = `/api/v1/box/documents/${document.documentKey}`;
+          document.lastError = null;
+          incremental.documentsSaved.push({
+            documentKey: document.documentKey,
+            eventNumber: document.eventNumber,
+            label: document.label,
+            fileName: document.fileName,
+            contentType: document.contentType,
+            sizeBytes: document.sizeBytes,
+            sha256: document.sha256,
+            downloadPath: document.downloadPath,
+            savedAt: document.savedAt,
+          });
+          if (document.historical) incremental.historicalDocumentsSaved += 1;
+          incremental.documentsUpdated.push({
+            eventNumber: document.eventNumber,
+            label: document.label,
+            fileName: document.fileName,
+            status: document.status,
+            historical: Boolean(document.historical),
+            sizeBytes: document.sizeBytes,
+            downloadPath: document.downloadPath,
+            lastError: null,
+          });
+          await this.persist();
+          await reportDocumentProgress(document);
+        } catch (error) {
+          document.status = error.permanent ? 'skipped' : 'failed';
+          document.lastError = String(error?.message ?? error).slice(0, 1000);
+          document.lastAttemptAt = new Date().toISOString();
+          incremental.pendingDocuments.push({
+            documentKey: document.documentKey,
+            eventNumber: document.eventNumber,
+            fileName: document.fileName,
+            status: document.status,
+            message: document.lastError,
+          });
+          incremental.documentsUpdated.push({
+            eventNumber: document.eventNumber,
+            label: document.label,
+            fileName: document.fileName,
+            status: document.status,
+            historical: Boolean(document.historical),
+            lastError: document.lastError,
+          });
+          await this.persist();
+          await reportDocumentProgress(document);
+        }
+      }
+      if (allPendingEntries.length > pendingEntries.length) {
+        incremental.pendingDocuments.push({
+          status: 'pending',
+          message: `${allPendingEntries.length - pendingEntries.length} anexo(s) aguardam os próximos lotes de captura.`,
+        });
+      }
+
+      incremental.newEvents = newlyObserved.map((event) => ({
+        number: String(Number(event.number)),
+        date: event.date,
+        description: event.description,
+        documents: (syncState.events[String(Number(event.number))]?.documents ?? []).map((documentKey) => {
+          const doc = syncState.documents[documentKey];
+          return {
+            documentKey,
+            label: doc.label,
+            fileName: doc.fileName,
+            status: doc.status,
+            sizeBytes: doc.sizeBytes ?? null,
+            sha256: doc.sha256 ?? null,
+            downloadPath: doc.downloadPath ?? null,
+            lastError: doc.lastError ?? null,
+          };
+        }),
+      }));
+
+      returnedEvents = allEvents.map((event) => ({
+        number: String(Number(event.number)),
+        date: event.date,
+        description: event.description,
+        documents: event.documents.map((remoteDocument) => {
+          const documentKey = createHash('sha256')
+            .update(`${this.tribunal}|EPROC|${processKey}|${remoteDocument.remoteDocumentId}`)
+            .digest('hex');
+          const document = syncState.documents[documentKey];
+          return {
+            documentKey,
+            label: remoteDocument.label,
+            type: remoteDocument.type,
+            fileName: document?.fileName ?? null,
+            status: document?.status ?? 'pending',
+            sizeBytes: document?.sizeBytes ?? null,
+            sha256: document?.sha256 ?? null,
+            downloadPath: document?.downloadPath ?? null,
+            lastError: document?.lastError ?? null,
+          };
+        }),
+      }));
+
+      const pendingTotal = Object.values(syncState.documents).filter((document) => document.status === 'pending' || document.status === 'failed').length;
+      // Histórico incompleto: os eventos e anexos que apareceram entram, mas o ponto de sincronização não avança.
+      if (completeEventHistory) syncState.lastSeenEventNumber = Math.max(previousLastSeenEventNumber, highestEventNumber);
+      syncState.lastHistoryComplete = completeEventHistory;
+      syncState.lastCheckedAt = new Date().toISOString();
+      syncState.lastSuccessfulRequestAt = syncState.lastCheckedAt;
+      syncState.currentEventCount = allEvents.length;
+      syncState.pendingDocumentCount = pendingTotal;
+      incremental.lastSeenEventNumber = syncState.lastSeenEventNumber;
+      const historicalPending = Object.values(syncState.documents).filter((document) => document.historical && (document.status === 'pending' || document.status === 'failed')).length;
+      const backfillProgress = incremental.historicalBackfillComplete
+        ? 'A varredura dos eventos históricos terminou.'
+        : `A retrocarga continua pelos eventos anteriores a ${syncState.historicalEventCursor + 1}.`;
+      const documentBatchSummary = allPendingEntries.length
+        ? `Lote de anexos tentado: ${pendingEntries.length}/${allPendingEntries.length}.`
+        : '';
+      if (mode === 'baseline') {
+        incremental.message = `Histórico completo: ${allEvents.length} evento(s); ${incremental.documentsSaved.length} documento(s) salvo(s) nesta consulta; ${pendingTotal} anexo(s) pendente(s). ${documentBatchSummary} ${backfillProgress}`;
+      } else if (newlyObserved.length) {
+        incremental.message = `${newlyObserved.length} evento(s) novo(s); ${incremental.documentsSaved.length} documento(s) salvo(s) nesta consulta, incluindo ${incremental.historicalDocumentsSaved} histórico(s); ${pendingTotal} anexo(s) pendente(s) no total. ${documentBatchSummary} ${backfillProgress}`;
+      } else if (incremental.historicalDocumentsSaved) {
+        incremental.message = `${incremental.historicalDocumentsSaved} documento(s) histórico(s) salvo(s); ${historicalPending} histórico(s) pendente(s). ${documentBatchSummary} ${backfillProgress}`;
+      } else if (pendingTotal) {
+        incremental.message = `Nenhum evento novo; ${allEvents.length} evento(s) no histórico e ${incremental.documentsSaved.length} documento(s) salvo(s) nesta consulta. ${pendingTotal} anexo(s) pendente(s). ${documentBatchSummary} ${backfillProgress}`;
+      } else if (!incremental.historicalBackfillComplete) {
+        incremental.message = `Nenhum evento novo. ${backfillProgress}`;
+      } else {
+        incremental.message = `Nenhum evento novo desde o evento ${syncState.lastSeenEventNumber}.`;
+      }
+      if (!completeEventHistory) incremental.message = `A lista de eventos parece incompleta: ${allEvents.length} evento(s) lidos; o ponto de sincronização não foi avançado. ${documentBatchSummary}`.trim();
+      await this.persist();
 
       return {
         status: 'succeeded',
@@ -800,7 +781,12 @@ export class EprocBrowserSession {
     const directBytes = await directResponse.body();
     if (directBytes.length > maxDocumentBytes) throw Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
     const directContentType = (directHeaders['content-type'] ?? 'application/octet-stream').split(';')[0].trim().toLowerCase();
-    if (expectedType !== 'pdf') return { bytes: directBytes, contentType: directContentType };
+    if (expectedType !== 'pdf') {
+      if (new URL(directResponse.url()).hostname !== this.hostname || isCourtSystemPage(directBytes)) {
+        throw new Error(`O eproc devolveu uma tela de login ou de erro no lugar do documento (${summarizeNonPdfResponse(directBytes)}).`);
+      }
+      return { bytes: directBytes, contentType: directContentType };
+    }
     if (hasPdfSignature(directBytes)) return { bytes: directBytes, contentType: 'application/pdf' };
 
     return this.fetchPdfByProcessLink(target, referer, directContentType, directBytes, deadline);

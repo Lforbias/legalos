@@ -75,12 +75,23 @@ describe("DataJud: novas tentativas (servidor falso)", () => {
     expect(r.warning).toMatch(/apenas parte/);
   });
   it("lê todos os graus; classe e órgão vêm do registro com andamento mais recente", async () => {
-    steps = [ok([hit("G1", "Sentença", "2024-02-01T00:00:00Z", "1ª Vara"), hit("G2", "Acórdão", "2024-06-01T00:00:00Z", "3ª Câmara")])];
+    steps = [ok([hit("G1", "Sentença", "2024-02-01T00:00:00Z", "1ª Vara"), hit("G2", "Acórdão", "2024-06-01T00:00:00Z", "3ª Câmara")]), ok()];
     const r = await fetchDatajud(CNJ, "k", fast);
     expect(r.movements.map((m) => [m.name, m.complements[0]])).toEqual([["Sentença", "1º grau"], ["Acórdão", "2º grau"]]);
     expect(r).toMatchObject({ grau: "G2", orgaoJulgador: "3ª Câmara" });
     expect(r.instances).toHaveLength(2);
     expect(JSON.parse(calls[0]!.body).size).toBeGreaterThan(1);
+  });
+  it("com 2º grau consulta também o STJ e junta; se o STJ falhar, importa a origem e avisa", async () => {
+    const origem = ok([hit("G2", "Acórdão", "2024-06-01T00:00:00Z", "3ª Câmara")]);
+    steps = [origem, ok([hit("SUP", "Decisão", "2025-01-01T00:00:00Z", "3ª Turma")])];
+    const r = await fetchDatajud(CNJ, "k", fast);
+    expect(calls.map((c) => c.url)).toEqual(["/api_publica_tjsp/_search", "/api_publica_stj/_search"]);
+    expect(r.movements.map((m) => m.name)).toEqual(["Acórdão", "Decisão"]);
+    steps = [origem, { status: 401 }];
+    const falhou = await fetchDatajud(CNJ, "k", fast);
+    expect(falhou.movements).toHaveLength(1);
+    expect(falhou.warning).toMatch(/STJ falhou/);
   });
   it("o teste de conexão não usa o índice do TJSP", async () => {
     steps = [ok()];

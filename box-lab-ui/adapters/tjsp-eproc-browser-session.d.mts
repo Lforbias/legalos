@@ -9,6 +9,8 @@ export type EprocSessionOptions = {
   saveDocument?: (documentKey: string, bytes: Buffer) => Promise<void>;
 };
 
+export function isCourtSystemPage(bytes: Buffer): boolean;
+
 export class EprocBrowserSession {
   constructor(options: EprocSessionOptions);
   context: BrowserContext | null;

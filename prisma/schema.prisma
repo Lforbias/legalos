@@ -4750,6 +4750,12 @@ model PortalAccess {
   statusAt       DateTime? @map("status_at") @db.Timestamptz(3)
   lastLoginAt    DateTime? @map("last_login_at") @db.Timestamptz(3)
   lastSyncAt     DateTime? @map("last_sync_at") @db.Timestamptz(3)
+  /// Falhas seguidas de login ou coleta; zera quando a rodada termina bem.
+  failureCount   Int       @default(0) @map("failure_count")
+  /// Antes deste horário o robô não tenta de novo por conta própria (espera crescente).
+  nextAttemptAt  DateTime? @map("next_attempt_at") @db.Timestamptz(3)
+  /// Última leitura COMPLETA da lista de citações/intimações.
+  lastNoticesAt  DateTime? @map("last_notices_at") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 

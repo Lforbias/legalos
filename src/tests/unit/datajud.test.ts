@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { datajudAlias, movementKey, parseDatajudResponse } from "@/lib/datajud/client";
+import { datajudAlias, movementKey, newDatajudMovements, parseDatajudResponse } from "@/lib/datajud/client";
 import { computeCnjCheck } from "@/lib/validation/br-documents";
 
 const cnj = (segment: string, court: string) => {
@@ -34,6 +34,38 @@ describe("DataJud: interpretação da resposta", () => {
     expect(r.movements).toHaveLength(1);
     expect(r.movements[0]!.complements).toEqual(["sorteio"]);
     expect(movementKey(r.movements[0]!)).toBe(movementKey({ ...r.movements[0]! }));
+  });
+});
+
+describe("DataJud: mesmo código e horário", () => {
+  const mov = (...nomes: string[]) => ({ codigo: 85, nome: "Petição", dataHora: "2024-03-02T10:00:00.000Z", complementosTabelados: nomes.map((nome) => ({ nome })) });
+  const parse = (...sources: object[]) => parseDatajudResponse("tjsp", { hits: { hits: sources.map((_source) => ({ _source })) } });
+  const row = (n: ReturnType<typeof newDatajudMovements>) => n.map((x) => ({ externalKey: x.externalKey, description: x.movement.complements.join("; ") || null }));
+
+  it("complementos diferentes são andamentos diferentes; reimportar não duplica", () => {
+    const r = parse({ grau: "G1", movimentos: [mov("Contestação"), mov("Manifestação"), mov("Contestação")] });
+    const first = newDatajudMovements(r.movements, []);
+    expect(first).toHaveLength(2);
+    expect(first[0]!.externalKey).toBe(movementKey(r.movements[0]!));
+    expect(new Set(first.map((x) => x.externalKey)).size).toBe(2);
+    expect(newDatajudMovements(r.movements, row(first))).toEqual([]);
+  });
+
+  it("o que já estava gravado na chave antiga não volta; só o que tinha sido descartado entra", () => {
+    const r = parse({ grau: "G1", movimentos: [mov("Contestação"), mov("Manifestação")] }, { grau: "G2", movimentos: [] });
+    const legacy = [{ externalKey: movementKey(r.movements[0]!), description: "Manifestação" }];
+    const added = newDatajudMovements(r.movements, legacy);
+    expect(added.map((x) => x.movement.variant)).toEqual(["Contestação"]);
+    expect(newDatajudMovements(r.movements, [...legacy, ...row(added)])).toEqual([]);
+  });
+
+  it("um só andamento com texto alterado pelo CNJ não duplica", () => {
+    const r = parse({ grau: "G1", movimentos: [mov("Outro texto")] });
+    expect(newDatajudMovements(r.movements, [{ externalKey: movementKey(r.movements[0]!), description: "Petição" }])).toEqual([]);
+  });
+
+  it("guarda até quando a base do CNJ está atualizada", () => {
+    expect(parse({ grau: "G1", dataHoraUltimaAtualizacao: "2024-05-01T00:00:00.000Z", movimentos: [] }).instances![0]!.updatedAt).toBe("2024-05-01T00:00:00.000Z");
   });
 });
 

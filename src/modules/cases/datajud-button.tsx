@@ -47,6 +47,8 @@ export function CourtUpdatePanel({ caseId, initial, eproc, canSync, timeZone }: 
     return () => clearInterval(timer);
   }, [working, caseId, router]);
 
+  // o registro mais recente entre os graus; consultar hoje não significa que a base do CNJ esteja em dia
+  const baseAt = state?.instances.map((i) => i.updatedAt).filter((d): d is string => Boolean(d)).sort().at(-1);
   const when = (d: Date) => new Date(d).toLocaleString("pt-BR", { timeZone, dateStyle: "short", timeStyle: "short" });
   return (
     <>
@@ -67,7 +69,7 @@ export function CourtUpdatePanel({ caseId, initial, eproc, canSync, timeZone }: 
           }}
         >
           <RefreshCw className="h-4 w-4" aria-hidden />
-          {tjsp.running ? "Consultando TJSP/eproc…" : "Atualizar do tribunal"}
+          {tjsp.running ? "Consultando o eproc…" : "Atualizar do tribunal"}
         </Button>
       ) : null}
       <div className="order-last basis-full space-y-2 empty:hidden" data-testid="datajud-status">
@@ -76,7 +78,9 @@ export function CourtUpdatePanel({ caseId, initial, eproc, canSync, timeZone }: 
             <p className="text-xs text-muted" role="status">
               {working
                 ? "DataJud: consultando em segundo plano. O CNJ pode levar alguns minutos; você pode sair desta tela."
-                : `DataJud (automático): ${state.syncedAt ? `atualizado em ${when(state.syncedAt)}` : "ainda sem consulta concluída"}.`}
+                : `DataJud (automático): ${state.syncedAt ? `consultado em ${when(state.syncedAt)}` : "ainda sem consulta concluída"}.${
+                    !state.syncedAt || !state.instances.length ? "" : baseAt ? ` Base do CNJ atualizada até ${new Date(baseAt).toLocaleDateString("pt-BR", { timeZone })}.` : " O CNJ não informou até quando a base está atualizada."
+                  }`}
             </p>
             {error ? <Alert tone="error">{error}</Alert> : null}
             {!working && state.error ? (

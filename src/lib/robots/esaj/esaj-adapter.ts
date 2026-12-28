@@ -37,11 +37,13 @@ const descriptor: AdapterDescriptor = {
   label: "e-SAJ — via MNI 2.2.2",
   supportedAuthModes: ["PASSWORD"],
   capabilities: {
-    validateCredentials: true,
+    // sem endereço MNI confirmado, não há o que testar
+    validateCredentials: false,
     listNotices: false,
     getCase: false,
   },
-  supportedTargets: ESAJ_TARGETS,
+  // Só é anunciado como conectável o destino com endereço configurado (hoje nenhum).
+  supportedTargets: ESAJ_TARGETS.filter((t) => MNI_ENDPOINTS[`${t.courtCode}-${t.degree}`]),
 };
 
 function endpointKey(target: CourtTarget): string {

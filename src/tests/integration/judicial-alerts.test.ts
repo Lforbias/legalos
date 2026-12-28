@@ -52,6 +52,41 @@ describe("avisos judiciais: intimação ao responsável, falha de captura ao adm
     expect(alerts[0]!.title).toMatch(/TRT2/);
   });
 
+  it("rotina parada por um dia ainda avisa o que ficou para trás, sem repetir", async () => {
+    const before = await db.notification.count({ where: { organizationId: A.org.id, kind: "judicial.notice" } });
+    await db.courtNotice.create({ data: { organizationId: A.org.id, caseId, title: "Antiga", content: "y", receivedAt: new Date(), createdAt: new Date(Date.now() - 30 * 3600_000), contentHash: `h3-${Date.now()}`, sourceSystem: "pje" } });
+    await runJudicialAlerts(new Date());
+    await runJudicialAlerts(new Date());
+    expect(await db.notification.count({ where: { organizationId: A.org.id, kind: "judicial.notice" } })).toBe(before + 1);
+  });
+
+  it("acesso desligado pelo robô (conta bloqueada) continua avisando; desligado por uma pessoa não", async () => {
+    const mk = (target: string) => db.portalAccess.create({ data: { organizationId: A.org.id, userId: A.ctx.userId, system: "pje", target, label: `Bloqueio ${target}`, authMethod: "PASSWORD_OTP", secretEnc: "x", status: "NEEDS_ACTION", statusAt: new Date(), enabled: false } });
+    const blocked = await mk("trt4-1g");
+    await db.robotJob.create({ data: { organizationId: A.org.id, accessId: blocked.id, kind: "LOGIN_TEST", status: "WAITING_PERSON", summary: { code: "ACCOUNT_BLOCKED" } } });
+    await mk("trt9-1g");
+    await runJudicialAlerts(new Date());
+    const titles = (await db.notification.findMany({ where: { organizationId: A.org.id, kind: "judicial.capture_problem" } })).map((a) => a.title).join("|");
+    expect(titles).toContain("Acesso desligado pelo robô: Bloqueio trt4-1g");
+    expect(titles).not.toContain("trt9-1g");
+  });
+
+  it("monitores parados viram um só aviso; o de cliente tem limite maior", async () => {
+    const hAgo = (h: number) => new Date(Date.now() - h * 3600_000);
+    const client = await db.client.create({ data: { organizationId: A.org.id, name: "Cliente", type: "PERSON" } as never });
+    const mk = (label: string, oab: string, h: number, clientId?: string) => db.djenMonitor.create({ data: { organizationId: A.org.id, label, oabNumber: oab, oabUf: "SP", clientId, lastSuccessAt: hAgo(h), createdById: A.ctx.userId } });
+    await mk("OAB um", "1", 30);
+    await mk("OAB dois", "2", 30);
+    await mk("Cliente em dia", "3", 22, client.id);
+    await runJudicialAlerts(new Date());
+    await runJudicialAlerts(new Date());
+    const djen = await db.notification.findMany({ where: { organizationId: A.org.id, dedupeKey: { startsWith: "djen-stalled:" } } });
+    expect(djen).toHaveLength(1);
+    expect(djen[0]!.body).toContain("OAB dois");
+    expect(djen[0]!.body).not.toContain("Cliente em dia");
+    await db.djenMonitor.deleteMany({ where: { organizationId: A.org.id } });
+  });
+
   it("resumo diário junta intimações, prazos e problemas de captura", async () => {
     const tomorrow = new Date(Date.now() + 24 * 3600_000);
     await db.deadline.create({ data: { organizationId: A.org.id, caseId, title: "Manifestação", kind: "Manifestação", dueDate: tomorrow, responsibleId: lawyer.ctx.userId, createdById: A.ctx.userId } });

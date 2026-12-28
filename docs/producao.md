@@ -63,3 +63,4 @@ Esse erro vem da cifra (AES-GCM): o dado foi gravado com uma chave e está sendo
 - Se você ainda tem a chave antiga, volte com ela no `.env` e reinicie.
 - Se a chave antiga foi perdida, **o dado cifrado com ela não tem recuperação**: refaça só o item afetado (2FA: desative pelo banco/peça ao super-admin e ative de novo; certificado: revogue e envie de novo; conexão MNI: apague e cadastre de novo).
 - Nunca troque as chaves com dados já gravados sem antes exportá-los/recadastrá-los; guarde as chaves no gerenciador de senhas junto com o backup.
+- `scripts/server/rotate-secrets.sh keys` para o app e o robô por alguns minutos, recifra tudo e grava as chaves novas em um arquivo `.env.production.chaves-novas-<data>` antes de começar. Salve as chaves no gerenciador de senhas, confira com `check-keys` e só então apague o arquivo.

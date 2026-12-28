@@ -46,7 +46,7 @@ describe("e-SAJ: andamentos do TJSP pela consulta pública", () => {
       expect(ev.every((e) => e.externalKey?.startsWith("court:TJSP:ESAJ:h:"))).toBe(true);
       expect(ev.find((e) => e.title === "Andamento 12")?.description).toBe("Detalhe 12");
       const c = await db.case.findUniqueOrThrow({ where: { id } });
-      expect(c).toMatchObject({ court: "TJSP", courtSystem: "esaj" });
+      expect(c).toMatchObject({ court: "TJSP", courtSystem: null });
       expect(c.courtUnit).toMatch(/3ª Vara Cível/);
       expect(await state(id)).toMatchObject({ lastStatus: "OK", codigo: "C-N", claimedAt: null });
     }
@@ -81,5 +81,14 @@ describe("e-SAJ: andamentos do TJSP pela consulta pública", () => {
     const after = await state(ids.a);
     expect(after?.lastSyncAt).toBe(before?.lastSyncAt);
     expect(after?.claimedAt ?? null).toBeNull();
+  });
+
+  it("depois do bloqueio, o processo espera e não fica travando a fila", async () => {
+    const waiting = async () => (await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM eproc_case_sync_states WHERE organization_id = ANY(${mine()}::uuid[]) AND target = ${ESAJ_TARGET} AND (state->>'failureCount')::int = 1 AND (state->>'skipUntil')::timestamptz > now()`)[0]!.n;
+    expect(await waiting()).toBeGreaterThan(0);
+    const fake = fakeEsaj({}, { status: 429 });
+    await runEsajAll({ http: fake.http, pauseMs: 0, dueBefore: new Date(Date.now() + 60_000) });
+    // a rodada seguinte tenta outro processo (ou nenhum), nunca o mesmo que acabou de ser recusado
+    expect(fake.calls.length).toBeLessThanOrEqual(1);
   });
 });

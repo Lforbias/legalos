@@ -179,6 +179,8 @@ export async function esajCertificateLogin(client: EsajSessionClient, signer: Es
     if (landing.status !== 200) return { ok: false, code: "HTTP", message: `O portal do e-SAJ não abriu depois do login (HTTP ${landing.status}).` };
     return { ok: true, landing: landing.url };
   }
+  // erro do servidor não é recusa do certificado
+  if (posted.status >= 500) return { ok: false, code: "HTTP", message: `O e-SAJ está com erro no envio do login (HTTP ${posted.status}).` };
   const again = parseEsajLoginPage(posted.body, form.action);
   if (again?.twoFactor || /DuploFatorHabilitado\s*=\s*true/.test(posted.body)) {
     return { ok: false, code: "TWO_FACTOR", message: "O e-SAJ pediu o código de verificação enviado por e-mail; o robô não digita códigos." };

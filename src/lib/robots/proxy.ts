@@ -21,12 +21,29 @@ export function parseProxyUrl(raw: string | undefined | null): RobotProxy | null
   if (url.protocol === "socks5:" && (url.username || url.password)) throw new Error("ROBOT_PJE_PROXY inválido: o Chromium não aceita SOCKS5 com usuário e senha; use http://.");
   const host = url.hostname;
   const hostHint = host.length <= 6 ? "•••" : `${host.slice(0, 3)}•••${host.slice(-3)}`;
+  let username: string;
+  let password: string;
+  try {
+    username = decodeURIComponent(url.username);
+    password = decodeURIComponent(url.password);
+  } catch {
+    throw new Error("ROBOT_PJE_PROXY inválido: usuário ou senha com % solto; escreva %25 no lugar.");
+  }
   return {
     server: `${url.protocol}//${host}:${url.port}`,
-    ...(url.username ? { username: decodeURIComponent(url.username) } : {}),
-    ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
+    ...(username ? { username } : {}),
+    ...(password ? { password } : {}),
     hostHint,
   };
+}
+
+/** Igual a `parseProxyUrl`, sem lançar: quem usa decide o que fazer (o worker não pode cair por causa do proxy). */
+export function readProxyUrl(raw: string | undefined | null): { proxy: RobotProxy | null; error: string | null } {
+  try {
+    return { proxy: parseProxyUrl(raw), error: null };
+  } catch (e) {
+    return { proxy: null, error: e instanceof Error ? e.message : "ROBOT_PJE_PROXY inválido." };
+  }
 }
 
 /**

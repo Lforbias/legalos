@@ -5,7 +5,7 @@ import { DatajudError, type DatajudResult } from "@/lib/datajud/client";
 import { computeCnjCheck } from "@/lib/validation/br-documents";
 import { ForbiddenError, NotFoundError } from "@/lib/permissions/check";
 import { createImportBatch, processBatchStep } from "@/server/services/case-import.service";
-import { createCase } from "@/server/services/case.service";
+import { createCase, updateCase } from "@/server/services/case.service";
 import { datajudCaseState, requestDatajudSync, runDatajudJob, runDatajudRoutine, setOrgDatajudEnabled } from "@/server/services/datajud.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 
@@ -109,6 +109,35 @@ describe("DataJud automático (banco de testes; CNJ simulado)", () => {
     expect((await item()).syncStatus).toBe("PARTIAL");
     await routine(async () => result());
     expect(await item()).toMatchObject({ syncStatus: "OK", syncMessage: "1 andamento(s) novo(s) de 1." });
+  });
+
+  it("corrigir o número CNJ reinicia o estado da consulta", async () => {
+    const c = await make();
+    await routine(async () => result());
+    expect((await db.case.findUniqueOrThrow({ where: { id: c.id } })).datajudSyncedAt).not.toBeNull();
+    await updateCase(A.ctx, c.id, { ...caseBase, number: mkCnj("3888888") } as Parameters<typeof updateCase>[2]);
+    expect(await state(c.id)).toBeNull();
+    expect(await db.case.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ datajudSyncedAt: null, datajudClass: null });
+  });
+
+  it("reveza entre escritórios e revalida o processo ao reservar", async () => {
+    await routine(async () => result());
+    await routine(async () => result(), B.org.id);
+    const a1 = await make();
+    const a2 = await make();
+    const b1 = await make({}, B);
+    const seen: string[] = [];
+    await runDatajudRoutine({ concurrency: 1, limit: 500, fetcher: async (cnj) => { seen.push(cnj); return result(); } });
+    const pos = async (id: string) => seen.indexOf((await db.case.findUniqueOrThrow({ where: { id } })).number!);
+    // o 1º de cada escritório vem antes do 2º de qualquer um
+    expect(await pos(a1.id)).toBeGreaterThanOrEqual(0);
+    expect(await pos(b1.id)).toBeGreaterThanOrEqual(0);
+    expect(await pos(b1.id)).toBeLessThan(await pos(a2.id));
+    // encerrado depois de escolhido (sem pedido da tela): não é consultado
+    const fechado = await make({ status: "CLOSED" });
+    let called = false;
+    expect(await runDatajudJob(A.org.id, fechado.id, async () => ((called = true), result()))).toBe("BUSY");
+    expect(called).toBe(false);
   });
 
   it("rota do agendador exige o segredo e registra a execução", async () => {

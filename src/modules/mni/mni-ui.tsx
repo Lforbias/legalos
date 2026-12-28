@@ -109,7 +109,7 @@ export function ConnectionList({ items }: { items: ConnectionView[] }) {
                 run(async () => {
                   const r = await syncAvisosAction(c.id);
                   if (!r.ok || !r.data) setMsg({ tone: "error", text: r.message ?? "Não foi possível sincronizar." });
-                  else setMsg({ tone: "success", text: `${r.data.found} ${plural(r.data.found, "aviso pendente", "avisos pendentes")} no tribunal: ${r.data.imported} ${plural(r.data.imported, "importado", "importados")} para a caixa de entrada, ${r.data.alreadyKnown} já conhecido(s). O teor não foi aberto.` });
+                  else setMsg({ tone: r.data.unidentified ? "error" : "success", text: `${r.data.unidentified ? `ATENÇÃO: ${r.data.unidentified} aviso(s) sem identificação não foram importados. Confira no tribunal. ` : ""}${r.data.found} ${plural(r.data.found, "aviso pendente", "avisos pendentes")} no tribunal: ${r.data.imported} ${plural(r.data.imported, "importado", "importados")} para a caixa de entrada, ${r.data.alreadyKnown} já conhecido(s). O teor não foi aberto.` });
                   router.refresh();
                 })
               }
@@ -245,7 +245,8 @@ export function MniConsultButton({ caseId, label }: { caseId: string; label: str
           start(async () => {
             const r = await consultCaseMniAction(caseId);
             if (!r.ok || !r.data) return setMsg({ tone: "error", text: r.message ?? "Não foi possível consultar o tribunal." });
-            setMsg({ tone: "success", text: `Tribunal consultado (${label}): ${r.data.imported} ${plural(r.data.imported, "novo movimento", "novos movimentos")} de ${r.data.total}.` });
+            const notes = [r.data.skippedSecret ? `${r.data.skippedSecret} movimento(s) sigiloso(s) não importado(s).` : "", r.data.warnings ? `ATENÇÃO, consulta incompleta: ${r.data.warnings.join(" ")}` : ""].filter(Boolean).join(" ");
+            setMsg({ tone: r.data.warnings ? "error" : "success", text: `Tribunal consultado (${label}): ${r.data.imported} ${plural(r.data.imported, "novo movimento", "novos movimentos")} de ${r.data.total}.${notes ? ` ${notes}` : ""}` });
             router.refresh();
           })
         }

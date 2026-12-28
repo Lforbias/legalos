@@ -12,6 +12,7 @@ import { addNote, assignConversation, getMessageMedia, linkClient, listConversat
 import { handleWebhook, verifyChallenge, WhatsappWebhookAuthError } from "@/server/services/whatsapp-webhook.service";
 import { APP_SECRET, inbound, startFakeWhatsapp, statusEvent, WA_TOKEN } from "./fake-whatsapp";
 import { addMember, META, makeOrgWithOwner } from "./helpers";
+import { clearSealedLeftovers } from "./sealed-leftovers";
 
 const fake = startFakeWhatsapp();
 const saved = { ...process.env };
@@ -326,9 +327,7 @@ describe("atendimento por WhatsApp (Meta simulada)", () => {
 
   it("troca de chave do cofre re-cifra o token do WhatsApp e a conexão continua funcionando", async () => {
     const oldK = Buffer.alloc(32, 7);
-    await db.courtConnection.deleteMany(); // sobras de outros arquivos de teste, cifradas com outras chaves
-    await db.certificate.deleteMany();
-    await db.feeItauPixConfig.deleteMany();
+    await clearSealedLeftovers([A.org.id, B.org.id]); // sobras de outros arquivos de teste, cifradas com outras chaves
     const newK = Buffer.alloc(32, 8);
     const rep = await rotateKeys(db, { cert: { old: oldK, next: newK } }, { apply: true });
     expect(rep.cert?.whatsapp).toBeGreaterThanOrEqual(1);

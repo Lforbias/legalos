@@ -6,7 +6,7 @@ import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
-import { testCertificateTlsAction, restrictCertificateAction, authorizeCertificateUserAction, revokeCertificateAction, unauthorizeCertificateUserAction, enableCertificateSigningAction, setCertificateSignerAction, authorizeBoxV3CertificateUserAction, unauthorizeBoxV3CertificateUserAction } from "./actions";
+import { testCertificateTlsAction, restrictCertificateAction, authorizeCertificateUserAction, revokeCertificateAction, revokePortalCertificateAction, unauthorizeCertificateUserAction, enableCertificateSigningAction, setCertificateSignerAction, authorizeBoxV3CertificateUserAction, unauthorizeBoxV3CertificateUserAction } from "./actions";
 
 export function UploadCertificateForm({ members }: { members: { id: string; name: string }[] }) {
   const router = useRouter();
@@ -76,7 +76,7 @@ export function UploadCertificateForm({ members }: { members: { id: string; name
   );
 }
 
-export function RevokeCertificateButton({ id }: { id: string }) {
+export function RevokeCertificateButton({ id, surface = "legacy" }: { id: string; surface?: "legacy" | "portal" }) {
   const confirm = useConfirm();
   const router = useRouter();
   const [error, setError] = React.useState<string | null>(null);
@@ -91,7 +91,7 @@ export function RevokeCertificateButton({ id }: { id: string }) {
         onClick={async () => {
           if (!(await confirm.ask("Revogar o certificado?", "Revogar certificado", "Revogar apaga o certificado cifrado do cofre. Esta ação não pode ser desfeita."))) return;
           start(async () => {
-            const r = await revokeCertificateAction(id);
+            const r = surface === "portal" ? await revokePortalCertificateAction(id) : await revokeCertificateAction(id);
             if (!r.ok) setError(r.message ?? "Não foi possível revogar.");
             else router.refresh();
           });

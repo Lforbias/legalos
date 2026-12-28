@@ -6,6 +6,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { authorizeCertificateUser, revokeCertificate, unauthorizeCertificateUser } from "@/server/services/certificate.service";
 import { requireTenant } from "@/server/session";
+import { forgetCertificateSessions, revokePortalCertificate } from "@/server/services/portal-access.service";
 import { boxV3PreviewEnabled } from "@/lib/box-v3-preview";
 import { NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { MAX_PFX_BYTES, uploadCertificate } from "@/server/services/certificate.service";
@@ -19,7 +20,18 @@ export async function revokeCertificateAction(id: string): Promise<ActionState> 
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await revokeCertificate(ctx, parse(uuidSchema, id));
+    await forgetCertificateSessions(ctx.organizationId, parse(uuidSchema, id));
     revalidatePath("/certificados");
+    return undefined;
+  });
+}
+
+/** Certificados dos portais dos tribunais: revoga, apaga as sessões abertas e marca os acessos para atualizar. */
+export async function revokePortalCertificateAction(id: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await revokePortalCertificate(ctx, parse(uuidSchema, id));
+    revalidatePath("/escritorio/juridico/fontes");
     return undefined;
   });
 }
@@ -77,6 +89,7 @@ export async function revokeBoxV3CertificateAction(id: string): Promise<ActionSt
   return runAction(async () => {
     const { ctx } = await requireBoxV3Tenant();
     await revokeCertificate(ctx, parse(uuidSchema, id), "v3");
+    await forgetCertificateSessions(ctx.organizationId, parse(uuidSchema, id));
     revalidatePath("/box-v3/configuracoes");
     return undefined;
   });

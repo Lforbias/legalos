@@ -1,7 +1,7 @@
 import { cnjFromDigits, kindFromSource, KIND_LABEL } from "@/lib/judicial/communication";
 import { getConnector } from "@/lib/judicial/catalog";
-import type { NormalizedCommunication, NoticeQuery, NoticeSourceAdapter, OperationFailure } from "@/lib/judicial/contracts";
-import { checkDjenAvailability, defaultHttp, DjenError, fetchDjenPage, type DjenHttp, type DjenItem } from "./client";
+import type { NormalizedCommunication, NoticePage, NoticeQuery, NoticeSourceAdapter, OperationFailure, OperationResult } from "@/lib/judicial/contracts";
+import { checkDjenAvailability, defaultHttp, DjenError, fetchDjenPage, type DjenHttp, type DjenItem, type DjenRef } from "./client";
 
 /** Item do DJEN → comunicação normalizada. A origem é SEMPRE publicação do DJEN (nunca intimação privada). */
 export function normalizeDjenItem(it: DjenItem): NormalizedCommunication {
@@ -31,8 +31,12 @@ const fail = (e: unknown): OperationFailure => {
   return { ok: false, code: "INTERNAL", message: "Falha inesperada ao consultar o DJEN.", retryable: true };
 };
 
+/** Além do contrato comum, o DJEN informa quais itens não leu e se a fonte pediu para ir devagar. */
+type DjenNoticePage = OperationResult<NoticePage & { skippedRefs: DjenRef[]; throttled: boolean }>;
+export type DjenNoticeAdapter = Omit<NoticeSourceAdapter, "listNotices"> & { listNotices(q: NoticeQuery): Promise<DjenNoticePage> };
+
 /** Adaptador do DJEN no contrato do motor. Só implementa o que o catálogo declara: checkAvailability e listNotices. */
-export function createDjenAdapter(http: DjenHttp = defaultHttp, opts: { pauseMs?: number } = {}): NoticeSourceAdapter {
+export function createDjenAdapter(http: DjenHttp = defaultHttp, opts: { pauseMs?: number } = {}): DjenNoticeAdapter {
   const descriptor = getConnector("djen")!;
   return {
     descriptor,
@@ -50,7 +54,7 @@ export function createDjenAdapter(http: DjenHttp = defaultHttp, opts: { pauseMs?
       try {
         const who = q.text ? { texto: q.text } : { numeroOab: q.oabNumber, ufOab: q.oabUf };
         const p = await fetchDjenPage({ ...who, inicio: q.from, fim: q.to, ...(q.courtCode ? { siglaTribunal: q.courtCode } : {}) }, q.page, http, { pauseMs: opts.pauseMs, pageSize: q.pageSize });
-        return { ok: true, items: p.items.map(normalizeDjenItem), unparsed: p.skipped, rawCount: p.rawCount, reportedTotal: p.reportedTotal, hasMore: p.hasMore };
+        return { ok: true, items: p.items.map(normalizeDjenItem), unparsed: p.skipped, skippedRefs: p.skippedRefs, throttled: p.throttled, rawCount: p.rawCount, reportedTotal: p.reportedTotal, hasMore: p.hasMore };
       } catch (e) {
         return fail(e);
       }

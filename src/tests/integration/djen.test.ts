@@ -73,7 +73,7 @@ describe("monitoramento do DJEN (Etapa 2a) — respostas SIMULADAS só nos teste
     const q = (u: string) => new URL(u).searchParams;
     const span = (u: string) => (Date.parse(q(u).get("dataDisponibilizacaoFim")!) - Date.parse(q(u).get("dataDisponibilizacaoInicio")!)) / 86400000;
     expect(span(urls[0]!)).toBe(7);
-    expect(span(urls[1]!)).toBe(2);
+    expect(span(urls[1]!)).toBe(7);
     const before = (await db.djenMonitor.findUniqueOrThrow({ where: { id: monId } })).lastWindowEnd;
     await expect(syncDjen(A.ctx, monId, { http: async () => ({ status: 403, body: "" }), pauseMs: 0 })).rejects.toBeInstanceOf(ConflictError);
     const after = await db.djenMonitor.findUniqueOrThrow({ where: { id: monId } });

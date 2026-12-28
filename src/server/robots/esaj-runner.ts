@@ -12,7 +12,12 @@ import { effectiveCredential } from "@/server/services/portal-access.service";
 import { resolveTenantContext } from "@/server/services/tenant.service";
 
 type Level = "INFO" | "SUCCESS" | "WARN" | "ERROR";
-type EsajJob = { id: string; kind: string; access: { id: string; organizationId: string; userId: string; enabled: boolean; system: string; target: string; secretEnc: string; certificateId: string | null; authMethod: string; identity: { secretEnc: string; certificateId: string | null; authMethod: string } | null } };
+const MAX_ATTEMPTS = 3;
+
+/** Falha de rede ou de tempo do próprio fetch (não é resposta do tribunal). */
+const isNetworkError = (e: unknown) => e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError" || /fetch failed|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|terminated|socket/i.test(e.message));
+
+type EsajJob = { id: string; kind: string; attempts: number; access: { id: string; organizationId: string; userId: string; enabled: boolean; system: string; target: string; secretEnc: string; certificateId: string | null; authMethod: string; identity: { secretEnc: string; certificateId: string | null; authMethod: string } | null } };
 
 export async function runEsajJob(args: {
   job: EsajJob;
@@ -28,6 +33,18 @@ export async function runEsajJob(args: {
     await db.portalAccess.update({ where: { id: access.id }, data: { status, statusMessage: msg, statusAt: now() } });
     await audit({ action: "portal_access.login_fail", organizationId: access.organizationId, userId: access.userId, resourceType: "portal_access", resourceId: access.id, metadata: { system: access.system, target: access.target, kind: job.kind, code }, result: "FAILURE" });
     return { status: "FAILED" };
+  };
+
+  /** Falha transitória: tenta de novo (cabe na validade do pedido); só depois de 3 tentativas vira erro. */
+  const transient = async (msg: string, code: string) => {
+    const retry = job.attempts < MAX_ATTEMPTS;
+    const wait = 2 ** Math.max(1, job.attempts) * 60_000; // 2 min, 4 min
+    const nextAttemptAt = new Date(now().getTime() + wait);
+    const message = `${msg} ${retry ? "Nova tentativa automática em instantes." : "Use \"Testar acesso\" mais tarde."}`.slice(0, 400);
+    if (retry) await db.robotJob.update({ where: { id: job.id }, data: { runAfter: nextAttemptAt } });
+    await finishJob(retry ? "QUEUED" : "FAILED", message, { code });
+    await db.portalAccess.update({ where: { id: access.id }, data: { status: retry ? "CONNECTING" : "ERROR", statusMessage: message, statusAt: now(), failureCount: { increment: 1 }, nextAttemptAt: retry ? nextAttemptAt : null } });
+    return { status: retry ? "QUEUED" : "FAILED" };
   };
 
   if (job.kind !== "LOGIN_TEST") return needsAction("No e-SAJ, por enquanto, o robô só testa o login.", "UNSUPPORTED", "ERROR");
@@ -47,11 +64,7 @@ export async function runEsajJob(args: {
     const r = await esajCertificateLogin(client, signer);
     if (!r.ok) {
       await recordProgress(r.message, "WARN");
-      if (r.code === "BLOCKED" || r.code === "HTTP") {
-        await finishJob("FAILED", r.message, { code: r.code });
-        await db.portalAccess.update({ where: { id: access.id }, data: { status: "ERROR", statusMessage: r.message, statusAt: now() } });
-        return { status: "FAILED" };
-      }
+      if (r.code === "BLOCKED" || r.code === "HTTP") return transient(r.message, r.code);
       return needsAction(r.message, r.code);
     }
     const alive = await esajSessionAlive(client);
@@ -59,11 +72,12 @@ export async function runEsajJob(args: {
     await recordProgress(msg, alive ? "SUCCESS" : "WARN");
     if (!alive) return needsAction(msg, "SESSION_NOT_CONFIRMED", "ERROR");
     await finishJob("DONE", msg, { code: "OK" });
-    await db.portalAccess.update({ where: { id: access.id }, data: { status: "CONNECTED", statusMessage: msg, statusAt: now(), lastLoginAt: now() } });
+    await db.portalAccess.update({ where: { id: access.id }, data: { status: "CONNECTED", statusMessage: msg, statusAt: now(), lastLoginAt: now(), failureCount: 0, nextAttemptAt: null } });
     await audit({ action: "portal_access.login_ok", organizationId: access.organizationId, userId: access.userId, resourceType: "portal_access", resourceId: access.id, metadata: { system: access.system, target: access.target, kind: job.kind, code: "OK" }, result: "SUCCESS" });
     return { status: "DONE" };
   } catch (e) {
     const msg = e instanceof Error ? e.message.slice(0, 300) : "Falha no login do e-SAJ.";
+    if (isNetworkError(e)) return transient("Não foi possível falar com o e-SAJ agora (rede ou demora).", "NETWORK");
     return needsAction(msg, "INTERNAL", "ERROR");
   } finally {
     material?.pfx.fill(0);

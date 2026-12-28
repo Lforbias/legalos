@@ -54,6 +54,7 @@ export function SituationBanner({ linkage, coverage, env, steps }: { linkage: Li
   const problems = sourcesNumbers(linkage, env).problems.length;
   const [bad, text] = linkage.workerStalled ? [true, "Atenção: a busca automática está parada. Avise o suporte."]
     : coverage.uncoveredTotal ? [true, `Atenção: ${coverage.uncoveredTotal} ${plural(coverage.uncoveredTotal, "processo", "processos")} sem nenhuma fonte.`]
+      : coverage.withoutNumberTotal ? [true, `Atenção: ${coverage.withoutNumberTotal} ${plural(coverage.withoutNumberTotal, "processo", "processos")} sem número válido.`]
       : pending ? [true, `${pending === 1 ? "Falta 1 passo" : `Faltam ${pending} passos`} para o LegalOS buscar seus processos.`]
         : !coverage.total ? [false, "Ainda não há processos com número. Cadastre um processo para começar."]
           : coverage.djenStalled.length ? [true, "Atenção: há monitoramento do Diário parado."]
@@ -105,6 +106,7 @@ export function SourcesAttention({ linkage, coverage, env, timezone }: { linkage
   if (!coverage.djenMonitors) todos.push({ tone: "warn", title: "Diário de Justiça sem monitoramento", detail: "Cadastre a OAB de cada advogado: é a rede de segurança que cobre todos os tribunais.", href: "/integracoes", cta: "Cadastrar OAB" });
   else if (coverage.djenStalled.length) todos.push({ tone: "bad", title: "Diário de Justiça sem rodar há mais de 36 h", detail: `Parado: ${coverage.djenStalled.join(", ")}. As publicações podem não estar chegando.`, href: "/integracoes", cta: "Ver Diário" });
   if (coverage.djenPending.length) todos.push({ tone: "warn", title: "Diário de Justiça aguardando primeira busca", detail: `Ainda não rodou: ${coverage.djenPending.join(", ")}. Até lá, ele não cobre processos.`, href: "/integracoes", cta: "Ver Diário" });
+  if (coverage.withoutNumberTotal) todos.push({ tone: "warn", title: `${coverage.withoutNumberTotal} ${plural(coverage.withoutNumberTotal, "processo", "processos")} sem número válido`, detail: `Sem o número correto o tribunal não é consultado: ${coverage.withoutNumber.slice(0, 5).map((c) => c.title).join("; ")}${coverage.withoutNumberTotal > 5 ? "…" : ""}`, href: "/processos", cta: "Ver processos" });
   const { problems } = sourcesNumbers(linkage, env);
   for (const { court, status } of problems.sort((a, b) => Number(b.status.tone === "danger") - Number(a.status.tone === "danger"))) {
     todos.push({ tone: status.tone === "danger" ? "bad" : "warn", title: `${court.court}: ${status.badge}`, detail: status.text, href: `${BASE}?aba=tribunais#${court.court}`, cta: "Resolver" });

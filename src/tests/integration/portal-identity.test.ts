@@ -5,7 +5,7 @@ import { openBytes } from "@/lib/security/pfx";
 import { totpCode, totpStep } from "@/lib/security/totp";
 import type { LoginOutcome } from "@/lib/robots/pje/login";
 import { claimNextJob, runJob, type RobotDeps } from "@/server/robots/pje-runner";
-import { connectPje, deletePortalAccess, enablePjeTarget, getMyPjeIdentity, listMyPortalAccesses } from "@/server/services/portal-access.service";
+import { connectPje, deletePortalAccess, enablePjeTarget, getMyPjeIdentity, listMyPortalAccesses, revokePortalCertificate } from "@/server/services/portal-access.service";
 import { uploadCertificate } from "@/server/services/certificate.service";
 import { confirmEnrollment, startEnrollment } from "@/server/services/mfa.service";
 import { makeTestPfx } from "../fixtures/make-pfx";
@@ -75,6 +75,7 @@ describe("credencial única do PJe (um cadastro, vários tribunais)", () => {
     // cópia velha e quebrada no acesso: se o robô lesse dela, falharia ao abrir o cofre
     await db.portalAccess.update({ where: { id: trt2.id }, data: { secretEnc: "lixo", certificateId: null } });
     await db.robotJob.updateMany({ where: { organizationId: a.org.id, status: "QUEUED", accessId: { not: trt2.id } }, data: { status: "DONE" } });
+    await db.robotJob.updateMany({ where: { accessId: trt2.id, status: "QUEUED" }, data: { runAfter: new Date() } }); // o reteste fica espaçado na fila
     let usedOtp: string | null = null;
     const deps: RobotDeps = {
       openPage: async () => ({ page: {} as Page, close: async () => undefined }),
@@ -135,6 +136,20 @@ describe("credencial única do PJe (um cadastro, vários tribunais)", () => {
     expect(rows.every((r) => r.identityId === id)).toBe(true);
     const secret = JSON.parse(openBytes(rows[0]!.secretEnc, key()).toString("utf8")) as { otpSecret: string };
     expect(secret.otpSecret).toBe(otp);
+  });
+
+  it("salvar a credencial destrava os outros tribunais e apaga a sessão antiga", async () => {
+    await db.robotJob.deleteMany({ where: { organizationId: a.org.id } });
+    const other = await db.portalAccess.findFirstOrThrow({ where: { organizationId: a.org.id, userId: a.owner.id, target: "trt2-1g" } });
+    await db.portalAccess.update({ where: { id: other.id }, data: { status: "NEEDS_ACTION", failureCount: 5, nextAttemptAt: new Date(Date.now() + 3_600_000) } });
+    await db.portalSession.create({ data: { accessId: other.id, organizationId: a.org.id, cookiesEnc: "velha", loggedInAt: new Date(), expiresAt: new Date(Date.now() + 3_600_000) } });
+    await connectPje(a.ctx, { targets: ["trt15-1g"], certificateId: certB, otp }, "evolution");
+    expect(await db.portalAccess.findUniqueOrThrow({ where: { id: other.id } })).toMatchObject({ status: "CONNECTING", failureCount: 0, nextAttemptAt: null });
+    expect(await db.portalSession.count({ where: { accessId: other.id } })).toBe(0);
+    expect(await db.robotJob.count({ where: { accessId: other.id, kind: "LOGIN_TEST", status: "QUEUED" } })).toBe(1);
+    await revokePortalCertificate(a.ctx, certB);
+    expect(await db.portalAccess.findUniqueOrThrow({ where: { id: other.id } })).toMatchObject({ status: "NEEDS_ACTION" });
+    expect(await db.robotJob.count({ where: { organizationId: a.org.id, status: "QUEUED" } })).toBe(0);
   });
 
   it("remover o último tribunal apaga a credencial; antes disso ela continua", async () => {

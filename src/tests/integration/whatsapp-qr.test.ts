@@ -13,6 +13,7 @@ import { connectQr, disconnectQr, getQrStatus, requestOlderFromPhone, restartQr,
 import { listConversations, listConversationsAwaitingReply, openConversation, readOlderMessages, sendFile, sendMessage, sendTemplateMessage } from "@/server/services/whatsapp.service";
 import { APP_SECRET, startFakeWhatsapp, WA_TOKEN } from "./fake-whatsapp";
 import { META, makeOrgWithOwner } from "./helpers";
+import { clearSealedLeftovers } from "./sealed-leftovers";
 
 const fake = startFakeWhatsapp();
 const saved = { ...process.env };
@@ -242,9 +243,7 @@ describe("atendimento por WhatsApp — conexão por QR-Code (driver FALSO)", () 
     const key = Buffer.alloc(32, 7);
     await db.whatsappQrAuth.upsert({ where: { accountId_key: { accountId, key: "creds" } }, create: { accountId, key: "creds", valueEnc: sealBytes(Buffer.from("segredo-da-sessao"), key) }, update: { valueEnc: sealBytes(Buffer.from("segredo-da-sessao"), key) } });
     // A troca de chave é global: tira sobras de outros arquivos de teste, cifradas com outras chaves.
-    await db.courtConnection.deleteMany();
-    await db.certificate.deleteMany();
-    await db.feeItauPixConfig.deleteMany();
+    await clearSealedLeftovers([A.org.id]);
     const newK = Buffer.alloc(32, 8);
     const rep = await rotateKeys(db, { cert: { old: key, next: newK } }, { apply: true });
     expect(rep.cert?.whatsapp).toBeGreaterThanOrEqual(1);

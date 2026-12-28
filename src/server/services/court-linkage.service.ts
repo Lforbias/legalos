@@ -1,6 +1,8 @@
 import { ESAJ_SYSTEM } from "@/lib/evolution-judicial-login";
 import { REGIONAL_CONNECTOR_COURTS } from "@/lib/judicial/court-catalog";
 import { db } from "@/lib/db/client";
+import { evolutionJudicialLoginEnabled } from "@/lib/evolution-judicial-login";
+import { lastRobotHeartbeat, ROBOT_DEAD_MS } from "@/server/job-runs";
 import { UFS } from "@/lib/mni/tribunals";
 import { EPROC_CASE_SYNC_COURTS, EPROC_PORTAL_TARGETS } from "@/lib/robots/eproc/targets";
 import { isKzTarget } from "@/lib/robots/pje/kz-api";
@@ -56,8 +58,10 @@ export type LinkCourtRow = {
   syncedRecently: number;
   failed: number;
   never: number;
-  /** Processos buscados alguma vez, mas sem atualização há mais de 7 dias. */
+  /** Processos buscados alguma vez, mas sem atualização há mais de `staleDays`. */
   stale: number;
+  /** Quantos dias sem busca fazem o dado contar como parado neste tribunal. */
+  staleDays?: number;
   automation: CourtAutomation;
   /** Há teste de login ou importação em andamento. */
   inProgress: boolean;
@@ -70,6 +74,8 @@ export type LinkCourtRow = {
 export type LinkageOverview = { totals: { cases: number; withCnj: number; covered: number; synced: number; failed: number; never: number; withoutConnector: number }; courts: LinkCourtRow[]; workerStalled: boolean };
 
 const RECENT_MS = 7 * 24 * 3600_000;
+/** Onde o robô busca sozinho todo dia (PJe com acervo e eproc), 3 dias sem busca já é dado parado. */
+const AUTO_STALE_DAYS = 3;
 const STALL_MS = 15 * 60_000;
 
 /** Traduz a mensagem técnica do robô para o motivo que o escritório entende. */
@@ -112,17 +118,14 @@ const accessCourt = (a: { system: string; target: string }) =>
     : a.system === ESAJ_SYSTEM ? "TJSP"
       : EPROC_PORTAL_TARGETS.find((t) => t.key === a.target)?.courtCode ?? a.target.split("-")[0]!.toUpperCase();
 
-/** Última busca bem-sucedida por processo: recibos que não falharam e leituras do e-SAJ sem novidade (que não geram recibo). */
+/** A consulta pública do e-SAJ é só complementar: sozinha não conta como processo sincronizado nem coberto. */
+const ESAJ_SOURCE = "TJSP:ESAJ";
+
+/** Última busca bem-sucedida por processo: recibos que não falharam (sem os do e-SAJ). */
 async function lastGoodSync(organizationId: string, caseIds: string[] | null): Promise<Map<string, Date>> {
-  const [syncs, esaj] = await Promise.all([
-    db.courtSync.groupBy({ by: ["caseId"], where: { organizationId, status: { not: "failed" }, ...(caseIds ? { caseId: { in: caseIds } } : {}) }, _max: { retrievedAt: true } }),
-    db.$queryRaw<{ case_id: string; at: Date }[]>`
-      SELECT case_id, (state->>'lastSyncAt')::timestamptz AS at FROM eproc_case_sync_states
-      WHERE organization_id = ${organizationId}::uuid AND target = 'esaj-tjsp-1g' AND state->>'lastStatus' = 'OK' AND state->>'lastSyncAt' IS NOT NULL`,
-  ]);
+  const syncs = await db.courtSync.groupBy({ by: ["caseId"], where: { organizationId, status: { not: "failed" }, source: { not: ESAJ_SOURCE }, ...(caseIds ? { caseId: { in: caseIds } } : {}) }, _max: { retrievedAt: true } });
   const out = new Map<string, Date>();
   for (const s of syncs) if (s._max.retrievedAt) out.set(s.caseId, s._max.retrievedAt);
-  for (const e of esaj) if ((!caseIds || caseIds.includes(e.case_id)) && !(out.get(e.case_id)! >= e.at)) out.set(e.case_id, e.at);
   return out;
 }
 
@@ -136,7 +139,7 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
     db.case.findMany({ where: { organizationId: org, deletedAt: null, status: { notIn: ["CLOSED", "ARCHIVED"] }, ...caseVisibility(ctx) }, select: { id: true, number: true, title: true, courtMonitoring: true } }),
     db.portalAccess.findMany({ where: { organizationId: org }, select: { id: true, label: true, system: true, target: true, enabled: true, status: true, statusMessage: true, lastLoginAt: true, lastSyncAt: true, userId: true, user: { select: { name: true } } } }),
     lastGoodSync(org, null),
-    db.courtSync.findMany({ where: { organizationId: org }, orderBy: { retrievedAt: "desc" }, distinct: ["caseId"], select: { caseId: true, status: true, retrievedAt: true } }),
+    db.courtSync.findMany({ where: { organizationId: org, source: { not: ESAJ_SOURCE } }, orderBy: { retrievedAt: "desc" }, distinct: ["caseId"], select: { caseId: true, status: true, retrievedAt: true } }),
     // o último trabalho de CADA acesso (um limite global escondia as falhas de quem roda menos)
     db.$queryRaw<LastJob[]>`
       SELECT DISTINCT ON (access_id) access_id AS "accessId", kind, status, message, summary->>'caseId' AS "caseId",
@@ -163,7 +166,9 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
     }
   }
   const lastJobOf = new Map(lastJobs.map((j) => [j.accessId, j]));
-  let workerStalled = false;
+  // robô sem sinal de vida (só importa para quem tem acesso ligado)
+  const beat = evolutionJudicialLoginEnabled(org) && accesses.some((a) => a.enabled) ? await lastRobotHeartbeat() : null;
+  let workerStalled = Boolean(beat && now.getTime() - beat.getTime() > ROBOT_DEAD_MS);
 
   const byCourt = new Map<string, typeof cases>();
   let withCnj = 0;
@@ -175,7 +180,6 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
   }
   for (const a of accesses) if (!byCourt.has(accessCourt(a))) byCourt.set(accessCourt(a), []);
 
-  const recentCut = now.getTime() - RECENT_MS;
   const hours = (ms: number) => (ms < 3600_000 ? `${Math.max(1, Math.round(ms / 60_000))} min` : `${Math.round(ms / 3600_000)} h`);
   const queuedFor = (j: LastJob) => (j.status === "QUEUED" && j.runAfter.getTime() < now.getTime() ? now.getTime() - j.runAfter.getTime() : null);
 
@@ -185,6 +189,9 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
     const automation: CourtAutomation = !connectors.length ? "none"
       : connectors.some((x) => x.system === "pje" && isKzTarget(x.key)) ? "acervo"
         : connectors.some((x) => x.system === "eproc") && EPROC_CASE_SYNC_COURTS.has(court) ? "eproc" : "login";
+    const staleDays = automation === "acervo" || automation === "eproc" ? AUTO_STALE_DAYS : RECENT_MS / 86_400_000;
+    const recentCut = now.getTime() - staleDays * 86_400_000;
+    let lastGood: Date | null = null;
     const acc = accesses.filter((a) => accessCourt(a) === court);
     const monitored = list.filter((c) => c.courtMonitoring);
     let synced = 0, syncedRecently = 0, failed = 0, never = 0, stale = 0;
@@ -197,6 +204,7 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
       if (receipt?.status === "failed" && !(at && at.at > receipt.retrievedAt.toISOString()) && !(good && good > receipt.retrievedAt)) at = { at: receipt.retrievedAt.toISOString(), ok: false, reason: "A última sincronização falhou." };
       const isFailed = Boolean(at && !at.ok && !(good && good.toISOString() > at.at));
       const isStale = Boolean(good && good.getTime() < recentCut);
+      if (good && !(lastGood && lastGood >= good)) lastGood = good;
       if (good) { synced++; if (!isStale) syncedRecently++; }
       if (isFailed) failed++;
       else if (isStale) stale++;
@@ -226,6 +234,8 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
       : automation === "eproc" ? "A busca automática roda uma vez por dia neste tribunal."
         : "Neste tribunal o robô só confirma o login; acompanhe os processos pelo Diário.";
 
+    const since = lastGood ? now.getTime() - lastGood.getTime() : null;
+    const lastOk = since === null ? "" : ` Última busca com sucesso há ${since < 48 * 3600_000 ? hours(since) : `${Math.floor(since / 86_400_000)} dias`}.`;
     let diagnosis: LinkCourtRow["diagnosis"];
     if (!connectors.length) diagnosis = { tone: "neutral", title: "Sem robô para este tribunal", detail: "Os processos daqui são acompanhados só pelas publicações do Diário (DJEN). Não há conector automático para este tribunal ainda." };
     else if (!acc.some((a) => a.system !== ESAJ_SYSTEM)) diagnosis = { tone: "warning", title: "Tribunal não ligado", detail: `Há conector (${[...new Set(connectors.map((x) => x.system === "pje" ? "PJe" : "eproc"))].join(" e ")}), mas o escritório não ligou o acesso. ${connectHint}` };
@@ -245,11 +255,11 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
     else if (!monitored.length) diagnosis = { tone: "neutral", title: "Ligado, sem processos", detail: "O acesso funciona, mas não há processo ativo deste tribunal para acompanhar." };
     else if (never === monitored.length) diagnosis = { tone: "warning", title: "Nenhum processo sincronizado ainda", detail: `O login funciona, mas nenhum dos ${monitored.length} processo(s) foi buscado no tribunal. ${howToFetch}` };
     else if (failed || never) diagnosis = { tone: "warning", title: `${failed + never} processo(s) sem vínculo`, detail: `${failed} falharam na última tentativa e ${never} nunca foram buscados. Veja a lista abaixo.` };
-    else if (stale) diagnosis = { tone: "warning", title: "Dados parados", detail: `${stale} de ${monitored.length} processo(s) sem atualização há mais de 7 dias. ${howToFetch}` };
-    else diagnosis = { tone: "ok", title: "Vinculação funcionando", detail: `${syncedRecently} de ${monitored.length} processo(s) atualizados nos últimos 7 dias.` };
+    else if (stale) diagnosis = { tone: "warning", title: "Dados parados", detail: `${stale} de ${monitored.length} processo(s) sem atualização há mais de ${staleDays} dias.${lastOk} ${howToFetch}` };
+    else diagnosis = { tone: "ok", title: "Vinculação funcionando", detail: `${syncedRecently} de ${monitored.length} processo(s) atualizados nos últimos ${staleDays} dias.${lastOk}` };
 
     rows.push({
-      court, cases: list.length, monitored: monitored.length, synced, syncedRecently, failed, never, stale, automation, inProgress: busy.length > 0,
+      court, cases: list.length, monitored: monitored.length, synced, syncedRecently, failed, never, stale, staleDays, automation, inProgress: busy.length > 0,
       connectors: connectors.map((x) => ({ system: x.system, degree: x.degree, label: x.label })),
       accesses: acc.map((a) => ({ id: a.id, label: a.label, system: a.system, target: a.target, enabled: a.enabled, status: a.status, statusMessage: redact(a.statusMessage), lastLoginAt: a.lastLoginAt?.toISOString() ?? null, lastSyncAt: a.lastSyncAt?.toISOString() ?? null, mine: a.userId === ctx.userId, ownerName: a.user.name })),
       lastJob, diagnosis,
@@ -281,6 +291,8 @@ export type CoverageOverview = {
   uncoveredByCourt: Record<string, number>;
   /** True quando há monitoramento ligado e todos já rodaram com sucesso nas últimas 36 h. */
   djenHealthy: boolean; djenMonitors: number; djenStalled: string[];
+  /** Processos judiciais acompanhados sem número CNJ válido: nenhum tribunal consegue ser consultado por eles. */
+  withoutNumber: { caseId: string; number: string | null; title: string }[]; withoutNumberTotal: number;
   /** Criados há menos de 36 h e ainda sem a primeira busca: não estão parados, mas ainda não cobrem nada. */
   djenPending: string[];
 };
@@ -379,11 +391,15 @@ async function coverageInputs(ctx: TenantContext, caseIds: string[] | null, now:
 export async function coverageOverview(ctx: TenantContext, now: Date = new Date()): Promise<CoverageOverview> {
   assertCan(ctx, "integrations:manage");
   const d = await coverageInputs(ctx, null, now);
+  const judicial = await db.case.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, status: { notIn: ["CLOSED", "ARCHIVED"] }, nature: "JUDICIAL", courtMonitoring: true, ...caseVisibility(ctx) }, select: { id: true, number: true, title: true } });
+  const withoutNumber = judicial.filter((c) => !courtCodeOfCnj(c.number)).map((c) => ({ caseId: c.id, number: c.number, title: c.title }));
   const all = d.cases.map(d.compute);
   const uncovered = all.filter((x) => !x.covered);
   const stale = all.filter((x) => x.stale).sort((a, b) => (a.lastNewsAt ?? "").localeCompare(b.lastNewsAt ?? ""));
   const stalled = d.monitors.filter((x) => !x.healthy && !x.pending).map((x) => x.label);
   return {
+    withoutNumber: withoutNumber.slice(0, 200),
+    withoutNumberTotal: withoutNumber.length,
     total: all.length,
     covered: all.length - uncovered.length,
     uncovered: uncovered.slice(0, 200),

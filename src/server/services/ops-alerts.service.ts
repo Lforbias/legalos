@@ -7,7 +7,9 @@
 import { formatDateTime } from "@/lib/dates/format";
 import { db } from "@/lib/db/client";
 import { getMailer, sendMailSafe } from "@/lib/mail/mailer";
-import { JOBS, lateAfterMs, type JobKey } from "@/server/job-runs";
+import { CLIENT_MONITOR_INTERVAL_MS } from "@/lib/djen/client";
+import { evolutionJudicialLoginEnabled } from "@/lib/evolution-judicial-login";
+import { JOBS, lastRobotHeartbeat, lateAfterMs, ROBOT_DEAD_MS, type JobKey } from "@/server/job-runs";
 
 /** Rotinas que o agendador do servidor chama (scripts/server/install-cron.sh). As demais não são cobradas. */
 export const SCHEDULED_JOBS: JobKey[] = ["webhooks", "mail", "drive", "billing", "whatsapp-billing", "document-reminders", "pix-itau", "itau-statement", "chat-sla", "chat-extras", "push-due", "judicial-alerts", "djen", "datajud", "bpo", "audience", "assinaai", "assinatura-propria"];
@@ -18,6 +20,10 @@ const MIN = 60_000;
 /** Só dá por normalizado depois deste tempo sem o problema (falha intermitente não gera e-mail a cada vez). */
 const QUIET_MS = 15 * MIN;
 const HUNG_MS = 15 * MIN;
+/** O Diário roda a cada 30 min: meio dia sem nenhuma busca inteira é problema. */
+const DJEN_STALLED_MS = 12 * 60 * MIN;
+/** Monitor de cliente roda 1x por dia: o limite dele é outro. */
+const DJEN_CLIENT_STALLED_MS = CLIENT_MONITOR_INTERVAL_MS + 16 * 60 * MIN;
 
 export type OpsProblem = { key: string; label: string };
 
@@ -28,6 +34,14 @@ export async function detectProblems(now = new Date()): Promise<OpsProblem[]> {
   // "nunca rodou" só conta depois que o próprio vigia está no ar há tempo suficiente (instalação nova não dispara tudo)
   const first = await db.jobRun.findFirst({ where: { job: "ops-alerts" }, orderBy: { startedAt: "asc" }, select: { startedAt: true } });
   const watchingFor = first ? t - first.startedAt.getTime() : 0;
+
+  // DataJud: o que vale são as rodadas que de fato consultaram algo (uma rodada vazia "OK" não apaga a falha anterior)
+  const datajud = (await db.jobRun.findMany({ where: { job: "datajud", status: { in: ["OK", "ERROR"] }, startedAt: { lte: now } }, orderBy: { startedAt: "desc" }, take: 500, select: { status: true, summary: true } }))
+    .map((r) => {
+      const s = (r.summary ?? {}) as { ok?: number; partial?: number; failed?: number };
+      return { status: r.status, summary: r.summary, attempted: (s.ok ?? 0) + (s.partial ?? 0) + (s.failed ?? 0), failed: s.failed ?? 0 };
+    })
+    .filter((r) => r.status === "ERROR" || r.attempted > 0);
 
   for (const job of SCHEDULED_JOBS) {
     const [last, done] = await Promise.all([
@@ -40,7 +54,7 @@ export async function detectProblems(now = new Date()): Promise<OpsProblem[]> {
     if (!last) what = watchingFor > late ? "não rodou" : null;
     else if (last.status === "RUNNING" && t - last.startedAt.getTime() > HUNG_MS) what = "começou e não terminou";
     else if (last.status !== "RUNNING" && t - last.startedAt.getTime() > late) what = "atrasada";
-    else if (done?.status === "ERROR") what = "falhou";
+    else if ((job === "datajud" ? datajud[0] : done)?.status === "ERROR") what = "falhou";
     else if (SETTLEMENT_JOBS.includes(job) && Number((done?.summary as { errors?: number } | null)?.errors ?? 0) > 0) what = "terminou com falha em baixa/conferência";
     if (what) out.push({ key: `rotina:${job}`, label: `${label}: ${what}` });
   }
@@ -64,6 +78,28 @@ export async function detectProblems(now = new Date()): Promise<OpsProblem[]> {
     ["preso:drive", driveFailed, "Documentos que não foram para o Google Drive"],
   ];
   for (const [key, n, label] of items) if (n > 0) out.push({ key, label: `${label} (${n})` });
+
+  // robô morto (só onde o login judicial está ligado)
+  if (evolutionJudicialLoginEnabled()) {
+    const beat = await lastRobotHeartbeat();
+    if (beat ? t - beat.getTime() > ROBOT_DEAD_MS : watchingFor > ROBOT_DEAD_MS) out.push({ key: "robo:parado", label: "Robô dos tribunais: sem sinal de vida" });
+  }
+  const stalledSince = (ms: number) => [{ lastSuccessAt: { lt: before(ms) } }, { lastSuccessAt: null, createdAt: { lt: before(ms) } }];
+  const djenStalled = await db.djenMonitor.count({
+    where: { enabled: true, organization: { deletedAt: null, suspendedAt: null }, OR: [{ clientId: null, OR: stalledSince(DJEN_STALLED_MS) }, { clientId: { not: null }, OR: stalledSince(DJEN_CLIENT_STALLED_MS) }] },
+  });
+  if (djenStalled) out.push({ key: "djen:sem-sucesso", label: `Monitoramentos do DJEN sem busca com sucesso recente (${djenStalled})` });
+  // consultas falhando dentro de rodadas "OK" (rodada ERROR já sai como "falhou" acima)
+  if (datajud[0]?.status === "OK") {
+    let attempted = 0, failed = 0;
+    for (const r of datajud) {
+      if (r.status !== "OK") continue;
+      attempted += r.attempted;
+      failed += r.failed;
+      if (attempted >= 10) break;
+    }
+    if (attempted >= 3 && failed * 2 > attempted) out.push({ key: "datajud:falhando", label: "DataJud: a maioria das consultas está falhando" });
+  }
   return out;
 }
 

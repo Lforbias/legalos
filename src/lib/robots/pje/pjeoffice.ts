@@ -51,8 +51,25 @@ export function pkiPathBase64(certs: forge.pki.Certificate[]): string {
   return forge.util.encode64(forge.asn1.toDer(seq).getBytes());
 }
 
+/** O arquivo A1 do cofre não abriu (senha do certificado errada ou arquivo danificado): não é falha de rede nem do tribunal. */
+export class CertificateOpenError extends Error {
+  readonly code = "CERTIFICATE_UNREADABLE";
+  constructor(message = "Não foi possível abrir o certificado A1 guardado no cofre (senha do certificado errada ou arquivo danificado). Envie o certificado de novo.") {
+    super(message);
+    this.name = "CertificateOpenError";
+  }
+}
+
 /** Abre o A1 (.pfx/.p12) em memória e devolve só as operações necessárias ao login. */
 export function createA1Signer(pfx: Buffer, passphrase: string): PjeOfficeSigner {
+  try {
+    return openA1(pfx, passphrase);
+  } catch (error) {
+    throw error instanceof CertificateOpenError ? error : new CertificateOpenError();
+  }
+}
+
+function openA1(pfx: Buffer, passphrase: string): PjeOfficeSigner {
   const p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(forge.util.createBuffer(pfx.toString("binary"))), false, passphrase);
   const certOid = forge.pki.oids.certBag!;
   const keyOid = forge.pki.oids.keyBag!;
@@ -61,7 +78,7 @@ export function createA1Signer(pfx: Buffer, passphrase: string): PjeOfficeSigner
   const keys = [...(p12.getBags({ bagType: keyOid })[keyOid] ?? []), ...(p12.getBags({ bagType: shroudedOid })[shroudedOid] ?? [])].map((b) => b.key).filter((k): k is forge.pki.rsa.PrivateKey => Boolean(k));
   const key = keys.find((k) => certs.some((c) => sameKey(c, k)));
   const leaf = key && certs.find((c) => sameKey(c, key));
-  if (!key || !leaf) throw new Error("O certificado A1 não tem chave privada correspondente.");
+  if (!key || !leaf) throw new CertificateOpenError("O certificado A1 não tem chave privada correspondente. Envie o certificado de novo.");
   const chain = pkiPathBase64(issuerPath(leaf, certs));
   return {
     sign(message: string) {
@@ -79,7 +96,7 @@ export function parseChallenge(onclick: string): { securityCode: string; message
   return m ? { securityCode: m[1]!, message: m[2]! } : null;
 }
 
-export type CertificateLoginStep = { ok: true } | { ok: false; reason: "NO_CHALLENGE" | "CALLBACK_REFUSED" | "CALLBACK_FAILED"; detail?: string };
+export type CertificateLoginStep = { ok: true } | { ok: false; reason: "NO_CHALLENGE" | "CALLBACK_REFUSED" | "CALLBACK_FAILED"; detail?: string; /** O botão do certificado não apareceu a tempo (portal lento). */ missing?: boolean };
 
 /**
  * Na tela de login do SSO do PJe: assina o desafio com o A1 e envia o formulário. Não espera o resultado: quem chama
@@ -91,9 +108,10 @@ export async function submitCertificateLogin(page: Page, signer: PjeOfficeSigner
   // Pelo proxy e no modo compatível (TRF3) a tela do SSO pode demorar a montar o botão: espera até 20 s.
   const onclick = await page.locator("[onclick*='autenticar(']").first().getAttribute("onclick", { timeout: 20_000 }).catch(() => null);
   const challenge = onclick ? parseChallenge(onclick) : null;
-  if (!challenge) return { ok: false, reason: "NO_CHALLENGE", detail: onclick ? `botão de certificado em formato diferente (${host})` : `botão de certificado não apareceu em 20 s (${host})` };
+  if (!challenge) return { ok: false, reason: "NO_CHALLENGE", missing: !onclick, detail: onclick ? `botão de certificado em formato diferente (${host})` : `botão de certificado não apareceu em 20 s (${host})` };
   const token = randomUUID();
   let status = 0;
+  let firewall = false;
   try {
     const res = await page.context().request.post(PJE_SSO_CALLBACK, {
       data: { uuid: token, mensagem: challenge.message, assinatura: signer.sign(challenge.message), certChain: signer.certChain() },
@@ -102,10 +120,17 @@ export async function submitCertificateLogin(page: Page, signer: PjeOfficeSigner
       timeout: 30_000,
     });
     status = res.status();
+    // 403 de firewall (página de bloqueio) não é o SSO recusando o certificado.
+    if (status === 403) {
+      const headers = res.headers?.() ?? {};
+      const body = (await res.text?.().catch(() => "")) ?? "";
+      firewall = Boolean(headers["cf-ray"] || headers["x-amzn-waf-action"]) || /<html|request blocked|access denied|cloudfront|akamai/i.test(body);
+    }
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
     return { ok: false, reason: "CALLBACK_FAILED", detail: (chromiumNetError(raw) ?? raw.split("\n")[0] ?? "").slice(0, 120) };
   }
+  if (firewall) return { ok: false, reason: "CALLBACK_FAILED", detail: "HTTP 403 (firewall)" };
   if (status < 200 || status >= 300) return { ok: false, reason: status === 401 || status === 403 || status === 400 ? "CALLBACK_REFUSED" : "CALLBACK_FAILED", detail: `HTTP ${status}` };
   const submitted = await page.evaluate((code) => {
     const input = document.getElementById("pjeoffice-code") as HTMLInputElement | null;

@@ -64,7 +64,7 @@ export function OabFinder({ ufs, initialNumber, initialUf }: { ufs: string[]; in
       {preview ? (
         preview.processes.length === 0 ? <Alert tone="info">Nenhuma publicação para a OAB {preview.oabUf} {preview.oabNumber} entre {formatYmd(preview.from)} e {formatYmd(preview.to)}. Isso não quer dizer que não haja processos.</Alert> : (
           <Card><CardBody className="space-y-3">
-            <p className="text-sm">{preview.processes.length} {plural(preview.processes.length, "processo com publicação recente", "processos com publicação recente")} da OAB {preview.oabUf} {preview.oabNumber}, de {formatYmd(preview.from)} a {formatYmd(preview.to)}.{preview.truncated ? " Há mais publicações do que cabe nesta busca: a lista está incompleta." : ""}</p>
+            <p className="text-sm">{preview.processes.length} {plural(preview.processes.length, "processo com publicação recente", "processos com publicação recente")} da OAB {preview.oabUf} {preview.oabNumber}, de {formatYmd(preview.from)} a {formatYmd(preview.to)}.{preview.truncated ? " Nem todas as publicações puderam ser lidas: a lista está incompleta." : ""}</p>
             {open.length ? <Button size="sm" variant="secondary" onClick={() => setMarked(marked.size ? new Set() : new Set(open.slice(0, MAX_SELECT).map((p) => p.number)))}>{marked.size ? "Desmarcar todos" : "Marcar todos"}</Button> : null}
             <ul className="divide-y divide-border rounded-md border border-border">
               {preview.processes.map((p) => (

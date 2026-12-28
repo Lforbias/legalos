@@ -1,5 +1,5 @@
 import { parseCnj } from "@/lib/validation/br-documents";
-import { grauLabel } from "./labels";
+import { GRAU_LABELS, grauLabel } from "./labels";
 
 const UF = ["ac", "al", "ap", "am", "ba", "ce", "dft", "es", "go", "ma", "mt", "ms", "mg", "pa", "pb", "pr", "pe", "pi", "rj", "rn", "rs", "ro", "rr", "sc", "se", "sp", "to"];
 
@@ -24,8 +24,10 @@ export function datajudAlias(cnj: string): string | null {
   }
 }
 
-export type DatajudMovement = { code: number | null; name: string; at: Date; complements: string[] };
-export type DatajudInstance = { grau: string | null; classe: string | null; orgaoJulgador: string | null; movements: number };
+/** `variant`: só os complementos da tabela do CNJ (sem o grau), para distinguir andamentos de mesmo código e horário. */
+export type DatajudMovement = { code: number | null; name: string; at: Date; complements: string[]; variant?: string };
+/** `updatedAt`: até quando a base do CNJ está atualizada para este registro (ISO), quando o CNJ informa. */
+export type DatajudInstance = { grau: string | null; classe: string | null; orgaoJulgador: string | null; movements: number; updatedAt?: string | null };
 export type DatajudResult = {
   alias: string;
   found: boolean;
@@ -150,6 +152,7 @@ function parseSource(src: Record<string, unknown>) {
     grau: str(src.grau),
     assuntos: Array.isArray(src.assuntos) ? (src.assuntos as Record<string, unknown>[]).map((a) => str(a.nome)).filter((x): x is string => Boolean(x)) : [],
     ajuizadoEm: toDate(src.dataAjuizamento),
+    updatedAt: toDate(src.dataHoraUltimaAtualizacao)?.toISOString() ?? null,
     movements,
   };
 }
@@ -165,7 +168,9 @@ export function parseDatajudResponse(alias: string, raw: unknown): DatajudResult
   for (const p of parsed) {
     for (const m of p.movements) {
       const complements = parsed.length > 1 ? [grauLabel(p.grau), ...m.complements] : m.complements;
-      if (!byKey.has(movementKey(m))) byKey.set(movementKey(m), { ...m, complements });
+      const variant = variantOf(m.complements);
+      const id = `${movementKey(m)}|${variant}`;
+      if (!byKey.has(id)) byKey.set(id, { ...m, complements, variant });
     }
   }
   return {
@@ -177,7 +182,7 @@ export function parseDatajudResponse(alias: string, raw: unknown): DatajudResult
     assuntos: [...new Set(parsed.flatMap((p) => p.assuntos))],
     ajuizadoEm: parsed.map((p) => p.ajuizadoEm).filter((d): d is Date => Boolean(d)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null,
     movements: [...byKey.values()],
-    instances: parsed.map((p) => ({ grau: p.grau, classe: p.classe, orgaoJulgador: p.orgaoJulgador, movements: p.movements.length })),
+    instances: parsed.map((p) => ({ grau: p.grau, classe: p.classe, orgaoJulgador: p.orgaoJulgador, movements: p.movements.length, updatedAt: p.updatedAt })),
   };
 }
 
@@ -189,13 +194,65 @@ export async function fetchDatajud(cnj: string, configuredKey?: string | null, o
   const p = parseCnj(cnj);
   if (!alias || !p) throw new DatajudError("Este tribunal não é coberto pelo DataJud (ramos Estadual, Federal, Trabalho, Eleitoral, STJ e TST).");
   const digits = `${p.sequence}${p.check}${p.year}${p.segment}${p.court}${p.origin}`;
-  const { json, partial } = await requestDatajud(alias, key, { size: 20, query: { match: { numeroProcesso: digits } } }, opts, true);
-  return { ...parseDatajudResponse(alias, json), warning: partial ? PARTIAL_WARNING : null };
+  const body = { size: 20, query: { match: { numeroProcesso: digits } } };
+  const { json, partial } = await requestDatajud(alias, key, body, opts, true);
+  const result = { ...parseDatajudResponse(alias, json), warning: partial ? PARTIAL_WARNING : null };
+
+  // Quem passou pelo 2º grau pode ter subido: o número é o mesmo no TST (Trabalho) e no STJ (Estadual e Federal).
+  const superior = p.segment === "5" && alias !== "tst" ? "tst" : p.segment === "4" || p.segment === "8" ? "stj" : null;
+  if (!superior || !result.instances?.some((i) => i.grau === "G2")) return result;
+  try {
+    // prazo curto: o que veio do tribunal de origem não pode ficar preso esperando o superior
+    const up = await requestDatajud(superior, key, body, { totalMs: 90_000, attemptMs: 60_000, delaysMs: [5_000], ...opts }, true);
+    const hits = [...((json as Raw).hits?.hits ?? []), ...((up.json as Raw).hits?.hits ?? [])];
+    return { ...parseDatajudResponse(alias, { hits: { hits } }), warning: partial || up.partial ? PARTIAL_WARNING : null };
+  } catch (e) {
+    if (!(e instanceof DatajudError)) throw e;
+    return { ...result, warning: `Os andamentos do tribunal de origem foram importados, mas a consulta ao ${superior.toUpperCase()} falhou. O sistema vai tentar de novo.` };
+  }
 }
 
 /** Chave estável do andamento, para importar sem duplicar. */
 export function movementKey(m: DatajudMovement): string {
   return `datajud:${m.code ?? "x"}:${m.at.toISOString()}:${m.name.toLowerCase()}`.slice(0, 200);
+}
+
+const variantOf = (complements: string[]) => complements.filter((c) => !GRAU_LABELS.includes(c)).sort().join("; ");
+/** FNV-1a: sufixo curto e estável (este arquivo também vai para o navegador, sem `node:crypto`). */
+const shortHash = (s: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+};
+
+/**
+ * Separa os andamentos que ainda não estão no processo. O primeiro de cada código+horário+nome usa a chave antiga (não duplica
+ * o que já foi importado); os demais, com complementos diferentes, ganham um sufixo.
+ */
+export function newDatajudMovements(movements: DatajudMovement[], existing: { externalKey: string | null; description: string | null }[]) {
+  const known = new Map(existing.map((e) => [e.externalKey, e.description]));
+  const groups = new Map<string, DatajudMovement[]>();
+  for (const m of movements) groups.set(movementKey(m), [...(groups.get(movementKey(m)) ?? []), m]);
+  const out: { movement: DatajudMovement; externalKey: string }[] = [];
+  for (const [base, group] of groups) {
+    const variant = (m: DatajudMovement) => m.variant ?? variantOf(m.complements);
+    const suffixed = (m: DatajudMovement) => `${base.slice(0, 190)}#${shortHash(variant(m))}`;
+    let pending = [...group].sort((a, b) => variant(a).localeCompare(variant(b))).filter((m) => !known.has(suffixed(m)));
+    let baseTaken = known.has(base);
+    if (baseTaken) {
+      // qual deles é o que já está gravado na chave antiga?
+      const stored = variantOf((known.get(base) ?? "").split("; ").filter(Boolean));
+      const same = pending.find((m) => variant(m) === stored);
+      // nenhum bate (o CNJ mudou o texto): um deles é o gravado, a não ser que todos os outros já tenham sufixo
+      const drop = same ?? (pending.length === group.length ? pending[0] : undefined);
+      pending = pending.filter((m) => m !== drop);
+    }
+    for (const m of pending) {
+      out.push({ movement: m, externalKey: baseTaken ? suffixed(m) : base });
+      baseTaken = true;
+    }
+  }
+  return out;
 }
 
 /** Índice pequeno para o teste de conexão: o do TJSP é enorme e costuma estourar o tempo mesmo com tudo certo. */
