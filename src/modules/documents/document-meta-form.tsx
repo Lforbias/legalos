@@ -21,7 +21,7 @@ export function DocumentMetaForm({ id, initial }: { id: string; initial: Documen
     <form onSubmit={submit} noValidate className="space-y-3">
       {message ? <Alert tone="error">{message}</Alert> : null}
       {form.formState.isSubmitSuccessful && !message ? <Alert tone="success">Dados salvos.</Alert> : null}
-      <Field label="Nome" htmlFor="doc-name" error={err("name")}>
+      <Field label="Nome" htmlFor="doc-name" required error={err("name")}>
         <Input id="doc-name" aria-invalid={Boolean(err("name"))} {...form.register("name")} />
       </Field>
       <Field label="Categoria" htmlFor="doc-category" error={err("category")}>

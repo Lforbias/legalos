@@ -5,6 +5,8 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { getIndicators } from "@/server/services/insights.service";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
+import { personTasksHref, personWeekDeadlinesHref, tasksHref } from "@/lib/agenda-links";
 
 export const metadata: Metadata = { title: "Indicadores" };
 export const dynamic = "force-dynamic";
@@ -50,13 +52,13 @@ export default async function IndicatorsPage() {
           <CardHeader title="Os seus números" description="Só o que está com você." />
           <CardBody>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="ind-mine">
-              <Stat label="Tarefas em aberto" value={m.tasksOpen} href="/tarefas" />
-              <Stat label="Tarefas atrasadas" value={m.tasksOverdue} href="/tarefas" tone="danger" />
-              <Stat label="Prazos sob sua responsabilidade" value={m.deadlinesOpen} href="/prazos" />
-              <Stat label="Prazos vencidos" value={m.deadlinesOverdue} href="/prazos" tone="danger" />
-              <Stat label="Prazos nos próximos 7 dias" value={m.deadlinesNext7} href="/prazos" />
+              <Stat label="Tarefas em aberto" value={m.tasksOpen} href={personTasksHref(ctx.userId)} />
+              <Stat label="Tarefas atrasadas" value={m.tasksOverdue} href={tasksHref({ responsavel: ctx.userId, atrasadas: "1" }, d.today)} tone="danger" />
+              <Stat label="Prazos sob sua responsabilidade" value={m.deadlinesOpen} href={`/agenda?visao=lista&tipos=DEADLINE&periodo=todos&responsavel=${ctx.userId}`} />
+              <Stat label="Prazos vencidos" value={m.deadlinesOverdue} href={`/prazos?atrasados=1&responsavel=${ctx.userId}`} tone="danger" />
+              <Stat label="Prazos nos próximos 7 dias" value={m.deadlinesNext7} href={personWeekDeadlinesHref(ctx.userId, d.today)} />
               <Stat label="Publicações distribuídas a você" value={m.notices} href="/caixa-de-entrada" />
-              <Stat label="Processos ativos em que você atua" value={m.cases} href="/processos" />
+              <Stat label="Processos ativos em que você atua" value={m.cases} href={`/processos?status=ACTIVE&membro=${ctx.userId}`} />
             </div>
           </CardBody>
         </Card>
@@ -73,7 +75,7 @@ export default async function IndicatorsPage() {
                   <span className="flex items-center gap-3">
                     <span className={`font-semibold tabular-nums ${o.count > 0 ? "text-danger" : ""}`}>{o.count}</span>
                     {o.amount !== undefined && o.count > 0 ? <span className="text-xs text-muted">saldo {formatMoneyBR(o.amount)}</span> : null}
-                    <Link href={o.href} className="text-xs underline">Ver</Link>
+                    {o.count > 0 ? <Link href={o.href} className="text-xs underline">Ver</Link> : null}
                   </span>
                 </li>
               ))}
@@ -84,7 +86,7 @@ export default async function IndicatorsPage() {
 
       {d.movement ? (
         <Card>
-          <CardHeader title="Movimentação dos processos ativos" description={`De ${d.movement.total} processo(s) ativo(s), quantos tiveram andamento no período.`} />
+          <CardHeader title="Movimentação dos processos ativos" description={`De ${d.movement.total} ${plural(d.movement.total, "processo ativo", "processos ativos")}, quantos tiveram andamento no período.`} />
           <CardBody className="space-y-2">
             <div data-testid="ind-movement" className="space-y-2">
               {d.movement.windows.map((w) => <Bar key={w.days} label={`Últimos ${w.days} dias`} value={w.withMovement} max={d.movement!.total} testId={`ind-mov-${w.days}`} />)}

@@ -9,6 +9,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions
 import { decryptSecret, encryptSecret, mfaKey } from "@/lib/security/totp";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { caseVisibility } from "./case.service";
 import { appUrl } from "./auth.service";
 import { notify } from "./notification.service";
 import { moneyAlertRecipients, warnOpenCharges } from "./open-charges.service";
@@ -236,6 +237,10 @@ export async function createFeeContract(ctx: TenantContext, i: FeeContractInput)
   if (i.percent && Number(i.percent) > 100) throw new ValidationError("O percentual não pode passar de 100.", { percent: ["Máximo 100."] });
   const client = await db.client.findFirst({ where: { id: i.clientId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true } });
   if (!client) throw new NotFoundError("Cliente não encontrado.");
+  if (i.caseId) {
+    const ok = await db.case.findFirst({ where: { AND: [{ id: i.caseId, organizationId: ctx.organizationId, deletedAt: null, parties: { some: { clientId: client.id } } }, caseVisibility(ctx)] }, select: { id: true } });
+    if (!ok) throw new ValidationError("Processo não encontrado para este cliente.", { caseId: ["Escolha um processo deste cliente."] });
+  }
   const row = await db.feeContract.create({
     data: { organizationId: ctx.organizationId, clientId: client.id, caseId: i.caseId ?? null, title, percent: i.percent ?? null, fixedAmount: i.fixedAmount ?? null, baseNote: i.baseNote?.trim().slice(0, 300) || null, expectedBase: i.expectedBase ?? null, notes: i.notes?.trim().slice(0, 1000) || null, createdById: ctx.userId },
     select: { id: true },

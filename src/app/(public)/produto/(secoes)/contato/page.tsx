@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Mail, MessageCircle } from "lucide-react";
 import Link from "next/link";
+import { InterestForm } from "@/modules/launch/interest-form";
 import { contact } from "../../_parts";
+import s from "../../dwarf.module.css";
 import { Reveal } from "../../showcase-client";
 
 export const dynamic = "force-dynamic";
@@ -34,9 +36,12 @@ export default function Contato() {
             ) : null}
           </div>
         ) : (
-          <div className="rounded-3xl border border-border bg-surface p-8 text-center">
-            <h2 className="text-lg font-semibold">Contato em breve</h2>
-            <p className="mt-2 text-sm text-muted">Os canais de contato ainda não foram configurados nesta instalação.</p>
+          <div>
+            <h2 className="mb-4 text-center text-lg font-semibold">Deixe seu contato e nós falamos com você</h2>
+            {/* mesmo formulário da página inicial; o módulo de estilos dela define as cores */}
+            <div className={s.page} style={{ minHeight: 0, background: "transparent" }}>
+              <InterestForm s={{ form: s.form, row: s.row, field: s.field, input: s.input, error: s.error, consent: s.consent, trap: s.trap, btn: s.btn, btnRed: s.btnRed, done: s.done, mono: s.mono }} />
+            </div>
           </div>
         )}
         <p className="mt-10 text-center text-sm text-muted">Já é do escritório? <Link href="/login" className="font-semibold text-primary-text hover:underline">Entrar no sistema</Link></p>

@@ -1,3 +1,4 @@
+import { AI_UNAVAILABLE } from "@/lib/ai/unavailable";
 import { memoryContext } from "./rute-memory.service";
 import { createHash, randomUUID } from "node:crypto";
 import { officeToolProvider } from "./office-ai-provider.service";
@@ -51,7 +52,7 @@ async function resolveProvider(orgId: string): Promise<ToolChatProvider> {
   const forced = toolChatOverride();
   if (forced) return forced;
   const provider = await officeToolProvider(orgId);
-  if (!provider) throw new ConflictError("O assistente não tem chave de IA configurada. Abra Configurações → IA para cadastrar o provedor.");
+  if (!provider) throw new ConflictError(AI_UNAVAILABLE);
   return provider;
 }
 
@@ -60,7 +61,7 @@ export async function assistantAvailability(ctx: TenantContext): Promise<{ avail
     assertCan(ctx, "ai:use");
     await assertRuteOn(ctx.organizationId, "assistant");
     const org = await db.organization.findUnique({ where: { id: ctx.organizationId }, select: { aiEnabled: true } });
-    if (!org?.aiEnabled) return { available: false, reason: "A IA está desligada neste escritório (Configurações → IA)." };
+    if (!org?.aiEnabled) return { available: false, reason: AI_UNAVAILABLE };
     await resolveProvider(ctx.organizationId);
     return { available: true, reason: null };
   } catch (e) {
@@ -176,7 +177,7 @@ async function performSendMessage(ctx: TenantContext, conversationId: string, ra
   assertCan(ctx, "ai:use");
   await assertRuteOn(ctx.organizationId, "assistant");
   const org = await db.organization.findUnique({ where: { id: ctx.organizationId }, select: { aiEnabled: true } });
-  if (!org?.aiEnabled) throw new ConflictError("O assistente de IA está desligado neste escritório (Configurações → IA).");
+  if (!org?.aiEnabled) throw new ConflictError(AI_UNAVAILABLE);
   await assertModule(ctx.organizationId, "ia");
   const text = maskSensitive(rawText.trim());
   if (text.length < 2) throw new ValidationError("Escreva a sua pergunta.", { text: ["Escreva a sua pergunta."] });

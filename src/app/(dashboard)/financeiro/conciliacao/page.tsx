@@ -52,7 +52,7 @@ export default async function BankReconciliationPage({ searchParams }: { searchP
   })) ?? [];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
+    <div className="mx-auto max-w-7xl space-y-4">
       <PageHeader title="Conciliação bancária" description="Compare linhas do extrato com lançamentos existentes. As baixas só são registradas quando você confirma a conciliação." />
       <FinanceNav current="conciliacao" />
       {selected ? (

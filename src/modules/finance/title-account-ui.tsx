@@ -9,6 +9,7 @@ import type { ActionState } from "@/lib/validation/common";
 import { cancelChargeAction } from "./fee-actions";
 import { cancelPixChargeAction } from "./pix-itau-actions";
 import { resolveUnappliedMoneyAction } from "./title-account-actions";
+import { safeAction } from "@/lib/safe-action";
 
 function useRun() {
   const router = useRouter();
@@ -17,9 +18,9 @@ function useRun() {
   const run = (action: () => Promise<ActionState>) =>
     start(async () => {
       setError(null);
-      const res = await action();
+      const res = await safeAction(action);
       if (!res.ok) setError(res.fieldErrors?.note?.[0] ?? res.message ?? "Não foi possível concluir.");
-      router.refresh();
+      if (!res.offline) router.refresh();
     });
   return { run, error, pending };
 }
@@ -30,7 +31,7 @@ export function CloseChargeButton({ entryId, id, provider, label }: { entryId: s
   return (
     <span className="inline-flex flex-col items-start gap-1">
       <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => (provider === "asaas" ? cancelChargeAction(id, entryId) : cancelPixChargeAction(id, entryId)))}>Encerrar {label}</Button>
-      {error ? <span className="text-xs text-danger">{error}</span> : null}
+      {error ? <span role="alert" className="text-xs text-danger">{error}</span> : null}
     </span>
   );
 }

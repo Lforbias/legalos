@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
+import { formatDocument } from "@/lib/validation/br-documents";
 import type { JournalSource, LedgerAccountType, Prisma } from "@prisma/client";
 import { db, type Tx } from "@/lib/db/client";
-import { dateToYmd, isYmd, todayYmd, ymdToDate } from "@/lib/dates/ymd";
+import { dateToYmd, isYmd, todayYmd, ymdToDate, formatYmd } from "@/lib/dates/ymd";
 import { addMonthsClamped, fromCents, toCents } from "@/lib/finance/money";
 import { bankChildCode, centsOf, CODE, DEFAULT_CHART, expenseCodeForCategory, naturalBalance, revenueCodeFor } from "@/lib/finance/chart";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { formatMoneyBR, parseMoneyBR } from "@/lib/validation/money";
-import { assertCan, type TenantContext } from "@/server/context";
+import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { caseVisibility, hiddenCaseIds } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
@@ -566,6 +567,39 @@ export async function thirdPartyOverview(ctx: TenantContext) {
   };
 }
 
+/**
+ * Extrato do dinheiro de um cliente para prestar contas: saldo anterior, entradas, saídas e saldo no período.
+ * Processo sigiloso, para quem não tem acesso, aparece sem o texto (o valor continua, o saldo precisa fechar).
+ */
+export async function thirdPartyStatement(ctx: TenantContext, clientId: string, f: { from?: string | null; to?: string | null } = {}) {
+  assertCan(ctx, "finance:read");
+  const from = f.from && isYmd(f.from) ? f.from : null;
+  const to = f.to && isYmd(f.to) ? f.to : todayYmd(ctx.timezone);
+  if (from && from > to) throw new ValidationError("Período inválido.");
+  const client = await db.client.findFirst({ where: { id: clientId, organizationId: ctx.organizationId }, select: { name: true } });
+  if (!client) throw new NotFoundError("Cliente não encontrado.");
+  const chart = await db.$transaction((tx) => ensureChart(tx, ctx.organizationId));
+  const liability = chart.byCode.get(CODE.THIRD_PARTY_LIABILITY)!;
+  const rows = await db.journalLine.findMany({
+    where: { organizationId: ctx.organizationId, ledgerAccountId: liability, clientId, entry: { date: { lte: ymdToDate(to) } } },
+    orderBy: [{ entry: { date: "asc" } }, { entry: { createdAt: "asc" } }],
+    select: { debit: true, credit: true, caseId: true, entry: { select: { date: true, description: true, sourceId: true } } },
+  });
+  const secret = await secretFilter(ctx);
+  let opening = 0n, balance = 0n, inflow = 0n, outflow = 0n;
+  const lines: { date: string; description: string; inflow: string; outflow: string; balance: string }[] = [];
+  for (const r of rows) {
+    const credit = centsOf(r.credit.toString()), debit = centsOf(r.debit.toString());
+    balance += credit - debit;
+    const date = dateToYmd(r.entry.date);
+    if (from && date < from) { opening = balance; continue; }
+    inflow += credit;
+    outflow += debit;
+    lines.push({ date, description: secret.line(r.caseId, r.entry.sourceId) ? SECRET_TEXT : r.entry.description, inflow: fromCents(credit), outflow: fromCents(debit), balance: fromCents(balance) });
+  }
+  return { clientName: client.name, from, to, opening: fromCents(opening), inflow: fromCents(inflow), outflow: fromCents(outflow), balance: fromCents(balance), lines };
+}
+
 // ======================= relatórios =======================
 
 type TbRow = { id: string; code: string; name: string; type: LedgerAccountType; synthetic: boolean; thirdParty: boolean; level: number; opening: bigint; debit: bigint; credit: bigint; closing: bigint };
@@ -651,6 +685,19 @@ export async function incomeStatement(ctx: TenantContext, f: { from: string; to:
   };
 }
 
+/** Quanto da receita por competência realmente entrou no período, e quanto é de parcela que só vence depois dele. */
+export async function incomeCashCheck(ctx: TenantContext, f: { from: string; to: string }) {
+  assertCan(ctx, "finance:read");
+  const { from, to } = rangeOf(f.from, f.to);
+  const receivable = { kind: "RECEIVABLE" as const, type: { not: "EXPENSE" as const }, status: { not: "CANCELED" as const } };
+  const period = { gte: ymdToDate(from), lte: ymdToDate(to) };
+  const [received, later] = await Promise.all([
+    db.financePayment.aggregate({ where: { organizationId: ctx.organizationId, reversedAt: null, paidOn: period, entry: receivable }, _sum: { amount: true } }),
+    db.financeEntry.aggregate({ where: { organizationId: ctx.organizationId, ...receivable, issueDate: period, dueDate: { gt: ymdToDate(to) } }, _sum: { amount: true } }),
+  ]);
+  return { received: fromCents(centsOf(received._sum.amount)), dueLater: fromCents(centsOf(later._sum.amount)) };
+}
+
 /** Balanço patrimonial em uma data. O resultado ainda não encerrado entra como "resultado acumulado". */
 export async function balanceSheet(ctx: TenantContext, asOf: string) {
   assertCan(ctx, "finance:read");
@@ -706,9 +753,12 @@ export async function profitability(ctx: TenantContext, f: { from: string; to: s
   assertCan(ctx, "finance:read");
   const { from, to } = rangeOf(f.from, f.to);
   await syncLedger(ctx);
-  const col = f.by === "client" ? "client_id" : "cost_center_id";
+  // lançamento com processo e sem cliente conta para o cliente do processo
+  const col = f.by === "client"
+    ? "COALESCE(l.client_id, (SELECT cp.client_id FROM case_parties cp WHERE cp.case_id = l.case_id AND cp.organization_id = l.organization_id AND cp.is_our_client AND cp.client_id IS NOT NULL ORDER BY cp.created_at, cp.id LIMIT 1))"
+    : "l.cost_center_id";
   const rows = await db.$queryRawUnsafe<{ k: string | null; revenue: string; expense: string }[]>(
-    `SELECT l.${col}::text AS k,
+    `SELECT (${col})::text AS k,
        COALESCE(SUM(CASE WHEN a.type = 'REVENUE' THEN l.credit - l.debit END), 0)::text AS revenue,
        COALESCE(SUM(CASE WHEN a.type = 'EXPENSE' THEN l.debit - l.credit END), 0)::text AS expense
      FROM journal_lines l JOIN journal_entries j ON j.id = l.entry_id JOIN ledger_accounts a ON a.id = l.ledger_account_id
@@ -745,7 +795,9 @@ export async function periodChecklist(ctx: TenantContext, month: string) {
   const from = `${month}-01`;
   const to = lastDayOf(month);
   const sync = await syncLedger(ctx);
-  const [pendingLines, noCategory, feePaidNoNfse, pendingReview, noLink, tb, period, current] = await Promise.all([
+  const [statementLines, movements, pendingLines, noCategory, feePaidNoNfse, pendingReview, noLink, tb, period, current] = await Promise.all([
+    db.bankStatementLine.count({ where: { organizationId: org, postedOn: { gte: ymdToDate(from), lte: ymdToDate(to) } } }),
+    db.journalEntry.count({ where: { organizationId: org, date: { gte: ymdToDate(from), lte: ymdToDate(to) } } }),
     db.bankStatementLine.count({ where: { organizationId: org, status: "PENDING", postedOn: { gte: ymdToDate(from), lte: ymdToDate(to) } } }),
     db.financeEntry.count({ where: { organizationId: org, status: { not: "CANCELED" }, categoryId: null, issueDate: { gte: ymdToDate(from), lte: ymdToDate(to) } } }),
     db.$queryRaw<{ n: bigint }[]>`SELECT count(DISTINCT e.id) AS n FROM finance_entries e JOIN finance_payments p ON p.entry_id = e.id AND p.reversed_at IS NULL WHERE e.organization_id = ${org}::uuid AND e.kind = 'RECEIVABLE' AND e.type = 'FEE' AND e.nfse_number IS NULL AND e.status <> 'CANCELED' AND p.paid_on >= ${from}::date AND p.paid_on <= ${to}::date`,
@@ -762,13 +814,15 @@ export async function periodChecklist(ctx: TenantContext, month: string) {
     { key: "past", label: "O mês já terminou", ok: month < current, blocker: true, count: month < current ? 0 : 1, detail: month < current ? "Mês encerrado." : "Só se fecha um mês depois do último dia dele." },
     { key: "previous", label: "Mês anterior fechado", ok: !hasEarlier || prevPeriod?.status === "CLOSED", blocker: false, count: !hasEarlier || prevPeriod?.status === "CLOSED" ? 0 : 1, detail: "Fechar em ordem evita diferenças de saldo entre os meses." },
     { key: "balanced", label: "Débitos = créditos (balancete fecha)", ok: tb.balanced, blocker: true, count: tb.balanced ? 0 : 1, detail: tb.balanced ? `Débitos e créditos de ${formatMoneyBR(tb.totalDebit)}.` : "O razão está desbalanceado. Fale com o suporte." },
-    { key: "bank", label: "Extrato conciliado", ok: pendingLines === 0, blocker: true, count: pendingLines, detail: pendingLines ? `${pendingLines} linha(s) do extrato ainda sem conciliação neste mês.` : "Todas as linhas do extrato foram tratadas.", href: "/financeiro/conciliacao" },
+    statementLines === 0
+      ? { key: "bank", label: "Nenhum extrato importado", ok: false, blocker: false, count: 0, detail: "Nenhum extrato importado neste mês: o banco não foi conferido.", href: "/financeiro/conciliacao" }
+      : { key: "bank", label: "Extrato conciliado", ok: pendingLines === 0, blocker: true, count: pendingLines, detail: pendingLines ? `${pendingLines} linha(s) do extrato ainda sem conciliação neste mês.` : "Todas as linhas do extrato foram tratadas.", href: "/financeiro/conciliacao" },
     { key: "review", label: "Fila do assistente sem pendências de classificação", ok: pendingReview === 0, blocker: true, count: pendingReview, detail: pendingReview ? `${pendingReview} item(ns) aguardando a sua decisão.` : "Nada pendente.", href: "/financeiro/assistente" },
     { key: "category", label: "Lançamentos com categoria", ok: noCategory === 0, blocker: false, count: noCategory, detail: noCategory ? `${noCategory} lançamento(s) sem categoria vão para "Outras despesas/receitas".` : "Tudo categorizado.", href: "/financeiro/lancamentos" },
     { key: "client", label: "Honorários com cliente identificado", ok: noLink === 0, blocker: false, count: noLink, detail: noLink ? `${noLink} honorário(s) sem cliente: a rentabilidade por cliente fica incompleta.` : "Tudo vinculado.", href: "/financeiro/lancamentos" },
     { key: "nfse", label: "NFS-e dos honorários recebidos", ok: Number(feePaidNoNfse[0]?.n ?? 0) === 0, blocker: false, count: Number(feePaidNoNfse[0]?.n ?? 0), detail: Number(feePaidNoNfse[0]?.n ?? 0) ? `${Number(feePaidNoNfse[0]!.n)} recebimento(s) de honorários sem número de nota informado.` : "Todas as notas informadas.", href: "/financeiro/assistente" },
   ];
-  return { month, status: period?.status ?? "OPEN", closedAt: period?.closedAt?.toISOString() ?? null, checks, canClose: checks.filter((c) => c.blocker).every((c) => c.ok) && (period?.status ?? "OPEN") === "OPEN", sync };
+  return { month, status: period?.status ?? "OPEN", closedAt: period?.closedAt?.toISOString() ?? null, checks, canClose: checks.filter((c) => c.blocker).every((c) => c.ok) && (period?.status ?? "OPEN") === "OPEN", noMovement: movements === 0, sync };
 }
 
 export async function listPeriods(ctx: TenantContext) {
@@ -828,7 +882,10 @@ export async function reopenPeriod(ctx: TenantContext, month: string, reason: st
 
 const csv = (rows: (string | number | null)[][]) =>
   `\uFEFF${rows.map((r) => r.map((c) => { const s = c === null ? "" : String(c); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(";")).join("\r\n")}\r\n`;
-const br = (v: string) => v.replace(".", ",");
+const br = (v: string) => {
+  const [int = "0", frac = ""] = v.split(".");
+  return `${int},${frac.padEnd(2, "0")}`; // sempre duas casas
+};
 
 /** Arquivos CSV (diário, balancete, DRE e títulos em aberto) do mês, prontos para o contador. */
 export async function accountantPackage(ctx: TenantContext, month: string) {
@@ -846,14 +903,22 @@ export async function accountantPackage(ctx: TenantContext, month: string) {
       SELECT j.date, j.id::text AS id, j.description, a.code, a.name, l.debit::text AS debit, l.credit::text AS credit, c.name AS client, l.case_id::text AS case_id, j.source_id
       FROM journal_lines l JOIN journal_entries j ON j.id = l.entry_id JOIN ledger_accounts a ON a.id = l.ledger_account_id LEFT JOIN clients c ON c.id = l.client_id
       WHERE l.organization_id = ${org}::uuid AND j.date >= ${from}::date AND j.date <= ${to}::date ORDER BY j.date, j.created_at, l.id`,
-    db.financeEntry.findMany({ where: { organizationId: org, status: { in: ["OPEN", "PARTIAL"] } }, orderBy: { dueDate: "asc" }, select: { id: true, kind: true, description: true, counterparty: true, amount: true, paidAmount: true, dueDate: true, nfseNumber: true } }),
+    db.financeEntry.findMany({ where: { organizationId: org, status: { in: ["OPEN", "PARTIAL"] } }, orderBy: { dueDate: "asc" }, select: { id: true, kind: true, clientId: true, description: true, counterparty: true, amount: true, paidAmount: true, dueDate: true, nfseNumber: true } }),
     db.accountingPeriod.findUnique({ where: { organizationId_month: { organizationId: org, month } } }),
   ]);
+  // contraparte: o nome digitado ou, na falta dele, o cliente do lançamento; o CPF/CNPJ só para quem pode ver clientes
+  const openClientIds = [...new Set(open.map((e) => e.clientId).filter((x): x is string => !!x))];
+  const openClients = new Map((openClientIds.length ? await db.client.findMany({ where: { id: { in: openClientIds }, organizationId: org }, select: { id: true, name: true, type: true, document: true } }) : []).map((c) => [c.id, c]));
+  const party = (e: { id: string; clientId: string | null; counterparty: string | null }) => {
+    if (secret.entry(e.id)) return [null, null];
+    const c = e.clientId ? openClients.get(e.clientId) : undefined;
+    return [e.counterparty?.trim() || c?.name || null, c?.document && can(ctx, "clients:read") ? formatDocument(c.type, c.document) : null];
+  };
   const files: Record<string, string> = {
-    "diario.csv": csv([["Data", "Lançamento", "Histórico", "Conta", "Nome da conta", "Débito", "Crédito", "Cliente"], ...journal.map((j) => { const h = secret.line(j.case_id, j.source_id); return [dateToYmd(j.date), j.id.slice(0, 8), h ? SECRET_TEXT : j.description, j.code, j.name, br(j.debit), br(j.credit), h ? null : j.client]; })]),
+    "diario.csv": csv([["Data", "Lançamento", "Histórico", "Conta", "Nome da conta", "Débito", "Crédito", "Cliente"], ...journal.map((j) => { const h = secret.line(j.case_id, j.source_id); return [formatYmd(dateToYmd(j.date)), j.id.slice(0, 8), h ? SECRET_TEXT : j.description, j.code, j.name, br(j.debit), br(j.credit), h ? null : j.client]; })]),
     "balancete.csv": csv([["Conta", "Nome", "Saldo anterior (D-C)", "Débitos", "Créditos", "Saldo final (D-C)"], ...tb.rows.map((r) => [r.code, r.name, br(r.opening), br(r.debit), br(r.credit), br(r.closing)]), ["", "TOTAL", "", br(tb.totalDebit), br(tb.totalCredit), ""]]),
     "dre.csv": csv([["Grupo", "Conta", "Nome", "Valor"], ...dre.revenue.map((l) => ["Receita", l.code, l.name, br(l.total)]), ...dre.expense.map((l) => ["Despesa", l.code, l.name, br(l.total)]), ["Resultado", "", "", br(dre.result)]]),
-    "titulos-em-aberto.csv": csv([["Tipo", "Descrição", "Contraparte", "Valor", "Pago", "Vencimento", "NFS-e"], ...open.map((e) => [e.kind === "RECEIVABLE" ? "A receber" : "A pagar", secret.entry(e.id) ? SECRET_TEXT : e.description, secret.entry(e.id) ? null : e.counterparty, br(e.amount.toString()), br(e.paidAmount.toString()), dateToYmd(e.dueDate), e.nfseNumber])]),
+    "titulos-em-aberto.csv": csv([["Tipo", "Descrição", "Contraparte", "CPF/CNPJ", "Valor", "Pago", "Vencimento", "NFS-e"], ...open.map((e) => [e.kind === "RECEIVABLE" ? "A receber" : "A pagar", secret.entry(e.id) ? SECRET_TEXT : e.description, ...party(e), br(e.amount.toString()), br(e.paidAmount.toString()), formatYmd(dateToYmd(e.dueDate)), e.nfseNumber])]),
   };
   return { month, status: period?.status ?? "OPEN", files, balanced: tb.balanced };
 }

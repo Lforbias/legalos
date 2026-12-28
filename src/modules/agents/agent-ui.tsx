@@ -1,11 +1,13 @@
 "use client";
 
+import { AI_UNAVAILABLE } from "@/lib/ai/unavailable";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
+import { setFeatureAction } from "@/modules/rute/actions";
 import { cancelAgentRunAction, refreshAgentRunAction, startAgentRunAction } from "./actions";
 
 export type RunStepItem = { id: string; label: string | null; setor: string; tool: string; policy: string; status: string; proposalId: string | null; resultId: string | null; error: { code: string; message: string } | null };
@@ -22,10 +24,18 @@ const STEP_STATE: Record<string, [string, Tone]> = {
 const CHANNEL: Record<string, string> = { AGENT: "LegalOS", MCP: "IA externa (MCP)", API: "API", ASSISTANT: "Assistente" };
 const ACTIVE = new Set(["PLANNING", "OPEN", "RUNNING", "WAITING_APPROVAL"]);
 
-export function AgentGoalForm({ available, reason }: { available: boolean; reason: string | null }) {
+export function AgentGoalForm({ available, reason, off, canEnable }: { available: boolean; reason: string | null; off?: boolean; canEnable?: boolean }) {
   const { run, pending, error } = useRun();
   const [goal, setGoal] = React.useState("");
-  if (!available) return <Alert tone="info">{reason ?? "O agente interno precisa de uma chave de IA configurada no escritório."} Você ainda pode usar o agente por uma IA externa conectada ao MCP (executar_plano).</Alert>;
+  if (!available) {
+    return (
+      <div className="space-y-2">
+        <Alert tone="info">{off ? `O assistente está desligado.${canEnable ? "" : " Peça ao administrador para ligar."}` : reason ?? AI_UNAVAILABLE}</Alert>
+        {error ? <Alert tone="error">{error}</Alert> : null}
+        {off && canEnable ? <Button size="sm" loading={pending} onClick={() => run(() => setFeatureAction({ feature: "assistant", on: true }))}>Ligar assistente</Button> : null}
+      </div>
+    );
+  }
   return (
     <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); run(() => startAgentRunAction(goal), undefined, () => setGoal("")); }}>
       <Textarea aria-label="Pedido ao agente" rows={3} maxLength={500} value={goal} onChange={(e) => setGoal(e.target.value)}
@@ -66,7 +76,7 @@ function RunCard({ r }: { r: RunItem }) {
                 <span className="w-6 font-mono text-muted">{s.id}</span>
                 <span className="min-w-0 flex-1">{s.label ?? s.tool} <span className="text-muted">· {s.setor} · {s.policy === "auto" ? "leitura" : "escrita com aprovação"}</span></span>
                 <Badge tone={st}>{sl}</Badge>
-                {s.error ? <span className="basis-full pl-8 text-danger">{s.error.message}</span> : null}
+                {s.error ? <span role="alert" className="basis-full pl-8 text-danger">{s.error.message}</span> : null}
               </li>
             );
           })}

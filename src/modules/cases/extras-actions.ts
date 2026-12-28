@@ -10,7 +10,7 @@ import { setCaseAcervo } from "@/server/services/case.service";
 import { addBulkNote, addCaseNoteItem, addNoteAttachment, deleteCaseNote, deleteNoteAttachment, setNotePinned, updateCaseNote } from "@/server/services/case-note.service";
 import { createCustomField, setCaseCustomFields, setCustomFieldActive } from "@/server/services/custom-field.service";
 import { createRegistryParty, deleteRegistryParty, updateRegistryParty } from "@/server/services/party-registry.service";
-import { bulkNoteSchema, caseNoteSchema, customFieldDefSchema, customValuesSchema } from "./extras-schemas";
+import { bulkNoteSchema, caseNoteSchema, customFieldDefSchema, customValuesSchema, NOTE_ATTACHMENT_MAX_BYTES } from "./extras-schemas";
 import { registrySchema } from "@/modules/registry/schemas";
 
 const touch = (id: string) => {
@@ -138,7 +138,7 @@ export async function addNoteAttachmentAction(noteId: string, formData: FormData
     const { ctx } = await requireTenant();
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) throw new ValidationError("Escolha um arquivo.", { file: ["Escolha um arquivo."] });
-    if (file.size > 8 * 1024 * 1024) throw new ValidationError("Arquivo muito grande.", { file: ["O tamanho máximo é 8 MB."] });
+    if (file.size > NOTE_ATTACHMENT_MAX_BYTES) throw new ValidationError("Arquivo muito grande.", { file: ["O tamanho máximo é 8 MB."] });
     touch(await addNoteAttachment(ctx, parse(uuidSchema, noteId), { name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }));
     return undefined;
   });

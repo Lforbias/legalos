@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import type { Prisma } from "@prisma/client";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, RefreshCw, Search, Inbox } from "lucide-react";
+import { RefreshCw, Search, Inbox } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { formatDate } from "@/lib/dates/format";
@@ -10,6 +10,8 @@ import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview"
 import { NOTICE_KIND_LABEL, NOTICE_STATUS_LABEL } from "@/modules/inbox/schemas";
 import { visibility } from "@/server/services/notice.service";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
+import { IntimacoesTabs } from "@/modules/intimacoes/tabs";
 
 export const metadata: Metadata = { title: "Caixa de entrada judicial" };
 
@@ -71,6 +73,7 @@ export default async function JudicialInboxPreviewPage({ searchParams }: { searc
 
   return (
     <div className="mx-auto max-w-7xl">
+      <IntimacoesTabs ctx={ctx} current="entrada" />
       <PageHeader
         title="Caixa de entrada"
         description="Intimações recebidas e ainda não encerradas, vinculadas aos processos do escritório."
@@ -93,26 +96,21 @@ export default async function JudicialInboxPreviewPage({ searchParams }: { searc
         <label className="text-xs text-muted">
           Ordenação
           <select name="ordem" defaultValue={sort} className="mt-1 block h-10 rounded-lg border border-border bg-background px-3 text-sm text-fg">
-            <option value="asc">Crescente</option>
-            <option value="desc">Decrescente</option>
+            <option value="asc">Mais antigas primeiro</option>
+            <option value="desc">Mais novas primeiro</option>
           </select>
         </label>
         <button type="submit" className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-fg hover:opacity-90"><Search className="h-4 w-4" aria-hidden />Buscar</button>
       </form>
 
-      <div className="mb-2 flex items-center justify-between gap-3 text-sm text-muted">
-        <p>{total} intimação(ões) na entrada</p>
-        <p className="inline-flex items-center gap-1" aria-label={`Ordenação ${sort === "asc" ? "crescente" : "decrescente"}`}>
-          {sort === "asc" ? <ArrowUp className="h-4 w-4" aria-hidden /> : <ArrowDown className="h-4 w-4" aria-hidden />}{sort === "asc" ? "Crescente" : "Decrescente"}
-        </p>
-      </div>
+      <p className="mb-2 text-sm text-muted">{total} {plural(total, "intimação", "intimações")} na entrada</p>
 
       <section aria-label="Intimações recebidas" className="max-h-[calc(100dvh-21rem)] overflow-y-auto border-y border-border">
         {items.length === 0 ? (
           <div className="flex min-h-48 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
             <Inbox className="h-8 w-8 text-muted" aria-hidden />
             <p className="font-medium">{q ? "Nenhum resultado para esta pesquisa" : "A caixa de entrada está vazia"}</p>
-            <p className="text-sm text-muted">Novas intimações aparecerão aqui para triagem. Esta prévia não consulta tribunais.</p>
+            <p className="text-sm text-muted">Elas vêm das publicações do DJEN (pela OAB) e das intimações lidas nos painéis do PJe e do eproc.</p>
           </div>
         ) : (
           <ul>

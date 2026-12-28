@@ -4,13 +4,12 @@ import { revalidatePath } from "next/cache";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
-import { changeEventStatus, createEvent, deleteEvent, getEvent, updateEvent } from "@/server/services/agenda.service";
+import { canEditEvent, changeEventStatus, createEvent, deleteEvent, getEvent, updateEvent } from "@/server/services/agenda.service";
 import { findScheduleConflicts, type ScheduleConflict, type ConflictQuery } from "@/server/services/schedule-conflict.service";
 import { recordHearingOutcome } from "@/server/services/hearing-outcome.service";
 import { completeActivity, undoCompletion, type Completion } from "@/server/services/quick-complete.service";
 import { listCaseOptions } from "@/server/services/case.service";
 import { z } from "zod";
-import { ForbiddenError } from "@/lib/permissions/check";
 import { listActiveMembers } from "@/server/services/members";
 import { listTaskLabels } from "@/server/services/task-extras.service";
 import { can } from "@/server/context";
@@ -58,12 +57,15 @@ export async function eventDialogAction(id: string) {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     const e = await getEvent(ctx, parse(uuidSchema, id));
-    if (!can(ctx, "deadlines:write") && !can(ctx, "tasks:write")) throw new ForbiddenError("Sem permissão para editar compromissos.");
+    const editable = canEditEvent(ctx, e.kind);
     const [members, cases] = await Promise.all([listActiveMembers(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([])]);
     const open = e.status !== "DONE" && e.status !== "CANCELED";
     return {
       open,
-      pendingResult: e.kind === "HEARING" && e.status !== "CANCELED" && !e.outcome && e.startsAt <= new Date(),
+      editable,
+      canHearing: can(ctx, "deadlines:write"),
+      caseTitle: e.case?.title ?? null,
+      pendingResult: editable && e.kind === "HEARING" && e.status !== "CANCELED" && !e.outcome && e.startsAt <= new Date(),
       clientLabel: e.client?.name ?? "",
       members: members.map((m) => ({ id: m.id, name: m.name })),
       cases,

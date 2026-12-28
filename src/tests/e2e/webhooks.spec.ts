@@ -13,7 +13,7 @@ test("Webhooks: exige 2FA, recusa endereço inseguro, mostra o segredo uma vez, 
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca hook ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/integracoes");
   await expect(page.getByLabel("Intimação registrada")).toHaveCount(0);
@@ -51,7 +51,7 @@ test("Webhooks: exige 2FA, recusa endereço inseguro, mostra o segredo uma vez, 
   await page.getByRole("button", { name: "Enviar teste" }).click();
   await expect(page.getByText(/Teste falhou/)).toBeVisible();
 
-  page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Remover", exact: true }).first().click();
+  await page.getByTestId("confirm-dialog").getByRole("button", { name: "Remover webhook" }).click();
   await expect(page.getByText("Nenhum webhook cadastrado.")).toBeVisible();
 });

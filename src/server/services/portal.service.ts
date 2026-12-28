@@ -1,5 +1,6 @@
 import { db } from "@/lib/db/client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
+import { renderMail } from "@/lib/mail/layout";
 import { sendMailSafe } from "@/lib/mail/mailer";
 import { generateToken, hashToken } from "@/lib/security/tokens";
 import { decryptSecret, encryptSecret, mfaKey } from "@/lib/security/totp";
@@ -44,7 +45,17 @@ export async function inviteClientToPortal(ctx: TenantContext, clientId: string,
     const sent = await sendMailSafe({
       to: email,
       subject: `Acesso ao portal do cliente — ${org.name}`,
-      text: `${org.name} convidou você para acompanhar seus processos e documentos compartilhados no ${product.name}. Aceite em: ${invitationLink(token)}`,
+      ...renderMail({
+        title: `Olá, ${client.name}`,
+        paragraphs: [
+          `${org.name} convidou você para acompanhar seus processos e documentos compartilhados no ${product.name}.`,
+          "1. Clique em “Criar meu acesso”.",
+          "2. Informe seu nome e crie uma senha.",
+          "3. Pronto: entre com este e-mail e a senha sempre que quiser acompanhar.",
+          "O link vale por 7 dias. Em caso de dúvida, ou se você não esperava este convite, fale com o escritório antes de continuar.",
+        ],
+        button: { label: "Criar meu acesso", url: invitationLink(token) },
+      }),
     });
     // Sem entrega de e-mail o link aparece na tela de quem convidou.
     if (!sent.delivered) await db.invitation.updateMany({ where: { id: inv.id, organizationId: ctx.organizationId }, data: { linkRevealedAt: new Date() } });
@@ -130,7 +141,7 @@ export async function setCaseSharing(ctx: TenantContext, caseId: string, shared:
 export async function setDocumentSharing(ctx: TenantContext, documentId: string, shared: boolean) {
   assertCan(ctx, "documents:write");
   const doc = await db.document.findFirst({ where: { id: documentId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, caseId: true, clientId: true, name: true } });
-  if (!doc) throw new NotFoundError("Documento não encontrado.");
+  if (!doc || (!doc.caseId && !doc.clientId)) throw new NotFoundError("Documento não encontrado.");
   if (doc.caseId) {
     assertCan(ctx, "cases:read");
     await assertCaseVisible(ctx, doc.caseId);
@@ -157,6 +168,16 @@ export async function portalClientIds(ctx: TenantContext): Promise<string[]> {
 
 export async function hasPortalAccess(ctx: TenantContext) {
   return (await portalClientIds(ctx)).length > 0;
+}
+
+/** Número de WhatsApp do próprio escritório, mostrado ao cliente sem acesso ativo para ele ter como falar. */
+export async function officeWhatsapp(ctx: TenantContext): Promise<string | null> {
+  const accounts = await db.whatsappAccount.findMany({
+    where: { organizationId: ctx.organizationId, enabled: true },
+    orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+    select: { displayPhone: true, qrPhone: true },
+  });
+  return accounts.map((a) => a.displayPhone || a.qrPhone).find((p): p is string => !!p) ?? null;
 }
 
 export function portalCaseWhere(ctx: TenantContext, clientIds: string[]) {

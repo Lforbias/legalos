@@ -1,3 +1,4 @@
+import { devSkipsMfa } from "@/lib/security/dev-mfa";
 import crypto from "node:crypto";
 import QRCode from "qrcode";
 import { db } from "@/lib/db/client";
@@ -18,6 +19,7 @@ export async function mfaStatus(userId: string): Promise<MfaStatus> {
 }
 
 export async function assertMfaEnabled(userId: string) {
+  if (devSkipsMfa()) return;
   const mfa = await db.userMfa.findUnique({ where: { userId }, select: { enabledAt: true } });
   if (!mfa?.enabledAt) throw new ConflictError("Ative a verificação em duas etapas em Minha conta para gerenciar esta integração.");
 }

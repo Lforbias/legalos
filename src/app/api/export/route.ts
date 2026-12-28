@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     const kind = sp.get("tipo");
     if (!isExportKind(kind)) return NextResponse.json({ error: "Exportação desconhecida." }, { status: 422 });
     const format = sp.get("formato") === "csv" ? "csv" : "xlsx";
-    const t = await exportList(ctx, kind);
+    const t = await exportList(ctx, kind, sp); // a URL leva os filtros da tela
     await recordExport(ctx, kind, t.rows.length, format);
     const stamp = new Date().toISOString().slice(0, 10);
     const base = `${kind}-${stamp}`;

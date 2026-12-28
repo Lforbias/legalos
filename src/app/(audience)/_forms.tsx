@@ -9,12 +9,22 @@ import {
   MARKETING_TEXT,
 } from "@/lib/audience/policy";
 export async function send(path: string, data: unknown) {
-  const r = await fetch("/api/audience/" + path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(data),
-  });
-  const j = await r.json();
+  let r: Response, j;
+  try {
+    r = await fetch("/api/audience/" + path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    j = await r.json();
+  } catch {
+    // Sem rede ou resposta que não é JSON: a mensagem do navegador vem em inglês.
+    throw new Error(
+      path === "calculate"
+        ? "Não conseguimos calcular. Confira sua internet e tente de novo."
+        : "Não conseguimos concluir. Confira sua internet e tente de novo.",
+    );
+  }
   if (!r.ok) throw new Error(j.error || "Não foi possível concluir.");
   return j;
 }
@@ -105,8 +115,8 @@ export function AuthForm({
     <div className="aud-card">
       <h2 style={{ marginTop: 0 }}>Criar conta ou entrar</h2>
       <p className="aud-muted">
-        Use Google ou receba um link no seu e-mail. Você não precisa criar
-        senha.
+        {google ? "Use Google ou receba" : "Receba"} um link no seu e-mail. Você
+        não precisa criar senha.
       </p>
       <label className="aud-check">
         <input
@@ -134,20 +144,19 @@ export function AuthForm({
         />
         <span>{MARKETING_TEXT} (opcional)</span>
       </label>
-      <button
-        className="aud-btn"
-        style={{ width: "100%" }}
-        disabled={!terms || busy || !google}
-        onClick={() => login("google")}
-      >
-        Continuar com Google
-      </button>
-      {!google && (
-        <p className="aud-muted">
-          Google disponível após configuração. Você pode usar o e-mail abaixo.
-        </p>
+      {google && (
+        <>
+          <button
+            className="aud-btn"
+            style={{ width: "100%" }}
+            disabled={!terms || busy}
+            onClick={() => login("google")}
+          >
+            Continuar com Google
+          </button>
+          <hr className="aud-rule" />
+        </>
       )}
-      <hr className="aud-rule" />
       <form
         onSubmit={(e) => {
           e.preventDefault();

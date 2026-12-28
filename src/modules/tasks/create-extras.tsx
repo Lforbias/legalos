@@ -34,7 +34,7 @@ export function CollaboratorPicker({ members, value, onChange, disabled }: { mem
 export type ChecklistDraft = { title: string; items: string[]; next: string };
 export const EMPTY_CHECKLIST: ChecklistDraft = { title: "", items: [], next: "" };
 
-/** O item digitado e ainda não adicionado também vale: ninguém perde o que escreveu ao clicar em "Criar tarefa". */
+/** O item digitado e ainda não adicionado também vale: ninguém perde o que escreveu ao clicar em "Salvar tarefa". */
 export function checklistFromDraft(d: ChecklistDraft) {
   const items = [...d.items, d.next].map((s) => s.trim()).filter(Boolean);
   return items.length ? { title: d.title.trim() || "Checklist", items } : undefined;

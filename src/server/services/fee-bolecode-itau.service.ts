@@ -203,7 +203,7 @@ export async function createBolecodeCharge(ctx: TenantContext, entryId: string) 
     r = await itau.createBolecode(cfg, boletoUrls(row), {
       stage: "efetivacao", beneficiaryId: row.beneficiaryId, wallet: row.boletoWallet, ourNumber: reserved.ourNumber, yourNumber: reserved.ourNumber,
       valueCents: remaining, issueDate: today, dueDate, pixKey: row.pixKey, payer: payerOf(client), finePct: Number(row.boletoFinePct), interestPctMonth: Number(row.boletoInterestPct),
-      message: `Honorarios - ${entry.description}`,
+      message: entry.description,
     });
   } catch (e) {
     if (e instanceof itau.ItauPixError && e.status === 0) {

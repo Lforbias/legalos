@@ -13,12 +13,12 @@ test("Assinaturas: registra o envio, conta o tempo, alerta quando passa do prazo
   await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
   await page.getByRole("button", { name: "Criar conta", exact: true }).click();
   await completeWelcomeOnboarding(page, `Escritório Assina ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   // cliente para vincular
   await page.goto("/clientes/novo");
   await page.getByLabel("Nome completo").fill(`Maria Assina ${id}`);
-  await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+  await page.getByRole("button", { name: "Salvar cliente" }).click();
   await expect(page.getByRole("heading", { name: `Maria Assina ${id}` })).toBeVisible();
   const clientUrl = page.url();
 
@@ -71,7 +71,8 @@ test("Assinaturas: registra o envio, conta o tempo, alerta quando passa do prazo
   await expect(page.getByTestId("signature-row")).toHaveAttribute("data-status", "SIGNED");
   await expect(page.getByTestId("sig-count-signed")).toHaveText("1");
 
-  // o menu do Jurídico tem o atalho
-  const nav = page.getByRole("navigation", { name: "Navegação Evolution" });
-  await expect(nav.getByRole("link", { name: "Assinaturas", exact: true })).toBeVisible();
+  // Assinaturas é uma aba de Documentos
+  await page.goto("/documentos");
+  await page.getByRole("navigation", { name: "Documentos e assinaturas" }).getByRole("link", { name: "Assinaturas", exact: true }).click();
+  await expect(page).toHaveURL(/\/assinaturas$/);
 });

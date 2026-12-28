@@ -10,12 +10,13 @@ import { getOrganization } from "@/server/services/organization.service";
 import { MAX_NUMBERS } from "@/server/services/whatsapp-numbers.service";
 import { requireTenant } from "@/server/session";
 import { LEGALOS_PLANS, formatBRL } from "@/config/pricing";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Plano e uso" };
 
 const STATE_LABEL: Record<PlanState, string> = { ok: "Em dia", trial_ending: "Teste terminando", trial_expired: "Teste encerrado", past_due: "Pagamento em atraso", canceled: "Cancelada", none: "Sem assinatura" };
 const STATE_TONE: Record<PlanState, "success" | "info" | "warning" | "danger" | "neutral"> = { ok: "success", trial_ending: "warning", trial_expired: "danger", past_due: "warning", canceled: "danger", none: "neutral" };
-const mb = (n: number) => `${(n / 1048576).toFixed(1).replace(".", ",")} MB`;
+const gb = (n: number) => (n / 1073741824).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
 
 function Meter({ label, used, limit, fmt, none }: { label: string; used: number; limit: number | null; fmt: (n: number) => string; none?: string }) {
   const pct = limit && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
@@ -47,7 +48,7 @@ export default async function PlanSettingsPage({ searchParams }: { searchParams:
         <Card>
           <CardHeader title={`Plano selecionado: ${selectedPlan.name}`} />
           <CardBody className="space-y-2 text-sm">
-            <p>{formatBRL(selectedPlan.price)}/mês · até {selectedPlan.users} usuários e {selectedPlan.processes.toLocaleString("pt-BR")} processos{selectedPlan.whatsappNumbers ? ` · ${selectedPlan.whatsappNumbers} número(s) de WhatsApp` : ""}.</p>
+            <p>{formatBRL(selectedPlan.price)}/mês · até {selectedPlan.users} usuários e {selectedPlan.processes.toLocaleString("pt-BR")} processos{selectedPlan.whatsappNumbers ? ` · ${selectedPlan.whatsappNumbers} ${plural(selectedPlan.whatsappNumbers, "número", "números")} de WhatsApp` : ""}.</p>
             <p className="text-muted">Nenhuma contratação ou cobrança foi iniciada. Confira os dados de cobrança e use o botão de contratação somente quando quiser prosseguir. Sua avaliação gratuita não será convertida automaticamente.</p>
           </CardBody>
         </Card>
@@ -64,7 +65,7 @@ export default async function PlanSettingsPage({ searchParams }: { searchParams:
             <Badge tone={STATE_TONE[ent.state]}>{STATE_LABEL[ent.state]}</Badge>
           </div>
           {ent.status === "TRIALING" && ent.trialEndsAt ? (
-            <div className="flex items-center justify-between"><span className="text-muted">Teste até</span><span>{formatDate(ent.trialEndsAt, org.timezone)}</span></div>
+            <div className="flex items-center justify-between"><span className="text-muted">Teste até</span><span>{formatDate(ent.trialEndsAt, org.timezone)}{ent.trialDaysLeft != null ? ` (${ent.trialDaysLeft === 0 ? "termina hoje" : `${plural(ent.trialDaysLeft, "falta", "faltam")} ${ent.trialDaysLeft} ${plural(ent.trialDaysLeft, "dia", "dias")}`})` : ""}</span></div>
           ) : null}
           {ent.status === "ACTIVE" && ent.currentPeriodEnd ? (
             <div className="flex items-center justify-between"><span className="text-muted">Período pago até</span><span>{formatDate(ent.currentPeriodEnd, org.timezone)}</span></div>
@@ -72,8 +73,8 @@ export default async function PlanSettingsPage({ searchParams }: { searchParams:
           <Meter label="Usuários (com convites pendentes)" used={usage.users + usage.pendingInvites} limit={ent.limits.maxUsers} fmt={(n) => String(n)} />
           <Meter label="Processos e casos cadastrados" used={usage.processes} limit={ent.limits.maxProcesses} fmt={(n) => n.toLocaleString("pt-BR")} />
           <Meter label="Números de WhatsApp" used={usage.whatsappNumbers} limit={ent.limits.maxWhatsappNumbers ?? MAX_NUMBERS} fmt={(n) => String(n)} />
-          <Meter label="Armazenamento" used={usage.storageBytes} limit={ent.limits.maxStorageMb == null ? null : ent.limits.maxStorageMb * 1048576} fmt={mb} />
-          <Meter label="IA neste mês (tokens)" used={usage.aiTokensMonth} limit={ent.limits.maxAiTokensMonth == null ? null : ent.limits.maxAiTokensMonth} fmt={(n) => n.toLocaleString("pt-BR")} none={ent.limits.maxAiTokensMonth === 0 ? "Não incluída no plano" : undefined} />
+          <Meter label="Armazenamento" used={usage.storageBytes} limit={ent.limits.maxStorageMb == null ? null : ent.limits.maxStorageMb * 1048576} fmt={gb} none={`${gb(usage.storageBytes)} de ${ent.limits.maxStorageMb == null ? "ilimitado" : `${gb(ent.limits.maxStorageMb * 1048576)} GB`}`} />
+          <Meter label="Uso de IA neste mês" used={usage.aiTokensMonth} limit={ent.limits.maxAiTokensMonth} fmt={(n) => n.toLocaleString("pt-BR")} none={ent.limits.maxAiTokensMonth === 0 ? "Não incluída no plano" : ent.limits.maxAiTokensMonth == null ? "Sem limite" : `${Math.round((usage.aiTokensMonth / ent.limits.maxAiTokensMonth) * 100)}%`} />
           <p className="pt-1 text-xs text-muted">
             {billingAvailable() ? "A assinatura e as faturas ficam no cartão abaixo." : "A cobrança ainda é combinada diretamente com a administração da plataforma."} Dados nunca são apagados ou bloqueados para consulta e download por falta de plano; apenas novos envios, uso de IA e convites podem ser recusados.
           </p>

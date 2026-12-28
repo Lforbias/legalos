@@ -13,9 +13,10 @@ import { formatYmd, isYmd, todayYmd } from "@/lib/dates/ymd";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { CategoryMapRow, LedgerAccountForm } from "@/modules/finance/books-ui";
 import { FinanceNav } from "@/modules/finance/finance-nav";
+import { ScreenExport } from "@/modules/export/screen-export";
 import { can } from "@/server/context";
 import { listCategories } from "@/server/services/finance.service";
-import { balanceSheet, incomeStatement, ledgerStatement, listLedgerAccounts, profitability, trialBalance } from "@/server/services/ledger.service";
+import { balanceSheet, incomeCashCheck, incomeStatement, ledgerStatement, listLedgerAccounts, profitability, trialBalance } from "@/server/services/ledger.service";
 import { requireTenant } from "@/server/session";
 import { LEDGER_TYPE_LABEL } from "@/modules/finance/books-schemas";
 
@@ -23,6 +24,10 @@ export const metadata: Metadata = { title: "Contabilidade" };
 
 const VIEWS = [["balancete", "Balancete"], ["dre", "DRE"], ["balanco", "Balanço"], ["rentabilidade", "Rentabilidade"], ["razao", "Razão"], ["plano", "Plano de contas"]] as const;
 type View = (typeof VIEWS)[number][0];
+
+/** "2026-12" → "dez/26" (mesmo formato da Visão geral). */
+const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+const monthLabel = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`;
 
 /** Saldo D−C com a letra: positivo = devedor (D), negativo = credor (C). */
 const dc = (v: string) => (Number(v) === 0 ? "—" : `${formatMoneyBR(String(Math.abs(Number(v)).toFixed(2)))} ${Number(v) > 0 ? "D" : "C"}`);
@@ -41,6 +46,7 @@ export default async function AccountingPage({ searchParams }: { searchParams: P
   const data = {
     tb: view === "balancete" ? await trialBalance(ctx, { from, to }) : null,
     dre: view === "dre" ? await incomeStatement(ctx, { from, to }) : null,
+    cash: view === "dre" ? await incomeCashCheck(ctx, { from, to }) : null,
     bs: view === "balanco" ? await balanceSheet(ctx, to) : null,
     prof: view === "rentabilidade" ? await profitability(ctx, { from, to, by: sp.por === "centro" ? "costCenter" : "client" }) : null,
     accounts: view === "plano" || view === "razao" ? await listLedgerAccounts(ctx) : null,
@@ -52,8 +58,8 @@ export default async function AccountingPage({ searchParams }: { searchParams: P
   const postable = (data.accounts ?? []).filter((a) => a.active && !a.synthetic && !a.thirdParty && (a.type === "REVENUE" || a.type === "EXPENSE"));
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <PageHeader title="Contabilidade" description="Razão de partida dobrada gerado automaticamente a partir dos lançamentos e baixas, por competência. Dinheiro de terceiros fica fora do resultado." />
+    <div className="mx-auto max-w-7xl space-y-4">
+      <PageHeader title="Contabilidade" description="Razão de partida dobrada gerado automaticamente a partir dos lançamentos e baixas, por competência. Dinheiro de terceiros fica fora do resultado." actions={view !== "plano" && (view !== "razao" || chosen) ? <ScreenExport params={{ tela: view, de: from, ate: to, ...(sp.conta ? { conta: sp.conta } : {}), ...(sp.por ? { por: sp.por } : {}) }} /> : undefined} />
       <FinanceNav current="contabil" />
       <nav aria-label="Relatórios" className="flex flex-wrap gap-1.5">
         {VIEWS.map(([k, l]) => <Link key={k} href={q({ v: k })} className={`rounded-full border px-3 py-1 text-sm ${k === view ? "border-primary bg-info-bg text-primary-text" : "border-border text-muted hover:text-fg"}`}>{l}</Link>)}
@@ -65,7 +71,7 @@ export default async function AccountingPage({ searchParams }: { searchParams: P
           {sp.por ? <input type="hidden" name="por" value={sp.por} /> : null}
           <label className="space-y-1 text-sm"><span className="block text-xs text-muted">{view === "balanco" ? "Posição em" : "De"}</span>{view === "balanco" ? <Input type="date" name="ate" defaultValue={to} className="w-auto" /> : <Input type="date" name="de" defaultValue={from} className="w-auto" />}</label>
           {view !== "balanco" ? <label className="space-y-1 text-sm"><span className="block text-xs text-muted">Até</span><Input type="date" name="ate" defaultValue={to} className="w-auto" /></label> : null}
-          <Button type="submit" size="sm">Consultar</Button>
+          <Button type="submit" size="sm" variant="secondary">Filtrar</Button>
         </form>
       ) : null}
 
@@ -90,12 +96,18 @@ export default async function AccountingPage({ searchParams }: { searchParams: P
         </Card>
       ) : null}
 
+      {data.dre && data.cash && data.cash.received !== data.dre.totalRevenue ? (
+        <Alert tone="warning">
+          Este resultado não é dinheiro em caixa: recebido de verdade no período, {formatMoneyBR(data.cash.received)}; receita lançada, {formatMoneyBR(data.dre.totalRevenue)}.
+          {Number(data.cash.dueLater) > 0 ? ` Dela, ${formatMoneyBR(data.cash.dueLater)} são parcelas que só vencem depois de ${formatYmd(to)}.` : ""}
+        </Alert>
+      ) : null}
       {data.dre ? (
         <Card>
           <CardHeader title="DRE — demonstração do resultado" description="Por competência: receita no mês da emissão, despesa no mês do lançamento. Não inclui dinheiro de terceiros." action={data.dre.margin !== null ? <Badge tone={data.dre.margin >= 0 ? "success" : "danger"}>Margem {data.dre.margin.toFixed(1).replace(".", ",")}%</Badge> : undefined} />
           <div className="overflow-x-auto">
             <table className="w-full whitespace-nowrap text-sm tabular-nums">
-              <thead className="text-right text-xs text-muted"><tr><th className="px-4 py-2 text-left">Conta</th>{data.dre.months.map((m) => <th key={m} className="px-3 py-2">{m.slice(5)}/{m.slice(2, 4)}</th>)}<th className="px-4 py-2">Total</th></tr></thead>
+              <thead className="text-right text-xs text-muted"><tr><th className="px-4 py-2 text-left">Conta</th>{data.dre.months.map((m) => <th key={m} className="px-3 py-2">{monthLabel(m)}</th>)}<th className="px-4 py-2">Total</th></tr></thead>
               <tbody className="divide-y divide-border">
                 {[["Receitas", data.dre.revenue, data.dre.totalRevenue], ["Despesas", data.dre.expense, data.dre.totalExpense]].map(([title, lines, total]) => (
                   <Fragment key={String(title)}>
@@ -155,7 +167,7 @@ export default async function AccountingPage({ searchParams }: { searchParams: P
                 <option value="">Escolha a conta…</option>
                 {(data.accounts ?? []).filter((a) => !a.synthetic).map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
               </select>
-              <Button type="submit" size="sm">Ver</Button>
+              <Button type="submit" size="sm" variant="secondary">Filtrar</Button>
             </form>
             {chosen ? (
               <div className="overflow-x-auto">

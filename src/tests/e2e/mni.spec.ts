@@ -13,7 +13,7 @@ test("Integrações oculta o conector PJe (MNI) retirado", async ({ page }) => {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca mni ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/integracoes");
   await expect(page.getByText("Conexões de tribunais — MNI 2.2.2")).toHaveCount(0);
@@ -29,7 +29,7 @@ test("Integrações permite cadastro público do DJEN e a rota do agendador exig
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca captura ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/integracoes");
   await expect(page.getByText(/DJEN.*monitoramento de publicações/i)).toBeVisible();

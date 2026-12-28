@@ -13,7 +13,7 @@ async function signUpWithOffice(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
@@ -22,7 +22,7 @@ async function newCase(page: Page, title: string, clientName: string) {
   await page.getByLabel("Título do caso ou processo").fill(title);
   await page.getByPlaceholder("Buscar cliente pelo nome…").fill(clientName.slice(0, 8));
   await page.getByRole("button", { name: new RegExp(clientName) }).click();
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   return page.url();
 }
@@ -34,18 +34,18 @@ test("CRM → cliente → automação → portal do cliente com compartilhamento
   // ---- automação: lead ganho gera tarefa ----
   await page.goto("/automacoes/nova");
   await page.getByLabel("Nome da regra").fill(`Boas-vindas ${id}`);
-  await page.getByLabel("Gatilho").selectOption("LEAD_WON");
+  await page.getByLabel("Quando isso acontecer").selectOption("LEAD_WON");
   await page.getByLabel("Título da tarefa criada").fill("Onboarding de {{gatilho}}");
   await page.getByRole("button", { name: /Criar regra|Salvar/ }).click();
   await expect(page.getByText(`Boas-vindas ${id}`)).toBeVisible();
 
   // ---- lead → proposta → conversão ----
   await page.goto("/crm/novo");
-  await page.getByRole("button", { name: "Cadastrar lead" }).click();
+  await page.getByRole("button", { name: "Salvar oportunidade" }).click();
   await expect(page.getByText("Informe o nome.")).toBeVisible();
   await page.getByLabel("Nome", { exact: true }).fill(leadName);
   await page.getByLabel("E-mail").fill(`lead-${id}@example.test`);
-  await page.getByRole("button", { name: "Cadastrar lead" }).click();
+  await page.getByRole("button", { name: "Salvar oportunidade" }).click();
   await expect(page.getByRole("heading", { name: leadName })).toBeVisible();
 
   await page.getByRole("link", { name: "Nova proposta" }).click();
@@ -53,9 +53,12 @@ test("CRM → cliente → automação → portal do cliente com compartilhamento
   await page.getByLabel("Valor (R$)").fill("2.500,00");
   await page.getByRole("button", { name: "Criar proposta" }).click();
   await expect(page.getByText(`Honorários ${id}`).first()).toBeVisible();
+  await page.getByRole("button", { name: "Já enviei por fora" }).click();
   await page.getByRole("button", { name: "Marcar como enviada" }).click();
   await expect(page.getByRole("button", { name: "Aceita" })).toBeVisible();
   await page.getByRole("button", { name: "Aceita" }).click();
+  await expect(page.getByRole("dialog").getByText("Proposta aceita. E agora?")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Fechar" }).click();
   await expect(page.getByText("Aceita").first()).toBeVisible();
 
   await page.getByLabel(/Converter em cliente/).fill("111.111.111-11");
@@ -147,17 +150,17 @@ test("Comercial converte novo lead para cliente já cadastrado", async ({ page }
   const id = await signUpWithOffice(page, "existing");
   await page.goto("/crm/novo");
   await page.getByLabel("Nome", { exact: true }).fill(`Cliente preservado ${id}`);
-  await page.getByRole("button", { name: "Cadastrar lead" }).click();
+  await page.getByRole("button", { name: "Salvar oportunidade" }).click();
   await page.getByRole("button", { name: "Converter em cliente", exact: true }).click();
   await page.waitForURL(/\/clientes\/[0-9a-f-]{36}/);
   const clientUrl = page.url();
   await page.goto("/crm/novo");
   await page.getByLabel("Nome", { exact: true }).fill(`Nova contratação ${id}`);
-  await page.getByRole("button", { name: "Cadastrar lead" }).click();
+  await page.getByRole("button", { name: "Salvar oportunidade" }).click();
   await page.getByLabel("Vincular a cliente já cadastrado").check();
   await expect(page.getByRole("button", { name: "Converter em cliente", exact: true })).toBeDisabled();
   await page.getByPlaceholder("Buscar cliente pelo nome…").fill(`Cliente preservado ${id}`);
-  await page.getByRole("button", { name: new RegExp(`Cliente preservado ${id}`) }).click();
+  await page.getByRole("button", { name: `Cliente preservado ${id} PF`, exact: true }).click();
   await page.getByRole("button", { name: "Converter em cliente", exact: true }).click();
   await expect(page).toHaveURL(clientUrl);
   await expect(page.getByRole("heading", { name: `Cliente preservado ${id}`, exact: true })).toBeVisible();

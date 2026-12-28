@@ -53,7 +53,7 @@ export function RevokeBoxV3CertificateButton({ id }: { id: string }) {
   const router = useRouter();
   const [pending, start] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
-  return <div className="space-y-1">{error ? <p className="text-xs text-danger">{error}</p> : null}<Button size="sm" variant="danger" loading={pending} onClick={() => {
+  return <div className="space-y-1">{error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}<Button size="sm" variant="danger" loading={pending} onClick={() => {
     if (!window.confirm("Revogar apaga o certificado cifrado do cofre e não pode ser desfeito. Continuar?")) return;
     start(async () => {
       const result = await revokeBoxV3CertificateAction(id);

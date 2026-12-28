@@ -35,7 +35,7 @@ export async function saveChatResource(ctx: TenantContext, input: unknown) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`chat-resources:${ctx.organizationId}`},0))`;
     const n = await tx.$queryRaw<{n: number}[]>`SELECT count(*)::int n FROM chat_resources WHERE organization_id=${ctx.organizationId}::uuid`;
     const ex = await tx.$queryRaw<{id: string}[]>`SELECT id FROM chat_resources WHERE organization_id=${ctx.organizationId}::uuid AND kind=${d.kind} AND name=${d.name}`;
-    if ((n[0]?.n ?? 0) >= 300 && !ex.length) throw new ConflictError("Limite de 300 recursos do Chat.");
+    if ((n[0]?.n ?? 0) >= 300 && !ex.length) throw new ConflictError("Limite de 300 recursos do WhatsApp.");
     await tx.$executeRaw`INSERT INTO chat_resources(id,organization_id,kind,name,payload,created_by) VALUES(${randomUUID()}::uuid,${ctx.organizationId}::uuid,${d.kind},${d.name},${JSON.stringify(d.payload)}::jsonb,${ctx.userId}::uuid) ON CONFLICT(organization_id,kind,name) DO UPDATE SET payload=excluded.payload,updated_at=now()`;
     await audit({action: "chat.resource.save", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "chat_resource", metadata: {kind: d.kind}, meta: ctx.meta}, tx);
   });
@@ -66,7 +66,7 @@ export async function chatPresence(ctx: TenantContext, id: string, typing: boole
 export async function assistChat(ctx: TenantContext, raw: unknown) {
   const d=aiAssistSchema.parse(raw);
   await workspaceConversation(ctx,d.conversationId); assertCan(ctx,"ai:use");
-  if (!await chatAssistEnabled(ctx)) throw new ConflictError("As sugestões de IA do Chat estão desligadas. Ative-as em Operações do Chat.");
+  if (!await chatAssistEnabled(ctx)) throw new ConflictError("As sugestões de IA do WhatsApp estão desligadas. Ative-as em Operações do WhatsApp.");
   if(!assistLimit.check(`${ctx.organizationId}:${ctx.userId}`))throw new ConflictError("Limite de seis sugestões por minuto. Aguarde um pouco.");
   if ((d.mode==="rewrite" || d.mode==="translate") && !d.text) throw new ConflictError("Escreva ou selecione o texto para trabalhar.");
   const [messages, knowledge, queues, labels] = await Promise.all([

@@ -5,12 +5,15 @@ import Link from "next/link";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { deviceLabel, ipLabel } from "@/lib/devices";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
 import { useRun } from "@/modules/kanban/use-run";
 import { setExtrasSettingsAction } from "./extras-actions";
 import { campaignClientOptionsAction, approveCampaignAction, cancelCampaignAction, campaignReportAction, createCampaignAction, deleteChatStatusAction, deleteChecklistAction, deleteDialogAction, deleteIntentAction, deleteLibraryFileAction, forwardMessageAction, forwardToCoworkAction, pauseCampaignAction, presetLabelsAction, saveChatStatusAction, saveChecklistAction, saveDialogAction, saveIntentAction, saveReportScheduleAction, saveSecurityAction, revokeOrgSessionAction, sendChecklistAction, sendLibraryFileAction, setChatStatusAction, setDialogActiveAction, setIntentActiveAction, testIntentsAction, transcribeAction } from "./tools-actions";
+import { WHATSAPP_FILE_MAX_BYTES, WHATSAPP_FILE_TOO_BIG } from "@/modules/whatsapp/limits";
+import { plural } from "@/lib/format/plural";
 
 const Msg = ({ error, done }: { error: string | null; done: string | null }) => (error ? <Alert tone="error">{error}</Alert> : done ? <Alert tone="success">{done}</Alert> : null);
 const fmt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
@@ -31,11 +34,13 @@ export function ToolsAdminPanel({ d }: { d: ToolsAdminData }) {
   async function upload() {
     const f = fileRef.current?.files?.[0];
     if (!f) return;
+    if (f.size > WHATSAPP_FILE_MAX_BYTES) return setLib((l) => ({ ...l, msg: null, err: WHATSAPP_FILE_TOO_BIG }));
     setLib((l) => ({ ...l, busy: true, msg: null, err: null }));
     const fd = new FormData();
     fd.set("title", lib.title);
     fd.set("file", f);
-    const res = await fetch("/api/chat/library", { method: "POST", body: fd });
+    const res = await fetch("/api/chat/library", { method: "POST", body: fd }).catch(() => null);
+    if (!res) return setLib((l) => ({ ...l, busy: false, err: "Falha de conexão ao guardar o arquivo. Verifique a internet e tente de novo." }));
     const j = (await res.json().catch(() => ({}))) as { error?: string; fieldErrors?: Record<string, string[]> };
     if (!res.ok) setLib((l) => ({ ...l, busy: false, err: j.fieldErrors?.title?.[0] ?? j.error ?? "Não foi possível guardar o arquivo." }));
     else { setLib({ title: "", busy: false, msg: "Arquivo guardado.", err: null }); if (fileRef.current) fileRef.current.value = ""; window.location.reload(); }
@@ -216,7 +221,7 @@ export function IntentsPanel({ intents, labels, agents, queues }: { intents: Int
         <h4 className="font-semibold">Testar uma frase</h4>
         <Input aria-label="Frase de teste" placeholder="Ex.: qual a data da minha audiência?" value={test.text} onChange={(e) => setTest({ ...test, text: e.target.value })} />
         <Button size="sm" variant="secondary" disabled={!test.text.trim()} onClick={async () => { const r = await testIntentsAction(test.text); if (r.ok && r.data) setTest((t) => ({ ...t, rows: r.data!.rows })); }}>Ver pontuação (não executa nada)</Button>
-        {test.rows.length ? <ul className="text-xs">{test.rows.map((r, i) => <li key={i}>{r.name}: {r.score} ponto(s) — {r.score >= r.threshold ? <strong>acionaria</strong> : "não aciona"}{r.active ? "" : " (desligada)"}</li>)}</ul> : null}
+        {test.rows.length ? <ul className="text-xs">{test.rows.map((r, i) => <li key={i}>{r.name}: {r.score} {plural(r.score, "ponto", "pontos")} — {r.score >= r.threshold ? <strong>acionaria</strong> : "não aciona"}{r.active ? "" : " (desligada)"}</li>)}</ul> : null}
       </div>
     </div>
   );
@@ -288,7 +293,7 @@ export function CampaignsPanel({ campaigns, clients, templates, enabled, canAppr
             <Button size="sm" variant="secondary" disabled={loadingClients||!!matching} onClick={() => setSel(new Set([...sel, ...shown.map((c) => c.id)]))}>Marcar os exibidos</Button>
             <Button size="sm" variant="secondary" disabled={loadingClients||options.total>10000||!options.total} onClick={()=>{setMatching({q:f.q,total:options.total,clientTag,clientStatus});setSel(new Set());}}>Selecionar todos do filtro</Button>
             <Button size="sm" variant="secondary" onClick={() => {setSel(new Set());setMatching(null);}}>Limpar</Button>
-            <span className="text-xs text-muted">{matching?.total??sel.size} selecionado(s){matching?" — todos os clientes do filtro":""}</span>
+            <span className="text-xs text-muted">{matching?.total??sel.size} {plural(matching?.total??sel.size, "selecionado", "selecionados")}{matching?" — todos os clientes do filtro":""}</span>
           </div>
           <Button size="sm" loading={pending} disabled={!f.name.trim() || !f.text.trim() || (sel.size === 0&&!matching&&!imported.length)||!!importError||(!!imported.length&&!importConsent)||loadingClients||!!clientError||sel.size>10000} onClick={() => run(() => createCampaignAction({ name: f.name, text: f.text, templateId: f.templateId || null, clientIds: [...sel],allMatching:!!matching,query:matching?.q??"",clientTag:matching?.clientTag??"",clientStatus:matching?.clientStatus||undefined,scheduledAt:schedule?new Date(schedule).toISOString():null,imported,importConsent }), "Campanha criada como rascunho. Falta a aprovação.", () => { setF({ name: "", text: "", templateId: "", q: "" }); setSel(new Set());setMatching(null);setImportText("");setImportConsent(false);setSchedule(""); })}>Criar rascunho</Button>
         </div>
@@ -336,7 +341,7 @@ export function SecurityPanel({ s, sessions }: { s: { ipAllowlist: string[]; ipE
         <ul className="divide-y divide-border rounded-md border border-border">
           {sessions.map((x) => (
             <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
-              <span><strong>{x.userName}</strong> · IP {x.ipAddress ?? "—"} · último uso {fmt(x.lastSeenAt)}<br /><span className="text-muted">{(x.userAgent ?? "").slice(0, 90)}</span></span>
+              <span><strong>{x.userName}</strong> · {deviceLabel(x.userAgent)}<br /><span className="text-muted">{ipLabel(x.ipAddress)} · último uso {fmt(x.lastSeenAt)}</span></span>
               <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => revokeOrgSessionAction(x.id), "Sessão encerrada.")}>Encerrar</Button>
             </li>
           ))}
@@ -406,7 +411,7 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
           <summary className="cursor-pointer font-semibold uppercase tracking-wide text-primary-text">Encaminhar mensagem a outros chats</summary>
           <Select aria-label="Mensagem a encaminhar" value={fm} onChange={(e) => setFm(e.target.value)}><option value="">Escolha a mensagem…</option>{d.forwardable.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select>
           <div className="max-h-32 space-y-1 overflow-y-auto rounded border border-border p-1.5">{d.others.map((o) => <label key={o.id} className="flex items-center gap-2"><input type="checkbox" checked={targets.has(o.id)} onChange={() => toggle(o.id)} />{o.name}</label>)}</div>
-          <Button size="sm" loading={pending} disabled={!fm || targets.size === 0} onClick={() => run(() => forwardMessageAction(fm, [...targets]), undefined, (r) => { const ok = r?.results.filter((x) => x.ok).length ?? 0; const bad = (r?.results.length ?? 0) - ok; setFwdMsg(`Encaminhada para ${ok} chat(s)${bad ? `; ${bad} falharam (janela de 24 h fechada ou outro motivo).` : "."}`); setTargets(new Set()); })}>Encaminhar ({targets.size})</Button>
+          <Button size="sm" loading={pending} disabled={!fm || targets.size === 0} onClick={() => run(() => forwardMessageAction(fm, [...targets]), undefined, (r) => { const ok = r?.results.filter((x) => x.ok).length ?? 0; const bad = (r?.results.length ?? 0) - ok; setFwdMsg(`Encaminhada para ${ok} ${plural(ok, "chat", "chats")}${bad ? `; ${bad} falharam (janela de 24 h fechada ou outro motivo).` : "."}`); setTargets(new Set()); })}>Encaminhar ({targets.size})</Button>
           {fwdMsg ? <p role="status">{fwdMsg}</p> : null}
           <p className="text-muted">Até 10 chats por vez. Respeita a janela de 24 h de cada conversa.</p>
         </details>
@@ -445,7 +450,7 @@ function ForwardToCowork({ conversationId, data }: { conversationId: string; dat
           <Link href={sent.href} className="font-medium underline">Abrir no Cowork</Link>
         </p>
       ) : null}
-      <p className="text-muted">A conversa aparece como cartão: cada colega só a abre se tiver acesso ao Chat.</p>
+      <p className="text-muted">A conversa aparece como cartão: cada colega só a abre se tiver acesso ao WhatsApp.</p>
     </details>
   );
 }
@@ -471,7 +476,7 @@ export function TranscribeButton({ messageId, initial, enabled }: { messageId: s
         {busy ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : null}
         {busy ? "Transcrevendo…" : "Transcrever"}
       </button>
-      {err ? <p className="text-[11.5px] text-danger">{err}</p> : null}
+      {err ? <p role="alert" className="text-[11.5px] text-danger">{err}</p> : null}
     </div>
   );
 }

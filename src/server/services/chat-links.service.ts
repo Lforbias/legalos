@@ -185,13 +185,13 @@ export async function createLeadFromConversation(ctx: TenantContext, conversatio
   assertCan(ctx, "crm:write");
   const c = await loadConv(ctx, conversationId);
   if (c.clientId) throw new ConflictError("Esta pessoa já é cliente.");
-  if (c.leadId) throw new ConflictError("Esta conversa já está ligada a um lead.");
+  if (c.leadId) throw new ConflictError("Esta conversa já está ligada a uma oportunidade.");
   const name = (i.name ?? c.contactName ?? "").trim() || `Contato ${formatWaId(c.waId)}`;
   const phone = /^(lid|bsuid):/.test(c.waId) ? "" : c.waId;
   const lead = await createLead(ctx, { ...EMPTY_LEAD, name: name.slice(0, 160).padEnd(2, " "), phone, source: "WhatsApp", interest: (i.interest ?? "").slice(0, 120), notes: `Veio pelo WhatsApp (conversa /atendimento?c=${conversationId}).` });
   await db.whatsappConversation.update({ where: { id: conversationId }, data: { leadId: lead.id } });
   await audit({ action: "whatsapp.create_lead", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { leadId: lead.id }, meta: ctx.meta });
-  await note(ctx, conversationId, `Lead criado no CRM: ${lead.name}. Acompanhe em CRM comercial.`);
+  await note(ctx, conversationId, `Oportunidade criada no CRM: ${lead.name}. Acompanhe em CRM comercial.`);
   return { id: lead.id };
 }
 

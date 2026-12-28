@@ -14,7 +14,7 @@ test("processos: paginação com números, pulo, tamanho, filtros na URL e pági
   await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca pagina ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   const db = new Client({ connectionString: DB });
   await db.connect();
@@ -29,7 +29,7 @@ test("processos: paginação com números, pulo, tamanho, filtros na URL e pági
 
     await page.goto("/processos");
     const summary = page.getByTestId("pagination-summary");
-    await expect(summary).toContainText("1–20 de 45 resultado(s)");
+    await expect(summary).toContainText("1–20 de 45 processos");
     await expect(summary).toContainText("página 1 de 3");
     await expect(page.locator("tbody tr")).toHaveCount(20);
     await expect(page.getByRole("link", { name: "Anterior" })).toHaveCount(0);

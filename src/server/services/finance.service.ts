@@ -48,6 +48,49 @@ export async function createAccount(ctx: TenantContext, raw: unknown) {
   }
 }
 
+/** Corrige nome, tipo e saldo inicial. O razão é refeito a partir do saldo novo (mês fechado nunca é alterado). */
+export async function updateAccount(ctx: TenantContext, id: string, raw: unknown) {
+  assertCan(ctx, "finance:manage");
+  const v = accountSchema.parse(raw);
+  try {
+    const res = await db.financeAccount.updateMany({
+      where: { id, organizationId: ctx.organizationId, deletedAt: null },
+      data: { name: v.name, kind: v.kind, initialBalance: v.initialBalance ? money(v.initialBalance) : "0.00", openingDate: v.openingDate ? ymdToDate(v.openingDate) : null },
+    });
+    if (res.count === 0) throw new NotFoundError("Conta não encontrada.");
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new ConflictError("Já existe uma conta com este nome.");
+    throw err;
+  }
+  await audit({ action: "finance.account_update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_account", resourceId: id, meta: ctx.meta });
+}
+
+export async function updateCategory(ctx: TenantContext, id: string, raw: unknown) {
+  assertCan(ctx, "finance:manage");
+  const v = categorySchema.parse(raw);
+  try {
+    const res = await db.financeCategory.updateMany({ where: { id, organizationId: ctx.organizationId, deletedAt: null }, data: { name: v.name, color: nullIfEmpty(v.color) } });
+    if (res.count === 0) throw new NotFoundError("Categoria não encontrada.");
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new ConflictError("Já existe uma categoria com este nome.");
+    throw err;
+  }
+  await audit({ action: "finance.category_update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_category", resourceId: id, meta: ctx.meta });
+}
+
+export async function updateCostCenter(ctx: TenantContext, id: string, raw: unknown) {
+  assertCan(ctx, "finance:manage");
+  const v = costCenterSchema.parse(raw);
+  try {
+    const res = await db.costCenter.updateMany({ where: { id, organizationId: ctx.organizationId, deletedAt: null }, data: { name: v.name } });
+    if (res.count === 0) throw new NotFoundError("Centro de custo não encontrado.");
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new ConflictError("Já existe um centro de custo com este nome.");
+    throw err;
+  }
+  await audit({ action: "finance.cost_center_update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "cost_center", resourceId: id, meta: ctx.meta });
+}
+
 export async function setAccountActive(ctx: TenantContext, id: string, active: boolean) {
   assertCan(ctx, "finance:manage");
   const res = await db.financeAccount.updateMany({ where: { id, organizationId: ctx.organizationId, deletedAt: null }, data: { active } });
@@ -266,6 +309,26 @@ export async function registerPayment(ctx: TenantContext, entryId: string, raw: 
   return out;
 }
 
+/**
+ * Baixa de um toque na lista ("Recebi"/"Paguei"): quita o saldo com a data de hoje. A conta vem do lançamento ou é a
+ * única ativa; havendo mais de uma sem definição, quem registra precisa escolher (não adivinhamos onde o dinheiro entrou).
+ */
+export async function quickSettle(ctx: TenantContext, entryId: string, accountId?: string | null) {
+  assertCan(ctx, "finance:write");
+  const { entry } = await getEntry(ctx, entryId); // respeita o sigilo do processo
+  const remaining = (toCents(entry.amount.toString()) ?? 0n) - (toCents(entry.paidAmount.toString()) ?? 0n);
+  if ((entry.status !== "OPEN" && entry.status !== "PARTIAL") || remaining <= 0n) throw new ConflictError("Este lançamento não está mais em aberto. Recarregue a página.");
+  let account = accountId || entry.accountId;
+  if (!account) {
+    const active = await db.financeAccount.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, active: true }, select: { id: true }, take: 2 });
+    if (active.length !== 1) throw new ValidationError("Escolha a conta.", { accountId: ["Escolha a conta."] });
+    account = active[0]!.id;
+  }
+  const amount = fromCents(remaining);
+  const paid = await registerPayment(ctx, entryId, { amount: amount.replace(".", ","), paidOn: todayYmd(ctx.timezone), accountId: account, method: "", note: "" });
+  return { paymentId: paid.id, amount };
+}
+
 /** Estorna uma baixa (a baixa permanece no histórico, marcada como estornada, e o saldo do lançamento volta). Exige motivo. */
 export async function reversePayment(ctx: TenantContext, paymentId: string, rawReason: unknown, outer?: Tx) {
   assertCan(ctx, "finance:manage");
@@ -303,7 +366,7 @@ export type EntryFilters = {
 };
 const PAGE_SIZE = 50;
 
-function entryWhere(ctx: TenantContext, f: EntryFilters): Prisma.FinanceEntryWhereInput {
+export function entryWhere(ctx: TenantContext, f: EntryFilters): Prisma.FinanceEntryWhereInput {
   const today = ymdToDate(todayYmd(ctx.timezone));
   const q = f.q?.trim().slice(0, 80);
   const and: Prisma.FinanceEntryWhereInput[] = [{ organizationId: ctx.organizationId }];
@@ -347,10 +410,12 @@ export async function listEntries(ctx: TenantContext, f: EntryFilters = {}) {
   const hidden = await hiddenCaseFilter(ctx);
   const where: Prisma.FinanceEntryWhereInput = hidden ? { AND: [base, hidden] } : base;
   const page = Math.max(1, Math.floor(f.page ?? 1));
+  // cancelados não entram nas somas, a não ser quando a lista é justamente a de cancelados
+  const sumWhere: Prisma.FinanceEntryWhereInput = f.status === "cancelado" ? where : { AND: [where, { status: { not: "CANCELED" } }] };
   const [items, total, sums] = await Promise.all([
     db.financeEntry.findMany({ where, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }], skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
     db.financeEntry.count({ where }),
-    db.financeEntry.aggregate({ where, _sum: { amount: true, paidAmount: true } }),
+    db.financeEntry.groupBy({ by: ["kind"], where: sumWhere, _sum: { amount: true, paidAmount: true } }),
   ]);
   const clientIds = [...new Set(items.map((i) => i.clientId).filter((x): x is string => !!x))];
   const [clients, titles] = await Promise.all([
@@ -358,15 +423,21 @@ export async function listEntries(ctx: TenantContext, f: EntryFilters = {}) {
     visibleCaseTitles(ctx, items.map((i) => i.caseId)),
   ]);
   const cmap = new Map(clients.map((c) => [c.id, c.name]));
-  const amountSum = toCents(sums._sum.amount?.toString() ?? "0") ?? 0n;
-  const paidSum = toCents(sums._sum.paidAmount?.toString() ?? "0") ?? 0n;
+  // a receber e a pagar nunca se somam: cada lado tem o seu total e a diferença é calculada entre eles
+  const side = (kind: "RECEIVABLE" | "PAYABLE") => {
+    const s = sums.find((x) => x.kind === kind)?._sum;
+    const amount = toCents(s?.amount?.toString() ?? "0") ?? 0n;
+    return { amount, remaining: amount - (toCents(s?.paidAmount?.toString() ?? "0") ?? 0n) };
+  };
+  const receivable = side("RECEIVABLE");
+  const payable = side("PAYABLE");
+  const totals = (k: "amount" | "remaining") => ({ receivable: fromCents(receivable[k]), payable: fromCents(payable[k]), difference: fromCents(receivable[k] - payable[k]) });
   return {
     items: items.map((i) => ({ ...i, clientName: i.clientId ? (cmap.get(i.clientId) ?? null) : null, caseTitle: i.caseId ? (titles.get(i.caseId) ?? null) : null })),
     total,
     page,
     pageSize: PAGE_SIZE,
-    totalAmount: fromCents(amountSum),
-    totalRemaining: fromCents(amountSum - paidSum),
+    totals: { amount: totals("amount"), remaining: totals("remaining") },
   };
 }
 

@@ -53,7 +53,7 @@ function LetterheadForm({ row, onDone, onCancel }: { row?: LetterheadRow; onDone
   return (
     <form onSubmit={submit} className="space-y-3 rounded-md border border-border bg-surface-2/50 p-3" aria-label={row ? "Editar timbrado" : "Novo timbrado"}>
       {error ? <Alert tone="error">{error}</Alert> : null}
-      <Field label="Nome do timbrado" htmlFor="lh-name" error={fieldErr.name}>
+      <Field label="Nome do timbrado" htmlFor="lh-name" required error={fieldErr.name}>
         <Input id="lh-name" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} />
       </Field>
       <div className="grid gap-3 md:grid-cols-2">

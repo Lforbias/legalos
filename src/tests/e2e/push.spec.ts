@@ -12,13 +12,13 @@ test("avisos no celular: o cartão aparece em Minha conta; sem chaves no servido
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca push ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/conta");
   const card = page.getByTestId("push-card");
   await expect(card).toBeVisible();
   await expect(card).toContainText("nunca mostra nome de cliente nem número de processo");
-  await expect(page.getByTestId("push-not-configured")).toContainText("docs/push.md");
+  await expect(page.getByTestId("push-not-configured")).toContainText("Fale com o suporte do LegalOS");
   await expect(page.getByTestId("push-device-status")).toHaveText("Desativado");
   await expect(page.getByTestId("push-enable")).toBeDisabled();
   await expect(page.getByTestId("push-org-panel")).toBeVisible();

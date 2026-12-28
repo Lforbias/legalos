@@ -59,7 +59,7 @@ export async function summarizeConversation(ctx: TenantContext, conversationId: 
   const conv = await db.whatsappConversation.findFirst({ where: { AND: [{ id: conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
   const sw = await db.whatsappExtrasSettings.findUnique({ where: { organizationId: ctx.organizationId }, select: { aiSummaryEnabled: true } });
-  if (!sw?.aiSummaryEnabled) throw new ConflictError("O resumo de conversa por IA está desligado. Quem administra o Chat liga em Configurações.");
+  if (!sw?.aiSummaryEnabled) throw new ConflictError("O resumo de conversa por IA está desligado. Quem administra o WhatsApp liga em Configurações.");
   const rows = await db.whatsappMessage.findMany({ where: { organizationId: ctx.organizationId, conversationId, direction: { in: ["IN", "OUT"] }, body: { not: null } }, orderBy: { createdAt: "desc" }, take: SUMMARY_MESSAGES, select: { direction: true, body: true, editedBody: true, deletedAt: true, createdAt: true, automatic: true } });
   if (rows.length < 3) throw new ValidationError("A conversa ainda é curta demais para resumir.");
   const text = rows.reverse().map((m) => `${m.createdAt.toISOString().slice(0, 16).replace("T", " ")} ${m.direction === "IN" ? "CLIENTE" : m.automatic ? "SISTEMA" : "EQUIPE"}: ${maskSensitive((currentText(m) ?? "").replace(/\s+/g, " ").slice(0, 600))}`).join("\n");

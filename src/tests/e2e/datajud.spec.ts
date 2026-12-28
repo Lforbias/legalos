@@ -12,7 +12,7 @@ test("DataJud vem ligado com a chave pública do CNJ: integrações oferece test
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca dj ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/integracoes");
   await expect(page.getByRole("heading", { name: "Integrações" })).toBeVisible();
@@ -22,7 +22,7 @@ test("DataJud vem ligado com a chave pública do CNJ: integrações oferece test
 
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso DJ ${id}`);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso DJ ${id}` })).toBeVisible();
 });
 
@@ -44,7 +44,7 @@ test("DataJud: falha externa aparece sem referência genérica e último teste p
     await page.getByLabel("Senha", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Criar conta", exact: true }).click();
     await completeWelcomeOnboarding(page, `Conexão ${id}`);
-    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
     await page.goto("/integracoes");
     await page.getByRole("button", { name: "Testar DataJud", exact: true }).click();
     await expect(page.getByText(/O DataJud está indisponível.*HTTP 503/)).toBeVisible();
@@ -87,16 +87,15 @@ test("DataJud no processo: o clique não prende a tela, a falha aparece em portu
     await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
     await page.goto("/processos/novo");
     await page.getByLabel("Título do caso ou processo").fill(`Caso painel ${id}`);
-    await page.locator("select", { has: page.locator("option", { hasText: "Processo judicial" }) }).selectOption({ label: "Processo judicial" });
     await page.getByLabel("Número CNJ").fill(`${p.sequence}-${computeCnjCheck(p)}.2024.8.26.0001`);
-    await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+    await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
     const panel = page.getByTestId("datajud-status");
     await expect(panel).toContainText("ainda sem consulta concluída");
-    await page.getByRole("button", { name: "Consultar DataJud" }).click();
+    await page.getByRole("button", { name: "Atualizar do tribunal" }).click();
     await expect(panel).toContainText("consultando em segundo plano");
     await expect(panel).toContainText(/A última consulta ao DataJud falhou.*recusou a chave/, { timeout: 20_000 });
     status = 200;
-    await page.getByRole("button", { name: "Consultar DataJud" }).click();
+    await page.getByRole("button", { name: "Atualizar do tribunal" }).click();
     await expect(panel).toContainText("atualizado em", { timeout: 20_000 });
     await expect(panel).toContainText("2º grau");
     await expect(panel).not.toContainText("falhou");

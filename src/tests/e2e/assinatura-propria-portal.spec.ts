@@ -48,14 +48,26 @@ function startSmtpSink(): Promise<{ mails: Mail[]; close: () => Promise<void> }>
   });
 }
 
-function parseMail(to: string, raw: string): Mail {
+function decodeBody(head: string, body: string): string {
+  if (/content-transfer-encoding:\s*quoted-printable/i.test(head)) return Buffer.from(body.replace(/=\r\n/g, "").replace(/=([0-9A-F]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16))), "latin1").toString("utf8");
+  if (/content-transfer-encoding:\s*base64/i.test(head)) return Buffer.from(body.replace(/\s+/g, ""), "base64").toString("utf8");
+  return body;
+}
+
+/** Texto puro da mensagem: em e-mails multipart (texto + HTML e anexos) vale só a parte text/plain. */
+function plainText(raw: string): string {
   const [head = "", ...rest] = raw.split("\r\n\r\n");
-  let body = rest.join("\r\n\r\n");
-  if (/content-transfer-encoding:\s*quoted-printable/i.test(head)) {
-    body = Buffer.from(body.replace(/=\r\n/g, "").replace(/=([0-9A-F]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16))), "latin1").toString("utf8");
-  } else if (/content-transfer-encoding:\s*base64/i.test(head)) body = Buffer.from(body.replace(/\s+/g, ""), "base64").toString("utf8");
+  const body = rest.join("\r\n\r\n");
+  const boundary = /content-type:\s*multipart\/[^\r\n]*(?:\r\n\s+[^\r\n]*)*?boundary="?([^";\r\n]+)"?/i.exec(head)?.[1];
+  if (boundary) return body.split(`--${boundary}`).slice(1, -1).map((part) => plainText(part.replace(/^\r\n/, ""))).join("");
+  if (/content-type:\s*(?!text\/plain)\S/i.test(head)) return "";
+  return decodeBody(head, body);
+}
+
+function parseMail(to: string, raw: string): Mail {
+  const head = raw.split("\r\n\r\n")[0] ?? "";
   const subject = /^Subject:\s*(.*)$/im.exec(head)?.[1] ?? "";
-  return { to, subject, text: body };
+  return { to, subject, text: plainText(raw) };
 }
 
 const waitMail = async (mails: Mail[], to: string, re: RegExp, after = 0): Promise<Mail> => {
@@ -81,18 +93,18 @@ test("Assinatura LegalOS: criar → abrir o link → código → assinar → PDF
     await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
     await page.getByRole("button", { name: "Criar conta", exact: true }).click();
     await completeWelcomeOnboarding(page, `Escritório Assinatura ${id}`);
-    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
     await page.goto("/clientes/novo");
     await page.getByLabel("Nome completo").fill(clientName);
-    await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+    await page.getByRole("button", { name: "Salvar cliente" }).click();
     await expect(page.getByRole("heading", { name: clientName })).toBeVisible();
     const clientUrl = page.url();
 
     // ---- advogado cria o pedido a partir de um PDF novo (guardado em Documentos)
     await page.goto(`${clientUrl}?aba=documentos`);
     const panel = page.getByTestId("signatures-panel");
-    await panel.getByTestId("legalos-send").locator("summary").click();
+    await panel.getByTestId("legalos-send").locator("summary").first().click();
     const form = panel.getByTestId("legalos-form");
     await form.getByLabel("Nome do documento para assinar").fill(`Procuração LegalOS ${id}`);
     await form.getByLabel("Enviar PDF novo").check();
@@ -208,12 +220,12 @@ test("Assinatura LegalOS no portal do cliente: Para assinar → assinar → Assi
     await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
     await page.getByRole("button", { name: "Criar conta", exact: true }).click();
     await completeWelcomeOnboarding(page, `Escritório Portal ${id}`);
-    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
     await page.goto("/clientes/novo");
     await page.getByLabel("Nome completo").fill(clientName);
     await page.getByLabel("E-mail").fill(email);
-    await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+    await page.getByRole("button", { name: "Salvar cliente" }).click();
     await expect(page.getByRole("heading", { name: clientName })).toBeVisible();
     const clientUrl = page.url();
 
@@ -227,7 +239,7 @@ test("Assinatura LegalOS no portal do cliente: Para assinar → assinar → Assi
     // pedido com a opção de compartilhar o PDF selado com o portal
     await page.goto(`${clientUrl}?aba=documentos`);
     const panel = page.getByTestId("signatures-panel");
-    await panel.getByTestId("legalos-send").locator("summary").click();
+    await panel.getByTestId("legalos-send").locator("summary").first().click();
     const form = panel.getByTestId("legalos-form");
     await form.getByLabel("Nome do documento para assinar").fill(`Contrato Portal ${id}`);
     await form.getByLabel("Enviar PDF novo").check();
@@ -267,9 +279,12 @@ test("Assinatura LegalOS no portal do cliente: Para assinar → assinar → Assi
       await expect(cp.getByTestId("assinar-done")).toBeVisible();
 
       // aviso de conclusão ao cliente: portal + verificação, sem token de assinatura
-      const notice = await waitMail(sink.mails, email, /foi assinado por todos/);
-      expect(notice.text).toContain("/portal");
-      expect(notice.text).not.toMatch(/\/assinar\/[A-Za-z0-9_-]{43}/);
+      await waitMail(sink.mails, email, /foi assinado por todos/);
+      // um e-mail só (o aviso do portal): o envio automático da cópia vem desligado
+      const done = sink.mails.filter((m) => m.to.includes(email) && /foi assinado por todos/.test(m.text));
+      expect(done).toHaveLength(1);
+      expect(done[0]!.text).toContain("/portal");
+      expect(done[0]!.text).not.toMatch(/\/assinar\/[A-Za-z0-9_-]{43}/);
 
       // lista "Assinados": download do PDF selado (no-store) e link de verificação
       await cp.goto("/portal");

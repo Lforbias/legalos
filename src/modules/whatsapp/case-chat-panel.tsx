@@ -82,6 +82,7 @@ export async function CaseChatPanel({
                 profilePhoto: opened.conversation.account.provider === "QR",
                 title: opened.conversation.client?.name ?? opened.conversation.contactName ?? formatWaId(opened.conversation.waId),
                 phone: formatWaId(opened.conversation.waId),
+                canSyncTemplates: can(ctx, "whatsapp:manage"),
                 status: opened.conversation.status,
                 serviceStatus: opened.conversation.serviceStatus,
                 client: opened.conversation.client,
@@ -120,7 +121,7 @@ export async function CaseChatPanel({
         ) : (
           <CardBody className="flex h-full min-h-[34rem] flex-col items-center justify-center gap-2 p-6 text-center">
             <MessageSquare className="h-8 w-8 text-muted" aria-hidden />
-            <p className="text-sm font-medium">Chat do processo</p>
+            <p className="text-sm font-medium">WhatsApp do processo</p>
             <p className="max-w-sm text-xs text-muted">{rows.length ? "Selecione uma conversa à esquerda para abrir o histórico e responder sem sair do processo." : "As conversas do processo aparecerão aqui quando forem vinculadas."}</p>
           </CardBody>
         )}

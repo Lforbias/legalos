@@ -5,6 +5,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatDate, formatDateTime } from "@/lib/dates/format";
 import { requirePlatform } from "@/server/platform";
 import { platformBoxOverview } from "@/server/services/platform.service";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Administração — Box Lab C" };
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ export default async function BoxLabAdminPage() {
         <Kpi label="Certificados válidos" value={overview.totals.certificates} />
         <Kpi label="Sincronizações (30 dias)" value={overview.totals.syncs30d} />
       </section>
-      {overview.totals.expiringCertificates > 0 ? <Card className="border-warning/40 p-4 text-sm">{overview.totals.expiringCertificates} certificado(s) válido(s) vencem nos próximos 30 dias.</Card> : null}
+      {overview.totals.expiringCertificates > 0 ? <Card className="border-warning/40 p-4 text-sm">{overview.totals.expiringCertificates} {plural(overview.totals.expiringCertificates, "certificado válido", "certificados válidos")} vencem nos próximos 30 dias.</Card> : null}
 
       {overview.offices.length === 0 ? <Card className="p-10 text-center text-sm text-muted">Nenhum escritório cadastrado.</Card> : (
         <section aria-label="Escritórios e conexões Box" className="space-y-3">
@@ -56,7 +57,7 @@ export default async function BoxLabAdminPage() {
             <Card key={office.id}>
               <CardHeader
                 title={office.name}
-                description={`${office.slug} · ${office.syncs30d} sincronização(ões) nos últimos 30 dias`}
+                description={`${office.slug} · ${office.syncs30d} ${plural(office.syncs30d, "sincronização", "sincronizações")} nos últimos 30 dias`}
                 action={office.suspended ? <Badge tone="danger">Escritório suspenso</Badge> : <Badge tone="success">Ativo</Badge>}
               />
               <CardBody className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

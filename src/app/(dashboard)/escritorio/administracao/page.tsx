@@ -9,6 +9,9 @@ import { can } from "@/server/context";
 import { getIndicators } from "@/server/services/insights.service";
 import { availableReports } from "@/server/services/report.service";
 import { formatMoneyBR } from "@/lib/validation/money";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { title: "Administração & Gestão" };
 
 export default async function AdministracaoPage() {
   const { ctx } = await requireTenant();
@@ -25,12 +28,12 @@ export default async function AdministracaoPage() {
       <DepartmentHeader icon={dept.icon} color={dept.color} title={dept.name} description={dept.summary} />
 
       {indErr && <DataError message="Não foi possível carregar alguns indicadores de gestão" />}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="flex flex-wrap gap-4 *:min-w-0 *:flex-[1_1_15rem]">
         {ind?.movement && <StatCard icon={FolderOpen} label="Processos ativos" value={ind.movement.total} color={dept.color} />}
-        {overdueTasks && <StatCard icon={Zap} label="Tarefas atrasadas" value={overdueTasks.count} color="#ef4444" />}
-        {overdueDeadlines && <StatCard icon={Hourglass} label="Prazos vencidos" value={overdueDeadlines.count} color="#f59e0b" />}
-        {overdueReceivable && <StatCard icon={Wallet} label="A receber vencido" value={formatMoneyBR(overdueReceivable.amount ?? 0)} color="#10b981" />}
-        {overduePayable && <StatCard icon={Wallet} label="A pagar vencido" value={formatMoneyBR(overduePayable.amount ?? 0)} color="#ef4444" />}
+        {overdueTasks && <StatCard icon={Zap} label="Tarefas atrasadas" alert={overdueTasks.count > 0} value={overdueTasks.count} color="#ef4444" />}
+        {overdueDeadlines && <StatCard icon={Hourglass} label="Prazos vencidos" alert={overdueDeadlines.count > 0} value={overdueDeadlines.count} color="#f59e0b" />}
+        {overdueReceivable && <StatCard icon={Wallet} label="A receber vencido" alert={Number(overdueReceivable.amount ?? 0) > 0} value={formatMoneyBR(overdueReceivable.amount ?? 0)} color="#10b981" />}
+        {overduePayable && <StatCard icon={Wallet} label="A pagar vencido" alert={Number(overduePayable.amount ?? 0) > 0} value={formatMoneyBR(overduePayable.amount ?? 0)} color="#ef4444" />}
       </div>
 
       <h2 className="mt-8 mb-4 text-base font-semibold">Estações de trabalho</h2>
@@ -42,11 +45,20 @@ export default async function AdministracaoPage() {
             <p className="text-[12px] text-muted">Atrasados, movimentação e evolução da carteira</p>
           </div>
         </Link>
-        {can(ctx, "productivity:read") && (
+        {!can(ctx, "productivity:read") && can(ctx, "tasks:write") && (
           <Link href="/equipe" className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-4 transition-shadow hover:shadow-md">
             <UserSquare2 className="h-5 w-5 text-muted" aria-hidden />
             <div>
-              <p className="text-sm font-medium group-hover:text-primary">Equipe</p>
+              <p className="text-sm font-medium group-hover:text-primary">Minhas horas</p>
+              <p className="text-[12px] text-muted">Registre o tempo que você trabalhou</p>
+            </div>
+          </Link>
+        )}
+        {can(ctx, "productivity:read") && (
+          <Link href="/equipe"className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-4 transition-shadow hover:shadow-md">
+            <UserSquare2 className="h-5 w-5 text-muted" aria-hidden />
+            <div>
+              <p className="text-sm font-medium group-hover:text-primary">Equipe e horas</p>
               <p className="text-[12px] text-muted">Carga de trabalho e produtividade</p>
             </div>
           </Link>

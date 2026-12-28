@@ -42,6 +42,7 @@ export function DocumentsPanel({
   const [pending, startTransition] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
   const [query, setQuery] = React.useState("");
+  const [shown, setShown] = React.useState(200);
   const [viewing, setViewing] = React.useState<DocumentRow | null>(null);
   const closeViewer = React.useCallback(() => setViewing(null), []);
   const visibleDocuments = documents.filter((document) => document.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
@@ -99,7 +100,7 @@ export function DocumentsPanel({
       />
       <CardBody className="space-y-3">
         {error ? <Alert tone="error">{error}</Alert> : null}
-        {searchable && documents.length > 0 ? (
+        {(searchable && documents.length > 0) || documents.length > 200 ? (
           <label className="relative block max-w-md">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
             <input
@@ -115,7 +116,7 @@ export function DocumentsPanel({
         {documents.length === 0 ? <p className="text-sm text-muted">Nenhum documento anexado.</p> : null}
         {documents.length > 0 && visibleDocuments.length === 0 ? <p className="text-sm text-muted">Nenhum documento corresponde à busca.</p> : null}
         <ul className="divide-y divide-border">
-          {visibleDocuments.map((d) => (
+          {visibleDocuments.slice(0, shown).map((d) => (
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
               <div className="flex min-w-0 items-center gap-2">
                 <FileText className="h-4 w-4 shrink-0 text-muted" aria-hidden />
@@ -155,6 +156,9 @@ export function DocumentsPanel({
             </li>
           ))}
         </ul>
+        {visibleDocuments.length > shown ? (
+          <p className="flex flex-wrap items-center gap-3 text-xs text-muted">Mostrando {shown} de {visibleDocuments.length}<Button size="sm" variant="secondary" onClick={() => setShown((n) => n + 200)}>Ver mais</Button></p>
+        ) : null}
         {viewing ? <DocumentViewer doc={viewing} onClose={closeViewer} /> : null}
       </CardBody>
     </Card>

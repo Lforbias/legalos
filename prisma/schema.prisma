@@ -309,6 +309,7 @@ model Organization {
   dossierFiles DossierFile[]
   dossierFailures DossierFailure[]
   officeFolders OfficeFolder[]
+  clientMemos ClientMemo[]
   @@map("organizations")
 }
 
@@ -584,6 +585,7 @@ model Client {
   whatsappConversations WhatsappConversation[]
   vaultCredentials      ClientCredential[]
   driveFolder           ClientDriveFolder?
+  memos                 ClientMemo[]
 
   @@map("clients")
 }
@@ -596,6 +598,23 @@ model ClientDriveFolder {
   client      Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
   @@map("client_drive_folders")
+}
+
+/// Recado anotado na ficha do cliente (quem atendeu o telefone deixa para o advogado).
+model ClientMemo {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  authorId       String?  @map("author_id") @db.Uuid
+  recipientId    String?  @map("recipient_id") @db.Uuid
+  body           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, clientId, createdAt(sort: Desc)])
+  @@map("client_memos")
 }
 
 model ClientContact {

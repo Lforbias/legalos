@@ -17,6 +17,7 @@ export default function Calculator({
   return (
     <>
       <form
+        id="aud-calc"
         className="aud-card"
         onChange={() => {
           setResult(null);
@@ -153,9 +154,14 @@ export default function Calculator({
         </button>
       </form>
       {msg && (
-        <p role="alert" className="aud-feedback error">
-          {msg}
-        </p>
+        <div role="alert" className="aud-feedback error">
+          <p>{msg}</p>
+          {!result && (
+            <button type="submit" form="aud-calc" className="aud-btn" disabled={busy}>
+              Tentar de novo
+            </button>
+          )}
+        </div>
       )}
       {result && (
         <section className="aud-card" aria-live="polite">

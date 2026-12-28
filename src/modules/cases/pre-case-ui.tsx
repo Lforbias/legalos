@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { changePreStageAction, promoteToJudicialAction } from "./actions";
 import { PRE_STAGE_HINT, PRE_STAGE_LABEL, PRE_STAGES, promoteSchema, type PreStage, type PromoteInput } from "./schemas";
+import { safeAction } from "@/lib/safe-action";
 
 /** Etapa do caso pré-processual, com a explicação de cada uma. */
 export function PreStageControl({ caseId, stage, canWrite }: { caseId: string; stage: PreStage; canWrite: boolean }) {
@@ -38,9 +39,9 @@ export function PreStageControl({ caseId, stage, canWrite }: { caseId: string; s
               setError(null);
               const next = e.target.value;
               start(async () => {
-                const res = await changePreStageAction(caseId, next);
+                const res = await safeAction(() => changePreStageAction(caseId, next));
                 if (!res.ok) setError(res.message ?? "Não foi possível alterar a etapa.");
-                router.refresh();
+                if (!res.offline) router.refresh();
               });
             }}
           >
@@ -71,7 +72,7 @@ export function PromoteToJudicialForm({ caseId, defaults }: { caseId: string; de
   return (
     <form onSubmit={submit} noValidate className="space-y-2">
       {message ? <Alert tone="error">{message}</Alert> : null}
-      <Field label="Número CNJ" htmlFor="promote-number" error={e("number")}>
+      <Field label="Número CNJ" htmlFor="promote-number" required error={e("number")}>
         <Input id="promote-number" placeholder="NNNNNNN-DD.AAAA.J.TR.OOOO" aria-invalid={Boolean(e("number"))} {...form.register("number")} />
       </Field>
       <Field label="Tribunal / órgão" htmlFor="promote-court" error={e("court")}>

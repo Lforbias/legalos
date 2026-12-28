@@ -40,7 +40,7 @@ export default async function Community({
             <div className="aud-row">
               <form
                 className="aud-search"
-                style={{ marginTop: 0, flex: 1 }}
+                style={{ marginTop: 0, flex: "1 1 320px" }}
                 role="search"
               >
                 <input

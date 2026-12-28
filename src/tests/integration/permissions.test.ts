@@ -5,7 +5,7 @@ import { changeMemberRole, removeMember, setMemberStatus } from "@/server/servic
 import { createRole, deleteRole, updateRole } from "@/server/services/role.service";
 import { acceptInvitation, createInvitation, previewInvitation } from "@/server/services/invitation.service";
 import { hashToken } from "@/lib/security/tokens";
-import { createSession, getSessionByToken, login, logout, requestPasswordReset, resetPassword, revokeSession, registerUser } from "@/server/services/auth.service";
+import { createSession, getSessionByToken, login, logout, requestPasswordReset, resetPassword, revokeSession, registerUser, isResetTokenValid } from "@/server/services/auth.service";
 import { updateOrganization } from "@/server/services/organization.service";
 import { resolveTenantContext } from "@/server/services/tenant.service";
 import { addMember, makeOrgWithOwner, makeUser, META, roleByKey } from "./helpers";
@@ -194,7 +194,10 @@ describe("autenticação e sessões", () => {
     // o token só existe no e-mail; para o teste, geramos um e o inserimos como o serviço faria
     const token = "tok-reset-teste-" + Date.now();
     await db.emailToken.create({ data: { userId: u.id, type: "PASSWORD_RESET", tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 60000) } });
+    expect(await isResetTokenValid(token)).toBe(true); // só confere, não consome
+    expect(await isResetTokenValid("tok-que-nao-existe")).toBe(false);
     await resetPassword(token, "NovaSenha12345", META);
+    expect(await isResetTokenValid(token)).toBe(false);
     expect(await getSessionByToken(s.token)).toBeNull();
     await expect(login({ email: u.email, password: "SenhaForte123" }, META)).rejects.toBeInstanceOf(UnauthorizedError);
     await login({ email: u.email, password: "NovaSenha12345" }, META);

@@ -86,6 +86,14 @@ describe("isolamento multiempresa", () => {
     expect(dashA.pendingInvitations).toBe(0);
   });
 
+  it("filtro da auditoria por pessoa e assunto continua preso ao escritório", async () => {
+    const other = await listAuditLogs(A.ctx, { page: 1, pageSize: 50, userId: B.owner.id });
+    expect(other.total).toBe(0);
+    const mine = await listAuditLogs(A.ctx, { page: 1, pageSize: 50, userId: A.owner.id, prefixes: ["organization.", "auth."] });
+    expect(mine.total).toBeGreaterThan(0);
+    expect(mine.rows.every((r) => r.user?.email === A.owner.email.toLowerCase() && /^(organization|auth)\./.test(r.action))).toBe(true);
+  });
+
   it("sem permissão audit:read a auditoria é negada", async () => {
     const assistant = await addMember(A.org.id, "ASSISTANT", "a-asst2");
     await expect(listAuditLogs(assistant.ctx, { page: 1, pageSize: 10 })).rejects.toBeInstanceOf(ForbiddenError);

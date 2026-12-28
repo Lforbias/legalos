@@ -30,6 +30,15 @@ export async function listWorkspaceFolders(ctx: TenantContext, filters: ClientLi
   return { total, page, pageSize: 20, pages: Math.max(1, Math.ceil(total / 20)), items: clients.map(c => ({ id: c.id, name: c.name, document: c.document, status: c.status, type: c.type, tags: c.tags, cases: can(ctx, "cases:read") ? [...new Map(c.parties.map(p => [p.case.id, p.case])).values()] : [] })) };
 }
 
+/** Pastas abertas há pouco, na ordem informada. Só as do próprio escritório e não excluídas. */
+export async function listRecentFolders(ctx: TenantContext, ids: string[]) {
+  assertCan(ctx, "clients:read");
+  const wanted = [...new Set(ids.filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))].slice(0, 6);
+  if (!wanted.length) return [];
+  const rows = await db.client.findMany({ where: { id: { in: wanted }, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, name: true } });
+  return wanted.flatMap((id) => rows.filter((r) => r.id === id));
+}
+
 export async function getClientWorkspace(ctx: TenantContext, clientId: string) {
   const client = await getClient(ctx, clientId);
   const org = ctx.organizationId;

@@ -6,6 +6,8 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { ActionState } from "@/lib/validation/common";
 import { retryDeliveryAction, retryMailAction, runJobAction, switchOffAction, testIntegrationAction } from "./developer-actions";
+import { safeAction } from "@/lib/safe-action";
+import { plural } from "@/lib/format/plural";
 
 function useRun() {
   const router = useRouter();
@@ -14,9 +16,9 @@ function useRun() {
   const run = <T,>(fn: () => Promise<ActionState<T>>, text: (d: T) => string) => {
     setMsg(null);
     start(async () => {
-      const r = await fn();
+      const r = await safeAction(fn);
       setMsg(r.ok ? { ok: true, text: text(r.data as T) } : { ok: false, text: r.message ?? "Não foi possível concluir." });
-      router.refresh();
+      if (!r.offline) router.refresh();
     });
   };
   return { run, pending, msg };
@@ -68,7 +70,7 @@ export function SwitchOffButton({ orgId, k, orgName, label }: { orgId: string; k
     <span className="inline-flex flex-col gap-1">
       <Alert tone="warning">Desligar {label} de {orgName}? Só o escritório pode religar.</Alert>
       <span className="flex gap-2">
-        <Button type="button" variant="danger" size="sm" disabled={pending} onClick={() => run(() => switchOffAction(orgId, k), (d: { changed: number }) => `Desligado (${d.changed} item(ns)).`)}>Confirmar</Button>
+        <Button type="button" variant="danger" size="sm" disabled={pending} onClick={() => run(() => switchOffAction(orgId, k), (d: { changed: number }) => `Desligado (${d.changed} ${plural(d.changed, "item", "itens")}).`)}>Confirmar</Button>
         <Button type="button" variant="secondary" size="sm" onClick={() => setAsking(false)}>Cancelar</Button>
       </span>
     </span>

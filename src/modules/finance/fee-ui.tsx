@@ -6,6 +6,8 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
+import { CasePicker } from "@/modules/cases/case-picker";
+import { ClientPicker } from "@/modules/clients/client-picker";
 import { useRun } from "@/modules/kanban/use-run";
 import { cancelChargeAction, cancelContractAction, createChargeAction, createContractAction, saveFeeConfigAction, setFeeEnabledAction, testFeeConfigAction, triggerContractAction } from "./fee-actions";
 
@@ -92,11 +94,15 @@ export function ChargesCard({ entryId, rows, enabled, canWrite }: { entryId: str
 
 export type ContractRow = { id: string; title: string; clientName: string; percent: string | null; fixedAmount: string | null; baseNote: string | null; status: string; expected: string | null; entryId: string | null; caseId: string | null };
 
-export function ContractsPanel({ rows, clients, canWrite }: { rows: ContractRow[]; clients: { id: string; name: string }[]; canWrite: boolean }) {
+export function ContractsPanel({ rows, canWrite, canPickCase }: { rows: ContractRow[]; canWrite: boolean; canPickCase: boolean }) {
   const { run, pending, error } = useRun();
+  const [clientId, setClientId] = React.useState("");
+  const [clientLabel, setClientLabel] = React.useState("");
+  const [proc, setProc] = React.useState({ id: "", label: "" });
   const [trig, setTrig] = React.useState<Record<string, { base: string; due: string }>>({});
   return (
     <div className="space-y-4">
+      {canWrite ? <h2 className="text-sm font-semibold">Novo contrato de êxito</h2> : null}
       {canWrite ? (
         <form
           className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3"
@@ -104,15 +110,24 @@ export function ContractsPanel({ rows, clients, canWrite }: { rows: ContractRow[
             e.preventDefault();
             const form = e.currentTarget;
             const fd = new FormData(form);
-            run(() => createContractAction(Object.fromEntries(["clientId", "title", "percent", "fixedAmount", "expectedBase", "baseNote"].map((k) => [k, String(fd.get(k) ?? "")]))), undefined, () => form.reset());
+            run(() => createContractAction({ ...Object.fromEntries(["clientId", "title", "percent", "fixedAmount", "expectedBase", "baseNote"].map((k) => [k, String(fd.get(k) ?? "")])), caseId: proc.id }), undefined, () => {
+              form.reset();
+              setClientId("");
+              setProc({ id: "", label: "" });
+            });
           }}
         >
-          <Field label="Cliente" htmlFor="ct-c"><Select id="ct-c" name="clientId" required defaultValue=""><option value="" disabled>Escolha</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+          <Field label="Cliente" htmlFor="ct-c"><ClientPicker id="ct-c" value={clientId} label={clientLabel} onChange={(id, label) => { setClientId(id); setClientLabel(label); setProc({ id: "", label: "" }); }} /><input type="hidden" name="clientId" value={clientId} /></Field>
+          {canPickCase ? (
+            <Field label="Processo" htmlFor="ct-proc" hint={clientId ? "Sem processo não há previsão pelos andamentos." : "Escolha o cliente primeiro."}>
+              <CasePicker key={clientId} id="ct-proc" value={proc.id} label={proc.label} clientId={clientId || null} disabled={!clientId} onChange={(id, label) => setProc({ id, label })} />
+            </Field>
+          ) : null}
           <Field label="Título" htmlFor="ct-t"><Input id="ct-t" name="title" required placeholder="Êxito — ação previdenciária" /></Field>
-          <Field label="Êxito (%)" htmlFor="ct-p" hint="Ou um valor fixo ao lado."><Input id="ct-p" name="percent" placeholder="30" /></Field>
+          <Field label="Êxito (%)" htmlFor="ct-p" hint="Preencha o percentual ou o valor fixo."><Input id="ct-p" name="percent" placeholder="30" /></Field>
           <Field label="Valor fixo (R$)" htmlFor="ct-f"><Input id="ct-f" name="fixedAmount" placeholder="0,00" /></Field>
-          <Field label="Base estimada (R$)" htmlFor="ct-b" hint="O que se espera obter (projeção)."><Input id="ct-b" name="expectedBase" placeholder="0,00" /></Field>
-          <Field label="Base do êxito" htmlFor="ct-n"><Input id="ct-n" name="baseNote" placeholder="valor dos atrasados" /></Field>
+          <Field label="Quanto espera ganhar (R$)" htmlFor="ct-b" hint="Projeção, para calcular a previsão."><Input id="ct-b" name="expectedBase" placeholder="0,00" /></Field>
+          <Field label="Percentual sobre o quê" htmlFor="ct-n"><Input id="ct-n" name="baseNote" placeholder="valor dos atrasados" /></Field>
           <div className="sm:col-span-2 lg:col-span-3"><Button type="submit" loading={pending}>Cadastrar contrato</Button></div>
         </form>
       ) : null}

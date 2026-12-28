@@ -5,6 +5,9 @@ import { fromCents, toCents } from "@/lib/finance/money";
 import type { PermissionKey } from "@/lib/permissions/catalog";
 import { ValidationError } from "@/lib/permissions/check";
 import type { CsvCell } from "@/lib/reports/csv";
+import { CASE_STATUS_LABEL } from "@/modules/cases/schemas";
+import { DEADLINE_STATUS_LABEL } from "@/modules/deadlines/schemas";
+import { NOTICE_KIND_LABEL, NOTICE_SOURCE_LABEL, NOTICE_STATUS_LABEL } from "@/modules/inbox/schemas";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { caseVisibility } from "./case.service";
@@ -75,6 +78,10 @@ export type DeadlinesReport = {
   openOverdue: number;
   openOnSchedule: number;
   draft: number;
+  /** Em aberto, a vencer de hoje em diante, com data depois do período escolhido. */
+  afterPeriod: number;
+  /** Todos os que aguardam validação, de qualquer data. */
+  awaitingValidation: number;
   canceled: number;
   complianceRate: number | null;
   byMonth: { month: string; total: number; onTime: number; missed: number }[];
@@ -89,12 +96,17 @@ export async function deadlinesReport(ctx: TenantContext, p: Period): Promise<Re
     take: ROW_CAP + 1,
     select: { title: true, status: true, dueDate: true, fulfilledAt: true, responsibleId: true, case: { select: { number: true, title: true } } },
   });
+  const visible = { organizationId: ctx.organizationId, case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } };
+  const [afterPeriod, awaitingValidation] = await Promise.all([
+    db.deadline.count({ where: { ...visible, status: { in: ["DRAFT", "VALIDATED"] }, dueDate: { gt: ymdToDate(p.to), gte: ymdToDate(p.today) } } }),
+    db.deadline.count({ where: { ...visible, status: "DRAFT" } }),
+  ]);
   const truncated = rows.length > ROW_CAP;
   const list = truncated ? rows.slice(0, ROW_CAP) : rows;
   const names = new Map(
     (await db.user.findMany({ where: { id: { in: [...new Set(list.map((r) => r.responsibleId).filter((x): x is string => !!x))] }, memberships: { some: { organizationId: ctx.organizationId } } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
   );
-  const out: DeadlinesReport = { total: 0, onTime: 0, late: 0, openOverdue: 0, openOnSchedule: 0, draft: 0, canceled: 0, complianceRate: null, byMonth: p.months.map((month) => ({ month, total: 0, onTime: 0, missed: 0 })), byResponsible: [] };
+  const out: DeadlinesReport = { total: 0, onTime: 0, late: 0, openOverdue: 0, openOnSchedule: 0, draft: 0, afterPeriod, awaitingValidation, canceled: 0, complianceRate: null, byMonth: p.months.map((month) => ({ month, total: 0, onTime: 0, missed: 0 })), byResponsible: [] };
   const resp = new Map<string, DeadlinesReport["byResponsible"][number]>();
   const table: Table = { headers: ["Prazo", "Processo", "Título do processo", "Vencimento", "Situação", "Cumprido em", "Resultado", "Responsável"], rows: [] };
   for (const r of list) {
@@ -135,7 +147,7 @@ export async function deadlinesReport(ctx: TenantContext, p: Period): Promise<Re
       if (r.status === "DRAFT") out.draft++;
       resp.set(who, e);
     }
-    table.rows.push([r.title, r.case.number ?? "", r.case.title, due, r.status, r.fulfilledAt ? ymdOfInstant(r.fulfilledAt, p.tz) : "", result, ""]);
+    table.rows.push([r.title, r.case.number ?? "", r.case.title, due, DEADLINE_STATUS_LABEL[r.status], r.fulfilledAt ? ymdOfInstant(r.fulfilledAt, p.tz) : "", result, ""]);
   }
   out.complianceRate = pct(out.onTime, out.onTime + out.late + out.openOverdue);
   out.byResponsible = [...resp.values()].sort((a, b) => b.total - a.total);
@@ -191,7 +203,7 @@ export async function noticesReport(ctx: TenantContext, p: Period): Promise<Resu
       hours.push(h);
     }
     if (r.status === "NEW" && rec <= staleLimit) out.stale++;
-    table.rows.push([r.title, r.kind, r.source, r.status, rec, r.processedAt ? ymdOfInstant(r.processedAt, p.tz) : "", h === null ? "" : Math.round(h * 10) / 10, r.caseNumber ?? "", r.court ?? ""]);
+    table.rows.push([r.title, NOTICE_KIND_LABEL[r.kind], NOTICE_SOURCE_LABEL[r.source], NOTICE_STATUS_LABEL[r.status], rec, r.processedAt ? ymdOfInstant(r.processedAt, p.tz) : "", h === null ? "" : Math.round(h * 10) / 10, r.caseNumber ?? "", r.court ?? ""]);
   }
   if (hours.length) {
     const sorted = [...hours].sort((a, b) => a - b);
@@ -241,7 +253,7 @@ export async function casesReport(ctx: TenantContext, p: Period): Promise<Result
       const b = out.byMonthCreated.find((m) => m.month === created.slice(0, 7));
       if (b) b.count++;
     }
-    table.rows.push([r.number ?? "", r.title, r.area ?? "", r.court ?? "", r.status, created]);
+    table.rows.push([r.number ?? "", r.title, r.area ?? "", r.court ?? "", CASE_STATUS_LABEL[r.status], created]);
   }
   const top = (m: Map<string, number>, n: number) => [...m].map(([label, count]) => ({ label, count })).sort((x, y) => y.count - x.count || x.label.localeCompare(y.label)).slice(0, n);
   out.byArea = top(areas, 10);

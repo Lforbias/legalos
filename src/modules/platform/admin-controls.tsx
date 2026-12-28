@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
 import { archiveOrganizationAction, grantCreditsAction, reactivateOrganizationAction, setCreditsEnabledAction, setSubscriptionAction, updatePlanAction, setUserDisabledAction, suspendOrganizationAction, unlockUserAction } from "./actions";
+import { safeAction } from "@/lib/safe-action";
 
 function useRun() {
   const router = useRouter();
@@ -15,10 +16,10 @@ function useRun() {
   const run = (fn: () => Promise<ActionState>, after?: () => void) => {
     setError(null);
     start(async () => {
-      const r = await fn();
+      const r = await safeAction(fn);
       if (!r.ok) setError(Object.values(r.fieldErrors ?? {})[0]?.[0] ?? r.message ?? "Não foi possível concluir.");
       else after?.();
-      router.refresh();
+      if (!r.offline) router.refresh();
     });
   };
   return { run, pending, error };

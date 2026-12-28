@@ -26,17 +26,18 @@ export default async function ClosingPage({ searchParams }: { searchParams: Prom
   const month = typeof mes === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(mes) ? mes : addMonthsClamped(`${today.slice(0, 7)}-01`, -1).slice(0, 7);
   const [periods, check] = await Promise.all([listPeriods(ctx), periodChecklist(ctx, month)]);
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
+    <div className="mx-auto max-w-7xl space-y-4">
       <PageHeader title="Fechamento do mês" description="Feche o mês quando o extrato estiver conciliado e a fila do assistente limpa. Mês fechado fica imutável e gera o pacote do contador." />
       <FinanceNav current="fechamento" />
       <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
         <Card>
           <CardHeader title="Meses" />
           <ul className="divide-y divide-border">
-            {periods.map((p) => (
+            {/* o mês em conferência aparece sempre na lista, mesmo sem movimento */}
+            {(periods.some((p) => p.month === month) ? periods : [...periods, { month, status: check.status, current: month === today.slice(0, 7) }].sort((a, b) => b.month.localeCompare(a.month))).map((p) => (
               <li key={p.month}>
                 <Link href={`/financeiro/fechamento?mes=${p.month}`} aria-current={p.month === month ? "page" : undefined} className={`flex items-center justify-between px-4 py-2.5 text-sm hover:bg-surface-2 ${p.month === month ? "bg-surface-2 font-medium" : ""}`}>
-                  <span>{label(p.month)}{p.current ? <span className="ml-1 text-xs text-muted">(atual)</span> : null}</span>
+                  <span>{label(p.month)}{p.current ? <span className="text-xs text-muted"> (atual)</span> : null}</span>
                   <Badge tone={p.status === "CLOSED" ? "success" : "neutral"}>{p.status === "CLOSED" ? "Fechado" : "Aberto"}</Badge>
                 </Link>
               </li>
@@ -50,6 +51,7 @@ export default async function ClosingPage({ searchParams }: { searchParams: Prom
               description={check.status === "CLOSED" ? `Fechado em ${check.closedAt ? new Date(check.closedAt).toLocaleDateString("pt-BR", { timeZone: ctx.timezone }) : "—"}.` : "Itens em vermelho bloqueiam o fechamento; os amarelos são avisos."}
               action={<a className="text-sm text-primary-text underline" href={`/api/financeiro/pacote-contador?mes=${month}`}>Baixar pacote do contador</a>}
             />
+            <div className="border-b border-border px-5 py-3"><ClosePanel month={month} status={check.status} canClose={check.canClose} noMovement={check.noMovement} canManage={can(ctx, "finance:manage")} /></div>
             <ul className="divide-y divide-border">
               {check.checks.map((c) => (
                 <li key={c.key} className="flex items-start gap-3 px-5 py-3">
@@ -61,7 +63,6 @@ export default async function ClosingPage({ searchParams }: { searchParams: Prom
                 </li>
               ))}
             </ul>
-            <CardBody><ClosePanel month={month} status={check.status} canClose={check.canClose} canManage={can(ctx, "finance:manage")} /></CardBody>
           </Card>
           {periods.find((p) => p.month === month)?.snapshot ? (
             <Card>

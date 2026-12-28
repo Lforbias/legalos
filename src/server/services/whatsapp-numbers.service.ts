@@ -120,7 +120,7 @@ export async function removeNumber(ctx: TenantContext, id: string, confirmLabel:
   assertCan(ctx, "whatsapp:manage");
   await assertMfaEnabled(ctx.userId);
   const a = await secondary(ctx, id);
-  if (a.isPrimary) throw new ConflictError("O número principal é removido na tela de configuração do Chat.");
+  if (a.isPrimary) throw new ConflictError("O número principal é removido na tela de configuração do WhatsApp.");
   const full = await db.whatsappAccount.findUniqueOrThrow({ where: { id }, select: { label: true } });
   if (confirmLabel.trim() !== full.label) throw new ValidationError("Digite o nome do número para confirmar.", { confirm: ["O nome digitado não confere."] });
   if (a.provider === "QR") await stopQrSession(id, { logout: true });

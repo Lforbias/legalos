@@ -1,5 +1,6 @@
 import { EPROC_CASE_SYNC_COURTS } from "@/lib/robots/eproc/targets";
 import type { LinkAccessRow, LinkCourtRow } from "@/server/services/court-linkage.service";
+import { plural } from "@/lib/format/plural";
 
 /**
  * Estado de um tribunal para a tela: um selo, uma frase e no máximo um botão principal. Função pura (sem navegador).
@@ -27,7 +28,7 @@ export function diaryState(d: { djenMonitors: number; djenStalled: string[]; dje
   if (!d.djenMonitors) return { tone: "warn", value: "Sem OAB", hint: "cadastre a OAB" };
   if (d.djenStalled.length) return { tone: "bad", value: "Com falha", hint: `parado: ${d.djenStalled.join(", ")}` };
   if (d.djenPending.length) return { tone: "warn", value: "Aguardando primeira busca", hint: d.djenPending.join(", ") };
-  return { tone: "ok", value: "Rodando", hint: `${d.djenMonitors} monitoramento(s)` };
+  return { tone: "ok", value: "Rodando", hint: `${d.djenMonitors} ${plural(d.djenMonitors, "monitoramento", "monitoramentos")}` };
 }
 
 const BASE = "/escritorio/juridico/fontes";
@@ -65,7 +66,7 @@ export function courtStatus(row: LinkCourtRow, env: CourtEnv): CourtStatus {
   return {
     group: "resolve", tone: "danger", badge: "Sem fonte",
     text: env.hasDjen
-      ? `${uncovered} processo(s) daqui sem nenhuma fonte: o Diário não está cobrindo (monitoramento parado, aguardando a primeira busca ou de outra OAB).`
+      ? `${uncovered} ${plural(uncovered, "processo", "processos")} daqui sem nenhuma fonte: o Diário não está cobrindo (monitoramento parado, aguardando a primeira busca ou de outra OAB).`
       : "Nada acompanha estes processos hoje. Cadastre a OAB de quem atua para receber as publicações do Diário.",
     action: { kind: "configure", label: env.hasDjen ? "Ver o Diário" : "Cadastrar OAB", href: "/integracoes" },
   };
@@ -131,10 +132,10 @@ function directStatus(row: LinkCourtRow, env: CourtEnv): CourtStatus {
     if (mode) { sync = { kind: "sync", label: "Buscar processos", accessId: a.id, mode }; break; }
   }
 
-  if (row.failed) return s("resolve", "warning", "Parcial", `${row.failed} processo(s) falharam na última busca${row.never ? ` e ${row.never} ainda não foram buscados` : ""}.${notMine}`, { kind: "see", label: "Ver processos com problema" });
-  if (row.monitored && row.never === row.monitored) return s("resolve", "warning", "Pronto para buscar", `O acesso funciona, mas os processos ainda não foram buscados.${notMine}`, sync);
-  if (row.never) return s("resolve", "warning", "Parcial", `${row.never} processo(s) ainda não foram buscados.${notMine}`, sync ?? { kind: "see", label: "Ver processos com problema" });
-  if (row.stale) return s("resolve", "warning", "Dados parados", `${row.stale} processo(s) sem atualização há mais de 7 dias.${notMine}`, sync);
+  if (row.failed) return s("resolve", "warning", "Parcial", `${row.failed} ${plural(row.failed, "processo", "processos")} ${plural(row.failed, "falhou", "falharam")} na última busca${row.never ? ` e ${row.never} ${plural(row.never, "ainda não foi buscado", "ainda não foram buscados")}` : ""}.${notMine}`, { kind: "see", label: "Ver processos com problema" });
+  if (row.monitored && row.never === row.monitored) return s("resolve", "warning", "Pronto para buscar", `O acesso funciona, mas os processos ${plural(row.never, "ainda não foi buscado", "ainda não foram buscados")}.${notMine}`, sync);
+  if (row.never) return s("resolve", "warning", "Parcial", `${row.never} ${plural(row.never, "processo", "processos")} ${plural(row.never, "ainda não foi buscado", "ainda não foram buscados")}.${notMine}`, sync ?? { kind: "see", label: "Ver processos com problema" });
+  if (row.stale) return s("resolve", "warning", "Dados parados", `${row.stale} ${plural(row.stale, "processo", "processos")} sem atualização há mais de 7 dias.${notMine}`, sync);
   if (!row.monitored) {
     const first = sync && !connected.some((a) => a.lastSyncAt);
     return first

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import type { ActionState } from "@/lib/validation/common";
+import { safeAction } from "@/lib/safe-action";
 
 export function useRun() {
   const router = useRouter();
@@ -14,13 +15,13 @@ export function useRun() {
     setOk(null);
     start(async () => {
       try {
-      const r = await fn();
+      const r = await safeAction(fn);
       if (!r.ok) setError(Object.values(r.fieldErrors ?? {})[0]?.[0] ?? r.message ?? "Não foi possível concluir.");
       else {
         if (okMsg) setOk(typeof okMsg === "function" ? okMsg(r.data) : okMsg);
         after?.(r.data);
       }
-      router.refresh();
+      if (!r.offline) router.refresh();
       } catch { setError("Não foi possível concluir. Confira sua conexão e tente novamente."); }
     });
   };

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/layout/page-header";
+import { SettingsNav } from "@/components/layout/settings-nav";
+import { SETTINGS_ITEMS } from "@/config/settings";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { PasswordForm, ProfileForm, SessionsList } from "@/modules/account/account-forms";
@@ -23,6 +25,7 @@ export default async function AccountPage() {
   const locale = session.user.locale === "en-US" ? "en-US" : "pt-BR";
   return (
     <div className="mx-auto max-w-4xl">
+      <SettingsNav items={SETTINGS_ITEMS} />
       <PageHeader title="Minha conta" description={session.user.email} actions={session.user.emailVerifiedAt ? <Badge tone="success">E-mail confirmado</Badge> : <Badge tone="warning">E-mail não confirmado</Badge>} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>

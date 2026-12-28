@@ -14,22 +14,23 @@ import { DEADLINE_STATUS_LABEL } from "@/modules/deadlines/schemas";
 import type { PanelData } from "@/server/services/chat-panel.service";
 import { useRouter } from "next/navigation";
 import { sendPixAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 type Serial<T> = T extends Date ? string : T extends (infer U)[] ? Serial<U>[] : T extends object ? { [K in keyof T]: Serial<T[K]> } : T;
 export type PanelView = Serial<PanelData>;
 
 const TABS = [
   { key: "contato", label: "Contato", Icon: UserRound },
-  { key: "processo", label: "Processo", Icon: Scale },
+  { key: "processo", label: "Processos", Icon: Scale },
   { key: "agenda", label: "Agenda", Icon: CalendarDays },
-  { key: "financeiro", label: "Financeiro", Icon: CircleDollarSign },
+  { key: "financeiro", label: "Cobrança", Icon: CircleDollarSign },
   { key: "historico", label: "Histórico", Icon: History },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
 const dt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 const day = (ymd: string) => ymd.split("-").reverse().join("/");
-const minutes = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} dia(s)`);
+const minutes = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} ${plural(Math.round(m / 1440), "dia", "dias")}`);
 const label = <T extends Record<string, string>>(map: T, k: string) => (map as Record<string, string>)[k] ?? k;
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -74,8 +75,15 @@ function SendPixButton({ chatId, entryId, amount }: { chatId: string; entryId: s
   );
 }
 
-export function SidePanel({ chatId, title, phone, data, meta, actions, controls, extras }: { chatId?: string; title: string; phone: string; data: PanelView; meta: React.ReactNode; actions: React.ReactNode; controls?: React.ReactNode; extras?: React.ReactNode }) {
+export function SidePanel({ chatId, title, phone, data, meta, actions, actionsSignal = 0, controls, extras }: { actionsSignal?: number; chatId?: string; title: string; phone: string; data: PanelView; meta: React.ReactNode; actions: React.ReactNode; controls?: React.ReactNode; extras?: React.ReactNode }) {
   const [tab, setTab] = React.useState<Tab>("contato");
+  // "Ações rápidas" começa fechada (não tampa o contato) e abre quando uma mensagem pede uma ação.
+  const [actionsOpen, setActionsOpen] = React.useState(false);
+  const [seenSignal, setSeenSignal] = React.useState(actionsSignal);
+  if (seenSignal !== actionsSignal) {
+    setSeenSignal(actionsSignal);
+    setActionsOpen(true);
+  }
   const d = data;
   const counts: Partial<Record<Tab, number>> = {
     agenda: d.agenda ? d.agenda.tasks.length + d.agenda.deadlines.length + d.agenda.events.length : undefined,
@@ -83,12 +91,12 @@ export function SidePanel({ chatId, title, phone, data, meta, actions, controls,
   };
   return (
     <aside className="flex h-full min-h-0 w-full flex-col" data-testid="wa-side">
-      <div role="tablist" aria-label="Informações da conversa" className="flex overflow-x-auto border-b border-border">
+      <div role="tablist" aria-label="Informações da conversa" className="flex flex-wrap border-b border-border">
         {TABS.map((t) => (
-          <button key={t.key} role="tab" type="button" title={t.label} aria-label={t.label} aria-selected={tab === t.key} data-testid={`side-tab-${t.key}`} onClick={() => setTab(t.key)} className={`relative flex min-w-0 flex-1 items-center justify-center gap-1 px-2 py-3 text-xs font-medium transition-colors sm:text-sm ${tab === t.key ? "border-b-[3px] border-primary bg-surface text-primary-text" : "border-b-[3px] border-transparent text-muted hover:bg-surface-2 hover:text-fg"}`}>
+          <button key={t.key} role="tab" type="button" title={t.label} aria-label={t.label} aria-selected={tab === t.key} data-testid={`side-tab-${t.key}`} onClick={() => setTab(t.key)} className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-2 text-[11px] font-medium transition-colors ${tab === t.key ? "border-b-[3px] border-primary bg-surface text-primary-text" : "border-b-[3px] border-transparent text-muted hover:bg-surface-2 hover:text-fg"}`}>
             <t.Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden truncate sm:inline xl:hidden 2xl:inline">{t.label}</span>
-            {counts[t.key] ? <span className="rounded-full bg-danger px-1.5 text-[10px] text-white" data-testid={`side-count-${t.key}`}>{counts[t.key]}</span> : null}
+            <span className="whitespace-nowrap">{t.label}</span>
+            {counts[t.key] ? <span className="absolute right-0.5 top-0.5 rounded-full bg-primary px-1.5 text-[10px] text-primary-fg" data-testid={`side-count-${t.key}`}>{counts[t.key]}</span> : null}
           </button>
         ))}
       </div>
@@ -234,7 +242,7 @@ export function SidePanel({ chatId, title, phone, data, meta, actions, controls,
         ) : null}
       </div>
 
-      <details open className="border-t border-border" data-testid="side-actions">
+      <details open={actionsOpen} onToggle={(e) => setActionsOpen(e.currentTarget.open)} className="max-h-[55%] shrink-0 overflow-y-auto border-t border-border" data-testid="side-actions">
         <summary className="cursor-pointer px-3 py-2 text-xs font-bold uppercase tracking-[0.08em] text-primary-text sm:text-sm">Ações rápidas</summary>
         {actions}
       </details>

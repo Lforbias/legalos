@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardBody } from "@/components/ui/card";
+import { formatDayTime } from "@/lib/dates/format";
 import { db } from "@/lib/db/client";
 import { uuidSchema } from "@/lib/validation/common";
 import { ReplyForm } from "@/modules/portal/plus-ui";
@@ -29,7 +30,7 @@ export default async function PortalChatPage({ params }: { params: Promise<{ cli
         {msgs.map((m) => (
           <div key={m.id} className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${m.fromClient ? "bg-surface-2" : "ml-auto bg-primary/10"}`}>
             <p className="whitespace-pre-wrap">{m.body}</p>
-            <p className="mt-1 text-[11px] text-muted">{m.fromClient ? "Cliente" : "Equipe"} · {m.createdAt.toLocaleString("pt-BR")}</p>
+            <p className="mt-1 text-[11px] text-muted">{m.fromClient ? "Cliente" : "Equipe"} · {formatDayTime(m.createdAt, ctx.timezone)}</p>
           </div>
         ))}
         {can(ctx, "clients:write") ? <ReplyForm clientId={client.id} /> : null}

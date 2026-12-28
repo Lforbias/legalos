@@ -1,5 +1,7 @@
 "use client";
 
+import { flash } from "@/components/ui/flash";
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Trash2 } from "lucide-react";
@@ -26,7 +28,7 @@ export function EventForm({
   onClose,
   canComplete = false,
 }: {
-  /** Evento ainda aberto: oferece "Salvar e concluir". */
+  /** Evento ainda aberto: oferece concluir (com confirmação), salvando o que foi ajustado. */
   canComplete?: boolean;
   /** Em janela suspensa: salvar e cancelar fecham a janela, sem sair da página. */
   onClose?: (saved: boolean) => void;
@@ -42,6 +44,7 @@ export function EventForm({
   const [clientLabel, setClientLabel] = React.useState(initialClientLabel);
   const conflicts = useConflictCheck();
   const complete = React.useRef(false);
+  const [confirmComplete, setConfirmComplete] = React.useState(false);
   const { form, submit, pending, message } = useServerForm<EventInput, { id: string }>({
     schema: eventSchema,
     defaultValues: initial,
@@ -54,15 +57,24 @@ export function EventForm({
       }
       return createEventAction(v);
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      flash("Compromisso salvo.");
       if (onClose) return onClose(true);
-      router.replace(`/agenda?mes=${form.getValues("date").slice(0, 7)}`);
+      const v = form.getValues();
+      // audiência futura com cliente ou processo: abre o compromisso, onde está o "Avisar o cliente"
+      const notify = v.kind === "HEARING" && !complete.current && (v.clientId || v.caseId) && new Date(`${v.date}T23:59`) > new Date();
+      router.replace(notify ? `/agenda/${data?.id ?? eventId}?salvo=1` : `/agenda?mes=${v.date.slice(0, 7)}`);
       router.refresh();
     },
   });
   const err = (n: keyof EventInput) => fieldError(form, n);
+  const completeLabel = form.watch("kind") === "HEARING" ? "Concluir audiência" : "Concluir evento";
   const allDay = form.watch("allDay");
   const clientId = form.watch("clientId");
+  const [day, startsAt] = [form.watch("date"), form.watch("startTime")];
+  // só para compromisso novo: editar um que já aconteceu é normal
+  const [openedAt] = React.useState(() => Date.now());
+  const past = !eventId && Boolean(day) && new Date(`${day}T${allDay ? "23:59" : startsAt || "23:59"}`).getTime() < openedAt;
   const initialCase = cases.find((c) => c.id === initial.caseId);
   const [caseLabel, setCaseLabel] = React.useState(initialCase ? `${initialCase.title}${initialCase.number ? ` (${initialCase.number})` : ""}` : initial.caseId ? "Processo vinculado" : "");
 
@@ -73,7 +85,7 @@ export function EventForm({
         <Card>
           <CardBody className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="md:col-span-2">
-              <Field label="Título" htmlFor="title" error={err("title")}>
+              <Field label="Título" htmlFor="title" required error={err("title")}>
                 <Input id="title" aria-invalid={Boolean(err("title"))} {...form.register("title")} />
               </Field>
             </div>
@@ -87,7 +99,7 @@ export function EventForm({
               </Field>
             ) : null}
             <Field label="Responsável" htmlFor="assigneeId" error={err("assigneeId")}><Select id="assigneeId" {...form.register("assigneeId")}><option value="">Sem responsável</option>{members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</Select></Field>
-            <Field label="Data" htmlFor="date" error={err("date")}>
+            <Field label="Data" htmlFor="date" required error={err("date")}>
               <Input id="date" type="date" aria-invalid={Boolean(err("date"))} {...form.register("date")} />
             </Field>
             <label className="flex items-center gap-2 text-sm md:col-span-2">
@@ -95,7 +107,7 @@ export function EventForm({
             </label>
             {!allDay ? (
               <>
-                <Field label="Início" htmlFor="startTime" error={err("startTime")}>
+                <Field label="Início" htmlFor="startTime" required error={err("startTime")}>
                   <Input id="startTime" type="time" aria-invalid={Boolean(err("startTime"))} {...form.register("startTime")} />
                 </Field>
                 <Field label="Término" htmlFor="endTime" error={err("endTime")}>
@@ -103,6 +115,7 @@ export function EventForm({
                 </Field>
               </>
             ) : null}
+            {past ? <p role="status" className="text-xs text-warning md:col-span-2">Este horário já passou. Confira a data e a hora antes de agendar.</p> : null}
             <div className="md:col-span-2">
               <Field label="Local / link" htmlFor="location" error={err("location")}>
                 <Input id="location" {...form.register("location")} />
@@ -148,10 +161,24 @@ export function EventForm({
             </div>
           </CardBody>
         </Card>
-        <div className="flex flex-wrap gap-2">
-          {canComplete && eventId ? <Button type="submit" loading={pending} onClick={() => { complete.current = true; }}>Salvar e concluir</Button> : null}
-          <Button type="submit" variant={canComplete && eventId ? "secondary" : undefined} loading={pending} onClick={() => { complete.current = false; }}>{eventId ? "Salvar alterações" : "Agendar"}</Button>
-          <Button variant="ghost" onClick={() => (onClose ? onClose(false) : router.back())} disabled={pending}>Cancelar</Button>
+        {/* "Salvar" é o primeiro botão: é ele que o Enter aciona. Concluir fica à parte e pede confirmação. */}
+        {/* na janela, salvar e cancelar ficam presos no rodapé */}
+        <div className={onClose ? "sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t border-border bg-bg px-4 py-3 sm:-mx-5 sm:-mb-5 sm:px-5" : "flex flex-wrap items-center gap-2"}>
+          <Button type="submit" loading={pending} onClick={() => { complete.current = false; }}>{eventId ? "Salvar alterações" : "Agendar"}</Button>
+          <Button variant="ghost" onClick={() => confirmLeave(() => (onClose ? onClose(false) : router.back()))} disabled={pending}>Cancelar</Button>
+          {canComplete && eventId ? (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {confirmComplete ? (
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label={`Confirmar: ${completeLabel}`}>
+                  <span className="text-sm text-muted">Salvar e marcar como {form.watch("kind") === "HEARING" ? "concluída" : "concluído"}?</span>
+                  <Button variant="secondary" loading={pending} onClick={() => { complete.current = true; void submit(); }}>Sim, concluir</Button>
+                  <Button variant="ghost" disabled={pending} onClick={() => setConfirmComplete(false)}>Não</Button>
+                </div>
+              ) : (
+                <Button variant="secondary" disabled={pending} onClick={() => setConfirmComplete(true)}>{completeLabel}</Button>
+              )}
+            </div>
+          ) : null}
         </div>
       </form>
       {eventId ? (

@@ -3,8 +3,8 @@
 import { formatMoneyBR } from "@/lib/validation/money";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-export type Series = { key: string; label: string; color: "primary" | "accent" | "danger" };
-const COLOR = { primary: "var(--primary)", accent: "var(--accent)", danger: "var(--danger)" } as const;
+export type Series = { key: string; label: string; color: "primary" | "accent" | "danger" | "success" };
+const COLOR = { primary: "var(--primary)", accent: "var(--accent)", danger: "var(--danger)", success: "var(--success)" } as const;
 
 export type Unit = "number" | "money";
 const fmtFor = (u: Unit, short = false) => (n: number): string => (u === "money" ? (short ? (Math.abs(n) >= 1000 ? `${Math.round(n / 100) / 10}k` : String(Math.round(n))) : formatMoneyBR(n.toFixed(2))) : String(n));

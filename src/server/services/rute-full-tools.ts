@@ -189,7 +189,7 @@ const READS: ToolDef[] = [
     return { dias: a.dias, total_minutos: rows.reduce((n, r) => n + r.minutes, 0), registros: rows.slice(0, 100).map((r) => ({ id: r.id, data: brDate(r.entryDate), minutos: r.minutes, descricao: r.description, processo_id: r.caseId, processo: r.caseTitle })) };
   }),
   // Atendimento
-  read("transcrever_audio_chat", "Transcrever áudio do Chat", "whatsapp:read", "Transcreve um áudio recebido no Chat/WhatsApp (id da mensagem em ler_conversa_chat, tipo audio). Usa IA do escritório e consome créditos na primeira vez; depois devolve a transcrição guardada. Exige transcrição ligada nas configurações do Chat.", z.object({ messageId: z.uuid() }), async (ctx, a) => {
+  read("transcrever_audio_chat", "Transcrever áudio do WhatsApp", "whatsapp:read", "Transcreve um áudio recebido no WhatsApp/WhatsApp (id da mensagem em ler_conversa_chat, tipo audio). Usa IA do escritório e consome créditos na primeira vez; depois devolve a transcrição guardada. Exige transcrição ligada nas configurações do WhatsApp.", z.object({ messageId: z.uuid() }), async (ctx, a) => {
     const m = await db.whatsappMessage.findFirst({ where: { id: a.messageId, organizationId: ctx.organizationId, conversation: { OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }], AND: [conversationVisibility(ctx)] } }, select: { id: true } });
     if (!m) throw new NotFoundError("Mensagem não encontrada.");
     const r = await transcribeMessage(ctx, m.id);

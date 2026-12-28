@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { useRouter } from "next/navigation";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
 import { Alert } from "@/components/ui/alert";
@@ -34,12 +35,12 @@ export function PetitionForm({ petitionId, initial, documents }: { petitionId?: 
       <Card>
         <CardBody className="grid gap-4 md:grid-cols-2">
           <div className="md:col-span-2">
-            <Field label="Título da petição" htmlFor="pet-title" error={err("title")}>
+            <Field label="Título da petição" htmlFor="pet-title" required error={err("title")}>
               <Input id="pet-title" aria-invalid={Boolean(err("title"))} {...form.register("title")} />
             </Field>
           </div>
           <div className="md:col-span-2">
-            <Field label="Documento" htmlFor="pet-doc" error={err("documentId")} hint="Documentos anexados a este processo. A versão atual fica registrada quando a petição vai para revisão.">
+            <Field label="Documento" htmlFor="pet-doc" required error={err("documentId")} hint="Documentos anexados a este processo. A versão atual fica registrada quando a petição vai para revisão.">
               <Select id="pet-doc" aria-invalid={Boolean(err("documentId"))} {...form.register("documentId")}>
                 <option value="">Escolha o documento…</option>
                 {documents.map((d) => (
@@ -58,7 +59,7 @@ export function PetitionForm({ petitionId, initial, documents }: { petitionId?: 
       </Card>
       <div className="flex gap-2">
         <Button type="submit" loading={pending}>{petitionId ? "Salvar alterações" : "Criar petição"}</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

@@ -3,6 +3,7 @@
 import { Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import * as React from "react";
+import { confirmDiscard } from "@/components/forms/leave-guard";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ActivityFormType } from "./activity-types";
@@ -12,9 +13,9 @@ import { EMPTY_TASK } from "@/modules/tasks/schemas";
 import { TaskForm } from "@/modules/tasks/task-form";
 import type { PickerLabel } from "@/modules/tasks/label-picker";
 import { EventForm } from "./event-form";
-import { EMPTY_EVENT, EVENT_KINDS } from "./schemas";
+import { EMPTY_EVENT, EVENT_KINDS, suggestedSlot } from "./schemas";
 
-const LABEL = { tarefa: "Tarefa", prazo: "Prazo", audiencia: "Audiência", evento: "Evento" } as const satisfies Record<ActivityFormType, string>;
+const LABEL = { tarefa: "Tarefa", prazo: "Prazo", audiencia: "Audiência", evento: "Reunião ou evento" } as const satisfies Record<ActivityFormType, string>;
 
 export type ActivityData = {
   types: ActivityFormType[];
@@ -24,6 +25,8 @@ export type ActivityData = {
   /** Fora do processo: processos para escolher, e o dia selecionado no calendário. */
   cases?: { id: string; title: string; number: string | null; client?: { id: string; name: string } | null }[];
   date?: string;
+  /** Título já preenchido na tarefa ou no prazo (ex.: a partir de um andamento). */
+  title?: string;
   members: { id: string; name: string }[];
   /** Etiquetas do escritório, para buscar e marcar na tarefa nova. */
   labels: PickerLabel[];
@@ -34,7 +37,7 @@ export type ActivityData = {
 };
 
 /** Janela "Nova atividade" sobre a própria página: salva, fecha e a lista atualiza. */
-export function ActivityDialog({ types, kase, client = null, cases: options = [], date = "", members, labels, userId, today, notice, onClosed }: ActivityData & { onClosed: () => void }) {
+export function ActivityDialog({ types, kase, client = null, cases: options = [], date = "", title = "", members, labels, userId, today, notice, onClosed }: ActivityData & { onClosed: () => void }) {
   const router = useRouter();
   const ref = React.useRef<HTMLDialogElement>(null);
   const titleId = React.useId();
@@ -42,16 +45,22 @@ export function ActivityDialog({ types, kase, client = null, cases: options = []
   React.useEffect(() => {
     if (ref.current && !ref.current.open) ref.current.showModal();
   }, []);
+  const typed = React.useRef(false);
+  const markTyped = () => { typed.current = true; };
   const onClose = (saved: boolean) => {
-    ref.current?.close();
-    if (saved) router.refresh();
+    confirmDiscard(!saved && typed.current, () => {
+      ref.current?.close();
+      if (saved) router.refresh();
+    });
   };
   const link = { caseId: kase?.id ?? "", clientId: client?.id ?? "" };
   const cases = kase ? [{ ...kase, client }] : options;
 
-  // clicar fora não fecha: não descarta o que já foi digitado (Esc, X ou Cancelar fecham)
+  // clicar fora não fecha; Esc, X e Cancelar perguntam antes de descartar o que foi digitado
   return (
-    <dialog ref={ref} aria-labelledby={titleId} onClose={onClosed} className="m-auto max-h-[calc(100dvh-24px)] w-[min(760px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-border bg-bg p-0 text-left text-fg shadow-2xl backdrop:bg-black/50">
+    <dialog ref={ref} aria-labelledby={titleId} onClose={onClosed} onInput={markTyped} onChange={markTyped}
+      onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(false); } }}
+      onCancel={(e) => { e.preventDefault(); onClose(false); }} className="m-auto max-h-[calc(100dvh-24px)] w-[min(760px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-border bg-bg p-0 text-left text-fg shadow-2xl backdrop:bg-black/50">
       <div className="space-y-4 p-4 sm:p-5">
         <div className="flex items-center justify-between gap-3">
           <h2 id={titleId} className="text-lg font-semibold">Nova atividade</h2>
@@ -63,15 +72,15 @@ export function ActivityDialog({ types, kase, client = null, cases: options = []
           </div>
         ) : null}
         {type === "tarefa" ? (
-          <TaskForm noticeId={notice?.id} noticeFromFunc={notice?.fromFunc} initial={{ ...EMPTY_TASK, ...link, assigneeId: userId, dueDate: date, title: notice ? `Providência: ${notice.title}`.slice(0, 200) : "" }} initialClientLabel={client?.name} members={members} cases={cases} labels={labels} onClose={onClose} />
+          <TaskForm noticeId={notice?.id} noticeFromFunc={notice?.fromFunc} initial={{ ...EMPTY_TASK, ...link, assigneeId: userId, dueDate: date, title: notice ? `Providência: ${notice.title}`.slice(0, 200) : title }} initialClientLabel={client?.name} members={members} cases={cases} labels={labels} onClose={onClose} />
         ) : type === "prazo" ? (
           // a data de hoje é o padrão do calendário, não uma escolha: não vira data fatal sozinha
-          <DeadlineForm initial={{ ...EMPTY_DEADLINE, caseId: link.caseId, responsibleId: userId, dueDate: date === today ? "" : date }} members={members} cases={cases} lockCase={Boolean(kase)} onClose={onClose} />
+          <DeadlineForm initial={{ ...EMPTY_DEADLINE, caseId: link.caseId, title, responsibleId: userId, dueDate: date === today ? "" : date }} members={members} cases={cases} lockCase={Boolean(kase)} onClose={onClose} />
         ) : (
           <EventForm
             key={type}
             kinds={type === "audiencia" ? ["HEARING"] : EVENT_KINDS.filter((k) => k !== "HEARING")}
-            initial={{ ...EMPTY_EVENT, ...link, kind: type === "audiencia" ? "HEARING" : "MEETING", date: date || today }}
+            initial={{ ...EMPTY_EVENT, ...link, ...suggestedSlot({ date, today, hour: new Date().getHours() }), kind: type === "audiencia" ? "HEARING" : "MEETING", assigneeId: userId }}
             initialClientLabel={client?.name}
             members={members}
             cases={cases}

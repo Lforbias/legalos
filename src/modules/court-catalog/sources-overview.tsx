@@ -4,6 +4,7 @@ import { formatDateTime } from "@/lib/dates/format";
 import type { CaseCoverage, CoverageOverview, LinkageOverview } from "@/server/services/court-linkage.service";
 import { courtStatus, diaryState, type CourtEnv } from "./court-status";
 import type { SetupStep } from "./setup-steps";
+import { plural } from "@/lib/format/plural";
 
 const BASE = "/escritorio/juridico/fontes";
 
@@ -52,13 +53,13 @@ export function SituationBanner({ linkage, coverage, env, steps }: { linkage: Li
   const pending = steps.filter((s) => !s.done && !s.blocked).length;
   const problems = sourcesNumbers(linkage, env).problems.length;
   const [bad, text] = linkage.workerStalled ? [true, "Atenção: a busca automática está parada. Avise o suporte."]
-    : coverage.uncoveredTotal ? [true, `Atenção: ${coverage.uncoveredTotal} processo(s) sem nenhuma fonte.`]
+    : coverage.uncoveredTotal ? [true, `Atenção: ${coverage.uncoveredTotal} ${plural(coverage.uncoveredTotal, "processo", "processos")} sem nenhuma fonte.`]
       : pending ? [true, `${pending === 1 ? "Falta 1 passo" : `Faltam ${pending} passos`} para o LegalOS buscar seus processos.`]
         : !coverage.total ? [false, "Ainda não há processos com número. Cadastre um processo para começar."]
           : coverage.djenStalled.length ? [true, "Atenção: há monitoramento do Diário parado."]
             : coverage.djenPending.length ? [true, "O Diário está aguardando a primeira busca."]
-            : problems ? [true, `Atenção: ${problems} tribunal(is) precisam de você.`]
-              : [false, `Tudo certo: ${coverage.total} processo(s) acompanhados.`];
+            : problems ? [true, `Atenção: ${problems} ${plural(problems, "tribunal", "tribunais")} ${plural(problems, "precisa", "precisam")} de você.`]
+              : [false, `Tudo certo: ${coverage.total} ${plural(coverage.total, "processo", "processos")} ${plural(coverage.total, "acompanhado", "acompanhados")}.`];
   const Icon = bad ? AlertTriangle : CheckCircle2;
   return (
     <p className="flex items-start gap-2 rounded-xl border border-border bg-surface px-4 py-3 text-base font-semibold" role="status" data-testid="sources-situation">

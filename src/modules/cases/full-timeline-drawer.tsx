@@ -11,7 +11,7 @@ import type { HistoryItem } from "@/server/services/case-extras.service";
 const ORIGIN_LABEL = { cliente: "Cliente", escritorio: "Escritório", troca: "Troca", tribunal: "Tribunal e outra parte" } as const;
 
 /** Botão "Linha completa": abre um painel lateral por cima da página, sem mexer no que está nela. */
-export function FullTimelineButton(target: { caseId: string } | { clientId: string }) {
+export function FullTimelineButton({ openRef, ...target }: ({ caseId: string } | { clientId: string }) & { /** Sem botão: abre por outro controle (menu). */ openRef?: React.Ref<() => void> }) {
   const ref = React.useRef<HTMLDialogElement>(null);
   const titleId = React.useId();
   const [data, setData] = React.useState<{ items: HistoryItem[]; timezone: string; pending: number; canMark: boolean } | null>(null);
@@ -30,9 +30,11 @@ export function FullTimelineButton(target: { caseId: string } | { clientId: stri
     void load();
   }
 
+  React.useImperativeHandle(openRef, () => open);
+
   return (
     <>
-      <Button variant="secondary" size={"caseId" in target ? "sm" : "md"} aria-haspopup="dialog" onClick={open}>Linha completa</Button>
+      {openRef ? null : <Button variant="secondary" size={"caseId" in target ? "sm" : "md"} aria-haspopup="dialog" onClick={open}>Linha completa</Button>}
       <dialog ref={ref} aria-labelledby={titleId} onClick={(e) => e.target === ref.current && ref.current?.close()} className="m-0 ml-auto h-dvh max-h-dvh w-[min(440px,100vw)] max-w-full border-l border-border bg-bg p-0 text-left text-fg backdrop:bg-black/60">
         <div className="flex h-full flex-col">
           <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">

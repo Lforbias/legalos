@@ -8,6 +8,7 @@ import type { CourtCatalogView, CourtCatalogSummary } from "@/server/services/co
 import type { CourtBranch } from "@/lib/judicial/court-catalog";
 import { BRANCH_LABEL } from "@/lib/judicial/court-catalog";
 import { CONNECTION_STATE_LABEL, type ConnectionState } from "@/lib/judicial/connection-state";
+import { plural } from "@/lib/format/plural";
 
 function integrationBadge(status: string) {
   switch (status) {
@@ -212,7 +213,7 @@ export function CourtCatalogList({ courts, summary, timezone }: { courts: CourtC
           <div key={branch} className="overflow-hidden rounded-xl border border-border">
             <div className="flex items-center justify-between border-b border-border bg-surface-2 px-4 py-2.5">
               <h3 className="text-sm font-semibold">{BRANCH_LABEL[branch]}</h3>
-              <span className="text-xs text-muted">{grouped.get(branch)!.length} tribunal(is)</span>
+              <span className="text-xs text-muted">{grouped.get(branch)!.length} {plural(grouped.get(branch)!.length, "tribunal", "tribunais")}</span>
             </div>
             {grouped.get(branch)!.map((c) => <CourtRow key={c.code} court={c} timezone={timezone} />)}
           </div>

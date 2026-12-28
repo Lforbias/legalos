@@ -212,7 +212,7 @@ export async function readIdentityFile(ctx: TenantContext, fileId: string): Prom
   await mustFindRequest(ctx, file.check.requestId);
   if (file.purgedAt) throw new ConflictError("Estas imagens já foram apagadas (prazo de retenção ou pedido do titular).");
   const key = certKey();
-  if (!key) throw new ValidationError("A chave do cofre (CERT_ENCRYPTION_KEY) não está configurada: não é possível abrir as imagens.");
+  if (!key) throw new ValidationError("Não é possível abrir as imagens agora. Fale com o suporte.");
   let buffer: Buffer;
   try {
     const sealed = (await readStream(await getObjectStream(file.storageKey), 12 * 1024 * 1024)).toString("utf8");

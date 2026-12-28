@@ -3,15 +3,15 @@ import { todayYmd } from "@/lib/dates/ymd";
 import { utcToZoned } from "@/lib/dates/zoned";
 import { ValidationError } from "@/lib/permissions/check";
 import { HEARING_OUTCOME_LABEL, hearingOutcomeSchema, type HearingOutcomeInput } from "@/modules/agenda/schemas";
-import { can, assertCan, type TenantContext } from "@/server/context";
-import { getEvent, visibleEvents } from "./agenda.service";
+import { assertCan, type TenantContext } from "@/server/context";
+import { canEditEvent, getEvent, visibleEvents } from "./agenda.service";
 import { audit } from "./audit.service";
 import { logCaseEvent } from "./case.service";
 
 /** Só se cobra o resultado de audiência recente: a base tem milhares de itens antigos importados. */
 export const PENDING_DAYS = 7;
 const HOUR_MS = 60 * 60_000;
-const canWrite = (ctx: TenantContext) => can(ctx, "deadlines:write") || can(ctx, "tasks:write");
+const canWrite = (ctx: TenantContext) => canEditEvent(ctx, "HEARING");
 
 /** A audiência já passou? Com hora, depois do término (ou uma hora após o início); de dia inteiro, no dia seguinte. */
 function isOver(ctx: TenantContext, e: { startsAt: Date; endsAt: Date | null; allDay: boolean }, now: Date) {

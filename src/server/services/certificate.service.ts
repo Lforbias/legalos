@@ -1,3 +1,4 @@
+import { devSkipsMfa } from "@/lib/security/dev-mfa";
 import { assertBoxAvailable } from "@/server/box-guard";
 import { boxV3PreviewEnabled } from "@/lib/box-v3-preview";
 import { createSecureContext } from "node:tls";
@@ -46,6 +47,7 @@ function requireKey(): Buffer {
 
 export async function requireMfa(userId: string, surface: BoxSurface = "legacy") {
   assertBoxSurface(surface);
+  if (devSkipsMfa()) return;
   const m = await db.userMfa.findUnique({ where: { userId }, select: { enabledAt: true } });
   if (!m?.enabledAt) throw new ConflictError("Ative a verificação em duas etapas em Minha conta para gerenciar certificados digitais.");
 }

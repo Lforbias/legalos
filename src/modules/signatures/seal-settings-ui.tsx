@@ -23,14 +23,14 @@ export function SealSettingsForm(p: SealSettingsProps) {
   const [tested, setTested] = React.useState<string | null>(null);
   const run = useRun();
   const testRun = useRun();
-  if (!p.vault) return <Alert tone="warning">O cofre de certificados não está configurado neste servidor (falta CERT_ENCRYPTION_KEY). Peça a quem administra o sistema.</Alert>;
+  if (!p.vault) return <Alert tone="warning">O selo com certificado ainda não está disponível. Fale com o suporte.</Alert>;
   const upload = (
     <UploadCertificate
       first={p.certificates.length === 0}
       onUploaded={(id) => setCert(id)}
     />
   );
-  if (p.certificates.length === 0) return <div className="space-y-3"><p className="text-sm text-muted" data-testid="seal-no-cert">Nenhum certificado A1 vigente no cofre. Envie o certificado do escritório abaixo.</p>{upload}</div>;
+  if (p.certificates.length === 0) return <div className="space-y-3"><p className="text-sm text-muted" data-testid="seal-no-cert">Nenhum certificado A1 válido guardado. Envie o certificado do escritório abaixo.</p>{upload}</div>;
   return (
     <div className="space-y-4">
     <form className="space-y-3" data-testid="seal-settings" onSubmit={(e) => { e.preventDefault(); setTested(null); run.run(() => saveSealSettingsAction({ certificateId: cert || null, tsaEnabled: Boolean(cert) && tsa, tsaUrl: url.trim() || null }), "Configuração salva."); }}>

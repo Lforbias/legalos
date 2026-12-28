@@ -14,7 +14,7 @@ async function register(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
@@ -24,7 +24,7 @@ test("3.0-F3: timbrado com logo, novas variáveis e prévia em PDF antes de gera
   // processo com partes
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso ${id}`);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso ${id}` })).toBeVisible();
   const caseId = new URL(page.url()).pathname.split("/").pop()!;
 

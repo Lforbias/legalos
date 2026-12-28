@@ -197,9 +197,9 @@ export function plainRobotMessage(message: string | null | undefined): string {
 /** Problemas de captura que a equipe precisa ver (no lugar de uma caixa vazia que parece "tudo em dia"). */
 export async function centralCaptureAlerts(ctx: TenantContext, now = new Date()) {
   assertCan(ctx, "cases:read");
-  const alerts: { title: string; detail: string; kind: "djen" | "robot" }[] = [];
+  const alerts: { title: string; detail: string; kind: "djen" | "robot"; noOab?: boolean }[] = [];
   const monitors = await db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId }, select: { label: true, oabNumber: true, oabUf: true, enabled: true, lastStatus: true, lastMessage: true, lastSuccessAt: true } });
-  if (!monitors.some((m) => m.enabled)) alerts.push({ kind: "djen", title: "Nenhuma OAB monitorada no DJEN", detail: "Sem OAB ativa, as publicações do Diário não chegam. Cadastre em Integrações → DJEN." });
+  if (!monitors.some((m) => m.enabled)) alerts.push({ kind: "djen", noOab: true, title: "Nenhuma OAB monitorada no DJEN", detail: "Sem OAB ativa, as publicações do Diário não chegam. Cadastre a OAB no monitoramento do DJEN." });
   const STALE_MS = 6 * 3_600_000;
   for (const m of monitors.filter((x) => x.enabled)) {
     const who = `${m.label} (OAB ${m.oabUf} ${m.oabNumber})`;

@@ -1,7 +1,7 @@
 import { assertTaskReady, advanceTaskDependencies } from "./task-dependency";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
-import { formatYmd, todayYmd } from "@/lib/dates/ymd";
+import { formatYmd, isYmd, todayYmd } from "@/lib/dates/ymd";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { commentSchema, taskExtrasSchema, taskSchema, toTaskData, TASK_STATUS_LABEL, type CommentInput, type TaskExtrasInput, type TaskInput } from "@/modules/tasks/schemas";
 import { assertCollaborator } from "./collaborator-guard";
@@ -183,6 +183,22 @@ export async function changeTaskStatus(ctx: TenantContext, id: string, status: S
 
 export async function runTaskCompletionWorkflows(ctx: TenantContext, task: { id: string; title: string; caseId: string | null; clientId: string | null }) {
   return runWorkflows(ctx, "TASK_COMPLETED", { type: "task", id: task.id, userId: ctx.userId, label: task.title, baseDate: todayYmd(ctx.timezone), caseId: task.caseId, clientId: task.clientId });
+}
+
+/** Muda só o vencimento ("Adiar para amanhã" e o "Desfazer"). Não mexe em etapa, situação nem responsável. */
+export async function rescheduleTask(ctx: TenantContext, id: string, ymd: string) {
+  assertCan(ctx, "tasks:write");
+  if (!isYmd(ymd)) throw new ValidationError("Data inválida.");
+  const t = await getTask(ctx, id);
+  if (t.status === "DONE" || t.status === "CANCELED") throw new ConflictError("Tarefa encerrada não muda de data.");
+  const oldDue = t.dueDate ? t.dueDate.toISOString().slice(0, 10) : "";
+  await db.$transaction(async (tx) => {
+    const changed = await tx.task.updateMany({ where: { id, organizationId: ctx.organizationId, updatedAt: t.updatedAt, deletedAt: null }, data: { dueDate: new Date(`${ymd}T00:00:00Z`) } });
+    if (changed.count !== 1) throw new ConflictError("A tarefa mudou. Recarregue antes de alterar.");
+    await recordTaskEvent(tx, ctx, id, "update", `Vencimento: ${oldDue ? formatYmd(oldDue) : "sem data"} → ${formatYmd(ymd)}`);
+    await audit({ action: "task.update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "task", resourceId: id, meta: ctx.meta }, tx);
+  });
+  return { previous: oldDue };
 }
 
 export async function deleteTask(ctx: TenantContext, id: string) {

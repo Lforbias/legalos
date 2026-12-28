@@ -73,7 +73,9 @@ test("LegalOS Desktop tem apresentação pública própria e diferencia entrega 
 
 test("site /produto: sem contato configurado não inventa telefone nem e-mail e o botão leva ao login", async ({ page }) => {
   await page.goto("/produto/contato");
-  await expect(page.getByRole("heading", { name: "Contato em breve" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Deixe seu contato e nós falamos com você" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Registrar interesse/ })).toBeVisible();
+  await expect(page.getByText(/nesta instalação/)).toHaveCount(0);
   await expect(page.locator('a[href^="mailto:"]')).toHaveCount(0);
   await expect(page.locator('a[href^="https://wa.me"]')).toHaveCount(0);
   await page.getByRole("link", { name: "Entrar no sistema", exact: true }).first().click();

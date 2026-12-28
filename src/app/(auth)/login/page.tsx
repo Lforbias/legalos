@@ -17,6 +17,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           Você saiu automaticamente por ficar um tempo sem usar o sistema. Entre novamente.
         </Alert>
       ) : null}
+      {sp.motivo === "sessao" ? (
+        <Alert tone="info" className="mb-4">
+          Sua sessão venceu. Entre de novo para continuar.
+        </Alert>
+      ) : null}
       {sp.invite ? (
         <Alert tone="info" className="mb-4">
           Entre com a conta do e-mail convidado para aceitar o convite.

@@ -11,7 +11,7 @@
  */
 
 export const WEBHOOK_EVENT_GROUPS = {
-  chat: "Chat",
+  chat: "WhatsApp",
   client: "Clientes",
   case: "Processos",
   notice: "Intimações e publicações",
@@ -38,9 +38,9 @@ type Def = { label: string; resource: string; sample?: Record<string, unknown> }
 
 export const WEBHOOK_EVENT_DEFS = {
   // Chat (emitidos diretamente pelo módulo de Chat)
-  "chat.message.received": { label: "Mensagem recebida no Chat", resource: "chat_message", sample: { conversationId: "uuid", providerMessageId: "wamid.xxx", type: "text" } },
-  "chat.message.sent": { label: "Mensagem enviada no Chat", resource: "chat_message", sample: { conversationId: "uuid", messageId: "uuid" } },
-  "chat.message.status": { label: "Recibo de mensagem do Chat", resource: "chat_message", sample: { messageId: "uuid", status: "read" } },
+  "chat.message.received": { label: "Mensagem recebida no WhatsApp", resource: "chat_message", sample: { conversationId: "uuid", providerMessageId: "wamid.xxx", type: "text" } },
+  "chat.message.sent": { label: "Mensagem enviada no WhatsApp", resource: "chat_message", sample: { conversationId: "uuid", messageId: "uuid" } },
+  "chat.message.status": { label: "Recibo de mensagem do WhatsApp", resource: "chat_message", sample: { messageId: "uuid", status: "read" } },
   "chat.conversation.updated": { label: "Atendimento atualizado", resource: "chat_conversation", sample: { conversationId: "uuid", serviceStatus: "CLOSED" } },
 
   // Clientes

@@ -88,7 +88,7 @@ export function PortalHomeView({ cases, documents, pendings, messages, signature
             {pendings.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
                 <span>{p.title}{p.description ? <span className="block text-xs text-muted">{p.description}</span> : null}{p.dueDate ? <span className="block text-xs text-muted">Até {formatYmd(p.dueDate.toISOString().slice(0, 10))}</span> : null}</span>
-                {p.status !== "OPEN" ? <Badge>Aguardando conferência da equipe</Badge> : previewBase ? <Button className="min-h-10" size="sm" variant="secondary" disabled>Já fiz</Button> : <MyPendingActions id={p.id} />}
+                {p.status !== "OPEN" ? <Badge>Aguardando conferência da equipe</Badge> : previewBase ? <span className="flex flex-wrap gap-2"><Button className="min-h-10" size="sm" disabled>Enviar arquivo</Button><Button className="min-h-10" size="sm" variant="secondary" disabled>Já fiz</Button></span> : <MyPendingActions id={p.id} />}
               </li>
             ))}
           </ul>
@@ -137,7 +137,7 @@ export function PortalHomeView({ cases, documents, pendings, messages, signature
           {previewBase ? (
             <div className="space-y-2">
               <Textarea disabled rows={3} aria-label="Sua mensagem para a equipe" placeholder="Escreva sua dúvida ou recado" />
-              <Button type="button" disabled>Falar com a equipe</Button>
+              <Button type="button" disabled>Enviar mensagem</Button>
             </div>
           ) : <MyMessageForm />}
         </div>

@@ -132,10 +132,21 @@ describe("2.0-F6 — pequenos itens", () => {
     expect((await clientMessageTarget(A.ctx, semTel, "Escritório Teste"))?.blockedReason).toMatch(/telefone válido/);
     await expect(sendToClient(A.ctx, { clientId: semTel, text: "Olá!" })).rejects.toBeInstanceOf(ConflictError);
 
-    // processo: um alvo por cliente nosso, com texto citando o último andamento
+    // processo: um alvo por cliente nosso, em linguagem simples; registro interno e número do processo nunca vão
     const targets = await caseMessageTargets(A.ctx, caseId, "Escritório Teste");
     expect(targets).toHaveLength(1);
-    expect(targets[0]!.suggested).toContain("Audiência marcada");
+    expect(targets[0]!.suggested).toContain("Processo da Maria");
+    expect(targets[0]!.suggested).toContain("está em andamento");
+    expect(targets[0]!.suggested).not.toContain("Audiência marcada");
+    expect(targets[0]!.suggested).toContain("Ainda não há data marcada");
+    const inDays = (n: number) => new Date(Date.now() + n * 86_400_000);
+    await db.portalUpdate.create({ data: { organizationId: A.org.id, caseId, originalText: "NOTA INTERNA", plainText: "Entregamos sua resposta ao juiz.", status: "APPROVED", approvedAt: new Date() } });
+    await db.portalUpdate.create({ data: { organizationId: A.org.id, caseId, originalText: "x", plainText: "RASCUNHO NÃO APROVADO", status: "DRAFT" } });
+    await db.agendaEvent.create({ data: { organizationId: A.org.id, caseId, title: "TÍTULO INTERNO", kind: "HEARING", startsAt: inDays(10) } });
+    const again = (await caseMessageTargets(A.ctx, caseId, "Escritório Teste"))[0]!.suggested;
+    expect(again).toContain("Entregamos sua resposta ao juiz.");
+    expect(again).toContain("Próximo passo: audiência em");
+    expect(again).not.toMatch(/INTERN|RASCUNHO/);
 
     // Meta: fora da janela de 24 h só vale modelo aprovado; nada é enviado
     fake.requests.length = 0;

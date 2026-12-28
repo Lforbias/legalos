@@ -13,6 +13,7 @@ import type { PjeIdentitySummary } from "@/server/services/portal-access.service
 import { EPROC_CASE_SYNC_COURTS } from "@/lib/robots/eproc/targets";
 import { ConnectAdapterForm } from "./connect-form";
 import { PortalCertificateUpload } from "./portal-certificate-upload";
+import { plural } from "@/lib/format/plural";
 
 function statusBadge(status: string | null, enabled: boolean) {
   if (!enabled) return <Badge tone="neutral">Desligado</Badge>;
@@ -84,7 +85,7 @@ function ConnectionRow({ target, conn, pilotEnabled, timezone, onUpdate, onChang
       >
         <summary className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 font-mono text-xs">
           <span>Registro técnico · {target.courtCode}</span>
-          <span className={working ? "text-emerald-300" : "text-slate-400"}>{working ? "AO VIVO" : `${conn.terminalEvents.length} evento(s)`}</span>
+          <span className={working ? "text-emerald-300" : "text-slate-400"}>{working ? "AO VIVO" : `${conn.terminalEvents.length} ${plural(conn.terminalEvents.length, "evento", "eventos")}`}</span>
         </summary>
         <pre
           ref={terminalRef}
@@ -241,13 +242,13 @@ export function RecommendedPje({ onDone }: { onDone: () => void }) {
     <div className="space-y-2 rounded-md border border-primary/30 bg-info-bg p-3 text-sm" data-testid="pje-recommended">
       <p className="font-medium">Tribunais PJe onde o escritório tem processos e que você ainda não ligou</p>
       <ul className="text-xs text-muted">
-        {courts.map((c) => { const its = items.filter((i) => i.court === c); return <li key={c}>{c}: {its[0]!.cases} processo(s), {its.map((i) => i.label.replace(/^\S+ · /, "")).join(" e ")}</li>; })}
+        {courts.map((c) => { const its = items.filter((i) => i.court === c); return <li key={c}>{c}: {its[0]!.cases} {plural(its[0]!.cases, "processo", "processos")}, {its.map((i) => i.label.replace(/^\S+ · /, "")).join(" e ")}</li>; })}
       </ul>
       <Button size="sm" loading={pending} onClick={() => start(async () => {
         const r = await enableRecommendedPjeAction();
         if (!r.ok) { setMsg({ tone: "error", text: r.message ?? "Não foi possível ligar." }); return; }
         const f = r.data?.failed ?? [];
-        setMsg({ tone: f.length ? "error" : "success", text: `${r.data?.enabled ?? 0} acesso(s) ligado(s) e na fila do teste.${f.length ? ` Não ligou: ${f.map((x) => `${x.key} (${x.message})`).join("; ")}` : ""}` });
+        setMsg({ tone: f.length ? "error" : "success", text: `${r.data?.enabled ?? 0} ${plural(r.data?.enabled ?? 0, "acesso ligado", "acessos ligados")} e na fila do teste.${f.length ? ` Não ligou: ${f.map((x) => `${x.key} (${x.message})`).join("; ")}` : ""}` });
         setItems([]);
         onDone();
       })}>Ligar todos os tribunais onde tenho processos ({items.length})</Button>
@@ -271,7 +272,7 @@ function PjeIdentityCard({ identity, timezone, onUpdate, onReload }: { identity:
           </div>
         </div>
         <div className="flex flex-wrap gap-2" role="status">
-          <Badge tone="neutral">{t.total} tribunal(is) ligado(s)</Badge>
+          <Badge tone="neutral">{t.total} {plural(t.total, "tribunal ligado", "tribunais ligados")}</Badge>
           {t.connected > 0 && <Badge tone="success">{t.connected} funcionando</Badge>}
           {t.working > 0 && <Badge tone="info">{t.working} na fila</Badge>}
           {t.needsAction > 0 && <Badge tone="warning">{t.needsAction} com pendência</Badge>}
@@ -291,7 +292,7 @@ function EnableTargetButton({ targetKey, onDone }: { targetKey: string; onDone: 
       <Button size="sm" variant="primary" loading={pending} disabled={pending} onClick={() => { setError(undefined); start(async () => { const res = await enablePjeTargetAction(targetKey); if (!res.ok) setError(res.message); else onDone(); }); }}>
         Ligar
       </Button>
-      {error && <span className="max-w-xs text-right text-xs text-danger">{error}</span>}
+      {error && <span role="alert" className="max-w-xs text-right text-xs text-danger">{error}</span>}
     </div>
   );
 }
@@ -468,13 +469,13 @@ export function ConnectionPanel({ timezone, court, edit }: { timezone: string; c
 
       {pje.length > 0 && (
         <Card>
-          <CardHeader title="Meus acessos PJe" description={`${pje.length} acesso(s) cadastrado(s)`} />
+          <CardHeader title="Meus acessos PJe" description={`${pje.length} ${plural(pje.length, "acesso cadastrado", "acessos cadastrados")}`} />
           <CardBody className="divide-y divide-border">{pje.map(row)}</CardBody>
         </Card>
       )}
       {eproc.length > 0 && (
         <Card>
-          <CardHeader title="Meus acessos eproc (um por tribunal)" description={`${eproc.length} acesso(s) cadastrado(s)`} />
+          <CardHeader title="Meus acessos eproc (um por tribunal)" description={`${eproc.length} ${plural(eproc.length, "acesso cadastrado", "acessos cadastrados")}`} />
           <CardBody className="divide-y divide-border">{eproc.map(row)}</CardBody>
         </Card>
       )}

@@ -119,18 +119,21 @@ export function BillingPanel({ settings, templates, sends, optouts }: { settings
 }
 
 /** Botão e histórico na tela da parcela. */
-export function BillNowButton({ entryId, available, reason, history }: { entryId: string; available: boolean; reason: string | null; history: { id: string; status: string; kind: BillingKind; reason: string | null; manual: boolean; createdAt: string }[] }) {
+export function BillNowButton({ entryId, available, reason, history, extra }: { extra?: React.ReactNode; entryId: string; available: boolean; reason: string | null; history: { id: string; status: string; kind: BillingKind; reason: string | null; manual: boolean; createdAt: string }[] }) {
   const router = useRouter();
   const [msg, setMsg] = React.useState<Msg>(null);
   const [pending, start] = React.useTransition();
   return (
     <div className="space-y-2 text-sm" data-testid="bill-now">
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+      <div className="flex flex-wrap gap-2">
       <Button loading={pending} disabled={!available} onClick={() => start(async () => {
         const r = await billNowAction(entryId);
         setMsg(r.ok ? { tone: "success", text: "Cobrança enviada pelo WhatsApp." } : { tone: "error", text: errText(r, "Não foi possível enviar.") });
         router.refresh();
       })}>Cobrar pelo WhatsApp</Button>
+      {extra}
+      </div>
       {!available && reason ? <p className="text-xs text-muted">{reason}</p> : null}
       {history.length > 0 ? (
         <ul className="divide-y divide-border rounded-md border border-border text-xs" data-testid="bill-history">

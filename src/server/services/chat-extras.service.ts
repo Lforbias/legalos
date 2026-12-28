@@ -118,7 +118,7 @@ export async function runFollowUpReminders(now = new Date()) {
 export async function scheduleMessage(ctx: TenantContext, conversationId: string, input: { text: string; sendAt: Date }) {
   assertCan(ctx, "whatsapp:write");
   const s = await getExtrasSettings(ctx);
-  if (!s.scheduledEnabled) throw new ConflictError("As mensagens agendadas estão desligadas. Peça a quem administra o Chat para ligar a chave.");
+  if (!s.scheduledEnabled) throw new ConflictError("As mensagens agendadas estão desligadas. Peça a quem administra o WhatsApp para ligar a chave.");
   await conv(ctx, conversationId);
   const body = input.text.replace(/\r\n/g, "\n").trim();
   if (!body) throw new ValidationError("Escreva a mensagem.", { text: ["Escreva a mensagem."] });
@@ -194,7 +194,7 @@ export async function runScheduledMessages(now = new Date()) {
 export async function askSurvey(ctx: TenantContext, conversationId: string) {
   assertCan(ctx, "whatsapp:write");
   const s = await getExtrasSettings(ctx);
-  if (!s.npsEnabled) throw new ConflictError("A pesquisa de satisfação está desligada. Peça a quem administra o Chat para ligar a chave.");
+  if (!s.npsEnabled) throw new ConflictError("A pesquisa de satisfação está desligada. Peça a quem administra o WhatsApp para ligar a chave.");
   await conv(ctx, conversationId);
   const cutoff = new Date(Date.now() - 7 * 86_400_000);
   await db.whatsappSurvey.updateMany({ where: { conversationId, status: "ASKED", askedAt: { lt: cutoff } }, data: { status: "EXPIRED" } });

@@ -33,3 +33,50 @@ export const TEMPLATE_EXAMPLE = `# PROCURAÇÃO AD JUDICIA
 Pelo presente instrumento, {{cliente.nome}}, inscrito(a) sob o CPF/CNPJ {{cliente.documento}}, residente em {{cliente.endereco}}, nomeia e constitui como seu(sua) procurador(a) o(a) advogado(a) {{advogado.nome}}, do escritório {{escritorio.nome}}, para o foro em geral, em especial para atuar no processo {{processo.numero}}.
 
 {{data.hoje_extenso}}.`;
+
+/** Modelos prontos oferecidos quando o escritório ainda não tem nenhum: abrem o formulário já preenchido, para revisar antes de salvar. */
+export const TEMPLATE_STARTERS: Record<"contrato" | "procuracao", TemplateFormInput> = {
+  contrato: {
+    name: "Contrato de honorários",
+    description: "Ponto de partida: revise as cláusulas e complete valores antes de usar.",
+    category: "CONTRATO",
+    active: true,
+    body: `# CONTRATO DE HONORÁRIOS ADVOCATÍCIOS
+
+CONTRATANTE: {{cliente.nome}}, CPF/CNPJ {{cliente.documento}}, residente em {{cliente.endereco}}.
+
+CONTRATADO: {{escritorio.nome}}.
+
+1. Objeto: prestação de serviços advocatícios para ______________________.
+
+2. Honorários: o(a) CONTRATANTE pagará R$ ____________, da seguinte forma: ______________________.
+
+3. Despesas: custas, taxas, perícias e demais despesas do processo são pagas pelo(a) CONTRATANTE.
+
+4. Rescisão: qualquer das partes pode encerrar o contrato por escrito, sendo devidos os honorários pelo trabalho já realizado.
+
+5. Foro: fica eleito o foro de ______________________.
+
+{{data.hoje_extenso}}.
+
+_________________________________
+{{cliente.nome}}
+
+_________________________________
+{{escritorio.nome}}`,
+  },
+  procuracao: {
+    name: "Procuração ad judicia",
+    description: "Ponto de partida: revise os poderes antes de usar.",
+    category: "PROCURACAO",
+    active: true,
+    body: `# PROCURAÇÃO AD JUDICIA
+
+Pelo presente instrumento, {{cliente.nome}}, inscrito(a) sob o CPF/CNPJ {{cliente.documento}}, residente em {{cliente.endereco}}, nomeia e constitui como seu(sua) procurador(a) o(a) advogado(a) {{advogado.nome}}, do escritório {{escritorio.nome}}, com os poderes da cláusula ad judicia, para o foro em geral.
+
+{{data.hoje_extenso}}.
+
+_________________________________
+{{cliente.nome}}`,
+  },
+};

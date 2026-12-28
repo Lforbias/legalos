@@ -1,13 +1,14 @@
 import { CheckCircle2, Hammer, Lightbulb } from "lucide-react";
 import type { Metadata } from "next";
-import { PHASES_2, PHASES_3, PHASES_4, PHASES_5, PHASES_6, PHASES_7, type Phase } from "@/lib/updates";
+import { PHASES_2, PHASES_4, PHASES_5, PHASES_6, PHASES_7, type Phase } from "@/lib/updates";
 import { CtaLink, SectionTitle } from "../../_parts";
 import { Reveal } from "../../showcase-client";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Roadmap", description: "Tudo o que o LegalOS já entrega e tudo o que está sendo construído, versão por versão." };
 
-const activePhase = (p: Phase) => !/Box|LegalMail|intima|certificad|tribun|DJEN|MNI|peticionamento/i.test(p.title);
+// fora da página pública: o que foi retirado do produto e o que é só da operação do LegalOS
+const activePhase = (p: Phase) => !/Box|LegalMail|intima|certificad|tribun|DJEN|MNI|peticionamento|developer/i.test(p.title);
 
 type Block = { version: string; name: string; phases: Phase[] };
 
@@ -26,18 +27,11 @@ const BASE = [
   "API pública, webhooks e aplicativo instalável no celular (PWA)",
 ];
 
-const PENDING = PHASES_3.concat(PHASES_4).filter((p) => p.status !== "feita" && activePhase(p));
-
 const BUILDING: { title: string; text: string; items: string[] }[] = [
   {
     title: "Robôs de tribunal",
     text: "Consulta e protocolo direto nos portais mais usados. Sem resolver captcha, com confirmação de uma pessoa antes de protocolar e credenciais guardadas no cofre de cada usuário.",
     items: ["e-SAJ", "eproc", "PROJUDI", "Fila de tarefas, estado \"aguardando pessoa\", limites e auditoria"],
-  },
-  {
-    title: "Completar com o que ainda não vimos",
-    text: "Itens que dependem das telas dos sistemas que usamos como referência.",
-    items: PENDING.map((p) => `${p.id.replace("-F", " · F")}: ${p.title}`),
   },
 ];
 
@@ -66,7 +60,7 @@ export default function Roadmap() {
       <section className="mx-auto max-w-5xl px-4 py-16">
         <div className="grid gap-3 sm:grid-cols-3" data-testid="roadmap-counts">
           <Count n={done} label="entregas concluídas nas versões 2.0 a 6.0" />
-          <Count n={PHASES_7.length + PENDING.length + 1} label="itens na fila de construção" />
+          <Count n={PHASES_7.length + BUILDING.length} label="itens na fila de construção" />
           <Count n={5} label="versões entregues desde a base" />
         </div>
       </section>

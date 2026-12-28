@@ -5,6 +5,7 @@ import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
+import { formatDate } from "@/lib/dates/format";
 import { NotFoundError } from "@/lib/permissions/check";
 import { CalcResultView } from "@/modules/calculos/result-view";
 import { DeleteCalcButton } from "@/modules/calculos/delete-button";
@@ -25,12 +26,13 @@ export default async function CalculoPage({ params }: { params: Promise<{ id: st
     <div className="mx-auto max-w-5xl">
       <PageHeader
         title={c.title}
-        description={`${c.createdAt.toLocaleDateString("pt-BR")} · salvo no sistema`}
+        description={`${formatDate(c.createdAt, ctx.timezone)} · salvo no sistema`}
         actions={
           <div className="flex flex-wrap gap-2">
+            <a className={buttonVariants({})} href={`/api/calculos/${c.id}/export?formato=pdf`}>PDF para juntar</a>
             <a className={buttonVariants({ variant: "secondary" })} href={`/api/calculos/${c.id}/export?formato=xlsx`}>Planilha Excel</a>
             <a className={buttonVariants({ variant: "secondary" })} href={`/api/calculos/${c.id}/export?formato=csv`}>CSV</a>
-            <a className={buttonVariants({ variant: "secondary" })} href={`/api/calculos/${c.id}/export?formato=txt`}>Memória de cálculo</a>
+            <a className={buttonVariants({ variant: "ghost" })} href={`/api/calculos/${c.id}/export?formato=txt`}>Memória em texto</a>
             {c.caseId ? <Link className={buttonVariants({ variant: "ghost" })} href={`/processos/${c.caseId}`}>Ver processo</Link> : null}
             {can(ctx, "cases:write") ? <DeleteCalcButton id={c.id} /> : null}
           </div>

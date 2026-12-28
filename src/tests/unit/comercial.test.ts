@@ -115,6 +115,8 @@ describe("validação e premissas", () => {
   it("reais → centavos em vários formatos", () => {
     expect(reaisToCents("1.490,50")).toBe(149_050);
     expect(reaisToCents("1490.5")).toBe(149_050);
+    expect(reaisToCents("1.490")).toBe(149_000);
+    expect(reaisToCents("R$ 1.490")).toBe(149_000);
     expect(reaisToCents("")).toBeNull();
     expect(reaisToCents("abc")).toBeNull();
   });

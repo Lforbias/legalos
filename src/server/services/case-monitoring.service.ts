@@ -37,7 +37,7 @@ export async function setCaseEventTags(ctx: TenantContext, caseId: string, event
   return clean;
 }
 
-/** Data do último andamento vindo do tribunal, por processo (coluna "Últ. mov." da lista). */
+/** Data do último andamento vindo do tribunal, por processo (coluna "Últ. do tribunal" da lista). */
 export async function lastCourtMovements(ctx: TenantContext, caseIds: string[]): Promise<Map<string, Date>> {
   if (!caseIds.length) return new Map();
   const rows = await db.caseEvent.groupBy({ by: ["caseId"], where: { organizationId: ctx.organizationId, caseId: { in: caseIds }, source: "IMPORTED" }, _max: { occurredAt: true } });

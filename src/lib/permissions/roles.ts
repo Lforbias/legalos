@@ -14,14 +14,14 @@ const READ_CORE: PermissionKey[] = ["members:read", "clients:read", "cases:read"
 export const SYSTEM_ROLES: SystemRoleDefinition[] = [
   {
     key: "OWNER",
-    name: "Proprietário",
+    name: "Sócio (dono)",
     description: "Controle total do escritório, incluindo plano e cobrança. Imutável.",
     permissions: [...ALL_PERMISSIONS],
   },
   {
     key: "ADMIN",
-    name: "Administrador",
-    description: "Administração operacional, exceto plano e cobrança.",
+    name: "Gerente do escritório",
+    description: "Faz quase tudo que o sócio faz, menos gerenciar plano e cobrança.",
     permissions: ALL_PERMISSIONS.filter((p) => p !== "billing:manage"),
   },
   {
@@ -105,3 +105,8 @@ export const SYSTEM_ROLES: SystemRoleDefinition[] = [
 ];
 
 export const OWNER_ROLE_KEY: SystemRoleKey = "OWNER";
+
+/** Nome mostrado nas telas. Escritórios antigos têm "Proprietário"/"Administrador" gravados no banco. */
+export function roleLabel(role: { key: string; name: string }): string {
+  return role.key === "OWNER" || role.key === "ADMIN" ? SYSTEM_ROLES.find((r) => r.key === role.key)!.name : role.name;
+}

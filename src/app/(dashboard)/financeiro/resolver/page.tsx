@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { CircleCheck } from "lucide-react";
+import { EmptyState } from "@/components/evolution/empty-state";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -21,10 +23,12 @@ export default async function UnappliedMoneyPage() {
   const items = await listUnappliedMoney(ctx);
   const canWrite = can(ctx, "finance:write");
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="mx-auto max-w-7xl">
       <PageHeader title="A resolver" description="Dinheiro recebido sem título para aplicar. O sistema não devolve nem transfere nada: resolva no banco ou no título e registre aqui." />
       <FinanceNav current="resolver" />
-      {items.length === 0 ? <p className="text-sm text-muted">Nada pendente.</p> : (
+      {items.length === 0 ? (
+        <Card><EmptyState icon={CircleCheck} title="Nada pendente" description="Aqui aparece o dinheiro recebido que ainda não tem título para aplicar." actionLabel="Ver lançamentos" actionHref="/financeiro/lancamentos" /></Card>
+      ) : (
         <Card>
           <ul className="divide-y divide-border">
             {items.map((i) => (

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import * as React from "react";
 import { INTEREST_CONSENT_TEXT } from "@/lib/launch";
 import { registerInterestAction, type InterestState } from "./actions";
@@ -48,7 +49,11 @@ export function InterestForm({ s }: { s: Styles }) {
       </div>
       <label className={s.consent}>
         <input type="checkbox" name="consent" required aria-invalid={err("consent") ? true : undefined} />
-        <span>{INTEREST_CONSENT_TEXT}</span>
+        <span>
+          {INTEREST_CONSENT_TEXT}{" "}
+          {/* outra aba, para não perder o que já foi digitado */}
+          <Link href="/transparencia/privacidade" target="_blank" prefetch={false} style={{ textDecoration: "underline" }}>Como cuidamos dos seus dados</Link>
+        </span>
       </label>
       {err("consent") ? <small className={s.error}>{err("consent")}</small> : null}
       {state.message ? <p id="interest-msg" className={s.error} role="alert">{state.message}</p> : null}

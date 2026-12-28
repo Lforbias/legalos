@@ -46,9 +46,16 @@ export const getSession = cache(async (): Promise<ValidSession | null> => {
   return token ? getSessionByToken(token) : null;
 });
 
+/** Sem sessão válida: se havia cookie, ela venceu; o login explica e devolve a pessoa para onde estava. */
+async function redirectToLogin(): Promise<never> {
+  if (!(await getSessionToken())) redirect("/login");
+  const path = (await headers()).get("x-pathname");
+  redirect(`/login?motivo=sessao${path && path !== "/" ? `&next=${encodeURIComponent(path)}` : ""}`);
+}
+
 export async function requireSession(): Promise<ValidSession> {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) return redirectToLogin();
   return session;
 }
 
@@ -108,7 +115,7 @@ export async function getTenant(): Promise<Tenant | null> {
 
 export async function requireTenant(): Promise<Tenant> {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) return redirectToLogin();
   const tenant = await loadTenant();
   if (tenant?.accessBlocked === "idle") redirect("/login?motivo=inatividade");
   if (tenant?.accessBlocked === "ip") redirect("/acesso-bloqueado");

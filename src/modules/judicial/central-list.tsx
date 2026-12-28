@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PublicNoticeLink } from "./public-notice-link";
 import { concludeCentralAction, discardCentralAction, reopenCentralAction } from "./central-actions";
+import { plural } from "@/lib/format/plural";
 
 export type CentralRow = {
   id: string;
@@ -58,8 +59,8 @@ export function CentralList({ rows, canWrite, cases }: { rows: CentralRow[]; can
     if (!r.ok) setMessage({ tone: "error", text: r.message ?? "Não foi possível concluir a ação." });
     else { setMessage({ tone: "success", text: done(r.data ?? 0) }); setSelected(new Set()); setMenu(null); setDiscarding(null); setReason(""); router.refresh(); }
   });
-  const conclude = (ids: string[]) => run(() => concludeCentralAction(ids), (n) => `${n} publicação(ões) marcada(s) como tratada(s).`);
-  const discard = (ids: string[]) => run(() => discardCentralAction(ids, reason || undefined), (n) => `${n} publicação(ões) descartada(s).`);
+  const conclude = (ids: string[]) => run(() => concludeCentralAction(ids), (n) => `${n} ${plural(n, "publicação marcada", "publicações marcadas")} como tratada(s).`);
+  const discard = (ids: string[]) => run(() => discardCentralAction(ids, reason || undefined), (n) => `${n} ${plural(n, "publicação descartada", "publicações descartadas")}.`);
 
   return (
     <div className="space-y-3">
@@ -73,7 +74,7 @@ export function CentralList({ rows, canWrite, cases }: { rows: CentralRow[]; can
           ) : null}
           {selected.size ? (
             <>
-              <span className="text-sm text-muted">{selected.size} selecionada(s)</span>
+              <span className="text-sm text-muted">{selected.size} {plural(selected.size, "selecionada", "selecionadas")}</span>
               <Button size="sm" variant="secondary" disabled={pending} onClick={() => conclude([...selected])}><Check className="h-4 w-4" aria-hidden />Concluir</Button>
               <Button size="sm" variant="danger" disabled={pending} onClick={() => setDiscarding([...selected])}><Trash2 className="h-4 w-4" aria-hidden />Descartar</Button>
             </>
@@ -88,7 +89,7 @@ export function CentralList({ rows, canWrite, cases }: { rows: CentralRow[]; can
 
       {discarding ? (
         <div className="rounded-lg border border-danger/40 bg-danger-bg/40 p-3">
-          <p className="text-sm font-medium">Descartar {discarding.length} publicação(ões)?</p>
+          <p className="text-sm font-medium">Descartar {discarding.length} {plural(discarding.length, "publicação", "publicações")}?</p>
           <p className="mt-1 text-xs text-muted">Ela sai da lista de não tratadas e fica em “Descartadas”. Dá para reabrir depois.</p>
           <label className="mt-2 block text-xs text-muted" htmlFor="central-discard-reason">Motivo (opcional)</label>
           <input id="central-discard-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="Ex.: publicação de outro advogado homônimo" className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm" />

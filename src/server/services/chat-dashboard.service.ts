@@ -141,7 +141,7 @@ export async function chatDashboard(ctx: TenantContext, opts: { days?: number; n
     if (!r) rows.set(key, (r = { ...init(), open: 0, inService: 0, waiting: 0, total: 0 }));
     return r;
   };
-  row("none", () => ({ key: "none", kind: "NONE", name: "Ninguém delegado", email: null, online: false }));
+  row("none", () => ({ key: "none", kind: "NONE", name: "Sem responsável", email: null, online: false }));
   for (const q of queues) row(`q:${q.id}`, () => ({ key: `q:${q.id}`, kind: "QUEUE", name: q.name, email: null, online: false }));
   for (const u of users) row(`u:${u.id}`, () => ({ key: `u:${u.id}`, kind: "USER", name: u.name, email: u.email, online: u.online }));
   const missingUserIds = unresolved.map((r) => r.assigned_to_id).filter((id): id is string => Boolean(id && !userById.has(id)));

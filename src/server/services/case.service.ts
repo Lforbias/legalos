@@ -94,25 +94,27 @@ export type CaseListFilters = { movedFrom?: string; movedTo?: string; stillFrom?
   pageSize?: number;
   /** Visão em quadro: traz até 200 processos sem paginação. */
   board?: boolean;
+  /** Ordem escolhida no cabeçalho da lista: título ou valor da causa; "-" inverte. */
+  order?: "titulo" | "-titulo" | "valor" | "-valor";
 };
 
 /** Tamanhos de página aceitos na lista de processos. */
 export const CASE_PAGE_SIZES = [10, 20, 50, 100] as const;
 
-export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
-  assertCan(ctx, "cases:read");
-  const size = (CASE_PAGE_SIZES as readonly number[]).includes(f.pageSize ?? 0) ? (f.pageSize as number) : PAGE_SIZE;
-  let page = Number.isFinite(f.page) ? Math.min(100_000, Math.max(1, Math.trunc(f.page!))) : 1;
+/** Filtros da lista de processos, com o sigilo: usados pela tela e pela exportação. */
+export async function caseListWhere(ctx: TenantContext, f: CaseListFilters): Promise<Prisma.CaseWhereInput> {
   const and: Prisma.CaseWhereInput[] = [{ organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)];
   if (f.status) and.push({ status: f.status });
   if (f.area) and.push({ area: f.area });
   if (f.departmentId) and.push({ departmentId: f.departmentId });
   if (f.nature) and.push({ nature: f.nature });
-  if (f.responsibleId) and.push({ members: { some: { userId: f.responsibleId, role: "RESPONSIBLE" } } });
+  // "nenhum" = sem responsável (é o que o cartão "Processos sem responsável" conta)
+  if (f.responsibleId === "nenhum") and.push({ members: { none: { role: "RESPONSIBLE" } } });
+  else if (f.responsibleId) and.push({ members: { some: { userId: f.responsibleId, role: "RESPONSIBLE" } } });
   if (f.memberId) and.push({ members: { some: { userId: f.memberId } } });
   if (f.idleDays) and.push({ NOT: { events: { some: { occurredAt: { gte: new Date(Date.now() - f.idleDays * 86_400_000) } } } } });
   if (f.clientId) and.push({ parties: { some: { clientId: f.clientId } } });
-  // "Movimentação" é andamento do tribunal (importado), o mesmo da coluna "Últ. mov."
+  // "Movimentação" é andamento do tribunal (importado), o mesmo da coluna "Últ. do tribunal"
   const range = (from?: string, to?: string) => ({ source: "IMPORTED" as const, occurredAt: { ...(from ? { gte: zonedToUtc(from, "00:00", ctx.timezone) } : {}), ...(to ? { lt: zonedToUtc(addDays(to, 1), "00:00", ctx.timezone) } : {}) } });
   if (f.movedFrom || f.movedTo) {
     // a ÚLTIMA movimentação cai no intervalo: tem andamento nele e nenhum depois do fim
@@ -141,9 +143,18 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
     } else if (q.includes(".") || q.includes("-")) or.push({ number: { contains: q } });
     and.push({ OR: or });
   }
-  const where: Prisma.CaseWhereInput = { AND: and };
+  return { AND: and };
+}
+
+export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
+  assertCan(ctx, "cases:read");
+  const size = (CASE_PAGE_SIZES as readonly number[]).includes(f.pageSize ?? 0) ? (f.pageSize as number) : PAGE_SIZE;
+  let page = Number.isFinite(f.page) ? Math.min(100_000, Math.max(1, Math.trunc(f.page!))) : 1;
+  const where = await caseListWhere(ctx, f);
   const take = f.board ? 200 : size;
-  const orderBy: Prisma.CaseOrderByWithRelationInput[] = f.acervo === "only"
+  const dir = f.order?.startsWith("-") ? "desc" as const : "asc" as const;
+  const chosen: Prisma.CaseOrderByWithRelationInput | null = f.order?.endsWith("titulo") ? { title: dir } : f.order?.endsWith("valor") ? { claimValue: { sort: dir, nulls: "last" } } : null;
+  const orderBy: Prisma.CaseOrderByWithRelationInput[] = chosen ? [chosen, { id: "asc" }] : f.acervo === "only"
     ? [{ archivedAt: f.sort ?? "desc" }, { id: "asc" }]
     : [{ updatedAt: "desc" }, { id: "asc" }];
   const select = {

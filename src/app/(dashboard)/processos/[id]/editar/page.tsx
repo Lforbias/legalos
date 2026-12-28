@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { NotFoundError } from "@/lib/permissions/check";
 import { uuidSchema } from "@/lib/validation/common";
 import { CaseForm } from "@/modules/cases/case-form";
+import { formatMoneyInput } from "@/lib/validation/money";
 import { can } from "@/server/context";
 import { getCase, listAssignableMembers, listCaseDepartments } from "@/server/services/case.service";
 import { requireTenant } from "@/server/session";
@@ -40,7 +41,7 @@ export default async function EditCasePage({ params }: { params: Promise<{ id: s
           courtUnit: c.courtUnit ?? "",
           courtState: c.courtState ?? "",
           subject: c.subject ?? "",
-          claimValue: c.claimValue ? c.claimValue.toFixed(2).replace(".", ",") : "",
+          claimValue: c.claimValue ? formatMoneyInput(c.claimValue.toFixed(2)) : "",
           status: c.status,
           phase: c.phase ?? "",
           distributedAt: c.distributedAt ? c.distributedAt.toISOString().slice(0, 10) : "",

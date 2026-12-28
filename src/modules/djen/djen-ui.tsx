@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -8,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { createMonitorAction, deleteMonitorAction, monitorAllClientsAction, setMonitorEnabledAction, setMonitorRecipientsAction, syncDjenAction, updateMonitorSettingsAction } from "./actions";
 import type { MonitorView } from "./view";
+import { plural } from "@/lib/format/plural";
 
 export type { MonitorView } from "./view";
 export type RecipientOptions = { members: { id: string; name: string }[]; teams: { id: string; name: string }[] };
@@ -83,6 +85,7 @@ function MonitorSettings({ m, people, onDone }: { m: MonitorView; people: Person
 }
 
 export function MonitorList({ items, recipients, people = [] }: { items: MonitorView[]; recipients?: RecipientOptions; people?: Person[] }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [msg, setMsg] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [openId, setOpenId] = React.useState<string | null>(null);
@@ -139,7 +142,7 @@ export function MonitorList({ items, recipients, people = [] }: { items: Monitor
                 start(async () => {
                   const r = await syncDjenAction(m.id);
                   if (!r.ok || !r.data) setMsg({ tone: "error", text: r.message ?? "Não foi possível consultar o DJEN." });
-                  else setMsg({ tone: "success", text: `${r.data.found} publicação(ões) de ${r.data.from} a ${r.data.to}: ${r.data.imported} nova(s) em Publicações, ${r.data.alreadyKnown} já conhecida(s)${r.data.filtered ? `, ${r.data.filtered} fora dos filtros` : ""}${r.data.cancelled ? `, ${r.data.cancelled} cancelada(s) ignorada(s)` : ""}.` });
+                  else setMsg({ tone: "success", text: `${r.data.found} ${plural(r.data.found, "publicação", "publicações")} de ${r.data.from} a ${r.data.to}: ${r.data.imported} ${plural(r.data.imported, "nova", "novas")} em Publicações, ${r.data.alreadyKnown} já conhecida(s)${r.data.filtered ? `, ${r.data.filtered} fora dos filtros` : ""}${r.data.cancelled ? `, ${r.data.cancelled} ${plural(r.data.cancelled, "cancelada ignorada", "canceladas ignoradas")}` : ""}.` });
                   router.refresh();
                 })
               }
@@ -165,8 +168,8 @@ export function MonitorList({ items, recipients, people = [] }: { items: Monitor
             <Button
               variant="danger"
               loading={pending}
-              onClick={() => {
-                if (!window.confirm("Remover este monitoramento? As publicações já capturadas continuam no histórico do escritório.")) return;
+              onClick={async () => {
+                if (!(await confirm.ask("Remover este monitoramento?", "Remover monitoramento", "As publicações já capturadas continuam no histórico do escritório."))) return;
                 start(async () => {
                   const r = await deleteMonitorAction(m.id);
                   setMsg(r.ok ? null : { tone: "error", text: r.message ?? "Não foi possível remover (exige 2FA ativo)." });
@@ -180,6 +183,7 @@ export function MonitorList({ items, recipients, people = [] }: { items: Monitor
           {openId === m.id ? <MonitorSettings m={m} people={people} onDone={(x) => { setMsg(x); if (x.tone === "success") setOpenId(null); }} /> : null}
         </div>
       ))}
+      {confirm.dialog}
     </div>
   );
 }
@@ -200,7 +204,7 @@ export function MonitorClientsButton() {
         const r = await monitorAllClientsAction();
         if (!r.ok) { setMsg({ tone: "error", text: r.message ?? "Não foi possível." }); return; }
         const d = r.data!;
-        setMsg({ tone: "success", text: `${d.created} cliente(s) passaram a ser monitorados; ${d.already} já estavam.${d.skipped.length ? ` Ficaram de fora ${d.skipped.length}: ${d.skipped.slice(0, 5).map((x) => `${x.name} (${x.reason})`).join("; ")}${d.skipped.length > 5 ? "…" : ""}` : ""}` });
+        setMsg({ tone: "success", text: `${d.created} ${plural(d.created, "cliente", "clientes")} ${plural(d.created, "passou a ser monitorado", "passaram a ser monitorados")}; ${d.already} já estavam.${d.skipped.length ? ` Ficaram de fora ${d.skipped.length}: ${d.skipped.slice(0, 5).map((x) => `${x.name} (${x.reason})`).join("; ")}${d.skipped.length > 5 ? "…" : ""}` : ""}` });
         router.refresh();
       })}>Monitorar todos os clientes</Button>
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}

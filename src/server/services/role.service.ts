@@ -1,7 +1,8 @@
 import { db } from "@/lib/db/client";
 import { ALL_PERMISSIONS, isPermissionKey } from "@/lib/permissions/catalog";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isSubset } from "@/lib/permissions/check";
-import { ROLE_TEMPLATES, SENSITIVE_PERMISSIONS } from "@/lib/permissions/templates";
+import { roleLabel } from "@/lib/permissions/roles";
+import { ROLE_TEMPLATES,SENSITIVE_PERMISSIONS } from "@/lib/permissions/templates";
 import { slugify } from "@/lib/validation/slug";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
@@ -16,7 +17,7 @@ export async function listRoles(ctx: TenantContext) {
   return roles.map((r) => ({
     id: r.id,
     key: r.key,
-    name: r.name,
+    name: roleLabel(r),
     description: r.description,
     permissions: r.permissions,
     isSystem: r.isSystem,
@@ -135,7 +136,7 @@ export async function accessReview(ctx: TenantContext): Promise<{ rows: AccessRe
     .map((m) => {
       const sensitive = SENSITIVE_PERMISSIONS.filter((p) => m.role.permissions.includes(p));
       const mfaEnabled = has.has(m.userId);
-      return { userId: m.userId, name: m.user.name, email: m.user.email, role: m.role.name, sensitive, mfaEnabled, atRisk: sensitive.length > 0 && !mfaEnabled };
+      return { userId: m.userId, name: m.user.name, email: m.user.email, role: roleLabel(m.role), sensitive, mfaEnabled, atRisk: sensitive.length > 0 && !mfaEnabled };
     })
     .sort((a, b) => Number(b.atRisk) - Number(a.atRisk) || b.sensitive.length - a.sensitive.length || a.name.localeCompare(b.name));
   return { rows, owners: members.filter((m) => m.role.key === "OWNER").length };

@@ -1,3 +1,5 @@
+import { plural } from "@/lib/format/plural";
+import { AI_UNAVAILABLE } from "@/lib/ai/unavailable";
 import "server-only";
 import { db } from "@/lib/db/client";
 import type { PermissionKey } from "@/lib/permissions/catalog";
@@ -12,7 +14,8 @@ export type SetupStep = {
   stage: 1 | 2 | 3;
   title: string;
   description: string;
-  href: string;
+  /** Sem endereço quando não há tela onde a pessoa resolva. */
+  href?: string;
   status: "CONFIGURED" | "PENDING" | "REVIEW";
 };
 
@@ -41,11 +44,11 @@ export async function getOfficeSetup(ctx: TenantContext): Promise<SetupStep[]> {
   });
   await add("finance:manage", async () => {
     const count = await db.financeAccount.count({ where: { ...org, deletedAt: null, active: true } });
-    return { id: "finance", stage: 2, title: "Financeiro jurídico", description: count ? `${count} contas ativas. Concilie saldos iniciais e parcelas antes de usar as previsões.` : "Cadastre as contas, categorias e saldos iniciais do escritório.", href: "/financeiro/cadastros", status: count ? "CONFIGURED" : "PENDING" };
+    return { id: "finance", stage: 2, title: "Financeiro jurídico", description: count ? `${count} ${plural(count, "conta ativa", "contas ativas")}. Concilie saldos iniciais e parcelas antes de usar as previsões.` : "Cadastre as contas, categorias e saldos iniciais do escritório.", href: "/financeiro/cadastros", status: count ? "CONFIGURED" : "PENDING" };
   });
   await add("whatsapp:manage", async () => {
     const count = await db.whatsappAccount.count({ where: { ...org, enabled: true } });
-    return { id: "chat", stage: 2, title: "WhatsApp e CRM", description: count ? `${count} números habilitados. Valide recebimento, envio e vínculo ao cliente ou lead com um contato de teste autorizado.` : "Configure um número, as filas de atendimento e os responsáveis pelo relacionamento.", href: "/atendimento/configuracoes", status: count ? "REVIEW" : "PENDING" };
+    return { id: "chat", stage: 2, title: "WhatsApp e CRM", description: count ? `${count} ${plural(count, "número habilitado", "números habilitados")}. Valide recebimento, envio e vínculo ao cliente ou à oportunidade com um contato de teste autorizado.` : "Configure um número, as filas de atendimento e os responsáveis pelo relacionamento.", href: "/atendimento/configuracoes", status: count ? "REVIEW" : "PENDING" };
   });
   await add("workflows:manage", async () => {
     const count = await db.workflowRule.count({ where: { ...org, deletedAt: null, active: true } });
@@ -54,13 +57,13 @@ export async function getOfficeSetup(ctx: TenantContext): Promise<SetupStep[]> {
   await add("documents:read", async () => {
     const visibility = documentVisibilityWhere(ctx);
     const count = visibility ? await db.document.count({ where: visibility }) : 0;
-    return { id: "documents", stage: 2, title: "Acervo de documentos", description: count ? `${count} documentos visíveis. Confira versões, categorias, modelos e acesso dos responsáveis.` : "Envie os primeiros documentos e organize os modelos do escritório.", href: "/documentos", status: count ? "CONFIGURED" : "PENDING" };
+    return { id: "documents", stage: 2, title: "Acervo de documentos", description: count ? `${count} ${plural(count, "documento visível", "documentos visíveis")}. Confira versões, categorias, modelos e acesso dos responsáveis.` : "Envie os primeiros documentos e organize os modelos do escritório.", href: "/documentos", status: count ? "CONFIGURED" : "PENDING" };
   });
   await add("ai:use", async () => {
     const settings = await getRuteSettings(ctx);
     const environmentKey = { ANTHROPIC: process.env.ANTHROPIC_API_KEY, GEMINI: process.env.GEMINI_API_KEY, OPENAI: process.env.OPENAI_API_KEY }[settings.provider];
     const configured = settings.assistantEnabled && !settings.emergencyStop && !!settings.consentAt && (settings.hasOfficeKey || !!environmentKey?.trim());
-    return { id: "rute", stage: 2, title: "RUTE e governança", description: configured ? "Assistente habilitada com chave e consentimento. Valide o provedor, os limites e o fluxo de confirmação de propostas." : "Configure provedor, consentimento e limites de uso para habilitar a assistente quando o escritório decidir utilizá-la.", href: "/rute?aba=situacao", status: configured ? "REVIEW" : "PENDING" };
+    return { id: "rute", stage: 2, title: "RUTE e governança", description: configured ? "Assistente habilitada com chave e consentimento. Valide o provedor, os limites e o fluxo de confirmação de propostas." : AI_UNAVAILABLE, href: configured ? "/rute?aba=situacao" : undefined, status: configured ? "REVIEW" : "PENDING" };
   });
   await add("clients:write", async () => {
     const count = await db.portalAccount.count({ where: { ...org, revokedAt: null } });

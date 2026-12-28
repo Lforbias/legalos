@@ -8,6 +8,7 @@ import { DeleteGoalButton, DistributionPanel, GoalForm } from "@/modules/metas/m
 import { can } from "@/server/context";
 import { currentMonth, GOAL_METRICS, goalProgress, suggestDistribution, weightedWorkload } from "@/server/services/goals.service";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Metas e carga de trabalho" };
 
@@ -28,9 +29,9 @@ export default async function GoalsPage({ searchParams }: { searchParams: Promis
         <button className="rounded-md border border-border px-3 py-1">Ver</button>
       </form>
       <Card>
-        <CardHeader title={`Metas de ${month}`} />
+        <CardHeader title={`Metas de ${new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`))}`} />
         <CardBody className="space-y-4">
-          {prog.rows.length === 0 ? <p className="text-sm text-muted">Nenhuma meta definida para este mês.</p> : null}
+          {prog.rows.length === 0 ? <p className="text-sm text-muted">Ainda sem metas neste mês.{canSet ? " Defina a primeira abaixo para acompanhar a equipe." : ""}</p> : null}
           <ul className="space-y-2 text-sm">
             {prog.rows.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-2">
@@ -52,7 +53,7 @@ export default async function GoalsPage({ searchParams }: { searchParams: Promis
             {load.members.map((m) => <tr key={m.userId} className="border-b border-border last:border-0"><td className="px-4 py-2.5">{m.name}</td><td className="px-3 py-2.5 tabular-nums">{m.openTasks}</td><td className="px-3 py-2.5 tabular-nums">{m.points}</td></tr>)}
           </tbody>
         </table>
-        <p className="border-t border-border px-4 py-2 text-xs text-muted">Sem responsável: {load.unassigned.count} tarefa(s), {load.unassigned.points} ponto(s).</p>
+        <p className="border-t border-border px-4 py-2 text-xs text-muted">Sem responsável: {load.unassigned.count} {plural(load.unassigned.count, "tarefa", "tarefas")}, {load.unassigned.points} {plural(load.unassigned.points, "ponto", "pontos")}.</p>
       </Card>
       <Card>
         <CardHeader title="Distribuir tarefas sem responsável" description="Sugestão para você conferir e confirmar." />

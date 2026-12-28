@@ -13,7 +13,7 @@ test('Comercial: amostra entra no funil, mapa e ficha sem duplicar', async ({ pa
   await page.getByLabel('Senha', { exact: true }).fill('SenhaForte123');
   await page.getByRole('button', { name: 'Criar conta' }).click();
   await completeWelcomeOnboarding(page, 'Escritório de teste comercial');
-  await expect(page.getByRole('link', { name: 'Resumo do escritório', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Início', exact: true }).first()).toBeVisible();
   expect((await page.goto('/comercial'))?.status()).toBe(404);
   const db = new Client({ connectionString: DB }); await db.connect();
   const cnpj = '98765432000279';

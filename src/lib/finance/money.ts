@@ -36,3 +36,13 @@ export function addMonthsClamped(ymd: string, months: number): string {
   const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
   return `${String(ny).padStart(4, "0")}-${String(nm).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
 }
+
+/** Em aberto (ou parcial) com vencimento antes de hoje. Datas em YYYY-MM-DD, no fuso do escritório. */
+export function isOverdue(status: string, due: string, today: string): boolean {
+  return (status === "OPEN" || status === "PARTIAL") && due < today;
+}
+
+/** "Sobrou no caixa": o que foi recebido menos o que foi pago (pode ser negativo). */
+export function cashLeft(received: string, paid: string): string {
+  return fromCents((toCents(received) ?? 0n) - (toCents(paid) ?? 0n));
+}

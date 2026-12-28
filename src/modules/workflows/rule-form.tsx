@@ -1,4 +1,5 @@
 "use client";
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { BOX_AVAILABLE } from "@/lib/box-retirement";
 
 import { CONDITION_FIELDS, EMPTY_CONDITIONS } from "./conditions";
@@ -9,14 +10,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { createRuleAction, updateRuleAction } from "./actions";
+import { ITEM_NAME, itemToken, toScreen, toStored } from "./placeholders";
 import { ASSIGNEE_LABEL, ruleSchema, TASK_PRIORITIES, TASK_PRIORITY_LABEL, TRIGGER_HINT, TRIGGER_LABEL, WORKFLOW_ASSIGNEES, WORKFLOW_TRIGGERS, type RuleInput } from "./schemas";
 
 export function RuleForm({ ruleId, initial, members }: { ruleId?: string; initial: RuleInput; members: { id: string; name: string }[] }) {
   const router = useRouter();
   const { form, submit, pending, message } = useServerForm<RuleInput, { id: string }>({
     schema: ruleSchema,
-    defaultValues: { ...initial, conditions: initial.conditions ?? EMPTY_CONDITIONS, noticeAssigneeId: initial.noticeAssigneeId ?? "", noticeTags: initial.noticeTags ?? "" },
-    action: async (v) => {
+    defaultValues: { ...initial, taskTitle: toScreen(initial.taskTitle, initial.trigger), taskDescription: toScreen(initial.taskDescription, initial.trigger), conditions: initial.conditions ?? EMPTY_CONDITIONS, noticeAssigneeId: initial.noticeAssigneeId ?? "", noticeTags: initial.noticeTags ?? "" },
+    action: async (screen) => {
+      const v = { ...screen, taskTitle: toStored(screen.taskTitle), taskDescription: toStored(screen.taskDescription) };
       if (ruleId) {
         const res = await updateRuleAction(ruleId, { ...v, ...(v.trigger !== "NOTICE_RECEIVED" ? { noticeAssigneeId: "", noticeTags: "" } : {}) });
         return res.ok ? { ok: true, data: { id: ruleId } } : { ok: false, message: res.message, fieldErrors: res.fieldErrors };
@@ -37,14 +40,15 @@ export function RuleForm({ ruleId, initial, members }: { ruleId?: string; initia
       <Card>
         <CardBody className="grid gap-4 md:grid-cols-2">
           <div className="md:col-span-2">
-            <Field label="Nome da regra" htmlFor="rule-name" error={err("name")}>
+            <Field label="Nome da regra" htmlFor="rule-name" required error={err("name")}>
               <Input id="rule-name" aria-invalid={Boolean(err("name"))} {...form.register("name")} />
             </Field>
           </div>
           <div className="md:col-span-2">
-            <Field label="Gatilho" htmlFor="rule-trigger" error={err("trigger")} hint={TRIGGER_HINT[trigger]}>
+            <Field label="Quando isso acontecer" htmlFor="rule-trigger" error={err("trigger")} hint={TRIGGER_HINT[trigger]}>
               <Select id="rule-trigger" {...form.register("trigger")} onChange={e => {
                 const next = e.target.value as RuleInput["trigger"];
+                for (const name of ["taskTitle", "taskDescription"] as const) form.setValue(name, form.getValues(name).replaceAll(itemToken(trigger), itemToken(next)));
                 form.setValue("trigger", next, { shouldDirty: true });
                 if (next !== "NOTICE_RECEIVED") { form.setValue("noticeAssigneeId", ""); form.setValue("noticeTags", ""); }
               }}>
@@ -55,9 +59,13 @@ export function RuleForm({ ruleId, initial, members }: { ruleId?: string; initia
             </Field>
           </div>
           <div className="md:col-span-2">
-            <Field label="Título da tarefa criada" htmlFor="rule-title" error={err("taskTitle")} hint="Use {{gatilho}} para inserir o nome do item que disparou a regra.">
+            <Field label="Título da tarefa criada" htmlFor="rule-title" required error={err("taskTitle")}>
               <Input id="rule-title" aria-invalid={Boolean(err("taskTitle"))} {...form.register("taskTitle")} />
             </Field>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="secondary" onClick={() => form.setValue("taskTitle", `${form.getValues("taskTitle").trimEnd()} ${itemToken(trigger)}`.trim(), { shouldDirty: true })}>+ Inserir {ITEM_NAME[trigger].noun}</Button>
+              <span className="text-xs text-muted">Exemplo do resultado: “{(form.watch("taskTitle") || `Revisar ${itemToken(trigger)}`).replaceAll(itemToken(trigger), ITEM_NAME[trigger].example)}”</span>
+            </div>
           </div>
           <div className="md:col-span-2">
             <Field label="Descrição (opcional)" htmlFor="rule-desc" error={err("taskDescription")}>
@@ -82,7 +90,7 @@ export function RuleForm({ ruleId, initial, members }: { ruleId?: string; initia
             </Select>
           </Field>
           {mode === "FIXED" ? (
-            <Field label="Membro" htmlFor="rule-assignee" error={err("assigneeId")}>
+            <Field label="Membro" htmlFor="rule-assignee" required error={err("assigneeId")}>
               <Select id="rule-assignee" {...form.register("assigneeId")}>
                 <option value="">Escolha…</option>
                 {members.map((m) => (
@@ -112,7 +120,7 @@ export function RuleForm({ ruleId, initial, members }: { ruleId?: string; initia
       <Alert tone="info">A regra cria uma <strong>tarefa</strong> e pode distribuir e etiquetar intimações. A regra roda uma única vez por item (repetir o gatilho não duplica a tarefa) e nunca impede a ação original.</Alert>
       <div className="flex gap-2">
         <Button type="submit" loading={pending}>{ruleId ? "Salvar regra" : "Criar regra"}</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

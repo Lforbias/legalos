@@ -2,6 +2,7 @@ import { boxV3PreviewEnabled } from "@/lib/box-v3-preview";
 import type { Metadata } from "next";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
+import { isYmd } from "@/lib/dates/ymd";
 import { EMPTY_DEADLINE } from "@/modules/deadlines/schemas";
 import { DeadlineForm } from "@/modules/deadlines/deadline-form";
 import { can } from "@/server/context";
@@ -13,7 +14,7 @@ import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Novo prazo" };
 
-export default async function NewDeadlinePage({ searchParams }: { searchParams: Promise<{ processo?: string; intimacao?: string; titulo?: string; dias?: string; contagem?: string }> }) {
+export default async function NewDeadlinePage({ searchParams }: { searchParams: Promise<{ processo?: string; intimacao?: string; titulo?: string; dias?: string; contagem?: string; ciencia?: string; fatal?: string; memoria?: string }> }) {
   const { ctx } = await requireTenant();
   if (!can(ctx, "deadlines:write") || !can(ctx, "cases:read")) return <AccessDenied />;
   const sp = await searchParams;
@@ -34,7 +35,10 @@ export default async function NewDeadlinePage({ searchParams }: { searchParams: 
           caseId,
           responsibleId: ctx.userId,
           title: sp.titulo?.trim() ? sp.titulo.trim().slice(0, 200) : notice ? `Prazo — ${notice.title}`.slice(0, 200) : "",
-          startDate: p?.publishedAt ?? "",
+          startDate: isYmd(sp.ciencia ?? "") ? sp.ciencia! : (p?.publishedAt ?? ""),
+          // vindos da calculadora de prazo
+          dueDate: isYmd(sp.fatal ?? "") ? sp.fatal! : "",
+          calculationNote: (sp.memoria ?? "").slice(0, 2000),
           days: aiDays || (p?.suggestedDays ? String(p.suggestedDays) : ""),
           countType: aiDays ? aiCount : p?.suggestedDays ? (p.suggestedCount ?? "") : "",
           notes: notice ? `Origem: intimação "${notice.title}". Dados sugeridos pela leitura do texto — conferir.` : "",

@@ -11,6 +11,17 @@ export async function listActiveMembers(ctx: TenantContext) {
   return rows.map((r) => r.user);
 }
 
+/** Quem administra o escritório (sócio e gerente), para a pessoa saber a quem perguntar. */
+export async function officeAdminNames(ctx: TenantContext): Promise<string[]> {
+  const rows = await db.membership.findMany({
+    where: { organizationId: ctx.organizationId, status: "ACTIVE", userId: { not: ctx.userId }, role: { key: { in: ["OWNER", "ADMIN"] } }, user: { disabledAt: null } },
+    select: { user: { select: { name: true } } },
+    orderBy: { createdAt: "asc" },
+    take: 3,
+  });
+  return rows.map((r) => r.user.name);
+}
+
 export async function userNames(ctx: TenantContext, ids: (string | null | undefined)[]): Promise<Map<string, string>> {
   const unique = [...new Set(ids.filter((x): x is string => !!x))];
   if (!unique.length) return new Map();

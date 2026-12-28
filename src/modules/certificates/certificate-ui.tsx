@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -76,18 +77,19 @@ export function UploadCertificateForm({ members }: { members: { id: string; name
 }
 
 export function RevokeCertificateButton({ id }: { id: string }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
   return (
     <div>
-      {error ? <p className="text-xs text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
       <Button
         variant="danger"
         size="sm"
         loading={pending}
-        onClick={() => {
-          if (!window.confirm("Revogar apaga o certificado cifrado do cofre. Esta ação não pode ser desfeita. Continuar?")) return;
+        onClick={async () => {
+          if (!(await confirm.ask("Revogar o certificado?", "Revogar certificado", "Revogar apaga o certificado cifrado do cofre. Esta ação não pode ser desfeita."))) return;
           start(async () => {
             const r = await revokeCertificateAction(id);
             if (!r.ok) setError(r.message ?? "Não foi possível revogar.");
@@ -97,6 +99,7 @@ export function RevokeCertificateButton({ id }: { id: string }) {
       >
         Revogar
       </Button>
+      {confirm.dialog}
     </div>
   );
 }
@@ -153,7 +156,7 @@ export function AuthorizedUsers({ certificateId, authorized, candidates, signing
           </Button>
         </div>
       ) : null}
-      {error ? <p className="text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-danger">{error}</p> : null}
     </div>
   );
 }

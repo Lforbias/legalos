@@ -8,6 +8,8 @@ import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { eventDialogAction } from "./actions";
 import { EventForm } from "./event-form";
+import { EventSummary } from "./event-summary";
+import { eventKindsFor } from "./schemas";
 
 type Data = NonNullable<Awaited<ReturnType<typeof eventDialogAction>>["data"]>;
 
@@ -44,7 +46,14 @@ function EventDialog({ id, onClosed }: { id: string; onClosed: () => void }) {
         {data ? (
           <>
             {data.pendingResult ? <Link href={`/agenda/${id}/resultado`} className={buttonVariants({ variant: "secondary", size: "sm" })}>Registrar o resultado da audiência</Link> : null}
-            <EventForm eventId={id} canComplete={data.open} cases={data.cases} members={data.members} initialClientLabel={data.clientLabel} initial={data.initial} onClose={onClose} />
+            {data.editable ? (
+              <EventForm eventId={id} kinds={eventKindsFor(data.canHearing)} canComplete={data.open} cases={data.cases} members={data.members} initialClientLabel={data.clientLabel} initial={data.initial} onClose={onClose} />
+            ) : (
+              <>
+                <p className="font-medium">{data.initial.title}</p>
+                <EventSummary note={data.initial.kind === "HEARING"} {...data.initial} startTime={data.initial.startTime} caseTitle={data.caseTitle} clientName={data.clientLabel} />
+              </>
+            )}
           </>
         ) : null}
       </div>

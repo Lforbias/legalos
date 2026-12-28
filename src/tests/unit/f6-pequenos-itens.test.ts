@@ -4,7 +4,7 @@ import { birthdaysWithin, nextBirthday } from "@/lib/birthdays";
 import { mfaBlockedFor } from "@/lib/mfa-policy";
 import { colName, toXlsx } from "@/lib/reports/xlsx";
 import { sendTextSchema } from "@/modules/whatsapp/send-schema";
-import { birthdayText, caseText } from "@/server/services/chat-send.service";
+import { birthdayText, caseText, clientActionName } from "@/server/services/chat-send.service";
 
 describe("2.0-F6 — aniversários", () => {
   it("próximo aniversário: hoje, daqui a dias, virada de ano e 29/02", () => {
@@ -65,8 +65,24 @@ describe("2.0-F6 — planilha .xlsx", () => {
 describe("2.0-F6 — texto do WhatsApp", () => {
   it("sugere textos com o primeiro nome e valida a mensagem", () => {
     expect(birthdayText("Maria da Silva", "Escritório Teste")).toContain("Olá, Maria!");
-    expect(caseText("João Souza", "Escritório Teste", "1234567-89.2024.8.05.0001", { title: "Sentença publicada", date: "21/10/2026" })).toContain("A última movimentação foi em 21/10/2026: Sentença publicada.");
-    expect(caseText("João Souza", "Escritório Teste", "Processo X", null)).not.toContain("última movimentação");
+    const info = { action: "Ação trabalhista", judicial: true, status: "ACTIVE" as const, phase: "Instrução", update: { text: "O juiz marcou a audiência.", date: "21/10/2026" }, hearing: { date: "10/11/2026", time: "14:00" } };
+    const full = caseText("João Souza", "Escritório Teste", info);
+    expect(full).toContain("Sobre o seu processo “Ação trabalhista”: ele está em andamento, na fase de Instrução.");
+    expect(full).toContain("Última novidade (21/10/2026): O juiz marcou a audiência.");
+    expect(full).toContain("Próximo passo: audiência em 10/11/2026 às 14:00.");
+    const bare = caseText("João Souza", "Escritório Teste", { ...info, action: "", phase: null, update: null, hearing: null });
+    expect(bare).toContain("Sobre o seu processo: ele está em andamento.");
+    expect(bare).toContain("Ainda não há data marcada");
+    expect(bare).not.toContain("Última novidade");
+    expect(caseText("João Souza", "Escritório Teste", { ...info, status: "CLOSED", hearing: null, update: null })).not.toContain("Próximo passo");
+  });
+
+  it("nome da ação enviado ao cliente nunca leva número de processo", () => {
+    expect(clientActionName("Ação trabalhista - 1234567-89.2024.8.05.0001")).toBe("Ação trabalhista");
+    expect(clientActionName("Processo nº 12345678920248050001")).toBe("");
+    expect(clientActionName("Aposentadoria (0001234-55.2023.5.02.0001)")).toBe("Aposentadoria");
+    expect(clientActionName("Cobrança ABC-77", ["ABC-77"])).toBe("Cobrança");
+    expect(clientActionName("Número de benefício negado")).toContain("benefício negado");
     expect(sendTextSchema.safeParse({ clientId: "x", text: "oi" }).success).toBe(false);
     expect(sendTextSchema.safeParse({ clientId: "7a1c0b1e-1b2c-4d3e-8f90-123456789abc", text: "a" }).success).toBe(false);
     expect(sendTextSchema.safeParse({ clientId: "7a1c0b1e-1b2c-4d3e-8f90-123456789abc", text: "Olá!" }).success).toBe(true);

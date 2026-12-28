@@ -204,7 +204,7 @@ describe("2.0-F8/F9 — vários números e extras do Chat", () => {
     expect(rep.byDay.length).toBeGreaterThan(0);
 
     const one = await exportConversationCsv(ana.ctx, c1);
-    expect(one.csv.startsWith("﻿data_hora;numero")).toBe(true);
+    expect(one.csv.startsWith("\uFEFFData;Hora;Número;Contato;Quem;Mensagem")).toBe(true);
     expect(one.csv).toContain("Olá pelo principal");
     expect(one.count).toBeGreaterThan(3);
     await expect(exportAllCsv(ana.ctx, range)).rejects.toBeInstanceOf(ForbiddenError);

@@ -112,7 +112,7 @@ export function DocumentViewer({ doc, onClose }: { doc: ViewerDocument; onClose:
           ) : kind === "text" ? (
             <div className="h-full overflow-auto bg-surface p-4">
               {textError ? (
-                <p className="text-sm text-danger">{textError}</p>
+                <p role="alert" className="text-sm text-danger">{textError}</p>
               ) : text === null ? (
                 <p className="text-sm text-muted">Carregando…</p>
               ) : (

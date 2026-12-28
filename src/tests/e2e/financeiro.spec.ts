@@ -12,7 +12,7 @@ async function signUpWithOffice(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
@@ -28,15 +28,15 @@ test("Financeiro: conta → parcelas → baixa parcial → estorno → cancelame
 
   // ---- sem valor: validação ----
   await page.goto("/financeiro/lancamentos/novo");
-  await page.getByRole("button", { name: "Criar lançamento" }).click();
+  await page.getByRole("button", { name: "Salvar lançamento" }).click();
   await expect(page.getByText("Descreva o lançamento.")).toBeVisible();
 
   // ---- 3 parcelas de 100,00 (centavos distribuídos) ----
   await page.getByLabel("Descrição").fill(`Honorários ${id}`);
   await page.getByLabel(/Valor/).fill("100,00");
   await page.getByLabel("Parcelas").fill("3");
-  await page.getByRole("button", { name: "Criar lançamento" }).click();
-  await expect(page.getByTestId("entries-count")).toHaveText("3 lançamento(s)");
+  await page.getByRole("button", { name: "Salvar lançamento" }).click();
+  await expect(page.getByTestId("entries-count")).toHaveText("3 lançamentos");
   await expect(page.getByText("parcela 1/3")).toBeVisible();
 
   // ---- baixa parcial na 1ª parcela ----
@@ -46,6 +46,8 @@ test("Financeiro: conta → parcelas → baixa parcial → estorno → cancelame
   await page.getByRole("button", { name: "Registrar baixa" }).click();
   await expect(page.getByTestId("entry-status")).toHaveText("Parcial");
   await expect(page.getByTestId("entry-remaining")).toContainText("23,34");
+  await expect(page.getByText("Baixa de R$ 10,00 registrada. Saldo: R$ 23,34.")).toBeVisible();
+  await expect(page.getByLabel("Valor da baixa (R$)")).toHaveValue("");
 
   // excesso é recusado
   await page.getByLabel("Valor da baixa (R$)").fill("50,00");

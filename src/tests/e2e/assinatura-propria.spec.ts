@@ -86,18 +86,18 @@ test("Assinatura LegalOS: criar → abrir o link → código → assinar → PDF
     await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
     await page.getByRole("button", { name: "Criar conta", exact: true }).click();
     await completeWelcomeOnboarding(page, `Escritório Assinatura ${id}`);
-    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
     await page.goto("/clientes/novo");
     await page.getByLabel("Nome completo").fill(clientName);
-    await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+    await page.getByRole("button", { name: "Salvar cliente" }).click();
     await expect(page.getByRole("heading", { name: clientName })).toBeVisible();
     const clientUrl = page.url();
 
     // ---- advogado cria o pedido a partir de um PDF novo (guardado em Documentos)
     await page.goto(`${clientUrl}?aba=documentos`);
     const panel = page.getByTestId("signatures-panel");
-    await panel.getByTestId("legalos-send").locator("summary").click();
+    await panel.getByTestId("legalos-send").locator("summary").first().click();
     const form = panel.getByTestId("legalos-form");
     // canal visível: E-mail marcado; WhatsApp aparece, mas desligado e explicado enquanto o WhatsApp do escritório não está conectado
     await expect(form.getByTestId("legalos-channel-email")).toHaveAttribute("aria-checked", "true");
@@ -236,17 +236,17 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
     await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
     await page.getByRole("button", { name: "Criar conta", exact: true }).click();
     await completeWelcomeOnboarding(page, `Escritório Identidade ${id}`);
-    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
     await page.goto("/clientes/novo");
     await page.getByLabel("Nome completo").fill(clientName);
-    await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+    await page.getByRole("button", { name: "Salvar cliente" }).click();
     await expect(page.getByRole("heading", { name: clientName })).toBeVisible();
     const clientUrl = page.url();
 
     // ---- pedido que exige documento: sem CPF não cria; com CPF, cria
     await page.goto(`${clientUrl}?aba=documentos`);
     const panel = page.getByTestId("signatures-panel");
-    await panel.getByTestId("legalos-send").locator("summary").click();
+    await panel.getByTestId("legalos-send").locator("summary").first().click();
     const form = panel.getByTestId("legalos-form");
     await form.getByLabel("Nome do documento para assinar").fill(`Procuração com identidade ${id}`);
     await form.getByLabel("Enviar PDF novo").check();
@@ -302,7 +302,7 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
       await g.getByTestId("identity-accept").check();
       await g.getByTestId("identity-submit").click();
       await expect(g.getByTestId("identity-done")).toBeVisible({ timeout: 45_000 });
-      await expect(g.locator("body")).not.toContainText("Conferido pelo OCR"); // o signatário não vê o resultado do OCR
+      await expect(g.locator("body")).not.toContainText("Conferido pela leitura automática"); // o signatário não vê o resultado do OCR
 
       // agora assina
       await g.getByLabel("Digite seu nome completo para assinar").fill(clientName);
@@ -325,7 +325,7 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
     await r1.getByTestId("legalos-identity-toggle").click();
     const review = r1.getByTestId("legalos-identity-panel");
     await expect(review).toContainText("não confirma que o documento é verdadeiro");
-    await expect(review.getByTestId("identity-ocr-label")).toHaveText("Conferido pelo OCR");
+    await expect(review.getByTestId("identity-ocr-label")).toHaveText("Conferido pela leitura automática");
     await expect(review.getByTestId("identity-face")).toHaveAttribute("data-liveness", "SKIPPED");
     await expect(review.getByTestId("identity-face")).toContainText(/só indício/);
     await expect(review.getByTestId("legalos-identity-check")).toHaveAttribute("data-decision", "PENDING");
@@ -365,8 +365,8 @@ test("Assinatura LegalOS com identidade: foto do documento + selfie → OCR → 
 
     // apagar as imagens a pedido: o resultado e a decisão continuam
     await r2.getByTestId("legalos-identity-toggle").click();
-    page.once("dialog", (d) => void d.accept());
     await r2.getByTestId("identity-purge").click();
+    await page.getByTestId("confirm-dialog").getByRole("button", { name: "Apagar imagens" }).click();
     await expect(r2.getByTestId("legalos-identity-panel")).toContainText("Imagens apagadas");
     expect((await page.request.get(imgSrc)).status()).toBe(409);
   } finally {

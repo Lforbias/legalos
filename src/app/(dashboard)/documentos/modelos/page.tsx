@@ -24,9 +24,9 @@ export default async function TemplatesPage() {
     <div className="mx-auto max-w-5xl">
       <PageHeader
         title="Modelos de documentos"
-        description="Textos com campos de mesclagem ({{cliente.nome}}, {{processo.numero}}…). Ao gerar, o sistema preenche com os dados cadastrados e entrega um .docx editável."
+        description="Textos prontos com espaços para nome do cliente, número do processo e outros dados. Ao gerar, o sistema preenche com o que está cadastrado e entrega um arquivo do Word que você pode editar."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Link href="/documentos" className={bv({ variant: "secondary" })}>Voltar aos documentos</Link>
             <Link href="/documentos/autotextos" className={bv({ variant: "secondary" })}>Autotextos</Link>
             <Link href="/documentos/timbrados" className={bv({ variant: "secondary" })}>Timbrados</Link>
@@ -39,7 +39,15 @@ export default async function TemplatesPage() {
         }
       />
       {templates.length === 0 ? (
-        <Card className="p-10 text-center text-sm text-muted">Nenhum modelo cadastrado{manage ? ". Crie o primeiro em “Novo modelo”." : "."}</Card>
+        <Card className="p-10 text-center text-sm text-muted">
+          <p>Nenhum modelo cadastrado{manage ? ". Comece por um pronto e revise o texto antes de salvar:" : "."}</p>
+          {manage ? (
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Link href="/documentos/modelos/novo?exemplo=procuracao" className={bv({})}>Usar modelo de procuração</Link>
+              <Link href="/documentos/modelos/novo?exemplo=contrato" className={bv({ variant: "secondary" })}>Usar modelo de contrato de honorários</Link>
+            </div>
+          ) : null}
+        </Card>
       ) : (
         <Card>
           <ul className="divide-y divide-border">

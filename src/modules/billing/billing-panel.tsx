@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
 import { cancelSubscriptionAction, contractPlanAction, refreshBillingAction, saveBillingProfileAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 export type BillingPanelData = {
   available: boolean;
@@ -75,7 +76,7 @@ export function BillingPanel({ data, selectedPlanKey }: { data: BillingPanelData
   return (
     <div className="space-y-5 text-sm" data-testid="billing-panel">
       {data.sandbox ? <Alert tone="warning">Modo de teste (sandbox) do provedor de pagamento: nenhuma cobrança real é feita.</Alert> : null}
-      {!data.sandbox && !data.checkoutAllowed ? <Alert tone="warning">Novas contratações estão pausadas neste ambiente até a homologação do ciclo de cobrança no sandbox.</Alert> : null}
+      {!data.sandbox && !data.checkoutAllowed ? <Alert tone="warning">Ainda não dá para contratar pelo site. Avisamos quando o pagamento abrir.</Alert> : null}
       {(() => { const [label, tone] = CHECKOUT_STATUS[data.checkoutState]; return <Badge tone={tone}>{label}</Badge>; })()}
       {error ? <Alert tone="error">{error}</Alert> : null}
       {ok ? <Alert tone="success">{ok}</Alert> : null}
@@ -103,7 +104,7 @@ export function BillingPanel({ data, selectedPlanKey }: { data: BillingPanelData
                 <div className="text-lg">{p.priceCents == null ? "Sob consulta" : `${brl(p.priceCents)}/mês`}</div>
                 {p.description ? <p className="mt-1 text-xs text-muted">{p.description}</p> : null}
                 <p className="mt-2 text-xs text-muted">
-                  Até {p.maxUsers} usuários e {p.maxProcesses.toLocaleString("pt-BR")} processos{p.maxWhatsappNumbers != null ? ` · ${p.maxWhatsappNumbers} número(s) de WhatsApp` : ""}.
+                  Até {p.maxUsers} usuários e {p.maxProcesses.toLocaleString("pt-BR")} processos{p.maxWhatsappNumbers != null ? ` · ${p.maxWhatsappNumbers} ${plural(p.maxWhatsappNumbers, "número", "números")} de WhatsApp` : ""}.
                 </p>
                 <div className="mt-2">
                   {p.priceCents == null ? (

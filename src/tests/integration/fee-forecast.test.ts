@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { feeForecast, stageOf } from "@/server/services/fee-forecast.service";
-import { makeOrgWithOwner } from "./helpers";
+import { addMember, makeOrgWithOwner } from "./helpers";
 
 const ev = (title: string) => ({ title, description: null });
 
@@ -31,5 +31,13 @@ describe("previsão de recebimentos pelos andamentos", () => {
     expect(f.rows[0]).toMatchObject({ stage: "alvara", fee: 30000, baseSource: "valor da causa" });
     expect(f.totals.thisMonth).toBe(30000);
     expect(f.alerts).toHaveLength(1);
+  });
+
+  it("processo sigiloso não aparece para quem não está na equipe dele", async () => {
+    const fin = await addMember(A.org.id, "FINANCE", "fee-fin");
+    await db.case.updateMany({ where: { organizationId: A.org.id }, data: { confidential: true } });
+    const f = await feeForecast(fin.ctx);
+    expect(f.rows).toHaveLength(0);
+    expect(f.alerts).toHaveLength(0);
   });
 });

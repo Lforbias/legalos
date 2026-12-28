@@ -3,7 +3,7 @@ import { db } from "@/lib/db/client";
 import { addDays, dateToYmd, todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { addMonthsClamped, fromCents } from "@/lib/finance/money";
 import { centsOf, normalizeText } from "@/lib/finance/chart";
-import { collectionMessage, estimateTaxes, findDuplicates, patternOf, projectCash, suggestFor, type CashEvent, type Suggestion } from "@/lib/finance/bpo";
+import { collectionMessage, estimateTaxes, findDuplicates, openCashEvents, patternOf, projectCash, suggestFor, type Suggestion } from "@/lib/finance/bpo";
 import { reconciliationEnabled } from "@/lib/finance/flags";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
@@ -209,14 +209,8 @@ export async function projectOrgCash(org: string, today: string, days = 60) {
     bankBalanceCents(org),
     db.financeEntry.findMany({ where: { organizationId: org, status: { in: [...OPEN_STATUSES] }, dueDate: { lte: ymdToDate(addDays(today, days)) } }, select: { kind: true, amount: true, paidAmount: true, dueDate: true } }),
   ]);
-  const events: CashEvent[] = [];
-  for (const e of open) {
-    const due = dateToYmd(e.dueDate);
-    const rem = centsOf(e.amount) - centsOf(e.paidAmount);
-    if (e.kind === "PAYABLE") events.push({ date: due < today ? today : due, cents: -rem });
-    else if (due >= today) events.push({ date: due, cents: rem });
-  }
-  return { start, ...projectCash(start, events) };
+  const { events, ...sides } = openCashEvents(open.map((e) => ({ payable: e.kind === "PAYABLE", due: dateToYmd(e.dueDate), cents: centsOf(e.amount) - centsOf(e.paidAmount) })), today);
+  return { start, ...sides, ...projectCash(start, events) };
 }
 
 async function scanCash(org: string, today: string): Promise<{ items: Item[]; healthy: boolean }> {
@@ -493,7 +487,7 @@ export async function approveConfident(ctx: TenantContext, minConfidence = 90) {
 
 // ======================= painel do assistente =======================
 
-export async function assistantOverview(ctx: TenantContext, opts: { regime?: "SIMPLES_IV" | "PRESUMIDO"; issBp?: number } = {}) {
+export async function assistantOverview(ctx: TenantContext, opts: { regime?: "SIMPLES_IV" | "PRESUMIDO"; issBp?: number; base?: "COMPETENCIA" | "RECEBIDO" } = {}) {
   assertCan(ctx, "finance:read");
   const org = ctx.organizationId;
   const today = todayYmd(ctx.timezone);
@@ -506,16 +500,24 @@ export async function assistantOverview(ctx: TenantContext, opts: { regime?: "SI
     incomeStatement(ctx, { from: `${addMonthsClamped(`${month}-01`, -12)}`, to: addDays(`${month}-01`, -1) }),
     db.$queryRaw<{ n: bigint; total: string }[]>`SELECT count(*) AS n, COALESCE(SUM(amount - paid_amount), 0)::text AS total FROM finance_entries WHERE organization_id = ${org}::uuid AND kind = 'RECEIVABLE' AND status IN ('OPEN', 'PARTIAL') AND due_date < ${today}::date`,
   ]);
-  const monthRevenue = centsOf(rev.totalRevenue);
+  // receita do mês em parcelas que só vencem depois dele e o que de fato entrou no mês (reembolso de despesa não é receita)
+  const nextMonth = addMonthsClamped(`${month}-01`, 1);
+  const [future, received] = await Promise.all([
+    db.financeEntry.aggregate({ where: { organizationId: org, kind: "RECEIVABLE", type: { not: "EXPENSE" }, status: { not: "CANCELED" }, issueDate: { gte: ymdToDate(`${month}-01`), lte: ymdToDate(today) }, dueDate: { gte: ymdToDate(nextMonth) } }, _sum: { amount: true } }),
+    db.financePayment.aggregate({ where: { organizationId: org, reversedAt: null, paidOn: { gte: ymdToDate(`${month}-01`), lte: ymdToDate(today) }, entry: { kind: "RECEIVABLE", type: { not: "EXPENSE" }, status: { not: "CANCELED" } } }, _sum: { amount: true } }),
+  ]);
+  const base = opts.base ?? "COMPETENCIA";
+  const receivedCents = centsOf(received._sum.amount);
+  const monthRevenue = base === "RECEBIDO" ? receivedCents : centsOf(rev.totalRevenue);
   const rbt12 = centsOf(rev12.totalRevenue);
   const tax = estimateTaxes({ regime: opts.regime ?? "SIMPLES_IV", monthRevenue, rbt12, issBp: opts.issBp });
   return {
     counts, total: Object.values(counts).reduce((a, n) => a + (n ?? 0), 0),
     lastRun: lastRun ? { cadence: lastRun.cadence, at: lastRun.createdAt.toISOString(), summary: lastRun.summary as unknown as RoutineSummary } : null,
-    cash: { start: fromCents(cash.start), minBalance: fromCents(cash.minBalance), minDate: cash.minDate, firstNegative: cash.firstNegative, endBalance: fromCents(cash.endBalance) },
+    cash: { start: fromCents(cash.start), minBalance: fromCents(cash.minBalance), minDate: cash.minDate, firstNegative: cash.firstNegative, endBalance: fromCents(cash.endBalance), toReceive: fromCents(cash.toReceive), toPay: fromCents(cash.toPay), overdueLeftOut: fromCents(cash.overdueLeftOut) },
     overdueReceivable: { count: Number(overdue[0]?.n ?? 0), total: overdue[0]?.total ?? "0" },
     monthRevenue: rev.totalRevenue, monthExpense: rev.totalExpense, monthResult: rev.result,
-    tax: { regime: tax.regime, total: fromCents(tax.total), effectivePct: tax.effectiveBp / 100, dueDay: tax.dueDay, notes: tax.notes, lines: tax.lines.map((l) => ({ name: l.name, base: fromCents(l.base), amount: fromCents(l.amount) })), rbt12: fromCents(rbt12) },
+    tax: { base, baseAmount: fromCents(monthRevenue), futureDue: fromCents(centsOf(future._sum.amount)), received: fromCents(receivedCents), regime: tax.regime, total: fromCents(tax.total), effectivePct: tax.effectiveBp / 100, dueDay: tax.dueDay, notes: tax.notes, lines: tax.lines.map((l) => ({ name: l.name, base: fromCents(l.base), amount: fromCents(l.amount) })), rbt12: fromCents(rbt12) },
   };
 }
 

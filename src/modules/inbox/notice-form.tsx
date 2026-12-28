@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { CaseSearchField, caseLabelOf } from "@/modules/cases/case-search-field";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -11,6 +12,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { analyzeTextAction, createNoticeAction } from "./actions";
 import { NOTICE_KINDS, NOTICE_KIND_LABEL, noticeSchema, type NoticeInput } from "./schemas";
+import { plural } from "@/lib/format/plural";
 
 export function NoticeForm({ initial, cases }: { initial: NoticeInput; cases: { id: string; title: string; number: string | null }[] }) {
   const router = useRouter();
@@ -51,7 +53,7 @@ export function NoticeForm({ initial, cases }: { initial: NoticeInput; cases: { 
       setInfo({
         tone: found.length ? "info" : "warning",
         text: found.length
-          ? `Campos sugeridos a partir do texto: ${found.join(", ")}. Confira antes de salvar.${p.suggestedDays ? ` O texto menciona prazo de ${p.suggestedDays} dia(s) — o prazo só é cadastrado por você, depois, com validação.` : ""}`
+          ? `Campos sugeridos a partir do texto: ${found.join(", ")}. Confira antes de salvar.${p.suggestedDays ? ` O texto menciona prazo de ${p.suggestedDays} ${plural(p.suggestedDays, "dia", "dias")} — o prazo só é cadastrado por você, depois, com validação.` : ""}`
           : "Não encontrei número de processo, data ou tipo no texto. Preencha manualmente.",
       });
     });
@@ -76,7 +78,7 @@ export function NoticeForm({ initial, cases }: { initial: NoticeInput; cases: { 
       <Card>
         <CardHeader title="Teor da intimação" description="Cole o texto recebido (Diário, e-mail do tribunal, portal). A análise é uma sugestão e não grava nada." />
         <CardBody className="space-y-3">
-          <Field label="Texto" htmlFor="content" error={err("content")}>
+          <Field label="Texto" htmlFor="content" required error={err("content")}>
             <Textarea id="content" rows={10} aria-invalid={Boolean(err("content"))} {...form.register("content")} />
           </Field>
           <div className="flex flex-wrap items-center gap-3">
@@ -94,7 +96,7 @@ export function NoticeForm({ initial, cases }: { initial: NoticeInput; cases: { 
         <CardHeader title="Dados" />
         <CardBody className="grid gap-4 md:grid-cols-2">
           <div className="md:col-span-2">
-            <Field label="Título" htmlFor="title" error={err("title")}>
+            <Field label="Título" htmlFor="title" required error={err("title")}>
               <Input id="title" aria-invalid={Boolean(err("title"))} {...form.register("title")} />
             </Field>
           </div>
@@ -114,7 +116,7 @@ export function NoticeForm({ initial, cases }: { initial: NoticeInput; cases: { 
           <Field label="Data de publicação" htmlFor="publishedAt" error={err("publishedAt")}>
             <Input id="publishedAt" type="date" {...form.register("publishedAt")} />
           </Field>
-          <Field label="Data de recebimento" htmlFor="receivedAt" error={err("receivedAt")}>
+          <Field label="Data de recebimento" htmlFor="receivedAt" required error={err("receivedAt")}>
             <Input id="receivedAt" type="date" aria-invalid={Boolean(err("receivedAt"))} {...form.register("receivedAt")} />
           </Field>
           <Field label="Vincular ao processo" htmlFor="caseId" error={err("caseId")} hint="Opcional; sobrepõe o vínculo automático.">
@@ -124,7 +126,7 @@ export function NoticeForm({ initial, cases }: { initial: NoticeInput; cases: { 
       </Card>
       <div className="flex gap-2">
         <Button type="submit" loading={pending}>Registrar intimação</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

@@ -17,7 +17,7 @@ test('prospecção: acesso protegido, mapa, filtros e acompanhamento persistente
   await page.getByLabel('Senha', { exact: true }).fill('SenhaForte123');
   await page.getByRole('button', { name: 'Criar conta' }).click();
   await completeWelcomeOnboarding(page, `Teste Prospecção ${id}`);
-  await expect(page.getByRole('link', { name: 'Resumo do escritório', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Início', exact: true }).first()).toBeVisible();
   expect((await page.goto('/admin/comercial/prospeccao'))?.status()).toBe(404);
   const db = new Client({ connectionString: DB });
   await db.connect();

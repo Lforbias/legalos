@@ -1,17 +1,19 @@
 "use client";
 
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
-import { Field, Input, Textarea } from "@/components/ui/form";
+import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { TEMPLATE_VARIABLES } from "@/lib/templates/merge";
+import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_LABEL } from "@/modules/documents/schemas";
 import { createTemplateAction, updateTemplateAction } from "./actions";
 import { templateSchema, TEMPLATE_EXAMPLE, type TemplateFormInput } from "./schemas";
 
-export function TemplateForm({ templateId, initial, snippets = [] }: { templateId?: string; initial: TemplateFormInput; snippets?: { slug: string; name: string }[] }) {
+export function TemplateForm({ templateId, initial, snippets = [], returnTo }: { templateId?: string; initial: TemplateFormInput; snippets?: { slug: string; name: string }[]; /** endereço de "Gerar documento" para voltar já com o modelo escolhido */ returnTo?: string }) {
   const router = useRouter();
   const { form, submit, pending, message } = useServerForm<TemplateFormInput, { id: string }>({
     schema: templateSchema,
@@ -23,8 +25,8 @@ export function TemplateForm({ templateId, initial, snippets = [] }: { templateI
       }
       return createTemplateAction(v);
     },
-    onSuccess: () => {
-      router.replace("/documentos/modelos");
+    onSuccess: (data) => {
+      router.replace(returnTo && data ? `${returnTo}&modelo=${data.id}` : "/documentos/modelos");
       router.refresh();
     },
   });
@@ -54,17 +56,22 @@ export function TemplateForm({ templateId, initial, snippets = [] }: { templateI
         <Card>
           <CardBody className="space-y-4">
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Nome do modelo" htmlFor="tpl-name" error={err("name")}>
+              <Field label="Nome do modelo" htmlFor="tpl-name" required error={err("name")}>
                 <Input id="tpl-name" aria-invalid={Boolean(err("name"))} {...form.register("name")} />
               </Field>
-              <Field label="Categoria (opcional)" htmlFor="tpl-category" error={err("category")} hint="Ex.: PETICAO, PROCURACAO, CONTRATO.">
-                <Input id="tpl-category" {...form.register("category")} />
+              <Field label="Categoria (opcional)" htmlFor="tpl-category" error={err("category")}>
+                <Select id="tpl-category" {...form.register("category")}>
+                  <option value="">Sem categoria</option>
+                  {DOCUMENT_CATEGORIES.map((c) => <option key={c} value={c}>{DOCUMENT_CATEGORY_LABEL[c]}</option>)}
+                  {/* modelo antigo com categoria livre: continua como está até alguém trocar */}
+                  {initial.category && !(DOCUMENT_CATEGORIES as readonly string[]).includes(initial.category) ? <option value={initial.category}>{initial.category}</option> : null}
+                </Select>
               </Field>
             </div>
             <Field label="Descrição (opcional)" htmlFor="tpl-desc" error={err("description")}>
               <Input id="tpl-desc" {...form.register("description")} />
             </Field>
-            <Field label="Texto do modelo" htmlFor="tpl-body" error={err("body")} hint="Use campos como {{cliente.nome}}. Linha iniciada por “# ” vira título; linha em branco separa parágrafos.">
+            <Field label="Texto do modelo" htmlFor="tpl-body" required error={err("body")} hint="Clique num item de “Campos disponíveis” para inserir o dado no texto. Linha iniciada por “# ” vira título; linha em branco separa parágrafos.">
               <Textarea
                 id="tpl-body"
                 rows={18}
@@ -95,8 +102,8 @@ export function TemplateForm({ templateId, initial, snippets = [] }: { templateI
                 <p className="mb-1 text-xs font-medium text-muted">{g}</p>
                 <div className="flex flex-wrap gap-1">
                   {TEMPLATE_VARIABLES.filter((v) => v.group === g).map((v) => (
-                    <button key={v.key} type="button" title={v.label} onClick={() => insert(v.key)} className="rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] hover:bg-surface-3">
-                      {v.key}
+                    <button key={v.key} type="button" title={`Insere {{${v.key}}}`} onClick={() => insert(v.key)} className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] hover:bg-surface-3">
+                      {v.label}
                     </button>
                   ))}
                 </div>
@@ -107,8 +114,8 @@ export function TemplateForm({ templateId, initial, snippets = [] }: { templateI
               {snippets.length ? (
                 <div className="flex flex-wrap gap-1">
                   {snippets.map((sn) => (
-                    <button key={sn.slug} type="button" title={sn.name} onClick={() => insert(`autotexto.${sn.slug}`)} className="rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] hover:bg-surface-3">
-                      autotexto.{sn.slug}
+                    <button key={sn.slug} type="button" title={`Insere {{autotexto.${sn.slug}}}`} onClick={() => insert(`autotexto.${sn.slug}`)} className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] hover:bg-surface-3">
+                      {sn.name}
                     </button>
                   ))}
                 </div>
@@ -122,7 +129,7 @@ export function TemplateForm({ templateId, initial, snippets = [] }: { templateI
       </div>
       <div className="flex gap-2">
         <Button type="submit" loading={pending}>{templateId ? "Salvar modelo" : "Criar modelo"}</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

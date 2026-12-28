@@ -28,6 +28,8 @@ export const LEDGER_TYPE_LABEL = { ASSET: "Ativo", LIABILITY: "Passivo", EQUITY:
 const money = z.string().trim().refine((v) => parseMoneyBR(v) !== null, "Informe um valor válido. Exemplo: 1.234,56");
 export const thirdPartySchema = z.object({
   clientId: uuid.or(z.literal("")).refine((v) => v !== "", "Escolha o cliente."),
+  /** Processo do alvará ou depósito (opcional). */
+  caseId: uuid.or(z.literal("")).optional(),
   amount: money,
   date: z.string().trim().refine(isYmd, "Data inválida."),
   description: z.string().trim().min(3, "Descreva.").max(200),

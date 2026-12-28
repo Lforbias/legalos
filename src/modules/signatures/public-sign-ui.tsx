@@ -60,16 +60,21 @@ export function SignPanel({ identity, token, title, office, signerName, channelH
         <p className="text-sm text-muted">{office} enviou este documento para <strong>{signerName}</strong> assinar.{expiresLabel ? ` O link vale até ${expiresLabel}.` : ""}</p>
         {others.length > 1 ? <p className="mt-1 text-xs text-muted">Assinam: {others.map((o) => `${o.name}${o.signed ? " (assinou)" : ""}`).join(", ")}.</p> : null}
       </header>
+      {identity ? <IdentityStep token={token} notice={identity.notice} done={idSent} onDone={() => { setIdSent(true); setError(null); }} /> : null}
+      <h2 className="text-base font-semibold">{identity ? "2. Leia o documento" : "1. Leia o documento"}</h2>
       <iframe title="Documento para assinar" src={`/assinar/${token}/documento`} className="h-[60vh] w-full rounded-lg border border-border bg-white" data-testid="sign-pdf" />
       <p className="text-xs text-muted"><a className="underline" href={`/assinar/${token}/documento`} target="_blank" rel="noopener noreferrer">Abrir o PDF em outra aba</a></p>
-      {identity ? <IdentityStep token={token} notice={identity.notice} done={idSent} onDone={() => { setIdSent(true); setError(null); }} /> : null}
       <form className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" onSubmit={sign}>
+        <h2 className="text-base font-semibold">{identity ? "3. Assine" : "2. Assine"}</h2>
         {error ? <Alert tone="error">{error}</Alert> : null}
         {info ? <Alert tone="success">{info}</Alert> : null}
         <Field label="Digite seu nome completo para assinar" htmlFor="sign-name"><Input id="sign-name" value={typedName} onChange={(e) => setTypedName(e.target.value)} maxLength={200} autoComplete="name" /></Field>
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} data-testid="sign-accept" /><span>{consentText}</span></label>
         {!sent ? (
-          <div><Button type="button" onClick={requestCode} loading={pending} disabled={needsId} data-testid="sign-request-code">Receber código por {channelHint}</Button></div>
+          <div>
+            <Button type="button" onClick={requestCode} loading={pending} disabled={needsId} data-testid="sign-request-code">Receber código por {channelHint}</Button>
+            {needsId ? <p className="mt-2 text-sm text-muted" data-testid="sign-missing">Falta o passo 1: envie a foto do documento e a selfie. <a className="underline" href="#passo-foto">Ir para o passo da foto</a></p> : null}
+          </div>
         ) : (
           <>
             <Field label="Código de 6 números" htmlFor="sign-code"><Input id="sign-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></Field>
@@ -147,15 +152,15 @@ function IdentityStep({ token, notice, done, onDone }: { token: string; notice: 
 
   if (done && !replace) {
     return (
-      <section className="rounded-lg border border-border bg-card p-4 text-sm" data-testid="identity-done">
-        <p><strong>Documento e selfie recebidos.</strong> O escritório vai conferir antes de a sua assinatura valer. Agora leia o documento acima e assine abaixo.</p>
+      <section id="passo-foto" className="rounded-lg border border-border bg-card p-4 text-sm" data-testid="identity-done">
+        <p><strong>Documento e selfie recebidos.</strong> O escritório vai conferir antes de a sua assinatura valer. Agora leia o documento e assine, abaixo.</p>
         <button type="button" className="mt-1 text-xs text-muted underline" onClick={() => setReplace(true)}>Enviar outras fotos</button>
       </section>
     );
   }
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" data-testid="identity-step">
-      <h2 className="text-base font-semibold">Confirme sua identidade</h2>
+    <section id="passo-foto" className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" data-testid="identity-step">
+      <h2 className="text-base font-semibold">1. Confirme sua identidade</h2>
       <p className="text-xs text-muted">Passo pedido pelo escritório antes da assinatura. Fotos em JPEG ou PNG, com boa luz, sem reflexo e com o texto legível.</p>
       {err ? <Alert tone="error">{err}</Alert> : null}
       <Field label="Frente do RG ou CNH" htmlFor="id-front"><input id="id-front" ref={front} type="file" accept="image/jpeg,image/png" capture="environment" className="text-sm" onChange={(e) => { setDocFile(e.target.files?.[0] ?? null); setFace(null); }} /></Field>

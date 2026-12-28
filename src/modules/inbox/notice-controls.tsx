@@ -9,6 +9,7 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Input, Select } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
 import { assignNoticeAction, deleteNoticeAction, discardNoticeAction, linkNoticeCaseAction, processNoticeAction, reopenNoticeAction } from "./actions";
+import { safeAction } from "@/lib/safe-action";
 
 function useRun() {
   const router = useRouter();
@@ -17,10 +18,10 @@ function useRun() {
   const run = (fn: () => Promise<ActionState>, after?: () => void) => {
     setError(null);
     start(async () => {
-      const res = await fn();
+      const res = await safeAction(fn);
       if (!res.ok) setError(res.message ?? "Não foi possível concluir a operação.");
       else after?.();
-      router.refresh();
+      if (!res.offline) router.refresh();
     });
   };
   return { run, pending, error, router };

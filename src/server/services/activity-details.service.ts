@@ -4,7 +4,7 @@ import { NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { ACTIVITY_KINDS, type ActivityKind } from "./activity.service";
 import { getTask } from "./task.service";
-import { getEvent } from "./agenda.service";
+import { assertEditEvent, getEvent } from "./agenda.service";
 import { getDeadline } from "./deadline.service";
 import { assertCollaborator } from "./collaborator-guard";
 import { userNames } from "./members";
@@ -17,7 +17,10 @@ export async function activityAccess(ctx: TenantContext, kind: ActivityKind, id:
     else if (kind === "DEADLINE") assertCan(ctx,"deadlines:write");
     else if (!ctx.permissions.has("tasks:write")) assertCan(ctx,"deadlines:write");
   }
-  return kind === "TASK" ? getTask(ctx,id) : kind === "EVENT" ? getEvent(ctx,id) : getDeadline(ctx,id);
+  if (kind !== "EVENT") return kind === "TASK" ? getTask(ctx,id) : getDeadline(ctx,id);
+  const event = await getEvent(ctx,id);
+  if (write) assertEditEvent(ctx,event.kind);
+  return event;
 }
 export async function activityDetails(ctx: TenantContext, kind: ActivityKind, id: string) {
   await activityAccess(ctx,kind,id);

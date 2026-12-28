@@ -44,14 +44,31 @@ export async function extractDocumentText(ctx: TenantContext, documentId: string
   return { status: r.status, method: r.method, chars: content.length, pages: r.pages, error: r.error };
 }
 
+/** Documentos visíveis sem texto para a versão corrente (versões antigas com texto não contam). */
+async function pendingTextDocuments(ctx: TenantContext) {
+  const base = documentVisibilityWhere(ctx);
+  if (!base) return [];
+  const candidates = await db.document.findMany({ where: base, orderBy: { updatedAt: "desc" }, select: { id: true, currentVersion: true, texts: { select: { version: true } } }, take: 500 });
+  return candidates.filter((d) => !d.texts.some((t) => t.version === d.currentVersion));
+}
+
+export async function countPendingTexts(ctx: TenantContext): Promise<number> {
+  assertCan(ctx, "documents:read");
+  return (await pendingTextDocuments(ctx)).length;
+}
+
+let textQueue: Promise<unknown> = Promise.resolve();
+
+/** Leitura automática depois do envio: uma por vez (o OCR é pesado) e sem derrubar quem enviou. */
+export function extractInBackground(ctx: TenantContext, documentId: string): Promise<unknown> {
+  textQueue = textQueue.then(() => extractDocumentText(ctx, documentId)).catch(() => null);
+  return textQueue;
+}
+
 /** Extrai o texto dos documentos visíveis cuja versão atual ainda não foi processada (até `limit`, em sequência). */
 export async function extractPendingTexts(ctx: TenantContext, limit = 10): Promise<{ processed: number; extracted: number; failed: number; remaining: number }> {
   assertCan(ctx, "documents:write");
-  const base = documentVisibilityWhere(ctx);
-  if (!base) return { processed: 0, extracted: 0, failed: 0, remaining: 0 };
-  // pendente = nenhuma linha de texto para a versão corrente (versões antigas com texto não contam)
-  const candidates = await db.document.findMany({ where: base, orderBy: { updatedAt: "desc" }, select: { id: true, currentVersion: true, texts: { select: { version: true } } }, take: 500 });
-  const pending = candidates.filter((d) => !d.texts.some((t) => t.version === d.currentVersion));
+  const pending = await pendingTextDocuments(ctx);
   const batch = pending.slice(0, Math.min(Math.max(limit, 1), 20));
   let extracted = 0;
   let failed = 0;
