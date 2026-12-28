@@ -118,6 +118,17 @@ describe("eproc TJSP: robô não para por tropeço do tribunal nem por reinício
     expect(ids.at(-1)).toBe(missed.id);
   });
 
+  it("navegador caindo sem desligamento conta como falha: o processo não se repete sem fim e o lote não vira interrupção", async () => {
+    await db.portalAccess.update({ where: { id: accessId }, data: { status: "CONNECTED", lastLoginAt: new Date(), failureCount: 0, nextAttemptAt: null } });
+    const kase = await db.case.create({ data: { organizationId: a.org.id, title: "Derruba", number: cnj("4003001"), createdById: a.ctx.userId } });
+    const job = await db.robotJob.create({ data: { organizationId: a.org.id, accessId, kind: "SYNC_CASE", summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, batch: true, caseIds: [kase.id], requestedBy: a.ctx.userId } } });
+    await runNext(deps({ syncCase: async () => { throw new Error("Target page, context or browser has been closed"); } }));
+    const after = await db.robotJob.findUniqueOrThrow({ where: { id: job.id } });
+    expect(after.attempts).toBe(1);
+    expect((after.summary as { batchDone?: string[] }).batchDone).toContain(kase.id);
+    expect((await db.portalAccess.findUniqueOrThrow({ where: { id: accessId } })).failureCount).toBe(1);
+  });
+
   it("robô reiniciando no meio do lote: o lote volta para a fila sem gastar tentativa e mantém o ponto", async () => {
     await db.portalAccess.update({ where: { id: accessId }, data: { status: "CONNECTED", lastLoginAt: new Date() } });
     const kase = await db.case.create({ data: { organizationId: a.org.id, title: "Lote", number: cnj("4002001"), createdById: a.ctx.userId } });

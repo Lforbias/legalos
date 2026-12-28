@@ -141,11 +141,11 @@ describe("diagnóstico por tribunal", () => {
     expect(JSON.stringify(await coverageOverview(o.ctx))).toContain("SEGREDO");
   });
 
-  it("S12: leitura do e-SAJ sem novidade renova a sincronização", async () => {
+  it("S12: a consulta pública do e-SAJ sozinha não conta como processo coberto", async () => {
     await reset();
     const state = JSON.stringify({ lastStatus: "OK", lastSyncAt: new Date().toISOString() });
     await db.$executeRaw`INSERT INTO eproc_case_sync_states (organization_id, case_id, target, state, updated_at) VALUES (${o.org.id}::uuid, ${caseId}::uuid, 'esaj-tjsp-1g', ${state}::jsonb, now())`;
-    expect((await coverageOverview(o.ctx)).uncovered.map((c) => c.caseId)).not.toContain(caseId);
+    expect((await coverageOverview(o.ctx)).uncovered.map((c) => c.caseId)).toContain(caseId);
   });
 
   it("item 2: e-SAJ recusado não derruba o TJSP com eproc sincronizado", async () => {

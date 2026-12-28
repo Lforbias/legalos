@@ -37,6 +37,8 @@ describe("aviso ao dono", () => {
     await db.jobRun.deleteMany();
     await db.appError.deleteMany();
     await db.mailOutbox.deleteMany();
+    // o banco é compartilhado entre os arquivos: monitores antigos de outros testes contariam como Diário parado
+    await db.djenMonitor.updateMany({ data: { enabled: false } });
   });
   const mine = () => sent.filter((m) => m.to === admin);
 
@@ -105,6 +107,24 @@ describe("aviso ao dono", () => {
     await runOpsAlerts(at(25));
     mail.ok = true;
     expect((await runOpsAlerts(at(26))).recovered).toBe(1);
+  });
+
+  it("aponta DataJud com a maioria das consultas falhando e robô sem sinal de vida", async () => {
+    await allOk(T0);
+    await ran("datajud", at(1), "OK", { ok: 1, partial: 0, failed: 4 });
+    await ran("robot-heartbeat", at(-30));
+    vi.stubEnv("EVOLUTION_PJE_LOGIN_ENABLED", "1");
+    await runOpsAlerts(at(2));
+    vi.unstubAllEnvs();
+    expect((await db.opsAlert.findMany()).map((a) => a.key).sort()).toEqual(["datajud:falhando", "robo:parado"]);
+  });
+
+  it("DataJud: rodada vazia depois de uma falha não fecha o alerta", async () => {
+    await allOk(T0);
+    await ran("datajud", at(1), "ERROR");
+    await ran("datajud", at(6), "OK", { selected: 0, ok: 0, partial: 0, failed: 0 });
+    await runOpsAlerts(at(7));
+    expect((await db.opsAlert.findMany()).map((a) => a.key)).toEqual(["rotina:datajud"]);
   });
 
   it("cobra exatamente as rotinas que o agendador instala", () => {

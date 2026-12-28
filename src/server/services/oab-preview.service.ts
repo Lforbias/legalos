@@ -1,4 +1,4 @@
-import { fetchDjenPage, defaultHttp, DjenError, type DjenHttp } from "@/lib/djen/client";
+import { fetchDjenPage, defaultHttp, djenHasNext, djenSleep, DjenError, type DjenHttp } from "@/lib/djen/client";
 import { db } from "@/lib/db/client";
 import { addDays, todayYmd } from "@/lib/dates/ymd";
 import { IMPORT_MAX } from "@/lib/case-import";
@@ -9,7 +9,7 @@ import { formatCnj, isValidCnj, onlyDigits } from "@/lib/validation/br-documents
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { createImportBatch } from "./case-import.service";
-import { createMonitor, syncDjen } from "./djen.service";
+import { createMonitor, setMonitorEnabled, syncDjen } from "./djen.service";
 
 /**
  * "Digite a OAB": consulta o Diário (DJEN, público) dos últimos 30 dias e mostra os PROCESSOS COM PUBLICAÇÃO RECENTE
@@ -40,9 +40,18 @@ export async function previewByOab(ctx: TenantContext, input: { oabNumber: strin
   let publications = 0;
   let truncated = false;
   try {
+    let fetched = 0;
+    let pause = opts.pauseMs ?? 500;
+    const seen = new Set<string>();
     for (let page = 1; ; page++) {
+      if (page > 1 && pause) await djenSleep(pause);
       const r = await fetchDjenPage({ numeroOab: oabNumber, ufOab: oabUf, inicio: from, fim: to }, page, opts.http ?? defaultHttp, { pauseMs: opts.pauseMs, retries: 1 });
+      if (r.throttled) pause = Math.min(8000, pause * 4);
+      if (r.items.length && r.items.every((it) => seen.has(it.id))) { truncated ||= r.reportedTotal !== null && fetched < r.reportedTotal; break; }
+      fetched += r.rawCount;
+      if (r.skipped) truncated = true;
       for (const it of r.items) {
+        seen.add(it.id);
         const d = it.numeroProcesso;
         if (it.cancelada || !d || d.length !== 20) continue;
         const number = formatCnj(`${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d[13]}.${d.slice(14, 16)}.${d.slice(16)}`);
@@ -52,7 +61,7 @@ export async function previewByOab(ctx: TenantContext, input: { oabNumber: strin
         const newer = !cur || (it.disponibilizadoEm ?? "") > (cur.lastDate ?? "");
         found.set(number, { number, court: newer ? it.tribunal : cur.court, unit: newer ? it.orgao : cur.unit, kind: newer ? it.classe : cur.kind, lastDate: newer ? it.disponibilizadoEm : cur.lastDate, publications: (cur?.publications ?? 0) + 1 });
       }
-      if (!r.hasMore) break;
+      if (!djenHasNext(r, fetched)) { truncated ||= r.reportedTotal !== null && fetched < r.reportedTotal; break; }
       if (page >= MAX_PAGES) { truncated = true; break; }
     }
   } catch (e) {
@@ -83,10 +92,13 @@ export async function importFromOab(ctx: TenantContext, input: { oabNumber: stri
   let followError: string | null = null;
   if (input.follow) {
     try {
-      const current = await db.djenMonitor.findFirst({ where: { organizationId: ctx.organizationId, kind: "OAB", oabNumber, oabUf }, select: { id: true } });
+      const current = await db.djenMonitor.findFirst({ where: { organizationId: ctx.organizationId, kind: "OAB", oabNumber, oabUf }, select: { id: true, enabled: true } });
+      // quem marcou "acompanhar" quer receber: um monitoramento desligado volta a ligar
+      if (current && !current.enabled) await setMonitorEnabled(ctx, current.id, true);
       const monitor = current ?? (await createMonitor(ctx, { label: `OAB ${oabUf} ${oabNumber}`, oabNumber, oabUf }));
       followed = true;
-      await syncDjen(ctx, monitor.id, { days: PREVIEW_DAYS, http: opts.http, pauseMs: opts.pauseMs });
+      const r = await syncDjen(ctx, monitor.id, { days: PREVIEW_DAYS, http: opts.http, pauseMs: opts.pauseMs });
+      if (!r.complete) followError = "As publicações chegaram só em parte. Veja o aviso na tela de Publicações.";
     } catch (e) {
       followError = e instanceof ConflictError || e instanceof ValidationError ? e.message : "Não foi possível trazer as publicações agora.";
     }

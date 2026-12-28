@@ -202,7 +202,7 @@ export type CaptureMeta = {
   evidence?: Record<string, unknown>;
 };
 
-export async function createNotice(ctx: TenantContext, raw: NoticeInput, opts: { source?: "IMPORTED"; externalKey?: string; capture?: CaptureMeta; integrationImport?: boolean; dedupeText?: string } = {}) {
+export async function createNotice(ctx: TenantContext, raw: NoticeInput, opts: { source?: "IMPORTED"; externalKey?: string; capture?: CaptureMeta; integrationImport?: boolean; dedupeText?: string; quiet?: boolean } = {}) {
   if (opts.integrationImport) {
     if (!(await canImportLegalMail(ctx))) throw new ForbiddenError();
   } else if ((opts.capture?.originKind === "DJEN_PUBLICATION" && opts.capture.sourceSystem === "djen") || (opts.capture?.originKind === "PRIVATE_COMMUNICATION" && (opts.capture.sourceSystem === "pje" || opts.capture.sourceSystem === "eproc"))) {
@@ -233,8 +233,11 @@ export async function createNotice(ctx: TenantContext, raw: NoticeInput, opts: {
   const originKind: OriginKind = cap ? cap.originKind : opts.source === "IMPORTED" ? "IMPORT" : "MANUAL";
   // captura automática acrescenta um cabeçalho com o nº da fonte: a duplicidade compara só o texto vindo do diário
   const hash = contentHash(opts.dedupeText ?? data.content);
-  const dup = await db.courtNotice.findFirst({
-    where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, contentHash: hash }, visibility(ctx)] },
+  // Texto igual não basta ("Intime-se a parte autora" se repete): exige o mesmo processo, tribunal e data.
+  // Sem número CNJ, captura automática ou importação nunca é marcada como repetida (nem descartada sozinha).
+  const automatic = Boolean(cap) || opts.source === "IMPORTED";
+  const dup = automatic && !data.caseNumber ? null : await db.courtNotice.findFirst({
+    where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, contentHash: hash, caseNumber: data.caseNumber, court: data.court, ...(data.publishedAt ? { publishedAt: data.publishedAt } : { publishedAt: null, receivedAt: data.receivedAt }) }, visibility(ctx)] },
     orderBy: { createdAt: "asc" },
     select: { id: true },
   });
@@ -279,8 +282,8 @@ export async function createNotice(ctx: TenantContext, raw: NoticeInput, opts: {
   });
   if (opts.integrationImport) return { ...created, autoLinked, duplicate: Boolean(dup) };
   notifyBoxChange(ctx.organizationId);
-  if (!dup) await emitWebhookEvent(ctx.organizationId, "notice.created", { noticeId: created.id, caseId: created.caseId, source: created.source });
-  if (!dup) await runWorkflows(ctx, "NOTICE_RECEIVED", { type: "notice", id: created.id, userId: ctx.userId, label: created.title, baseDate: dateToYmd(created.receivedAt), caseId: created.caseId, noticeId: created.id });
+  if (!dup && !opts.quiet) await emitWebhookEvent(ctx.organizationId, "notice.created", { noticeId: created.id, caseId: created.caseId, source: created.source });
+  if (!dup && !opts.quiet) await runWorkflows(ctx, "NOTICE_RECEIVED", { type: "notice", id: created.id, userId: ctx.userId, label: created.title, baseDate: dateToYmd(created.receivedAt), caseId: created.caseId, noticeId: created.id });
   return { ...created, autoLinked, duplicate: Boolean(dup) };
 }
 

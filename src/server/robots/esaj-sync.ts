@@ -17,15 +17,21 @@ import { resolveTenantContext } from "@/server/services/tenant.service";
 export const ESAJ_TARGET = "esaj-tjsp-1g";
 const KNOWN_KEEP = 40;
 const CLAIM_TTL_MIN = 20;
+/** Espera crescente entre tentativas que falharam (minutos). */
+const BACKOFF_MIN = [2, 4, 30, 120, 360];
 
 type EsajState = {
   lastSyncAt?: string;
   claimedAt?: string | null;
   known?: string[];
   codigo?: string;
+  /** última tentativa que não deu certo (lastSyncAt só avança no sucesso) */
+  attemptAt?: string;
+  /** falhas seguidas; define a espera até a próxima tentativa */
+  failureCount?: number;
   lastStatus?: "OK" | "SECRET" | "NOT_FOUND" | "ERROR";
   lastMessage?: string;
-  /** processo em segredo ou não encontrado: tenta de novo só depois desta data */
+  /** segredo, não encontrado ou falha: tenta de novo só depois desta data */
   skipUntil?: string;
 };
 
@@ -42,11 +48,11 @@ async function listDueCases(dueBefore: Date, limit: number): Promise<DueCase[]> 
     JOIN organizations o ON o.id = c.organization_id AND o.deleted_at IS NULL AND o.suspended_at IS NULL
     WHERE c.deleted_at IS NULL AND c.status = 'ACTIVE' AND c.number IS NOT NULL AND c.court_monitoring
       AND regexp_replace(c.number, '\\D', '', 'g') ~ '^[0-9]{13}826[0-9]{4}$'
-      AND coalesce(lower(c.court_system), '') NOT IN ('pje', 'eproc')
+      AND coalesce(lower(c.court_system), '') NOT IN ('pje', 'pje-mni', 'eproc')
       AND (s.state->>'lastSyncAt' IS NULL OR (s.state->>'lastSyncAt')::timestamptz < ${dueBefore})
       AND (s.state->>'skipUntil' IS NULL OR (s.state->>'skipUntil')::timestamptz < now())
       AND (s.state->>'claimedAt' IS NULL OR (s.state->>'claimedAt')::timestamptz < now() - make_interval(mins => ${CLAIM_TTL_MIN}::int))
-    ORDER BY (s.state->>'lastSyncAt') NULLS FIRST, c.created_at
+    ORDER BY coalesce(s.state->>'attemptAt', s.state->>'lastSyncAt') NULLS FIRST, c.created_at
     LIMIT ${limit}::int`;
 }
 
@@ -69,6 +75,12 @@ async function saveState(c: DueCase, state: EsajState) {
     INSERT INTO eproc_case_sync_states (organization_id, case_id, target, state, updated_at)
     VALUES (${c.organization_id}::uuid, ${c.id}::uuid, ${ESAJ_TARGET}, ${json}::jsonb, now())
     ON CONFLICT (organization_id, case_id, target) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`;
+}
+
+function failed(state: EsajState, now: Date): EsajState {
+  const failureCount = (state.failureCount ?? 0) + 1;
+  const wait = BACKOFF_MIN[Math.min(failureCount, BACKOFF_MIN.length) - 1]!;
+  return { ...state, failureCount, lastStatus: "ERROR", skipUntil: new Date(now.getTime() + wait * 60_000).toISOString() };
 }
 
 /** Quem "assina" a gravação: quem cadastrou o processo; se não houver mais, um sócio do escritório. */
@@ -163,10 +175,11 @@ export async function runEsajAll(opts: {
       const now = new Date();
       for (const c of cases) {
         const prev = c.state ?? {};
-        const base: EsajState = { ...prev, lastSyncAt: now.toISOString(), lastMessage: (e instanceof Error ? e.message : "Erro na consulta").slice(0, 300) };
-        if (err?.code === "SECRET") await saveState(c, { ...base, lastStatus: "SECRET", skipUntil: new Date(now.getTime() + 7 * 86_400_000).toISOString() });
-        else if (err?.code === "NOT_FOUND") await saveState(c, { ...base, lastStatus: "NOT_FOUND", skipUntil: new Date(now.getTime() + 3 * 86_400_000).toISOString() });
-        else await saveState(c, err?.code === "BLOCKED" ? { ...prev, lastStatus: "ERROR", lastMessage: base.lastMessage } : { ...base, lastStatus: "ERROR" });
+        const base: EsajState = { ...prev, attemptAt: now.toISOString(), lastMessage: (e instanceof Error ? e.message : "Erro na consulta").slice(0, 300) };
+        if (err?.code === "SECRET") await saveState(c, { ...base, failureCount: 0, lastStatus: "SECRET", skipUntil: new Date(now.getTime() + 7 * 86_400_000).toISOString() });
+        else if (err?.code === "NOT_FOUND") await saveState(c, { ...base, failureCount: 0, lastStatus: "NOT_FOUND", skipUntil: new Date(now.getTime() + 3 * 86_400_000).toISOString() });
+        // também no bloqueio: sem a espera, o mesmo processo ficaria sempre em primeiro e travaria a fila
+        else await saveState(c, failed(base, now));
       }
       if (err?.code === "SECRET") out.secret++;
       else if (err?.code === "NOT_FOUND") out.notFound++;
@@ -187,12 +200,12 @@ export async function runEsajAll(opts: {
           const r = await ingestCourtSync(ctx, c.id, contract);
           out.newEvents += r.insertedEvents;
         }
-        if (!c.court || !c.court_system || !c.court_unit) {
+        // Não grava o sistema: a consulta pública não prova que o processo tramita no e-SAJ, e a marca o tirava do eproc.
+        if (!c.court || !c.court_unit) {
           await db.case.update({
             where: { id: c.id },
             data: {
               ...(c.court ? {} : { court: "TJSP" }),
-              ...(c.court_system ? {} : { courtSystem: "esaj" }),
               ...(c.court_unit || !contract.process.courtUnit ? {} : { courtUnit: contract.process.courtUnit.slice(0, 300) }),
             },
           });
@@ -201,7 +214,7 @@ export async function runEsajAll(opts: {
         await saveState(c, { lastSyncAt: completedAt.toISOString(), known: knownNext, codigo: read.header.codigo, lastStatus: "OK", lastMessage: `${read.movements.length} movimentação(ões) nova(s) lida(s)` });
         anyOk = true;
       } catch (e) {
-        await saveState(c, { ...(c.state ?? {}), lastSyncAt: completedAt.toISOString(), lastStatus: "ERROR", lastMessage: (e instanceof Error ? e.message : "Erro ao gravar").slice(0, 300) });
+        await saveState(c, failed({ ...(c.state ?? {}), attemptAt: completedAt.toISOString(), lastMessage: (e instanceof Error ? e.message : "Erro ao gravar").slice(0, 300) }, completedAt));
       }
     }
     if (anyOk) out.ok++;

@@ -27,7 +27,8 @@ RUN groupadd -r robot && useradd -r -g robot -d /tmp robot && chmod -R a+rX /ms-
 COPY --chown=robot:robot . .
 RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate
 USER robot
-CMD ["node_modules/.bin/tsx", "scripts/robot-worker.ts"]
+# node direto (sem o processo do tsx no meio): o SIGTERM do deploy chega ao worker e ele devolve os trabalhos à fila
+CMD ["node", "--import", "tsx", "scripts/robot-worker.ts"]
 
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app

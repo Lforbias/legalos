@@ -64,8 +64,10 @@ describe("adapter-registry", () => {
     const keys = new Set(all.map((t) => t.adapter.descriptor.key));
     expect(keys.has("pje-portal")).toBe(true);
     expect(keys.has("eproc-mni")).toBe(true);
-    expect(keys.has("esaj-mni")).toBe(true);
-    expect(keys.has("projudi-mni")).toBe(true);
+    // sem endereço configurado, não é anunciado
+    expect(keys.has("esaj-mni")).toBe(false);
+    // sem endereço configurado, não é anunciado
+    expect(keys.has("projudi-mni")).toBe(false);
   });
 
   it("pje adapter descriptor has correct capabilities", async () => {

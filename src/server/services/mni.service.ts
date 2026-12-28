@@ -12,7 +12,8 @@ import { isValidCnj, isValidCpf, isValidCnpj, onlyDigits } from "@/lib/validatio
 import { isKnownJtr, jtrOfCnj } from "@/lib/mni/tribunals";
 import { systemForJtr } from "./court-system-map.service";
 import { postSoap, fetchWsdl, assertEndpointUrl, type Mtls } from "@/lib/mni/transport";
-import { buildConsultarAvisosPendentes, buildConsultarProcesso, MniError, parseAvisosPendentes, parseConsultarProcesso, type MniAviso, type MniDocumento, type MniProcesso } from "@/lib/mni/xml";
+import { connectionDegree, degreeKey, type MniDegree } from "@/lib/mni/degree";
+import { buildConsultarAvisosPendentes, buildConsultarProcesso, MniError, readAvisosPendentes, parseConsultarProcesso, type MniAviso, type MniDocumento, type MniProcesso } from "@/lib/mni/xml";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { assertCaseVisible } from "./case.service";
@@ -179,7 +180,18 @@ export async function mtlsFor(ctx: TenantContext, certificateId: string | null, 
 
 export async function record(connectionId: string, ok: boolean, message: string) {
   assertBoxAvailable();
-  await db.courtConnection.update({ where: { id: connectionId }, data: { lastSyncAt: new Date(), lastStatus: ok ? "OK" : "ERROR", lastMessage: message.slice(0, 300) } });
+  // lastSyncAt é "última coleta que deu certo": falha não o avança
+  await db.courtConnection.update({ where: { id: connectionId }, data: { ...(ok ? { lastSyncAt: new Date() } : {}), lastStatus: ok ? "OK" : "ERROR", lastMessage: message.slice(0, 300) } });
+}
+
+/** Só mensagens nossas vão para a tela; erro interno vira texto fixo (nunca SQL, caminho ou segredo). */
+function failureText(err: unknown): string {
+  return err instanceof MniError || err instanceof ConflictError || err instanceof ValidationError ? err.message : "Falha inesperada ao falar com o tribunal. Tente novamente.";
+}
+
+/** Registra qualquer falha na conexão sem esconder o erro original. */
+export async function recordFailure(connectionId: string, err: unknown, prefix = "") {
+  await record(connectionId, false, `${prefix}${failureText(err)}`).catch(() => undefined);
 }
 
 const brDate = (d: Date) => dateToYmd(new Date(d.getTime() - 3 * 3600 * 1000));
@@ -192,6 +204,10 @@ export const evidenceEnv = (c: { environment: string; endpointUrl: string }, pos
 
 /** O MNI não devolve código estruturado: classifica a falha pelo que o tribunal respondeu (conservador; na dúvida, formato inesperado). */
 export function mniFailureCode(message: string): OperationFailure["code"] {
+  // rede e TLS primeiro: esses textos citam "certificado" sem serem recusa de credencial
+  if (/HTTP 429/.test(message)) return "RATE_LIMITED";
+  if (/demorou demais/i.test(message)) return "TIMEOUT";
+  if (/HTTPS|\bTLS\b|bloqueou o IP|resolver o dom[ií]nio|falar com o tribunal/i.test(message)) return "UNAVAILABLE";
   if (/certificado|autentic|senha|credenci|login|acesso negado|permiss|n[ãa]o autorizad|unauthorized/i.test(message)) return "AUTH_REJECTED";
   if (/tempo|timeout|expirou/i.test(message)) return "TIMEOUT";
   if (/comunica[çc][ãa]o com|conex|rede|indispon|inst[áa]vel|recusou a conex/i.test(message)) return "UNAVAILABLE";
@@ -208,7 +224,7 @@ async function mniEvidence(ctx: TenantContext, c: { id: string; system: string; 
   }
 }
 
-export type SyncAvisosResult = { found: number; imported: number; alreadyKnown: number };
+export type SyncAvisosResult = { found: number; imported: number; alreadyKnown: number; unidentified?: number };
 
 /**
  * Lista os avisos PENDENTES do tribunal e os registra na caixa de entrada (sem duplicar).
@@ -218,26 +234,37 @@ export type SyncAvisosResult = { found: number; imported: number; alreadyKnown: 
 export async function syncAvisos(ctx: TenantContext, connectionId: string, post: SoapPost = postSoap): Promise<SyncAvisosResult> {
   assertBoxAvailable();
   assertCan(ctx, "inbox:write");
-  const { c, secret } = await loadConnection(ctx, connectionId);
-  assertConnectionOperation(c, "consultarAvisosPendentes");
-  let avisos: MniAviso[];
+  let loaded: Awaited<ReturnType<typeof loadConnection>>;
   try {
-    const mtls = await mtlsFor(ctx, c.certificateId, "mni:consultarAvisosPendentes");
-    avisos = parseAvisosPendentes(await post(c.endpointUrl, buildConsultarAvisosPendentes(secret), mtls, connectionSoapAction(c, "consultarAvisosPendentes")));
+    loaded = await loadConnection(ctx, connectionId);
   } catch (err) {
+    // conexão de outro escritório (NotFound) ou desligada não é tocada
+    const own = err instanceof NotFoundError ? null : await db.courtConnection.findFirst({ where: { id: connectionId, organizationId: ctx.organizationId, enabled: true }, select: { id: true } });
+    if (own) await recordFailure(own.id, err);
+    throw err;
+  }
+  const { c, secret } = loaded;
+  let avisos: MniAviso[];
+  let semId = 0;
+  try {
+    assertConnectionOperation(c, "consultarAvisosPendentes");
+    const mtls = await mtlsFor(ctx, c.certificateId, "mni:consultarAvisosPendentes");
+    ({ avisos, semId } = readAvisosPendentes(await post(c.endpointUrl, buildConsultarAvisosPendentes(secret), mtls, connectionSoapAction(c, "consultarAvisosPendentes"))));
+  } catch (err) {
+    await recordFailure(c.id, err);
     if (err instanceof MniError) {
-      await record(c.id, false, err.message);
       await mniEvidence(ctx, c, "listNotices", { ok: false, code: mniFailureCode(err.message), message: err.message, retryable: true }, evidenceEnv(c, post));
       throw new ConflictError(err.message);
     }
     throw err;
   }
+  const degree = connectionDegree(c);
   let imported = 0;
   let alreadyKnown = 0;
   const today = brDate(new Date());
   const capturedAt = new Date();
   for (const a of avisos) {
-    const externalKey = `mni:${c.system === "pje-mni" ? "" : `${c.system}:`}${c.jtr}:${a.idAviso}`;
+    const externalKey = degreeKey(`mni:${c.system === "pje-mni" ? "" : `${c.system}:`}${c.jtr}:${a.idAviso}`, degree);
     if (await db.courtNotice.findFirst({ where: { organizationId: ctx.organizationId, externalKey }, select: { id: true } })) {
       alreadyKnown++;
       continue;
@@ -264,34 +291,55 @@ export async function syncAvisos(ctx: TenantContext, connectionId: string, post:
       imported++;
     } catch (e) {
       if (isUniqueViolation(e)) alreadyKnown++;
-      else throw e;
+      else {
+        await recordFailure(c.id, e);
+        throw e;
+      }
     }
   }
-  await mniEvidence(ctx, c, "listNotices", { ok: true }, evidenceEnv(c, post), { found: avisos.length, imported, alreadyKnown });
-  await record(c.id, true, `${avisos.length} aviso(s) pendente(s); ${imported} novo(s).`);
-  await audit({ action: "mni.sync_avisos", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "court_connection", resourceId: c.id, metadata: { found: avisos.length, imported }, meta: ctx.meta });
-  return { found: avisos.length, imported, alreadyKnown };
+  const found = avisos.length + semId;
+  if (semId) {
+    // coleta parcial: não conta como sucesso
+    const message = `${semId} de ${found} aviso(s) vieram sem identificação e NÃO foram importados. Confira no sistema do tribunal.`;
+    await mniEvidence(ctx, c, "listNotices", { ok: false, code: "INVALID_RESPONSE", message, retryable: true }, evidenceEnv(c, post), { found, imported, alreadyKnown });
+    await record(c.id, false, message);
+  } else {
+    await mniEvidence(ctx, c, "listNotices", { ok: true }, evidenceEnv(c, post), { found, imported, alreadyKnown });
+    await record(c.id, true, `${found} aviso(s) pendente(s); ${imported} novo(s).`);
+  }
+  await audit({ action: "mni.sync_avisos", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "court_connection", resourceId: c.id, metadata: { found, imported, unidentified: semId }, meta: ctx.meta });
+  return { found, imported, alreadyKnown, ...(semId ? { unidentified: semId } : {}) };
 }
 
-/** Conexão ativa que atende o tribunal do número CNJ do processo (ou null). */
-export async function connectionForCase(ctx: TenantContext, caseId: string, operation: MniOperation = "consultarProcesso") {
+/** Conexões ativas do tribunal do processo, no máximo uma por grau (1º antes do 2º). */
+export async function connectionsForCase(ctx: TenantContext, caseId: string, operation: MniOperation = "consultarProcesso") {
   assertBoxAvailable();
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
   const c = await db.case.findFirst({ where: { id: caseId, organizationId: ctx.organizationId }, select: { number: true, courtSystem: true } });
   const jtr = c?.number ? jtrOfCnj(c.number) : null;
-  if (!jtr) return null;
+  if (!jtr) return [];
   const mapped = c?.courtSystem ?? await systemForJtr(ctx.organizationId, jtr);
   const candidates = await db.courtConnection.findMany({ where: { organizationId: ctx.organizationId, jtr, enabled: true, ...(mapped ? { system: mapped } : {}) }, orderBy: { id: "asc" } });
-  const compatible = candidates.filter(row => connectionSupports(row, operation));
-  if (compatible.length > 1) throw new ConflictError("Há mais de uma conexão para este processo. Defina o sistema no processo e mantenha uma única conexão ativa para ele.");
-  const selected = compatible[0];
+  const compatible = candidates.filter(row => connectionSupports(row, operation)).map(row => ({ id: row.id, label: row.label, system: row.system, environment: row.environment, degree: connectionDegree(row) }));
+  if (new Set(compatible.map(x => x.degree)).size !== compatible.length || new Set(compatible.map(x => x.system)).size > 1) throw new ConflictError("Há mais de uma conexão para este processo. Defina o sistema no processo e mantenha uma única conexão ativa por grau.");
+  return compatible.sort((a, b) => a.degree.localeCompare(b.degree));
+}
+
+/** Conexão ativa que atende o processo (ou null). No protocolo, o grau nunca é escolhido sozinho. */
+export async function connectionForCase(ctx: TenantContext, caseId: string, operation: MniOperation = "consultarProcesso") {
+  const list = await connectionsForCase(ctx, caseId, operation);
+  if (operation === "entregarManifestacaoProcessual" && list.length > 1) throw new ConflictError("Há conexões de 1º e de 2º grau para este processo. Deixe ligada apenas a do grau em que a petição deve entrar.");
+  const selected = list[0];
   return selected ? { id: selected.id, label: selected.label, system: selected.system, environment: selected.environment } : null;
 }
 
-export type ConsultCaseResult = { total: number; imported: number; classe: string | null; orgao: string | null };
+/** Resposta explícita de que o processo não existe naquele grau (normal quando há conexões dos dois graus). */
+const notInDegree = (err: unknown) => err instanceof MniError && /processo\b[^.]{0,80}?(n[ãa]o (foi )?(encontrado|localizado|existe)|inexistente)/i.test(err.message);
 
-/** Consulta o processo no tribunal (MNI) e importa os movimentos novos na linha do tempo. Processos sigilosos não são consultados. */
+export type ConsultCaseResult = { total: number; imported: number; classe: string | null; orgao: string | null; skippedSecret?: number; warnings?: string[] };
+
+/** Consulta o processo no tribunal (MNI), em cada grau configurado, e importa os movimentos novos na linha do tempo. Processos sigilosos não são consultados. */
 export async function consultCaseMni(ctx: TenantContext, caseId: string, post: SoapPost = postSoap): Promise<ConsultCaseResult> {
   assertBoxAvailable();
   assertCan(ctx, "cases:write");
@@ -299,36 +347,65 @@ export async function consultCaseMni(ctx: TenantContext, caseId: string, post: S
   const c = await db.case.findFirstOrThrow({ where: { id: caseId, organizationId: ctx.organizationId }, select: { number: true, confidential: true } });
   if (c.confidential) throw new ValidationError("Processos sigilosos não são consultados em serviços externos.");
   if (!c.number) throw new ValidationError("Informe o número CNJ do processo para consultar o tribunal.");
-  const conn = await connectionForCase(ctx, caseId);
-  if (!conn) throw new ConflictError("Nenhuma conexão PJe/MNI ativa para o tribunal deste processo (cadastre em Integrações).");
-  const { c: connection, secret } = await loadConnection(ctx, conn.id, { personal: true });
-  assertConnectionOperation(connection, "consultarProcesso");
-  let proc: MniProcesso;
-  try {
-    const mtls = await mtlsFor(ctx, connection.certificateId, "mni:consultarProcesso", caseId);
-    proc = parseConsultarProcesso(await post(connection.endpointUrl, buildConsultarProcesso(secret, onlyDigits(c.number)), mtls, connectionSoapAction(connection, "consultarProcesso")));
-  } catch (err) {
-    if (err instanceof MniError) {
-      await record(connection.id, false, err.message);
-      throw new ConflictError(err.message);
+  const conns = await connectionsForCase(ctx, caseId);
+  if (!conns.length) throw new ConflictError("Nenhuma conexão PJe/MNI ativa para o tribunal deste processo (cadastre em Integrações).");
+
+  const out: ConsultCaseResult = { total: 0, imported: 0, classe: null, orgao: null };
+  const failures: { label: string; err: unknown }[] = [];
+  let ok = 0;
+  for (const conn of conns) {
+    try {
+      const r = await consultOne(ctx, caseId, c.number, conn.id, conn.degree, post);
+      ok++;
+      out.total += r.total;
+      out.imported += r.imported;
+      // o grau mais alto que respondeu descreve a situação atual
+      out.classe = r.classe ?? out.classe;
+      out.orgao = r.orgao ?? out.orgao;
+      if (r.skippedSecret) out.skippedSecret = (out.skippedSecret ?? 0) + r.skippedSecret;
+    } catch (err) {
+      failures.push({ label: conn.label, err });
     }
+  }
+  if (!ok) {
+    const err = (failures.find((f) => !notInDegree(f.err)) ?? failures[0]!).err;
+    if (err instanceof MniError) throw new ConflictError(err.message);
     throw err;
   }
-  const rows = proc.movimentos.map((m) => ({
-    organizationId: ctx.organizationId,
-    caseId,
-    source: "IMPORTED" as const,
-    kind: "MNI_MOVEMENT",
-    title: (m.descricaoLocal ?? (m.codigoNacional ? `Movimento nacional (código ${m.codigoNacional})` : "Movimento processual")).slice(0, 200),
-    description: m.complementos.length ? m.complementos.join("; ") : null,
-    occurredAt: m.at,
-    externalKey: `mni:${connection.jtr}:${m.id ?? `${m.at.toISOString()}:${m.codigoNacional ?? "x"}`}`.slice(0, 200),
-    createdById: ctx.userId,
-  }));
-  const res = rows.length ? await db.caseEvent.createMany({ data: rows, skipDuplicates: true }) : { count: 0 };
-  await record(connection.id, true, `Processo consultado; ${res.count} movimento(s) novo(s).`);
-  await audit({ action: "mni.consult_case", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { connectionId: connection.id, total: rows.length, imported: res.count }, meta: ctx.meta });
-  return { total: rows.length, imported: res.count, classe: proc.classe, orgao: proc.orgao };
+  const warnings = failures.filter((f) => !notInDegree(f.err)).map((f) => `${f.label}: ${failureText(f.err)}`);
+  if (warnings.length) out.warnings = warnings;
+  return out;
+}
+
+async function consultOne(ctx: TenantContext, caseId: string, number: string, connectionId: string, degree: MniDegree, post: SoapPost) {
+  try {
+    const { c: connection, secret } = await loadConnection(ctx, connectionId, { personal: true });
+    assertConnectionOperation(connection, "consultarProcesso");
+    const mtls = await mtlsFor(ctx, connection.certificateId, "mni:consultarProcesso", caseId);
+    const proc: MniProcesso = parseConsultarProcesso(await post(connection.endpointUrl, buildConsultarProcesso(secret, onlyDigits(number)), mtls, connectionSoapAction(connection, "consultarProcesso")));
+    if (proc.sigilo > 0) throw new ConflictError("O tribunal marca este processo como sigiloso; os movimentos não foram importados.");
+    const open = proc.movimentos.filter((m) => m.sigilo === 0);
+    const skippedSecret = proc.movimentos.length - open.length;
+    const rows = open.map((m) => ({
+      organizationId: ctx.organizationId,
+      caseId,
+      source: "IMPORTED" as const,
+      kind: "MNI_MOVEMENT",
+      title: (m.descricaoLocal ?? (m.codigoNacional ? `Movimento nacional (código ${m.codigoNacional})` : "Movimento processual")).slice(0, 200),
+      description: m.complementos.length ? m.complementos.join("; ") : null,
+      occurredAt: m.at,
+      externalKey: degreeKey(`mni:${connection.jtr}:${m.id ?? `${m.at.toISOString()}:${m.codigoNacional ?? "x"}`}`, degree),
+      createdById: ctx.userId,
+    }));
+    const res = rows.length ? await db.caseEvent.createMany({ data: rows, skipDuplicates: true }) : { count: 0 };
+    await record(connection.id, true, `Processo consultado; ${res.count} movimento(s) novo(s)${skippedSecret ? `; ${skippedSecret} sigiloso(s) não importado(s)` : ""}.`);
+    await audit({ action: "mni.consult_case", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { connectionId: connection.id, total: rows.length, imported: res.count, skippedSecret }, meta: ctx.meta });
+    return { total: rows.length, imported: res.count, classe: proc.classe, orgao: proc.orgao, skippedSecret };
+  } catch (err) {
+    if (!notInDegree(err)) await recordFailure(connectionId, err);
+    else await record(connectionId, false, failureText(err)).catch(() => undefined);
+    throw err;
+  }
 }
 
 
@@ -336,7 +413,8 @@ export const AUTOS_MAX_PER_RUN = 25;
 const AUTOS_BATCH = 5;
 const MIME_EXT: Record<string, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "text/plain": "txt" };
 
-export type ImportAutosResult = { listed: number; imported: number; alreadyKnown: number; skippedSecret: number; skippedUnsupported: number; skippedTooBig: number; remaining: number };
+/** `unavailable` (sem conteúdo) e `communications` (não baixados de propósito) também entram em `skippedUnsupported`. */
+export type ImportAutosResult = { listed: number; imported: number; alreadyKnown: number; skippedSecret: number; skippedUnsupported: number; skippedTooBig: number; remaining: number; unavailable?: number; communications?: number };
 
 function categoryOf(d: MniDocumento): string {
   const t = `${d.tipo ?? ""} ${d.descricao ?? ""}`.toLowerCase();
@@ -346,6 +424,10 @@ function categoryOf(d: MniDocumento): string {
   if (/contrato/.test(t)) return "CONTRATO";
   return "OUTROS";
 }
+
+/** Abrir o teor de intimação/citação pode registrar ciência e iniciar prazo: nunca é baixado automaticamente. */
+export const isCommunicationDoc = (d: { tipo: string | null; descricao: string | null }) =>
+  /\b(intima|cita[cç][aãoõ]|notifica[cç]|expediente|ato de comunica|comunica[cç][aã]o (processual|eletr|de ato))/i.test(`${d.tipo ?? ""} ${d.descricao ?? ""}`);
 
 /**
  * Baixa os documentos (autos) do processo no tribunal via MNI e os arquiva nos Documentos do processo, sem duplicar.
@@ -361,75 +443,136 @@ export async function importAutosMni(ctx: TenantContext, caseId: string, post: S
   const c = await db.case.findFirstOrThrow({ where: { id: caseId, organizationId: ctx.organizationId }, select: { number: true, confidential: true } });
   if (c.confidential) throw new ValidationError("Processos sigilosos não são consultados em serviços externos.");
   if (!c.number) throw new ValidationError("Informe o número CNJ do processo para consultar o tribunal.");
-  const conn = await connectionForCase(ctx, caseId);
-  if (!conn) throw new ConflictError("Nenhuma conexão PJe/MNI ativa para o tribunal deste processo (cadastre em Integrações).");
-  const { c: connection, secret } = await loadConnection(ctx, conn.id, { personal: true });
-  assertConnectionOperation(connection, "consultarProcesso");
-  if (connection.authProfile === "TJPR_SCMPP") throw new ConflictError("SCMPP/TJPR é um serviço de consulta a movimentações públicas; a importação de autos não está habilitada nesse perfil.");
-  const cnj = onlyDigits(c.number);
-  const keyOf = (id: string) => `mni:${connection.system === "pje-mni" ? "" : `${connection.system}:${cnj}:`}${connection.jtr}:doc:${id}`.slice(0, 200);
+  const conns = await connectionsForCase(ctx, caseId);
+  if (!conns.length) throw new ConflictError("Nenhuma conexão PJe/MNI ativa para o tribunal deste processo (cadastre em Integrações).");
   const res: ImportAutosResult = { listed: 0, imported: 0, alreadyKnown: 0, skippedSecret: 0, skippedUnsupported: 0, skippedTooBig: 0, remaining: 0 };
+  let budget = Math.max(1, Math.min(AUTOS_MAX_PER_RUN, Math.floor(limit)));
+  const failures: unknown[] = [];
+  let ok = 0;
+  for (const conn of conns) {
+    try {
+      budget -= await importOne(ctx, caseId, onlyDigits(c.number), conn.id, conn.degree, post, excludedIds, onExcluded, budget, res);
+      ok++;
+    } catch (err) {
+      failures.push(err);
+    }
+  }
+  const err = failures.find((e) => !notInDegree(e)) ?? (ok ? undefined : failures[0]);
+  if (err) {
+    if (err instanceof MniError) throw new ConflictError(err.message);
+    throw err;
+  }
+  return res;
+}
+
+const NO_CONTENT = "O tribunal não retornou o conteúdo de um documento solicitado. Tente novamente.";
+const isBatchProblem = (err: unknown) => err instanceof MniError && (err.message === NO_CONTENT || /grande demais/i.test(err.message));
+
+/** Importa os documentos de um grau, somando em `res`. Devolve quantos itens do limite foram usados. */
+async function importOne(ctx: TenantContext, caseId: string, cnj: string, connectionId: string, degree: MniDegree, post: SoapPost, excludedIds: string[], onExcluded: ((id: string) => void) | undefined, budget: number, res: ImportAutosResult): Promise<number> {
+  let imported = 0;
   try {
+    const { c: connection, secret } = await loadConnection(ctx, connectionId, { personal: true });
+    assertConnectionOperation(connection, "consultarProcesso");
+    if (connection.authProfile === "TJPR_SCMPP") throw new ConflictError("SCMPP/TJPR é um serviço de consulta a movimentações públicas; a importação de autos não está habilitada nesse perfil.");
+    const keyOf = (id: string) => degreeKey(`mni:${connection.system === "pje-mni" ? "" : `${connection.system}:${cnj}:`}${connection.jtr}:doc:${id}`, degree);
+    const excludeKey = (id: string) => (degree === "2g" ? `2g:${id}` : id);
+    const exclude = (id: string) => onExcluded?.(excludeKey(id));
     const mtls = await mtlsFor(ctx, connection.certificateId, "mni:consultarProcesso:autos", caseId);
-    const list = parseConsultarProcesso(await post(connection.endpointUrl, buildConsultarProcesso(secret, cnj, { movimentos: false }), mtls, connectionSoapAction(connection, "consultarProcesso")));
+    const ask = async (documentIds?: string[]) => parseConsultarProcesso(await post(connection.endpointUrl, buildConsultarProcesso(secret, cnj, { movimentos: false, incluirDocumentos: true, documentIds }), mtls, connectionSoapAction(connection, "consultarProcesso")));
+    const list = await ask();
+    if (list.sigilo > 0) throw new ConflictError("O tribunal marca este processo como sigiloso; os documentos não foram baixados.");
     const docs = list.documentos;
-    res.listed = docs.length;
+    res.listed += docs.length;
     const known = new Set((await db.document.findMany({ where: { organizationId: ctx.organizationId, externalKey: { in: docs.map((d) => keyOf(d.id)) } }, select: { externalKey: true } })).map((d) => d.externalKey));
     const todo: MniDocumento[] = [];
     for (const d of docs) {
-      if (excludedIds.includes(d.id)) continue;
+      if (excludedIds.includes(excludeKey(d.id))) continue;
       if (known.has(keyOf(d.id))) res.alreadyKnown++;
-      else if (d.sigilo > 0) { res.skippedSecret++; onExcluded?.(d.id); }
+      else if (d.sigilo > 0) { res.skippedSecret++; exclude(d.id); }
+      else if (isCommunicationDoc(d)) { res.communications = (res.communications ?? 0) + 1; res.skippedUnsupported++; exclude(d.id); }
       else todo.push(d);
     }
-    const now = todo.slice(0, Math.max(1, Math.min(AUTOS_MAX_PER_RUN, Math.floor(limit))));
-    res.remaining = todo.length - now.length;
-    for (let i = 0; i < now.length; i += AUTOS_BATCH) {
-      const batch = now.slice(i, i + AUTOS_BATCH);
-      const got = parseConsultarProcesso(await post(connection.endpointUrl, buildConsultarProcesso(secret, cnj, { movimentos: false, documentIds: batch.map((d) => d.id) }), mtls, connectionSoapAction(connection, "consultarProcesso")));
-      const byId = new Map(got.documentos.map((d) => [d.id, d]));
-      for (const meta of batch) {
-        const d = byId.get(meta.id);
-        if (!d?.content) throw new MniError("O tribunal não retornou o conteúdo de um documento solicitado. Tente novamente.");
-        if (d.sigilo > 0) { res.skippedSecret++; onExcluded?.(meta.id); continue; }
-        if (d.content.length > MAX_DOCUMENT_BYTES) { res.skippedTooBig++; onExcluded?.(meta.id); continue; }
-        const ext = MIME_EXT[(d.mimetype ?? meta.mimetype ?? "").toLowerCase().split(";")[0]!.trim()];
-        if (!ext) { res.skippedUnsupported++; onExcluded?.(meta.id); continue; }
-        const base = sanitizeFileName(`${(meta.descricao ?? meta.tipo ?? "Documento").slice(0, 80)} (${meta.id})`).replace(/\.[a-z0-9]{1,5}$/i, "");
-        let cls: { name: string; mime: string };
-        try {
-          cls = classifyFile(`${base}.${ext}`, d.content);
-        } catch {
-          res.skippedUnsupported++;
-          onExcluded?.(meta.id);
-          continue;
-        }
-        try {
-          await storeNewDocument(ctx, { caseId }, { name: cls.name, mime: cls.mime, buffer: d.content }, {
-            category: categoryOf(meta),
-            description: `Baixado do tribunal (${connection.label}, MNI) — documento nº ${meta.id}${meta.at ? `, de ${brDate(meta.at)}` : ""}.`.slice(0, 1000),
-            source: "UPLOAD",
-            templateId: null,
-            externalKey: keyOf(meta.id),
-          });
-          res.imported++;
-        } catch (e) {
-          if (isUniqueViolation(e)) res.alreadyKnown++;
-          else throw e;
-        }
+    const now = todo.slice(0, Math.max(0, budget));
+    res.remaining += todo.length - now.length;
+
+    const store = async (meta: MniDocumento, d: MniDocumento) => {
+      if (d.sigilo > 0) { res.skippedSecret++; exclude(meta.id); return; }
+      if (d.content!.length > MAX_DOCUMENT_BYTES) { res.skippedTooBig++; exclude(meta.id); return; }
+      const ext = MIME_EXT[(d.mimetype ?? meta.mimetype ?? "").toLowerCase().split(";")[0]!.trim()];
+      if (!ext) { res.skippedUnsupported++; exclude(meta.id); return; }
+      const base = sanitizeFileName(`${(meta.descricao ?? meta.tipo ?? "Documento").slice(0, 80)} (${meta.id})`).replace(/\.[a-z0-9]{1,5}$/i, "");
+      let cls: { name: string; mime: string };
+      try {
+        cls = classifyFile(`${base}.${ext}`, d.content!);
+      } catch {
+        res.skippedUnsupported++;
+        exclude(meta.id);
+        return;
       }
+      try {
+        await storeNewDocument(ctx, { caseId }, { name: cls.name, mime: cls.mime, buffer: d.content! }, {
+          category: categoryOf(meta),
+          description: `Baixado do tribunal (${connection.label}, MNI) — documento nº ${meta.id}${meta.at ? `, de ${brDate(meta.at)}` : ""}.`.slice(0, 1000),
+          source: "UPLOAD",
+          templateId: null,
+          externalKey: keyOf(meta.id),
+        });
+        res.imported++;
+        imported++;
+      } catch (e) {
+        if (isUniqueViolation(e)) res.alreadyKnown++;
+        else throw e;
+      }
+    };
+
+    // Lote que falha (resposta grande demais ou sem conteúdo) é dividido até isolar o documento; os demais seguem.
+    const broken: { meta: MniDocumento; err: MniError }[] = [];
+    let delivered = 0;
+    const fetchBatch = async (batch: MniDocumento[]): Promise<void> => {
+      let pending = batch;
+      let problem: MniError | null = null;
+      try {
+        const byId = new Map((await ask(batch.map((d) => d.id))).documentos.map((d) => [d.id, d]));
+        pending = [];
+        for (const meta of batch) {
+          const d = byId.get(meta.id);
+          if (d?.content) { delivered++; await store(meta, d); }
+          else pending.push(meta);
+        }
+        if (pending.length) problem = new MniError(NO_CONTENT);
+      } catch (e) {
+        if (!isBatchProblem(e)) throw e;
+        problem = e as MniError;
+      }
+      if (!problem) return;
+      if (batch.length === 1) { broken.push({ meta: batch[0]!, err: problem }); return; }
+      const half = Math.ceil(pending.length / 2);
+      await fetchBatch(pending.slice(0, half));
+      if (pending.length > half) await fetchBatch(pending.slice(half));
+    };
+    for (let i = 0; i < now.length; i += AUTOS_BATCH) await fetchBatch(now.slice(i, i + AUTOS_BATCH));
+
+    // nada veio e não há mais nada a tentar: é falha, não "concluído"
+    if (broken.length && !delivered && now.length === todo.length && broken.every((b) => b.err.message === NO_CONTENT)) throw broken[0]!.err;
+    let unavailable = 0;
+    for (const { meta, err } of broken) {
+      if (/grande demais/i.test(err.message)) res.skippedTooBig++;
+      else { unavailable++; res.skippedUnsupported++; }
+      exclude(meta.id);
     }
+    if (unavailable) res.unavailable = (res.unavailable ?? 0) + unavailable;
+
+    if (unavailable) await record(connection.id, false, `Autos incompletos: ${unavailable} documento(s) sem conteúdo no tribunal; ${imported} importado(s).`);
+    else if (!docs.length) await record(connection.id, false, "O tribunal não listou nenhum documento deste processo. Confira no sistema do tribunal.");
+    else await record(connection.id, true, `Autos: ${imported} documento(s) novo(s) de ${docs.length}.`);
+    await audit({ action: "mni.import_autos", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { connectionId: connection.id, ...res }, meta: ctx.meta });
+    return now.length;
   } catch (err) {
-    await audit({ action: "mni.import_autos_failed", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { connectionId: connection.id, imported: res.imported }, meta: ctx.meta });
-    if (err instanceof MniError) {
-      await record(connection.id, false, err.message);
-      throw new ConflictError(err.message);
-    }
+    await audit({ action: "mni.import_autos_failed", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { connectionId, imported }, meta: ctx.meta });
+    await recordFailure(connectionId, err);
     throw err;
   }
-  await record(connection.id, true, `Autos: ${res.imported} documento(s) novo(s) de ${res.listed}.`);
-  await audit({ action: "mni.import_autos", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, metadata: { connectionId: connection.id, ...res }, meta: ctx.meta });
-  return res;
 }
 
 /**
@@ -454,11 +597,13 @@ export async function runMniAll(opts: { post?: SoapPost } = {}) {
         continue;
       }
       const r = await syncAvisos(ctx, cn.id, opts.post);
-      out.ok++;
+      if (r.unidentified) out.failed++;
+      else out.ok++;
       out.imported += r.imported;
     } catch (e) {
       out.failed++;
-      if (!(e instanceof ConflictError)) await record(cn.id, false, "Falha inesperada na sincronização automática.").catch(() => undefined);
+      // syncAvisos já registra a falha; isto cobre erro antes dele (ex.: contexto de quem criou)
+      if (!(e instanceof ConflictError)) await recordFailure(cn.id, e);
     }
   }
   return out;
@@ -483,6 +628,7 @@ export async function inspectConnectionContract(ctx: TenantContext, id: string, 
       });
       throw new ConflictError(e.message);
     }
+    await recordFailure(c.id, e, "Verificação WSDL: ");
     throw e;
   }
   await db.$transaction(async tx => {

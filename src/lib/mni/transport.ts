@@ -6,6 +6,7 @@ import tls from "node:tls";
 import fs from "node:fs";
 import { MniError } from "./xml";
 import { mniHttpError, mniNetworkError } from "./transport-errors";
+import { decodeSoapBody } from "./mtom";
 
 const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
 const TIMEOUT_MS = 60_000;
@@ -75,10 +76,11 @@ export function fetchWsdl(endpoint: string, mtls?: Mtls, direct = false): Promis
   return requestXml(u.href, null, mtls);
 }
 function requestXml(endpoint: string, xml: string | null, mtls?: Mtls, soapAction = ""): Promise<string> {
-  if (soapAction.length > 500 || /[\x00-\x20\x7f"\\]/.test(soapAction)) return Promise.reject(new MniError("SOAPAction inválido."));
+  if (soapAction.length > 500 || /[\x00-\x20\x7f"\\]/.test(soapAction)) return Promise.reject(new MniError("SOAPAction inválido.", { notFiled: true }));
   const url = assertEndpointUrl(endpoint);
   const isHttps = url.protocol === "https:";
   return new Promise((resolve, reject) => {
+    let connected = false; // só depois da conexão (e do TLS) o pedido pode ter chegado ao tribunal
     const body = Buffer.from(xml ?? "", "utf8");
     const opts: https.RequestOptions = {
       method: xml === null ? "GET" : "POST",
@@ -102,17 +104,26 @@ function requestXml(endpoint: string, xml: string | null, mtls?: Mtls, soapActio
         chunks.push(c);
       });
       res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
+        let text: string;
+        try {
+          text = decodeSoapBody(res.headers["content-type"], Buffer.concat(chunks));
+        } catch (e) {
+          return reject(e);
+        }
         const status = res.statusCode ?? 0;
         // SOAP Fault chega como HTTP 500 com corpo XML: deixamos o parser mostrar a mensagem
         if (status >= 200 && status < 300) return resolve(text);
         if (status === 500 && text.includes("Fault")) return resolve(text);
-        reject(new MniError(mniHttpError(status, text)));
+        reject(new MniError(mniHttpError(status, text), { notFiled: status === 401 || status === 403 }));
       });
       res.on("error", e => reject(new MniError(mniNetworkError(e))));
     });
     req.on("timeout", () => req.destroy(new MniError("O tribunal demorou demais para responder.")));
-    req.on("error", (e) => reject(e instanceof MniError ? e : new MniError(mniNetworkError(e))));
+    req.on("socket", (socket) => {
+      if (req.reusedSocket) connected = true;
+      else socket.once(isHttps ? "secureConnect" : "connect", () => { connected = true; });
+    });
+    req.on("error", (e) => reject(new MniError(e instanceof MniError ? e.message : mniNetworkError(e), { notFiled: !connected })));
     req.end(body);
   });
 }

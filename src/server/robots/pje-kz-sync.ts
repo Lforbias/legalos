@@ -76,9 +76,21 @@ export type KzAcervoSummary = {
   painelUserId: number;
   mode: "full" | "check";
   message: string;
+  /** "partial"/"failed": a rodada não pode contar como sucesso (não avançar lastSyncAt). */
+  status?: "ok" | "partial" | "failed";
+  /** true só quando "Meus Expedientes" foi lido por inteiro e gravado (único caso em que lastNoticesAt avança). */
+  noticesComplete?: boolean;
+  /** Motivos da rodada parcial ou com falha. */
+  problems?: string[];
+  /** Documentos que falharam agora (tentados de novo) e os que não entram (acima do limite ou formato). */
+  failedDocuments?: number;
+  refusedDocuments?: number;
 };
 
-type DocState = { status: "saved" | "failed" | "blocked"; fileName?: string; mediaType?: string; sizeBytes?: number; sha256?: string; lastError?: string | null };
+/** Depois disto o documento que o PJe não entrega é dado como recusado (não prende a rodada como parcial para sempre). */
+const MAX_DOC_ATTEMPTS = 5;
+
+type DocState = { status: "saved" | "failed" | "blocked" | "retry"; attempts?: number; fileName?: string; mediaType?: string; sizeBytes?: number; sha256?: string; lastError?: string | null };
 type SyncState = { documents?: Record<string, DocState>; lastSyncAt?: string; kzId?: number };
 
 async function loadState(organizationId: string, caseId: string, target: string): Promise<SyncState> {
@@ -108,6 +120,19 @@ export function kzFileExtension(bytes: Buffer, contentType: string): string | nu
 function docFileBase(item: KzTimelineItem): string {
   const base = (item.titulo || item.tipo || `Documento ${item.id}`).replace(/[\\/:*?"<>|\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
   return `${base} (${item.id})`;
+}
+
+/**
+ * Página de erro ou de login entregue no lugar do documento (só se olha o que veio como HTML). As frases só valem em
+ * páginas curtas: uma ata pode falar em "sessão encerrada" ou "erro material" sem ser tela de erro.
+ */
+export function kzLooksLikeErrorPage(bytes: Buffer): boolean {
+  const sample = bytes.subarray(0, 200_000).toString("utf8");
+  if (/<input\b[^>]*type\s*=\s*["']?password/i.test(sample)) return true;
+  const title = sample.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
+  if (/^(erro(?![a-zà-ú]| material)|error\b|login\b|acesso negado|403\b|404\b|50\d\b)/i.test(title)) return true;
+  const text = sample.replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return text.length < 600 && /access denied|request rejected|sess[aã]o (expirada|expirou|encerrada)|acesso negado|erro (inesperado|interno)|service unavailable|bad gateway/i.test(text);
 }
 
 const PARTY_ROLE: Record<string, "PLAINTIFF" | "DEFENDANT" | "THIRD_PARTY"> = { ATIVO: "PLAINTIFF", PASSIVO: "DEFENDANT" };
@@ -149,6 +174,8 @@ export function buildKzContract(args: {
       documents.push({ externalId: docId, eventExternalId: docId, label: (item.tipo ?? null)?.slice(0, 300) ?? null, fileName: meta.fileName, mediaType: meta.mediaType, sizeBytes: meta.sizeBytes, sha256: meta.sha256, retrievalStatus: "downloaded", error: null });
     } else if (block === "SIGILOSO") {
       documents.push({ externalId: docId, eventExternalId: docId, label: item.tipo ?? null, fileName: `${docFileBase(item)}.pdf`, mediaType: null, sizeBytes: null, sha256: null, retrievalStatus: "not_available", error: { code: "SIGILOSO", message: "Documento sigiloso no PJe: o LegalOS não o baixa." } });
+    } else if (block === "EXPEDIENTE_INCERTO") {
+      documents.push({ externalId: docId, eventExternalId: docId, label: item.tipo ?? null, fileName: `${docFileBase(item)}.pdf`, mediaType: null, sizeBytes: null, sha256: null, retrievalStatus: "pending", error: { code: "EXPEDIENTE_INCERTO", message: "O PJe não informou se este documento é de intimação em aberto. Na dúvida, o LegalOS não o abre, para não registrar ciência. Confira pelo PJe." } });
     } else if (block === "EXPEDIENTE_ABERTO") {
       documents.push({ externalId: docId, eventExternalId: docId, label: item.tipo ?? null, fileName: `${docFileBase(item)}.pdf`, mediaType: null, sizeBytes: null, sha256: null, retrievalStatus: "pending", error: { code: "EXPEDIENTE_ABERTO", message: "Intimação em aberto: o LegalOS não abre o documento para não registrar ciência. Tome ciência pelo PJe; ele será baixado na próxima sincronização." } });
     } else if (fail ?? (saved?.status === "failed" ? saved.lastError : null)) {
@@ -283,6 +310,8 @@ async function enrichCase(organizationId: string, caseId: string, courtCode: str
 /** Sincroniza UM processo: ficha, partes, movimentações e um lote de documentos. */
 async function syncOneCase(args: {
   client: KzClient; ctx: TenantContext; organizationId: string; target: PjeTarget; caseId: string; kzId: number; number: string; jobId: string; deadline: number;
+  /** O painel ainda responde? Distingue "403 só deste processo/documento" de "a sessão caiu". */
+  sessionAlive: () => Promise<boolean>;
 }) {
   const { client, ctx, organizationId, target, caseId, kzId, number, jobId } = args;
   const courtCode = kzCourtCode(target.key);
@@ -304,6 +333,14 @@ async function syncOneCase(args: {
     .filter((t) => { const s = state.documents![`${degreeKey}:doc:${t.id}`]; return !s || (s.status !== "saved" && s.status !== "failed"); })
     .sort((a, b) => (kzDate(b.data)?.getTime() ?? 0) - (kzDate(a.data)?.getTime() ?? 0))
     .slice(0, DOCS_PER_CASE);
+  /** Falha que se repete no mesmo documento: conta e, no limite, desiste. Queda do servidor (5xx/rede) não conta. */
+  const countFailure = (docId: string, msg: string) => {
+    const attempts = (state.documents![docId]?.attempts ?? 0) + 1;
+    const gaveUp = attempts >= MAX_DOC_ATTEMPTS;
+    const lastError = gaveUp ? `Não baixado após ${attempts} tentativas: confira pelo PJe.` : msg;
+    failed.set(docId, lastError);
+    state.documents![docId] = { status: gaveUp ? "failed" : "retry", attempts, lastError };
+  };
   for (const item of candidates) {
     if (Date.now() > args.deadline) break;
     const docId = `${degreeKey}:doc:${item.id}`;
@@ -312,8 +349,14 @@ async function syncOneCase(args: {
       if (!r.ok) {
         // Acima do limite é definitivo; falha HTTP fica para a próxima execução (não grava no ponto de sincronização).
         const msg = r.reason === "TOO_LARGE" ? "Arquivo acima do limite de 8 MB do LegalOS." : `O PJe não entregou o arquivo (${r.detail}); nova tentativa na próxima sincronização.`;
+        if (r.reason !== "TOO_LARGE" && /HTTP (403|404|410)/.test(r.detail)) { countFailure(docId, msg); continue; }
         failed.set(docId, msg);
         if (r.reason === "TOO_LARGE") state.documents[docId] = { status: "failed", lastError: msg };
+        continue;
+      }
+      // Erro devolvido com "200": não vira documento e não é definitivo.
+      if (!r.bytes.length || r.contentType.includes("json") || (kzFileExtension(r.bytes, r.contentType) === "html" && kzLooksLikeErrorPage(r.bytes))) {
+        countFailure(docId, "O PJe devolveu um erro no lugar do arquivo; nova tentativa na próxima sincronização.");
         continue;
       }
       const ext = kzFileExtension(r.bytes, r.contentType);
@@ -323,9 +366,12 @@ async function syncOneCase(args: {
       downloaded.set(docId, meta);
       bytesById.set(docId, r.bytes);
     } catch (error) {
-      if (error instanceof KzApiError) throw error; // sessão caiu: interrompe o lote
+      // Sessão caída interrompe o lote; recusa (403) de um documento só, com o painel respondendo, não.
+      if (error instanceof KzApiError && !(error.status === 403 && await args.sessionAlive())) throw error;
       const msg = (error instanceof Error ? error.message : "Falha ao baixar.").slice(0, 300);
-      failed.set(docId, `${msg} Nova tentativa na próxima sincronização.`);
+      const retry = `${msg} Nova tentativa na próxima sincronização.`;
+      if (error instanceof KzApiError && error.status === 403) countFailure(docId, retry);
+      else failed.set(docId, retry);
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -333,6 +379,7 @@ async function syncOneCase(args: {
   const contract = buildKzContract({ courtCode, degree: target.key.endsWith("2g") ? "2º grau" : "1º grau", idPrefix: degreeKey, syncId: `robot_${jobId}_${caseId}`, startedAt, number, processo, timeline, state, downloaded, failed });
   const receipt = await ingestCourtSync(ctx, caseId, contract);
   let saved = 0;
+  let saveFailed = 0;
   for (const [docId, bytes] of bytesById) {
     try {
       await ingestCourtDocument(ctx, receipt.id, docId, bytes);
@@ -342,14 +389,17 @@ async function syncOneCase(args: {
     } catch (error) {
       // Ex.: espaço do plano esgotado. Não marca como definitivo: tenta de novo na próxima execução.
       delete state.documents[docId];
+      saveFailed += 1;
       logger.warn("robot.pje_kz_document_failed", { jobId, error: sanitizeError(error) });
     }
   }
   state.lastSyncAt = new Date().toISOString();
   await saveState(organizationId, caseId, target.key, state);
   const pending = contract.documents.filter((d) => d.retrievalStatus === "pending" && d.error?.code !== "EXPEDIENTE_ABERTO").length;
-  const blocked = contract.documents.filter((d) => d.error?.code === "EXPEDIENTE_ABERTO").length;
-  return { insertedEvents: receipt.insertedEvents, saved, pending, blocked, enriched, events: contract.events.length };
+  const blocked = contract.documents.filter((d) => d.error?.code === "EXPEDIENTE_ABERTO" || d.error?.code === "EXPEDIENTE_INCERTO").length;
+  const refused = contract.documents.filter((d) => d.retrievalStatus === "failed" && state.documents![d.externalId]?.status === "failed").length;
+  const failedNow = saveFailed + [...failed.keys()].filter((id) => state.documents![id]?.status !== "failed").length;
+  return { insertedEvents: receipt.insertedEvents, saved, pending: pending - contract.documents.filter((d) => d.error?.code === "EXPEDIENTE_INCERTO").length, blocked, failedNow, refused, enriched, events: contract.events.length };
 }
 
 /**
@@ -359,14 +409,12 @@ async function syncOneCase(args: {
 async function recordNotices(args: { access: { organizationId: string; userId: string; target: string }; courtCode: string; rows: KzPainelRow[] }): Promise<number> {
   const rows = args.rows.filter((r) => r.idProcessoParteExpediente && isValidCnj(r.numeroProcesso));
   if (!rows.length) return 0;
-  const byDigits = new Map(rows.map((r) => [digits(r.numeroProcesso), r]));
+  const byDigits = new Map(rows.map((r) => [digits(r.numeroProcesso), r])); // só para listar os números
   const cases = await db.$queryRaw<{ id: string; digits: string }[]>`
     SELECT id, regexp_replace(number, '\\D', '', 'g') AS digits FROM cases
     WHERE organization_id = ${args.access.organizationId}::uuid AND deleted_at IS NULL AND number IS NOT NULL AND regexp_replace(number, '\\D', '', 'g') = ANY(${[...byDigits.keys()]}::text[])`;
   const fmt = (v?: string | null) => { const d = kzDate(v); return d ? d.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }) : null; };
-  const data = cases.flatMap((c) => {
-    const r = byDigits.get(c.digits);
-    if (!r) return [];
+  const data = cases.flatMap((c) => rows.filter((r) => digits(r.numeroProcesso) === c.digits).map((r) => {
     const prazo = fmt(r.dataPrazoLegalParte);
     const ciencia = fmt(r.dataCienciaParte);
     const description = [
@@ -376,14 +424,20 @@ async function recordNotices(args: { access: { organizationId: string; userId: s
       prazo ? `Prazo até ${prazo}${r.prazoVencido ? " (vencido)" : ""}.` : null,
       r.pendenteResposta ? "Aguarda resposta." : null,
     ].filter(Boolean).join(" ");
-    return [{
+    return {
       organizationId: args.access.organizationId, caseId: c.id, source: "IMPORTED" as const, kind: "COURT_NOTICE",
       title: `Intimação no PJe ${args.courtCode}`, description, occurredAt: kzDate(r.dataCriacaoExpediente) ?? new Date(),
       externalKey: `pje-exp:${args.access.target}:${r.idProcessoParteExpediente}`, createdById: args.access.userId,
-    }];
-  });
+    };
+  }));
   if (!data.length) return 0;
   const res = await db.caseEvent.createMany({ data, skipDuplicates: true });
+  // Ciência ou prazo que surgiram depois da primeira leitura atualizam o andamento já gravado.
+  if (res.count < data.length) {
+    for (const d of data) {
+      await db.caseEvent.updateMany({ where: { organizationId: d.organizationId, caseId: d.caseId, externalKey: d.externalKey, NOT: { description: d.description } }, data: { description: d.description } });
+    }
+  }
   return res.count;
 }
 
@@ -395,12 +449,12 @@ const kzYmd = (v?: string | null) => { const d = kzDate(v); return d ? d.toLocal
  * (mesma porta de entrada, idempotente por `pje:<tribunal>:<expediente>`). Entra mesmo sem processo cadastrado — o
  * vínculo pelo número CNJ é automático quando o processo existe. Nunca abre o documento (não registra ciência).
  */
-export async function inboxPjeNotices(args: { ctx: TenantContext; target: string; courtCode: string; rows: KzPainelRow[] }): Promise<number> {
+export async function inboxPjeNotices(args: { ctx: TenantContext; target: string; courtCode: string; rows: KzPainelRow[]; onFailure?: () => void }): Promise<number> {
   const fmt = (v?: string | null) => { const d = kzDate(v); return d ? d.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }) : null; };
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
   let created = 0;
   for (const r of args.rows) {
-    if (!r.idProcessoParteExpediente) continue;
+    if (!r.idProcessoParteExpediente) { args.onFailure?.(); continue; }
     const cnj = isValidCnj(r.numeroProcesso) ? formatCnj(r.numeroProcesso) : null;
     const prazo = fmt(r.dataPrazoLegalParte);
     const ciencia = fmt(r.dataCienciaParte);
@@ -422,6 +476,7 @@ export async function inboxPjeNotices(args: { ctx: TenantContext; target: string
       }, { receivedOn: today, header: `Intimação no PJe ${args.courtCode} (painel "Meus Expedientes" do advogado), capturada pelo robô.\n\n` });
       if (out.outcome === "CREATED") created++;
     } catch (error) {
+      args.onFailure?.();
       logger.warn("pje.notice_inbox_failed", { target: args.target, error: sanitizeError(error) });
     }
   }
@@ -455,20 +510,68 @@ export async function syncPjeKzAcervo(opts: {
   await onProgress(mode === "check" ? "Checagem rápida pela sessão guardada (sem navegador, somente leitura)." : "Lendo o painel do advogado no PJe (somente leitura).");
   const userId = opts.http?.painelUserId ?? await kzPainelUserId(page!, target.origin, { slowNetwork: opts.slowNetwork });
   const empty = { rows: [] as KzPainelRow[], total: 0, complete: true };
-  const [acervo, arquivados, expedientes] = await Promise.all([
-    kzListPainel(client, userId, KZ_PAINEL.ACERVO),
-    mode === "check" ? Promise.resolve(empty) : kzListPainel(client, userId, KZ_PAINEL.ARQUIVADOS),
-    kzListPainel(client, userId, KZ_PAINEL.EXPEDIENTES, 5).catch((error) => { if (error instanceof KzApiError && (error.status === 401 || error.status === 403)) throw error; return empty; }),
-  ]);
-  const rows = [...acervo.rows.map((r) => ({ ...r, archived: false })), ...arquivados.rows.map((r) => ({ ...r, archived: true }))];
-  const unique = [...new Map(rows.map((r) => [digits(r.numeroProcesso), r])).values()];
-  await onProgress(mode === "check" ? `Painel lido: ${acervo.rows.length} no acervo e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".` : `Painel lido: ${acervo.rows.length} no acervo, ${arquivados.rows.length} arquivado(s) e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".`, "SUCCESS");
+  const problems: string[] = [];
+  const reason = (error: unknown) => (error instanceof Error ? error.message : "erro").replace(/[\r\n]+/g, " ").slice(0, 160);
+  const isAuth = (error: unknown) => error instanceof KzApiError && (error.status === 401 || error.status === 403);
 
-  const { linked, imported, alreadyPresent, discarded } = await importAcervo({ access, courtCode, rows: unique });
-  await recordNotices({ access, courtCode, rows: expedientes.rows });
-  const newNotices = await inboxPjeNotices({ ctx, target: access.target, courtCode, rows: expedientes.rows });
+  // 1) Intimações primeiro e isoladas: uma falha no acervo não pode impedir a captura, e vice-versa.
+  let expedientes = empty;
+  let expedientesError: unknown = null;
+  try {
+    expedientes = await kzListPainel(client, userId, KZ_PAINEL.EXPEDIENTES);
+  } catch (error) {
+    expedientesError = error;
+    logger.warn("robot.pje_kz_notices_failed", { jobId, error: sanitizeError(error) });
+  }
+
+  // 2) Acervo.
+  let acervo = empty;
+  let arquivados = empty;
+  let acervoError: unknown = null;
+  let unique: (KzPainelRow & { archived: boolean })[] = [];
+  let linked: { caseId: string; row: KzPainelRow & { archived: boolean } }[] = [];
+  let imported = 0;
+  let alreadyPresent = 0;
+  let discarded = 0;
+  try {
+    [acervo, arquivados] = await Promise.all([
+      kzListPainel(client, userId, KZ_PAINEL.ACERVO),
+      mode === "check" ? Promise.resolve(empty) : kzListPainel(client, userId, KZ_PAINEL.ARQUIVADOS),
+    ]);
+    const rows = [...acervo.rows.map((r) => ({ ...r, archived: false })), ...arquivados.rows.map((r) => ({ ...r, archived: true }))];
+    unique = [...new Map(rows.map((r) => [digits(r.numeroProcesso), r])).values()];
+    ({ linked, imported, alreadyPresent, discarded } = await importAcervo({ access, courtCode, rows: unique }));
+  } catch (error) {
+    acervoError = error;
+    logger.warn("robot.pje_kz_portfolio_failed", { jobId, error: sanitizeError(error) });
+  }
+
+  // 3) Grava as intimações (depois do acervo só para vincular aos processos recém-criados).
+  let noticesComplete = !expedientesError && expedientes.complete;
+  let noticeFailures = 0;
+  let newNotices = 0;
+  try {
+    await recordNotices({ access, courtCode, rows: expedientes.rows });
+  } catch (error) {
+    noticeFailures += 1;
+    logger.warn("robot.pje_kz_notice_events_failed", { jobId, error: sanitizeError(error) });
+  }
+  newNotices = await inboxPjeNotices({ ctx, target: access.target, courtCode, rows: expedientes.rows, onFailure: () => { noticeFailures += 1; } });
+  if (noticeFailures) noticesComplete = false;
+  if (expedientesError) problems.push(`Não foi possível ler as intimações ("Meus Expedientes"): ${reason(expedientesError)}`);
+  else if (!expedientes.complete) problems.push(`Lista de intimações incompleta (${expedientes.rows.length} de ${expedientes.total}).`);
+  if (noticeFailures) problems.push(`${noticeFailures} intimação(ões) não puderam ser gravadas.`);
   if (newNotices) await onProgress(`${newNotices} intimação(ões) nova(s) em Publicações (lidas da lista; nenhum documento aberto).`, "SUCCESS");
-  await onProgress(`Acervo no LegalOS: ${imported} processo(s) novo(s) criado(s), ${alreadyPresent} já existente(s) vinculado(s)${discarded ? `, ${discarded} com número inválido ignorado(s)` : ""}.`, "SUCCESS");
+
+  // Sessão recusada: as intimações lidas já foram gravadas; o robô refaz o login.
+  if (isAuth(acervoError)) throw acervoError;
+  if (acervoError) {
+    problems.push(`A leitura do acervo falhou: ${reason(acervoError)}`);
+  } else {
+    await onProgress(mode === "check" ? `Painel lido: ${acervo.rows.length} no acervo e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".` : `Painel lido: ${acervo.rows.length} no acervo, ${arquivados.rows.length} arquivado(s) e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".`, "SUCCESS");
+    await onProgress(`Acervo no LegalOS: ${imported} processo(s) novo(s) criado(s), ${alreadyPresent} já existente(s) vinculado(s)${discarded ? `, ${discarded} com número inválido ignorado(s)` : ""}.`, "SUCCESS");
+    if (!acervo.complete || !arquivados.complete) problems.push("A lista de processos do painel veio incompleta.");
+  }
 
   // Ordem: primeiro os nunca sincronizados, depois os mais antigos; ativos antes dos arquivados.
   const lastSync = new Map<string, number>();
@@ -479,20 +582,27 @@ export async function syncPjeKzAcervo(opts: {
   const due = mode === "check" ? linked.filter((l) => !l.row.archived && Date.now() - (lastSync.get(l.caseId) ?? 0) >= CHECK_TIMELINE_MS) : linked;
   const queue = [...due].sort((a, b) => Number(a.row.archived) - Number(b.row.archived) || (lastSync.get(a.caseId) ?? 0) - (lastSync.get(b.caseId) ?? 0));
 
-  const totals = { synced: 0, failed: 0, events: 0, docs: 0, pending: 0, blocked: 0 };
+  const totals = { synced: 0, failed: 0, events: 0, docs: 0, pending: 0, blocked: 0, docsFailed: 0, refused: 0 };
+  const sessionAlive = () => kzListPainel(client, userId, KZ_PAINEL.ACERVO, 1).then(() => true, () => false);
   let left = queue.length;
   // resultado por processo: o painel de vinculação mostra o motivo de cada falha do PJe
   const caseResults: Record<string, { ok: boolean; message: string; at: string }> = {};
   for (const { caseId, row } of queue) {
     if (Date.now() > deadline) break;
     try {
-      const r = await syncOneCase({ client, ctx, organizationId: access.organizationId, target, caseId, kzId: row.id, number: row.numeroProcesso, jobId, deadline });
+      const r = await syncOneCase({ client, ctx, organizationId: access.organizationId, target, caseId, kzId: row.id, number: row.numeroProcesso, jobId, deadline, sessionAlive });
       caseResults[caseId] = { ok: true, message: "", at: new Date().toISOString() };
-      totals.synced += 1; totals.events += r.insertedEvents; totals.docs += r.saved; totals.pending += r.pending; totals.blocked += r.blocked;
-      await onProgress(`${row.numeroProcesso}: ${r.insertedEvents} movimentação(ões) nova(s), ${r.saved} documento(s) salvo(s)${r.pending ? `, ${r.pending} na fila` : ""}${r.blocked ? `, ${r.blocked} de intimação em aberto (não aberto)` : ""}${r.enriched.length ? `; ficha completada (${r.enriched.join(", ")})` : ""}.`, "SUCCESS");
+      totals.synced += 1; totals.events += r.insertedEvents; totals.docs += r.saved; totals.pending += r.pending; totals.blocked += r.blocked; totals.docsFailed += r.failedNow; totals.refused += r.refused;
+      await onProgress(`${row.numeroProcesso}: ${r.insertedEvents} movimentação(ões) nova(s), ${r.saved} documento(s) salvo(s)${r.pending ? `, ${r.pending} na fila` : ""}${r.blocked ? `, ${r.blocked} de intimação em aberto ou em dúvida (não aberto)` : ""}${r.failedNow ? `, ${r.failedNow} com falha` : ""}${r.enriched.length ? `; ficha completada (${r.enriched.join(", ")})` : ""}.`, "SUCCESS");
     } catch (error) {
-      if (error instanceof KzApiError && (error.status === 401 || error.status === 403)) {
+      // 403 com o painel ainda respondendo é recusa só deste processo: marca e segue (senão o login se repete sem fim).
+      const caseForbidden = error instanceof KzApiError && error.status === 403 && await sessionAlive();
+      if (caseForbidden) {
+        // vai para o fim da fila para não ocupar a frente de todas as rodadas
+        await saveState(access.organizationId, caseId, target.key, await loadState(access.organizationId, caseId, target.key)).catch(() => undefined);
+      } else if (isAuth(error)) {
         if (mode === "check") throw error; // sessão guardada não vale mais: o robô refaz o login com navegador
+        problems.push("O PJe encerrou a sessão no meio da sincronização.");
         await onProgress("O PJe encerrou a sessão no meio da sincronização; o restante continua na próxima execução.", "WARN");
         break;
       }
@@ -505,24 +615,27 @@ export async function syncPjeKzAcervo(opts: {
     await opts.heartbeat?.();
   }
   const casesLeft = left;
-  if (mode === "check") {
-    const msg = `Checagem ${courtCode}/PJe: ${acervo.rows.length} processo(s) ativo(s), ${totals.synced} conferido(s) agora; ${totals.events} movimentação(ões), ${totals.docs} documento(s) e ${newNotices} intimação(ões) novas.`
-      + (imported ? ` ${imported} processo(s) novo(s) no acervo.` : "")
-      + (totals.blocked ? ` ${totals.blocked} documento(s) de intimação em aberto aguardam ciência no PJe.` : "");
-    return {
-      total: unique.length, active: acervo.rows.length, archived: 0, listComplete: acervo.complete, imported, linked: alreadyPresent,
-      casesSynced: totals.synced, casesFailed: totals.failed, casesLeft, newEvents: totals.events, newDocuments: totals.docs,
-      pendingDocuments: totals.pending, blockedDocuments: totals.blocked, notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, caseResults, message: msg.slice(0, 600),
-    };
-  }
-  const message = `Acervo ${courtCode}/PJe: ${unique.length} processo(s) (${acervo.rows.length} ativos, ${arquivados.rows.length} arquivados); ${imported} novo(s), ${alreadyPresent} vinculado(s). `
-    + `${totals.synced} sincronizado(s) agora: ${totals.events} movimentação(ões) e ${totals.docs} documento(s) novos.`
-    + (casesLeft || totals.pending ? ` Continua automaticamente: ${casesLeft} processo(s) e ${totals.pending} documento(s) na fila.` : " Tudo em dia.")
-    + (totals.blocked ? ` ${totals.blocked} documento(s) de intimação em aberto aguardam ciência no PJe.` : "");
-  return {
-    total: unique.length, active: acervo.rows.length, archived: arquivados.rows.length, listComplete: acervo.complete && arquivados.complete,
-    imported, linked: alreadyPresent, casesSynced: totals.synced, casesFailed: totals.failed, casesLeft,
-    newEvents: totals.events, newDocuments: totals.docs, pendingDocuments: totals.pending, blockedDocuments: totals.blocked,
-    notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, caseResults, message: message.slice(0, 600),
+  if (totals.failed) problems.push(`${totals.failed} processo(s) não puderam ser sincronizados.`);
+  if (totals.docsFailed) problems.push(`${totals.docsFailed} documento(s) falharam e serão tentados de novo.`);
+  const status: "ok" | "partial" | "failed" = acervoError || (totals.failed > 0 && totals.synced === 0) ? "failed" : problems.length ? "partial" : "ok";
+  const problemText = problems.length ? ` Atenção (${status === "failed" ? "falhou" : "parcial"}): ${problems.join(" ")}` : "";
+  const extra = (totals.blocked ? ` ${totals.blocked} documento(s) de intimação em aberto ou em dúvida aguardam ciência/conferência no PJe.` : "")
+    + (totals.refused ? ` ${totals.refused} documento(s) não entram no LegalOS (acima de 8 MB, formato não aceito ou não entregues pelo PJe).` : "");
+  const counts = {
+    total: unique.length, active: acervo.rows.length, imported, linked: alreadyPresent,
+    casesSynced: totals.synced, casesFailed: totals.failed, casesLeft, newEvents: totals.events, newDocuments: totals.docs,
+    pendingDocuments: totals.pending, blockedDocuments: totals.blocked, notices: expedientes.rows.length, newNotices, painelUserId: userId, mode, caseResults,
+    status, noticesComplete, problems, failedDocuments: totals.docsFailed, refusedDocuments: totals.refused,
   };
+  // Os problemas vêm antes do resumo para não sumirem no corte do tamanho.
+  if (mode === "check") {
+    const msg = `Checagem ${courtCode}/PJe:${problemText} ${acervo.rows.length} processo(s) ativo(s), ${totals.synced} conferido(s) agora; ${totals.events} movimentação(ões), ${totals.docs} documento(s) e ${newNotices} intimação(ões) novas.`
+      + (imported ? ` ${imported} processo(s) novo(s) no acervo.` : "") + extra;
+    return { ...counts, archived: 0, listComplete: !acervoError && acervo.complete, message: msg.slice(0, 600) };
+  }
+  const message = `Acervo ${courtCode}/PJe:${problemText} ${unique.length} processo(s) (${acervo.rows.length} ativos, ${arquivados.rows.length} arquivados); ${imported} novo(s), ${alreadyPresent} vinculado(s). `
+    + `${totals.synced} sincronizado(s) agora: ${totals.events} movimentação(ões) e ${totals.docs} documento(s) novos.`
+    + (casesLeft || totals.pending ? ` Continua automaticamente: ${casesLeft} processo(s) e ${totals.pending} documento(s) na fila.` : status === "ok" && !totals.refused ? " Tudo em dia." : "")
+    + extra;
+  return { ...counts, archived: arquivados.rows.length, listComplete: !acervoError && acervo.complete && arquivados.complete, message: message.slice(0, 600) };
 }

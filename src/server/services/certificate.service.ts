@@ -243,11 +243,17 @@ export async function assertCertificateUsable(ctx: TenantContext, id: string, su
   if (c.notAfter <= new Date()) throw new ConflictError("Este certificado está vencido.");
 }
 
-/** Avisa titular e administradores do cofre quando faltam 30 e 7 dias (ou já venceu). Idempotente. */
-export async function runCertificateExpiryCheck(organizationId?: string, now = new Date()): Promise<number> {
-  assertBoxAvailable();
+export type CertificateExpiryWarning = { organizationId: string; userId: string; title: string; body: string; dedupeKey: string };
+
+/**
+ * Avisa titular e administradores do cofre quando faltam 30 e 7 dias e quando vence (0 dias, só se era usado em tribunal). Idempotente.
+ * Não depende do Box: o certificado também é usado no login dos tribunais. `onCreated` recebe só os avisos novos.
+ */
+export async function runCertificateExpiryCheck(organizationId?: string, now = new Date(), onCreated?: (w: CertificateExpiryWarning) => Promise<void>): Promise<number> {
   const horizon = new Date(now.getTime() + EXPIRY_WARN_DAYS[0] * DAY);
-  const certs = await db.certificate.findMany({ where: { revokedAt: null, notAfter: { lte: horizon }, ...(organizationId ? { organizationId } : {}) }, select: { id: true, label: true, organizationId: true, ownerUserId: true, notAfter: true } });
+  // vencido há mais de 30 dias ou vencido sem uso em tribunal é certificado abandonado: não avisa
+  const relevant = [{ notAfter: { gt: now } }, { notAfter: { gt: new Date(now.getTime() - EXPIRY_WARN_DAYS[0] * DAY) }, OR: [{ portalAccesses: { some: {} } }, { portalIdentities: { some: {} } }] }];
+  const certs = await db.certificate.findMany({ where: { revokedAt: null, notAfter: { lte: horizon }, OR: relevant, ...(organizationId ? { organizationId } : {}) }, select: { id: true, label: true, organizationId: true, ownerUserId: true, notAfter: true } });
   let created = 0;
   for (const c of certs) {
     const left = c.notAfter.getTime() - now.getTime();
@@ -255,7 +261,13 @@ export async function runCertificateExpiryCheck(organizationId?: string, now = n
     const admins = await db.membership.findMany({ where: { organizationId: c.organizationId, status: "ACTIVE", role: { permissions: { has: "certificates:manage" } } }, select: { userId: true } });
     const recipients = [...new Set([c.ownerUserId, ...admins.map((a) => a.userId)])];
     const when = tier === "expired" ? "VENCEU" : `vence em ${Math.max(1, Math.ceil(left / DAY))} dia(s)`;
-    created += await notify(recipients.map((userId) => ({ organizationId: c.organizationId, userId, kind: "CERTIFICATE_EXPIRY", title: `Certificado digital "${c.label}" ${when}`, body: "Envie um certificado renovado no cofre para não interromper as consultas e protocolos.", link: "/certificados", dedupeKey: `cert-expiry:${c.id}:${tier}` })));
+    for (const userId of recipients) {
+      const w = { organizationId: c.organizationId, userId, title: `Certificado digital "${c.label}" ${when}`, body: "Envie o certificado renovado em Fontes e conexões para não interromper as buscas nos tribunais.", dedupeKey: `cert-expiry:${c.id}:${tier}` };
+      // o link antigo (/certificados) é do Box desligado: o aviso era descartado em silêncio
+      const n = await notify({ ...w, kind: "CERTIFICATE_EXPIRY", link: "/escritorio/juridico/fontes?aba=acessos" });
+      if (n) await onCreated?.(w);
+      created += n;
+    }
   }
   return created;
 }

@@ -368,10 +368,13 @@ export async function updateCase(ctx: TenantContext, id: string, raw: CaseInput)
         where: { id },
         data: {
           ...data, departmentId,
+          // número corrigido: o que o DataJud disse valia para o número antigo
+          ...(changed.includes("number") ? { datajudSyncedAt: null, datajudClass: null, datajudCourtUnit: null } : {}),
           ...(becameJudicial ? { judicializedAt: new Date() } : {}),
           ...(becamePre && !existing.preStage ? { preStage: "TRIAGEM" } : {}),
         },
       });
+      if (changed.includes("number")) await tx.caseDatajudState.deleteMany({ where: { caseId: id, organizationId: ctx.organizationId } });
       if (becameJudicial) await logCaseEvent(tx, ctx, id, { kind: "JUDICIALIZED", title: "Caso pré-processual virou processo judicial", description: data.number ? `Número ${data.number}.` : null });
       if (departmentId !== existing.departmentId) await logCaseEvent(tx, ctx, id, { kind: "DEPARTMENT_CHANGED", title: "Departamento alterado" });
       if (input.responsibleId) {

@@ -8,6 +8,7 @@ import { createClient } from "@/server/services/client.service";
 import { acceptInvitation } from "@/server/services/invitation.service";
 import { inviteClientToPortal, listPortalAccess, purgeExpiredPortalInviteSecrets, revealPortalInviteLink, revokePortalInvitation } from "@/server/services/portal.service";
 import { META, addMember, makeOrgWithOwner, makeUser } from "./helpers";
+import { clearSealedLeftovers } from "./sealed-leftovers";
 
 const person = (name: string): ClientInput => ({
   type: "PERSON", status: "ACTIVE", name, tradeName: "", document: "", email: "", phone: "", birthDate: "", tags: "", notes: "", addressZip: "", addressStreet: "", addressNumber: "", addressComplement: "", addressDistrict: "", addressCity: "", addressState: "",
@@ -106,9 +107,7 @@ describe("portal do cliente — link de convite guardado", () => {
   it("troca da chave MFA regrava o link guardado", async () => {
     const next = Buffer.alloc(32, 8);
     // limpa segredos de outros testes, cifrados com outras chaves
-    await db.userMfa.deleteMany({});
-    await db.webhookEndpoint.deleteMany({});
-    await db.organization.updateMany({ data: { datajudApiKeyEnc: null } });
+    await clearSealedLeftovers();
     const inv = await row("a@example.test");
     await rotateKeys(db, { mfa: { old: KEY, next } }, { apply: true });
     expect(decryptSecret((await row("a@example.test")).tokenEnc!, next)).toBe(decryptSecret(inv.tokenEnc!, KEY));

@@ -73,6 +73,18 @@ describe("e-SAJ: login com o certificado da credencial do PJe", () => {
     for (const u of fake.urls) expect(u).not.toMatch(/intimac|receber|Hash|pastadigital/i);
   });
 
+  it("falha de rede não vira recusa: o teste volta para a fila com espera", async () => {
+    const { id, jobId } = await enableEsaj(a.ctx);
+    await claimNextJob(new Date(), { organizationId: a.org.id });
+    const down = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
+    expect(await runJob(jobId, deps(down))).toEqual({ status: "QUEUED" });
+    const job = await db.robotJob.findUniqueOrThrow({ where: { id: jobId } });
+    expect(job.status).toBe("QUEUED");
+    expect(job.runAfter.getTime()).toBeGreaterThan(Date.now() + 60_000);
+    expect(await db.portalAccess.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "CONNECTING", failureCount: 1 });
+    await db.robotJob.delete({ where: { id: jobId } });
+  });
+
   it("certificado recusado pelo tribunal vira pendência com a mensagem dele", async () => {
     const { id, jobId } = await enableEsaj(a.ctx);
     await claimNextJob(new Date(), { organizationId: a.org.id });

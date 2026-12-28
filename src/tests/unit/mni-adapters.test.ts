@@ -57,13 +57,13 @@ describe("esaj-adapter", () => {
     expect(esajAdapter.descriptor.key).toBe("esaj-mni");
     expect(esajAdapter.descriptor.engineFamily).toBe("ESAJ");
     expect(esajAdapter.descriptor.supportedAuthModes).toContain("PASSWORD");
-    expect(esajAdapter.descriptor.capabilities.validateCredentials).toBe(true);
+    expect(esajAdapter.descriptor.capabilities.validateCredentials).toBe(false);
   });
 
-  it("declares targets for TJSP and TJMS", async () => {
+  it("não declara destino sem endereço MNI", async () => {
     const { esajAdapter } = await import("@/lib/robots/esaj/esaj-adapter");
     const codes = new Set(esajAdapter.descriptor.supportedTargets.map((t) => t.courtCode));
-    expect(codes).toEqual(new Set(["TJSP", "TJMS"]));
+    expect(codes.size).toBe(0);
   });
 
   it("returns INTERNAL when endpoint is not registered", async () => {
@@ -84,13 +84,13 @@ describe("projudi-adapter", () => {
     expect(projudiAdapter.descriptor.key).toBe("projudi-mni");
     expect(projudiAdapter.descriptor.engineFamily).toBe("PROJUDI");
     expect(projudiAdapter.descriptor.supportedAuthModes).toContain("PASSWORD");
-    expect(projudiAdapter.descriptor.capabilities.validateCredentials).toBe(true);
+    expect(projudiAdapter.descriptor.capabilities.validateCredentials).toBe(false);
   });
 
-  it("declares targets for TJPR", async () => {
+  it("não declara destino sem endereço MNI", async () => {
     const { projudiAdapter } = await import("@/lib/robots/projudi/projudi-adapter");
     const codes = new Set(projudiAdapter.descriptor.supportedTargets.map((t) => t.courtCode));
-    expect(codes).toEqual(new Set(["TJPR"]));
+    expect(codes.size).toBe(0);
   });
 
   it("returns INTERNAL when endpoint is not registered", async () => {
@@ -126,18 +126,18 @@ describe("bootstrap with all adapters", () => {
     expect(findAdapterForCourt("TJRS", "2")?.descriptor.key).toBe("eproc-mni");
   });
 
-  it("findAdapterForCourt resolves esaj courts", async () => {
+  it("não anuncia e-SAJ sem endereço configurado", async () => {
     const { ensureAdapters, findAdapterForCourt } = await import("@/lib/judicial/adapter-bootstrap");
     ensureAdapters();
 
-    expect(findAdapterForCourt("TJSP", "1")?.descriptor.key).toBe("esaj-mni");
-    expect(findAdapterForCourt("TJMS", "2")?.descriptor.key).toBe("esaj-mni");
+    expect(findAdapterForCourt("TJSP", "1")).toBeNull();
+    expect(findAdapterForCourt("TJMS", "2")).toBeNull();
   });
 
-  it("findAdapterForCourt resolves projudi courts", async () => {
+  it("não anuncia PROJUDI sem endereço configurado", async () => {
     const { ensureAdapters, findAdapterForCourt } = await import("@/lib/judicial/adapter-bootstrap");
     ensureAdapters();
 
-    expect(findAdapterForCourt("TJPR", "1")?.descriptor.key).toBe("projudi-mni");
+    expect(findAdapterForCourt("TJPR", "1")).toBeNull();
   });
 });

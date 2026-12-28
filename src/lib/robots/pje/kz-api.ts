@@ -140,6 +140,8 @@ export async function kzListPainel(client: KzClient, userId: number, painel: KzP
   for (let pagina = 1; pagina <= maxPages; pagina++) {
     const qs = new URLSearchParams({ pagina: String(pagina), tamanhoPagina: "100", tipoPainelAdvogado: String(painel), ordenacaoCrescente: "false", data: String(Date.now()), idPainelAdvogadoEnum: String(painel) });
     const page = await client.json<{ resultado?: KzPainelRow[]; totalRegistros?: number; qtdPaginas?: number }>(`${API}/paineladvogado/${userId}/processos?${qs}`);
+    // Resposta sem a lista não é "painel vazio": o formato mudou ou veio um erro.
+    if (!Array.isArray(page.resultado) && page.totalRegistros !== 0) throw new KzApiError("O PJe devolveu o painel num formato não reconhecido.", 200);
     total = page.totalRegistros ?? total;
     rows.push(...(page.resultado ?? []));
     if (!page.resultado?.length || pagina >= (page.qtdPaginas ?? 1)) return { rows, total, complete: rows.length >= total };
@@ -162,10 +164,18 @@ export function kzDate(value: string | null | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** Documento que o robô NÃO pode abrir: intimação em aberto (ciência) ou sigiloso. */
-export function kzDocumentBlock(item: KzTimelineItem): "EXPEDIENTE_ABERTO" | "SIGILOSO" | null {
-  if (item.infoExpedientes?.expedienteAberto) return "EXPEDIENTE_ABERTO";
+/** Atos do juízo que podem ser o teor de uma intimação (abrir sem saber a situação do expediente pode contar como ciência). */
+const COMMUNICATION_DOC = /intima|notifica|\bcita[cç]|mandado|edital|expediente|despacho|decis[aã]o|senten[cç]a|ac[oó]rd[aã]o|ato ordinat|of[ií]cio/i;
+
+/** Documento que o robô NÃO pode abrir: intimação em aberto (ciência), em dúvida sobre isso, ou sigiloso. */
+export function kzDocumentBlock(item: KzTimelineItem): "EXPEDIENTE_ABERTO" | "EXPEDIENTE_INCERTO" | "SIGILOSO" | null {
+  const info = item.infoExpedientes;
+  if (info?.expedienteAberto) return "EXPEDIENTE_ABERTO";
   if (item.documentoSigiloso) return "SIGILOSO";
+  if (info?.expediente && info.expedienteAberto !== false) return "EXPEDIENTE_INCERTO";
+  const unknown = info?.expediente === undefined && info?.expedienteAberto === undefined;
+  const name = `${item.tipo ?? ""} ${item.titulo ?? ""}`.trim();
+  if (unknown && (!name || COMMUNICATION_DOC.test(name))) return "EXPEDIENTE_INCERTO";
   return null;
 }
 

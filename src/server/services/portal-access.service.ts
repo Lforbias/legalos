@@ -20,7 +20,7 @@ import { PJE_TARGETS, getPjeTarget } from "@/lib/robots/pje/targets";
 import { REGIONAL_CONNECTOR_COURTS } from "@/lib/judicial/court-catalog";
 import { EPROC_PORTAL_TARGETS, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 import { certKey, openBytes, sealBytes } from "@/lib/security/pfx";
-import { assertCertificateUsable } from "@/server/services/certificate.service";
+import { assertCertificateUsable, revokeCertificate } from "@/server/services/certificate.service";
 import { isValidCnpj, isValidCpf, onlyDigits } from "@/lib/validation/br-documents";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
@@ -138,20 +138,87 @@ export async function listMyPortalAccesses(ctx: TenantContext, surface: PortalAc
   });
 }
 
-async function enqueue(organizationId: string, accessId: string, kind: "LOGIN_TEST" | "SYNC_NOTICES" | "SYNC_PORTFOLIO", origin?: string) {
+type JobKind = "LOGIN_TEST" | "SYNC_NOTICES" | "SYNC_PORTFOLIO";
+
+/**
+ * Enfileira (sem duplicar). Um trabalho que já esperava na fila é remarcado para agora (mais `delayMs`). Com `fresh`, o que está
+ * rodando não conta: ele começou com os dados antigos (a fila nunca roda dois do mesmo acesso ao mesmo tempo).
+ */
+async function enqueue(organizationId: string, accessId: string, kind: JobKind, origin?: string, opts: { fresh?: boolean; delayMs?: number } = {}) {
   const open = await db.robotJob.findFirst({
     where: {
       accessId,
       kind,
-      status: { in: ["QUEUED", "RUNNING"] },
+      status: { in: opts.fresh ? ["QUEUED"] : ["QUEUED", "RUNNING"] },
       ...(origin ? { summary: { path: ["origin"], equals: origin } } : {}),
     },
-    select: { id: true },
+    select: { id: true, status: true },
   });
-  if (open) return open.id;
+  if (open) {
+    if (open.status === "QUEUED") await db.robotJob.updateMany({ where: { id: open.id, status: "QUEUED" }, data: { runAfter: new Date(Date.now() + (opts.delayMs ?? 0)), attempts: 0 } });
+    return open.id;
+  }
   const terminalEvents = [{ at: new Date().toISOString(), level: "INFO", message: "Login solicitado; aguardando o robô do tribunal." }];
-  const job = await db.robotJob.create({ data: { organizationId, accessId, kind, summary: { ...(origin ? { origin } : {}), terminalEvents } }, select: { id: true } });
+  const job = await db.robotJob.create({ data: { organizationId, accessId, kind, runAfter: new Date(Date.now() + (opts.delayMs ?? 0)), summary: { ...(origin ? { origin } : {}), terminalEvents } }, select: { id: true } });
   return job.id;
+}
+
+/** Zera as falhas e a espera: vale sempre que a pessoa salva a credencial ou pede um teste. */
+const CLEAN_SLATE = { failureCount: 0, nextAttemptAt: null } as const;
+/** Intervalo entre os testes dos outros tribunais: não repete o mesmo código de 2º fator nem insiste em vários de uma vez. */
+const RETEST_SPACING_MS = 2 * 60_000;
+
+type UnlockRow = { id: string; system: string; target: string; authMethod: string; enabled: boolean };
+
+/** Credencial nova ou corrigida: apaga a sessão antiga, limpa o erro e testa de novo cada acesso ligado. */
+async function unlockAccesses(organizationId: string, rows: UnlockRow[], surface: PortalAccessSurface) {
+  if (!rows.length) return;
+  await db.portalSession.deleteMany({ where: { accessId: { in: rows.map((r) => r.id) } } });
+  let queued = 0;
+  for (const r of rows) {
+    const pje = getPjeTarget(r.target);
+    // null = esta tela não tem como testar o acesso (fica aguardando o teste manual)
+    const origin = r.system === EVOLUTION_EPROC_SYSTEM ? EVOLUTION_EPROC_JOB_ORIGIN
+      : r.system === ESAJ_SYSTEM ? (r.authMethod === "CERTIFICATE" ? EVOLUTION_ESAJ_JOB_ORIGIN : null)
+      : surface === "legacy" ? undefined : pje && isRegionalPjeTarget(pje) ? EVOLUTION_PJE_JOB_ORIGIN : null;
+    const test = r.enabled && origin !== null;
+    await db.portalAccess.update({ where: { id: r.id }, data: { ...CLEAN_SLATE, status: test ? "CONNECTING" : "PENDING", statusMessage: test ? "Dados atualizados; na fila para um novo teste de login." : "Dados atualizados. Teste o acesso para confirmar.", statusAt: new Date() } });
+    if (test) await enqueue(organizationId, r.id, "LOGIN_TEST", origin ?? undefined, { fresh: true, delayMs: ++queued * RETEST_SPACING_MS });
+  }
+}
+
+/**
+ * Certificado renovado: substitui o anterior DO MESMO TITULAR (revogado ou com validade menor) em todos os acessos da
+ * pessoa. Certificado de outro titular usado em outro tribunal não é tocado.
+ */
+async function replaceRenewedCertificate(ctx: TenantContext, certificateId: string, surface: PortalAccessSurface) {
+  const next = await db.certificate.findFirst({ where: { id: certificateId, organizationId: ctx.organizationId }, select: { subjectCn: true, notAfter: true } });
+  if (!next) return;
+  const old = (await db.certificate.findMany({ where: { organizationId: ctx.organizationId, id: { not: certificateId }, subjectCn: next.subjectCn, OR: [{ revokedAt: { not: null } }, { notAfter: { lte: next.notAfter } }] }, select: { id: true } })).map((c) => c.id);
+  if (!old.length) return;
+  const mine = { organizationId: ctx.organizationId, userId: ctx.userId };
+  const identities = (await db.portalIdentity.findMany({ where: { ...mine, certificateId: { in: old } }, select: { id: true } })).map((i) => i.id);
+  const rows = await db.portalAccess.findMany({ where: { ...mine, OR: [{ certificateId: { in: old } }, { identityId: { in: identities } }] }, select: { id: true, system: true, target: true, authMethod: true, enabled: true }, orderBy: { target: "asc" } });
+  await db.portalIdentity.updateMany({ where: { id: { in: identities } }, data: { certificateId, ssoCookiesEnc: null, ssoExpiresAt: null } });
+  await db.portalAccess.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { certificateId } });
+  await unlockAccesses(ctx.organizationId, rows, surface);
+}
+
+/** Certificado revogado: nenhuma sessão aberta com ele pode continuar sendo usada. */
+export async function forgetCertificateSessions(organizationId: string, certificateId: string) {
+  const ids = (await db.portalAccess.findMany({ where: { organizationId, OR: [{ certificateId }, { identity: { certificateId } }] }, select: { id: true } })).map((a) => a.id);
+  await db.portalIdentity.updateMany({ where: { organizationId, certificateId }, data: { ssoCookiesEnc: null, ssoExpiresAt: null } });
+  if (!ids.length) return;
+  await db.portalSession.deleteMany({ where: { accessId: { in: ids } } });
+  const message = "O certificado deste acesso foi revogado. Atualize o acesso com um certificado válido.";
+  await db.robotJob.updateMany({ where: { accessId: { in: ids }, status: "QUEUED" }, data: { status: "FAILED", message, finishedAt: new Date() } });
+  await db.portalAccess.updateMany({ where: { id: { in: ids } }, data: { ...CLEAN_SLATE, status: "NEEDS_ACTION", statusMessage: message, statusAt: new Date() } });
+}
+
+/** Revogação pela tela dos portais (o cofre antigo está desativado). */
+export async function revokePortalCertificate(ctx: TenantContext, certificateId: string) {
+  await revokeCertificate(ctx, certificateId, "portal");
+  await forgetCertificateSessions(ctx.organizationId, certificateId);
 }
 
 /** Cadastra o certificado e o segredo TOTP e enfileira o teste do primeiro destino. */
@@ -183,11 +250,14 @@ export async function connectPje(ctx: TenantContext, raw: unknown, surface: Port
     update: { authMethod, certificateId: input.certificateId ?? null, secretEnc },
     select: { id: true },
   });
+  // O que já existia antes deste cadastro (PJe e e-SAJ) é destravado e testado de novo com os dados novos.
+  const before = await db.portalAccess.findMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, OR: [{ system: "pje" }, { identityId: identity.id }] }, select: { id: true, system: true, target: true, enabled: true }, orderBy: { target: "asc" } });
+  if (input.certificateId) await db.portalAccess.updateMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, system: ESAJ_SYSTEM, identityId: identity.id }, data: { authMethod, certificateId: input.certificateId, secretEnc } });
   // Os outros PJe deste advogado passam a usar a credencial atualizada (o 2º fator do PJe é um só para todos).
   await db.portalAccess.updateMany({ where: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje" }, data: { identityId: identity.id, authMethod, certificateId: input.certificateId ?? null, secretEnc } });
   const ids: string[] = [];
   for (const target of targets) {
-    const data = { identityId: identity.id, authMethod, certificateId: input.certificateId ?? null, secretEnc, enabled: true, status: "PENDING", statusMessage: certificatePilot ? "Aguardando o primeiro teste de login por certificado." : "Aguardando o primeiro teste de login.", statusAt: new Date() };
+    const data = { ...CLEAN_SLATE, identityId: identity.id, authMethod, certificateId: input.certificateId ?? null, secretEnc, enabled: true, status: "PENDING", statusMessage: certificatePilot ? "Aguardando o primeiro teste de login por certificado." : "Aguardando o primeiro teste de login.", statusAt: new Date() };
     const row = await db.portalAccess.upsert({
       where: { organizationId_userId_system_target: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target } },
       create: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target, label: getPjeTarget(target)!.label, ...data },
@@ -196,8 +266,12 @@ export async function connectPje(ctx: TenantContext, raw: unknown, surface: Port
     });
     ids.push(row.id);
   }
-  const jobId = await enqueue(ctx.organizationId, ids[0]!, "LOGIN_TEST", surface === "evolution" ? EVOLUTION_PJE_JOB_ORIGIN : undefined);
+  await db.portalSession.deleteMany({ where: { accessId: { in: ids } } });
+  await db.portalIdentity.update({ where: { id: identity.id }, data: { ssoCookiesEnc: null, ssoExpiresAt: null } });
+  const jobId = await enqueue(ctx.organizationId, ids[0]!, "LOGIN_TEST", surface === "evolution" ? EVOLUTION_PJE_JOB_ORIGIN : undefined, { fresh: true });
   await db.portalAccess.update({ where: { id: ids[0]! }, data: { status: "CONNECTING", statusMessage: "Na fila para o teste de login.", statusAt: new Date() } });
+  await unlockAccesses(ctx.organizationId, before.filter((r) => r.id !== ids[0]).map((r) => ({ ...r, authMethod })), surface);
+  if (input.certificateId) await replaceRenewedCertificate(ctx, input.certificateId, surface);
   await audit({ action: "portal_access.save", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: ids[0], metadata: { system: "pje", targets, withOtp: Boolean(otpSecret) }, meta: ctx.meta });
   return { ids, jobId };
 }
@@ -267,7 +341,7 @@ export async function enableEsaj(ctx: TenantContext, surface: PortalAccessSurfac
   if (!identity) throw new ConflictError("Cadastre primeiro a credencial do PJe com certificado; o e-SAJ usa o mesmo certificado.");
   if (!identity.certificateId || identity.authMethod !== "CERTIFICATE") throw new ConflictError("O e-SAJ entra com certificado digital: cadastre um certificado A1 na credencial do PJe.");
   await assertCertificateUsable(ctx, identity.certificateId, "portal");
-  const data = { identityId: identity.id, authMethod: identity.authMethod, certificateId: identity.certificateId, secretEnc: identity.secretEnc, enabled: true, status: "CONNECTING", statusMessage: "Na fila para o teste de login no e-SAJ (certificado da credencial do PJe).", statusAt: new Date() };
+  const data = { identityId: identity.id, authMethod: identity.authMethod, certificateId: identity.certificateId, secretEnc: identity.secretEnc, ...CLEAN_SLATE, enabled: true, status: "CONNECTING", statusMessage: "Na fila para o teste de login no e-SAJ (certificado da credencial do PJe).", statusAt: new Date() };
   const row = await db.portalAccess.upsert({
     where: { organizationId_userId_system_target: { organizationId: ctx.organizationId, userId: ctx.userId, system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY } },
     create: { organizationId: ctx.organizationId, userId: ctx.userId, system: ESAJ_SYSTEM, target: ESAJ_TARGET_KEY, label: ESAJ_TARGET_LABEL, ...data },
@@ -291,7 +365,7 @@ export async function enablePjeTarget(ctx: TenantContext, targetKey: string, sur
   const identity = await db.portalIdentity.findUnique({ where: { organizationId_userId_family: { organizationId: ctx.organizationId, userId: ctx.userId, family: PJE_FAMILY } } });
   if (!identity) throw new ConflictError("Cadastre primeiro o certificado e o autenticador do PJe em um tribunal; depois os outros ligam com um clique.");
   if (identity.certificateId) await assertCertificateUsable(ctx, identity.certificateId, surface !== "legacy" ? "portal" : "legacy");
-  const data = { identityId: identity.id, authMethod: identity.authMethod, certificateId: identity.certificateId, secretEnc: identity.secretEnc, enabled: true, status: "CONNECTING", statusMessage: "Na fila para o teste de login (credencial única do PJe).", statusAt: new Date() };
+  const data = { identityId: identity.id, authMethod: identity.authMethod, certificateId: identity.certificateId, secretEnc: identity.secretEnc, ...CLEAN_SLATE, enabled: true, status: "CONNECTING", statusMessage: "Na fila para o teste de login (credencial única do PJe).", statusAt: new Date() };
   const row = await db.portalAccess.upsert({
     where: { organizationId_userId_system_target: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target: target.key } },
     create: { organizationId: ctx.organizationId, userId: ctx.userId, system: "pje", target: target.key, label: target.label, ...data },
@@ -327,16 +401,18 @@ export async function connectEprocPortal(ctx: TenantContext, raw: unknown) {
   }
   const otpSecret = parseCourtOtpSecret(input.otp);
   const secretEnc = sealBytes(Buffer.from(JSON.stringify({ document: input.username ?? "", password: input.password ?? "", otpSecret } satisfies PortalSecret), "utf8"), key);
-  const data = { authMethod: "CERTIFICATE", certificateId: input.certificateId, secretEnc, enabled: true, status: "PENDING", statusMessage: "Aguardando o primeiro teste de login por certificado no eproc.", statusAt: new Date() };
+  const data = { ...CLEAN_SLATE, authMethod: "CERTIFICATE", certificateId: input.certificateId, secretEnc, enabled: true, status: "PENDING", statusMessage: "Aguardando o primeiro teste de login por certificado no eproc.", statusAt: new Date() };
   const access = await db.portalAccess.upsert({
     where: { organizationId_userId_system_target: { organizationId: ctx.organizationId, userId: ctx.userId, system: EVOLUTION_EPROC_SYSTEM, target: target.key } },
     create: { organizationId: ctx.organizationId, userId: ctx.userId, system: EVOLUTION_EPROC_SYSTEM, target: target.key, label: target.label, ...data },
     update: data,
     select: { id: true },
   });
-  const jobId = await enqueue(ctx.organizationId, access.id, "LOGIN_TEST", EVOLUTION_EPROC_JOB_ORIGIN);
+  await db.portalSession.deleteMany({ where: { accessId: access.id } });
+  const jobId = await enqueue(ctx.organizationId, access.id, "LOGIN_TEST", EVOLUTION_EPROC_JOB_ORIGIN, { fresh: true });
   await db.portalAccess.update({ where: { id: access.id }, data: { status: "CONNECTING", statusMessage: "Na fila para o teste de login no eproc.", statusAt: new Date() } });
   await audit({ action: "portal_access.save", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: access.id, metadata: { system: EVOLUTION_EPROC_SYSTEM, target: target.key, withOtp: true }, meta: ctx.meta });
+  await replaceRenewedCertificate(ctx, input.certificateId, surface);
   return { id: access.id, jobId };
 }
 
@@ -396,7 +472,7 @@ export async function testPortalAccess(ctx: TenantContext, id: string, surface: 
   if (a.status === "NEEDS_ACTION" && (code === "BAD_CREDENTIALS" || code === "OTP_REJECTED")) throw new ConflictError("O PJe recusou os dados deste acesso. Corrija a senha ou o 2º fator em \"Atualizar certificado e autenticador\" antes de testar de novo.");
   const origin = surface === "evolution" ? EVOLUTION_PJE_JOB_ORIGIN : surface === "evolution-eproc" ? EVOLUTION_EPROC_JOB_ORIGIN : undefined;
   const jobId = await enqueue(ctx.organizationId, id, "LOGIN_TEST", origin);
-  await db.portalAccess.update({ where: { id }, data: { status: "CONNECTING", statusMessage: "Na fila para o teste de login.", statusAt: new Date() } });
+  await db.portalAccess.update({ where: { id }, data: { ...CLEAN_SLATE, status: "CONNECTING", statusMessage: "Na fila para o teste de login.", statusAt: new Date() } });
   await audit({ action: "portal_access.test", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "portal_access", resourceId: id, meta: ctx.meta });
   return { jobId };
 }

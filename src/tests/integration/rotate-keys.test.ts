@@ -5,6 +5,7 @@ import { openBytes, sealBytes } from "@/lib/security/pfx";
 import { rotateKeys } from "@/lib/security/rotate-keys";
 import { decryptSecret, encryptSecret } from "@/lib/security/totp";
 import { makeOrgWithOwner } from "./helpers";
+import { clearSealedLeftovers } from "./sealed-leftovers";
 
 const k = () => crypto.randomBytes(32);
 
@@ -15,18 +16,10 @@ describe("troca de chaves de cifra (rotate-keys)", () => {
   let certId = "";
   let connId = "";
   let vaultId = "";
+  let accessId = "";
 
   beforeAll(async () => {
-    // A troca de chaves é global (todos os segredos do banco). Limpa segredos deixados por outros testes, cifrados com outras chaves.
-    await db.organization.updateMany({ data: { datajudApiKeyEnc: null } });
-    await db.webhookEndpoint.deleteMany({});
-    await db.userMfa.deleteMany({});
-    await db.courtConnection.deleteMany({});
-    await db.certificate.deleteMany({});
-    await db.clientCredential.deleteMany({});
-    await db.courtCredential.deleteMany({});
-    await db.whatsappAccount.deleteMany({});
-    await db.feeItauPixConfig.deleteMany({});
+    await clearSealedLeftovers();
     A = await makeOrgWithOwner("rot");
     await db.organization.update({ where: { id: A.org.id }, data: { datajudApiKeyEnc: encryptSecret("DATAJUD-FICTICIO", oldMfa) } });
     await db.userMfa.create({ data: { userId: A.owner.id, secretEnc: encryptSecret("SEGREDO2FA", oldMfa), enabledAt: new Date() } as never });
@@ -36,6 +29,9 @@ describe("troca de chaves de cifra (rotate-keys)", () => {
     vaultId = (await db.clientCredential.create({ data: { organizationId: A.org.id, clientId: cl.id, system: "Meu INSS", label: "v", secretEnc: sealBytes(Buffer.from('{"login":"1","password":"cofre-cliente","notes":""}'), oldCert) } })).id;
     await db.feeItauPixConfig.create({ data: { organizationId: A.org.id, clientIdEnc: encryptSecret("cid-pix", oldCert), clientSecretEnc: encryptSecret("segredo-pix", oldCert), certEnc: encryptSecret("CRT", oldCert), keyEnc: null, pixKey: "12345678000199", webhookToken: "t" } });
     connId = (await db.courtConnection.create({ data: { organizationId: A.org.id, label: "c", jtr: "5.05", endpointUrl: "https://x.test", authMode: "PASSWORD", secretEnc: sealBytes(Buffer.from('{"document":"1","password":"p"}'), oldCert) } })).id;
+    const identity = await db.portalIdentity.create({ data: { organizationId: A.org.id, userId: A.owner.id, family: "pje", authMethod: "CERTIFICATE", secretEnc: sealBytes(Buffer.from("credencial"), oldCert), ssoCookiesEnc: sealBytes(Buffer.from("sso"), oldCert), ssoExpiresAt: new Date(Date.now() + 3_600_000) } });
+    accessId = (await db.portalAccess.create({ data: { organizationId: A.org.id, userId: A.owner.id, target: "trt2-1g", label: "TRT2", authMethod: "CERTIFICATE", identityId: identity.id, secretEnc: sealBytes(Buffer.from("acesso"), oldCert) } })).id;
+    await db.portalSession.create({ data: { accessId, organizationId: A.org.id, cookiesEnc: sealBytes(Buffer.from("cookies"), oldCert), loggedInAt: new Date(), expiresAt: new Date(Date.now() + 3_600_000) } });
   });
 
   it("simulação não grava nada", async () => {
@@ -76,5 +72,10 @@ describe("troca de chaves de cifra (rotate-keys)", () => {
     expect(decryptSecret(pix.certEnc!, newCert)).toBe("CRT");
     expect(pix.keyEnc).toBeNull();
     expect(r.cert!.pixItau).toBe(1);
+    const access = await db.portalAccess.findUniqueOrThrow({ where: { id: accessId }, include: { identity: true, session: true } });
+    expect(openBytes(access.secretEnc, newCert).toString()).toBe("acesso");
+    expect(openBytes(access.identity!.secretEnc, newCert).toString()).toBe("credencial");
+    expect(openBytes(access.identity!.ssoCookiesEnc!, newCert).toString()).toBe("sso");
+    expect(openBytes(access.session!.cookiesEnc, newCert).toString()).toBe("cookies");
   });
 });

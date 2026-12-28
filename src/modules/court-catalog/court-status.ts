@@ -96,6 +96,8 @@ function directStatus(row: LinkCourtRow, env: CourtEnv): CourtStatus {
 
   const on = accesses.filter((a) => a.enabled);
   if (!on.length) {
+    const blocked = accesses.find((a) => a.status === "NEEDS_ACTION" && /bloque/i.test(a.statusMessage ?? ""));
+    if (blocked) return s("resolve", "danger", "Bloqueado", `Acesso desligado. ${blocked.statusMessage}`, env.enabled && blocked.mine ? { kind: "reconnect", label: "Religar", accesses: [{ id: blocked.id, system: blocked.system }] } : null);
     const mine = accesses.filter((a) => a.mine);
     const action: CourtAction | null = env.enabled && mine.length ? { kind: "reconnect", label: "Religar", accesses: mine.map((a) => ({ id: a.id, system: a.system })) } : null;
     return s("resolve", "neutral", "Desligado", mine.length ? "O acesso existe, mas está desligado." : `Acesso desligado, de ${owners(accesses)}.`, action);
@@ -135,7 +137,7 @@ function directStatus(row: LinkCourtRow, env: CourtEnv): CourtStatus {
   if (row.failed) return s("resolve", "warning", "Parcial", `${row.failed} ${plural(row.failed, "processo", "processos")} ${plural(row.failed, "falhou", "falharam")} na última busca${row.never ? ` e ${row.never} ${plural(row.never, "ainda não foi buscado", "ainda não foram buscados")}` : ""}.${notMine}`, { kind: "see", label: "Ver processos com problema" });
   if (row.monitored && row.never === row.monitored) return s("resolve", "warning", "Pronto para buscar", `O acesso funciona, mas os processos ${plural(row.never, "ainda não foi buscado", "ainda não foram buscados")}.${notMine}`, sync);
   if (row.never) return s("resolve", "warning", "Parcial", `${row.never} ${plural(row.never, "processo", "processos")} ${plural(row.never, "ainda não foi buscado", "ainda não foram buscados")}.${notMine}`, sync ?? { kind: "see", label: "Ver processos com problema" });
-  if (row.stale) return s("resolve", "warning", "Dados parados", `${row.stale} ${plural(row.stale, "processo", "processos")} sem atualização há mais de 7 dias.${notMine}`, sync);
+  if (row.stale) return s("resolve", "warning", "Dados parados", `${row.stale} ${plural(row.stale, "processo", "processos")} sem atualização há mais de ${row.staleDays ?? 7} dias.${notMine}`, sync);
   if (!row.monitored) {
     const first = sync && !connected.some((a) => a.lastSyncAt);
     return first

@@ -23,7 +23,8 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || (vars.AUTO_DEPLOY == 'true' && github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 25
+    # a cópia do backup para o Drive já levou 13 min; cortar no meio deixa o servidor pela metade
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:

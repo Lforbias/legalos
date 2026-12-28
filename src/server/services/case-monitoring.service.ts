@@ -74,10 +74,11 @@ export async function instancesForEvents(ctx: TenantContext, caseId: string, eve
     const key = e.externalKey ?? "";
     const grau = /-(1|2)g(?::|$)/.exec(key);
     if (grau) { out.set(e.id, grau[1] === "2" ? "2ª instância" : "1ª instância"); continue; }
-    const [prefix, source] = key.split(":");
-    if (prefix === "court" && source) {
+    const [prefix, tribunal, system] = key.split(":");
+    if (prefix === "court" && tribunal) {
+      const source = `${tribunal}:${system}`;
       if (SUPERIOR.test(source)) { out.set(e.id, "Tribunais superiores"); continue; }
-      const set = degreesBySource.get(source);
+      const set = degreesBySource.get(source) ?? degreesBySource.get(tribunal);
       if (set && set.size === 1) { out.set(e.id, [...set][0]!); continue; }
     }
     out.set(e.id, "Instância não informada");

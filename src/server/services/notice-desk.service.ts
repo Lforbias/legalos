@@ -41,7 +41,7 @@ export async function monitorProblems(ctx: TenantContext, now = new Date()): Pro
   const rows = await db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId, enabled: true }, orderBy: { createdAt: "asc" }, select: { id: true, label: true, oabUf: true, oabNumber: true, lastSyncAt: true, lastStatus: true, createdAt: true } });
   const out: MonitorProblem[] = [];
   for (const m of rows) {
-    const oab = `OAB ${m.oabUf} ${m.oabNumber}`;
+    const oab = m.oabNumber ? `OAB ${m.oabUf} ${m.oabNumber}` : m.label;
     if (m.lastStatus === "ERROR") out.push({ id: m.id, label: m.label, oab, reason: "FALHOU" });
     else if (!m.lastSyncAt) {
       if (now.getTime() - m.createdAt.getTime() > 2 * 3_600_000) out.push({ id: m.id, label: m.label, oab, reason: "NUNCA_VERIFICADO" });

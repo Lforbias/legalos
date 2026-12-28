@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { addDays, isYmd, todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { zonedToUtc } from "@/lib/dates/zoned";
 import { dayStatus } from "@/lib/deadlines/calculator";
+import { CLIENT_MONITOR_INTERVAL_MS } from "@/lib/djen/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { caseVisibility, logCaseEvent } from "./case.service";
@@ -150,7 +151,7 @@ export async function listCentral(ctx: TenantContext, query: CentralQuery) {
       capturadoEm: ymdOf(r.receivedAt),
       nomePesquisado: r.professionalId ? profName.get(r.professionalId) ?? null : r.monitorId ? monTerm.get(r.monitorId) ?? null : null,
       excerpt: r.content.replace(/\s+/g, " ").trim().slice(0, 400),
-      content: r.content.slice(0, 20_000),
+      content: r.content.length > 20_000 ? `${r.content.slice(0, 20_000)}\n\n[Texto cortado nesta lista: abra a publicação para ler o restante.]` : r.content,
       case: r.case ? { id: r.case.id, title: r.case.title, number: r.case.number, responsible: r.case.members.map((m) => m.user.name).filter(Boolean).join(", ") || null, client: r.case.parties[0]?.name ?? null } : null,
     };
   });
@@ -198,13 +199,15 @@ export function plainRobotMessage(message: string | null | undefined): string {
 export async function centralCaptureAlerts(ctx: TenantContext, now = new Date()) {
   assertCan(ctx, "cases:read");
   const alerts: { title: string; detail: string; kind: "djen" | "robot"; noOab?: boolean }[] = [];
-  const monitors = await db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId }, select: { label: true, oabNumber: true, oabUf: true, enabled: true, lastStatus: true, lastMessage: true, lastSuccessAt: true } });
-  if (!monitors.some((m) => m.enabled)) alerts.push({ kind: "djen", noOab: true, title: "Nenhuma OAB monitorada no DJEN", detail: "Sem OAB ativa, as publicações do Diário não chegam. Cadastre a OAB no monitoramento do DJEN." });
-  const STALE_MS = 6 * 3_600_000;
+  const monitors = await db.djenMonitor.findMany({ where: { organizationId: ctx.organizationId }, select: { label: true, kind: true, clientId: true, oabNumber: true, oabUf: true, enabled: true, lastStatus: true, lastMessage: true, lastSuccessAt: true } });
+  if (!monitors.some((m) => m.enabled && m.kind === "OAB")) alerts.push({ kind: "djen", noOab: true, title: "Nenhuma OAB monitorada no DJEN", detail: "Sem OAB ativa, as publicações do Diário não chegam. Cadastre a OAB no monitoramento do DJEN." });
+  // os de cliente rodam 1 vez por dia: o limite deles é outro
+  const staleAfter = (clientId: string | null) => (clientId ? CLIENT_MONITOR_INTERVAL_MS + 16 * 3_600_000 : 6 * 3_600_000);
   for (const m of monitors.filter((x) => x.enabled)) {
-    const who = `${m.label} (OAB ${m.oabUf} ${m.oabNumber})`;
+    const who = m.kind === "OAB" ? `${m.label} (OAB ${m.oabUf} ${m.oabNumber})` : m.label;
     if (m.lastStatus === "ERROR") alerts.push({ kind: "djen", title: `${who} não está sendo monitorada`, detail: m.lastMessage?.slice(0, 200) || "A última consulta ao DJEN falhou." });
-    else if (!m.lastSuccessAt || now.getTime() - m.lastSuccessAt.getTime() > STALE_MS) alerts.push({ kind: "djen", title: `${who} sem consulta recente ao DJEN`, detail: m.lastSuccessAt ? `Última consulta bem-sucedida há ${Math.round((now.getTime() - m.lastSuccessAt.getTime()) / 3_600_000)} h.` : "Ainda não houve consulta bem-sucedida." });
+    else if (m.lastStatus === "PARTIAL") alerts.push({ kind: "djen", title: `${who}: a última leitura do DJEN ficou incompleta`, detail: m.lastMessage?.slice(0, 300) || "Parte das publicações não foi lida." });
+    else if (!m.lastSuccessAt || now.getTime() - m.lastSuccessAt.getTime() > staleAfter(m.clientId)) alerts.push({ kind: "djen", title: `${who} sem consulta recente ao DJEN`, detail: m.lastSuccessAt ? `Última consulta bem-sucedida há ${Math.round((now.getTime() - m.lastSuccessAt.getTime()) / 3_600_000)} h.` : "Ainda não houve consulta bem-sucedida." });
   }
   const accesses = await db.portalAccess.findMany({ where: { organizationId: ctx.organizationId, enabled: true, status: { notIn: ["CONNECTED", "CONNECTING", "PENDING", "QUEUED"] } }, select: { label: true, statusMessage: true } });
   for (const a of accesses.slice(0, 5)) alerts.push({ kind: "robot", title: `${a.label}: andamentos e expedientes não estão chegando`, detail: plainRobotMessage(a.statusMessage) || "Verifique em Fontes e conexões." });

@@ -131,7 +131,7 @@ export async function listImportBatches(ctx: TenantContext) {
 type Deps = { fetcher?: (cnj: string) => Promise<DatajudResult>; post?: SoapPost };
 
 /**
- * Um passo: põe até 5 consultas ao DataJud na fila (rodam sozinhas, sem prender a tela) e faz 2 downloads de autos (MNI). Cada item falha sozinho, com a mensagem anotada.
+ * Um passo: põe até 5 consultas ao DataJud na fila (a rotina consulta aos poucos, sem prender a tela) e faz 2 downloads de autos (MNI). Cada item falha sozinho, com a mensagem anotada.
  * Devolve quantos itens ainda esperam trabalho; a tela repete até zerar. Pode ser chamado de novo a qualquer momento.
  */
 export async function processBatchStep(ctx: TenantContext, batchId: string, deps: Deps = {}) {
@@ -146,8 +146,8 @@ export async function processBatchStep(ctx: TenantContext, batchId: string, deps
     try {
       if (!deps.fetcher) {
         // marca antes de enfileirar: quem terminar a consulta fecha o item
-        await db.caseImportItem.update({ where: { id: it.id }, data: { syncStatus: "PARTIAL", syncMessage: "Na fila: a consulta ao DataJud roda sozinha em segundo plano." } });
-        await requestDatajudSync(ctx, it.caseId!);
+        await db.caseImportItem.update({ where: { id: it.id }, data: { syncStatus: "PARTIAL", syncMessage: "Na fila: o sistema consulta o DataJud aos poucos, sozinho." } });
+        await requestDatajudSync(ctx, it.caseId!, { start: false });
         continue;
       }
       const r = await syncCaseFromDatajud(ctx, it.caseId!, deps.fetcher);

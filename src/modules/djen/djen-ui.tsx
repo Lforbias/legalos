@@ -142,7 +142,7 @@ export function MonitorList({ items, recipients, people = [] }: { items: Monitor
                 start(async () => {
                   const r = await syncDjenAction(m.id);
                   if (!r.ok || !r.data) setMsg({ tone: "error", text: r.message ?? "Não foi possível consultar o DJEN." });
-                  else setMsg({ tone: "success", text: `${r.data.found} ${plural(r.data.found, "publicação", "publicações")} de ${r.data.from} a ${r.data.to}: ${r.data.imported} ${plural(r.data.imported, "nova", "novas")} em Publicações, ${r.data.alreadyKnown} já conhecida(s)${r.data.filtered ? `, ${r.data.filtered} fora dos filtros` : ""}${r.data.cancelled ? `, ${r.data.cancelled} ${plural(r.data.cancelled, "cancelada ignorada", "canceladas ignoradas")}` : ""}.` });
+                  else setMsg({ tone: r.data.complete ? "success" : "error", text: `${r.data.complete ? "" : "Leitura incompleta (veja o motivo abaixo). "}${r.data.found} ${plural(r.data.found, "publicação", "publicações")} de ${r.data.from} a ${r.data.to}: ${r.data.imported} ${plural(r.data.imported, "nova", "novas")} em Publicações, ${r.data.alreadyKnown} já conhecida(s)${r.data.filtered ? `, ${r.data.filtered} fora dos filtros` : ""}${r.data.cancelled ? `, ${r.data.cancelled} ${plural(r.data.cancelled, "cancelada ignorada", "canceladas ignoradas")}` : ""}.` });
                   router.refresh();
                 })
               }

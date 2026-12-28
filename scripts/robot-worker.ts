@@ -1,10 +1,10 @@
 import "./load-env";
 import { chromium, type Browser } from "playwright-core";
 import { pfxForTls } from "../src/lib/security/pfx";
-import { parseProxyUrl, proxyAppliesTo, proxyBypass, slowStepTimeoutMs } from "../src/lib/robots/proxy";
+import { readProxyUrl, proxyAppliesTo, proxyBypass, slowStepTimeoutMs } from "../src/lib/robots/proxy";
 import { isCacheable, serveFromStaticCache } from "../src/lib/robots/static-cache";
 import { browserUserAgent } from "../src/lib/robots/user-agent";
-import { drainQueueParallel, type RobotDeps } from "../src/server/robots/pje-runner";
+import { beatRobotHeartbeat, drainQueueParallel, requeueActiveJobs, type RobotDeps } from "../src/server/robots/pje-runner";
 import { withJobRun } from "../src/server/job-runs";
 import { runDjenAll } from "../src/server/services/djen.service";
 import { runEsajAll } from "../src/server/robots/esaj-sync";
@@ -28,16 +28,37 @@ const once = process.argv.includes("--once");
 const DJEN_INTERVAL_MS = Math.max(0, Number(process.env.DJEN_SYNC_INTERVAL_MIN ?? 30) || 0) * 60_000;
 const ESAJ_INTERVAL_MS = Math.max(0, Number(process.env.ESAJ_SYNC_INTERVAL_MIN ?? 360) || 0) * 60_000;
 const ESAJ_PAUSE_MS = Math.max(500, Number(process.env.ESAJ_PAUSE_MS ?? 1500) || 1500);
+// Prazo para os trabalhos terminarem no desligamento; menor que o stop_grace_period do docker-compose.
+const STOP_GRACE_MS = Math.max(1_000, Number(process.env.ROBOT_STOP_GRACE_MS ?? 20_000) || 20_000);
 let stopping = false;
-for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stopping = true; });
+for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => {
+  if (stopping) return;
+  stopping = true;
+  // O que não terminar a tempo volta para a fila antes de o contêiner ser derrubado (deploy).
+  setTimeout(() => {
+    requeueActiveJobs()
+      .then((jobs) => console.log(JSON.stringify({ ts: new Date().toISOString(), msg: "robot.worker.requeued", jobs })))
+      .catch(() => undefined)
+      .finally(() => process.exit(0));
+  }, STOP_GRACE_MS);
+});
 
 // Promessas (e não o navegador) para que duas faixas pedindo ao mesmo tempo não abram dois Chromium.
 let browser: Promise<Browser> | null = null;
 // Navegador à parte para tribunais com firewall rígido (TRF3/Akamai): headless novo e sem HTTP/2.
 let strictBrowser: Promise<Browser> | null = null;
 const BROWSER_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"];
-// Proxy brasileiro só para o PJe (CloudFront/AWS WAF recusa datacenters). Validado na partida: erro de formato derruba o worker cedo.
-const pjeProxy = parseProxyUrl(process.env.ROBOT_PJE_PROXY);
+// Proxy brasileiro só para o PJe (CloudFront/AWS WAF recusa datacenters). Erro de formato não derruba o worker (eproc, DJEN e
+// o resto seguem); só os trabalhos que sairiam pelo proxy falham, com o motivo na tela.
+const { proxy: pjeProxy, error: pjeProxyError } = readProxyUrl(process.env.ROBOT_PJE_PROXY);
+
+/** Abre o Chromium e zera a referência se ele não abrir ou cair, para o próximo trabalho abrir outro. */
+function launch(options: Parameters<typeof chromium.launch>[0], forget: () => void): Promise<Browser> {
+  // o Playwright fecharia o navegador no SIGTERM, matando os trabalhos em andamento antes do prazo
+  const opened = chromium.launch({ ...options, handleSIGTERM: false, handleSIGINT: false, handleSIGHUP: false });
+  opened.then((b) => b.on("disconnected", forget), forget);
+  return opened;
+}
 // O SSO nacional do PJe vai direto pelo servidor (aceita o servidor e recusa alguns IPs de proxy). Ver proxyBypass.
 const pjeProxyBypass = proxyBypass();
 const deps: RobotDeps = {
@@ -48,13 +69,14 @@ const deps: RobotDeps = {
     const channel = process.env.ROBOT_CHROME_CHANNEL;
     let active: Browser;
     if (network?.strictFirewall) {
-      strictBrowser ??= chromium.launch({ headless, channel: channel || "chromium", args: [...BROWSER_ARGS, "--disable-http2"] });
+      strictBrowser ??= launch({ headless, channel: channel || "chromium", args: [...BROWSER_ARGS, "--disable-http2"] }, () => { strictBrowser = null; });
       active = await strictBrowser;
     } else {
-      browser ??= chromium.launch({ headless, ...(channel ? { channel } : {}), args: BROWSER_ARGS });
+      browser ??= launch({ headless, ...(channel ? { channel } : {}), args: BROWSER_ARGS }, () => { browser = null; });
       active = await browser;
     }
     const clientCertificates = certificate ? certificate.origins.map((origin) => ({ origin, pfx: pfxForTls(certificate.pfx, certificate.passphrase), passphrase: certificate.passphrase })) : [];
+    if (pjeProxyError && network?.system === "pje" && !network.direct && proxyAppliesTo(network.targetKey)) throw new Error(pjeProxyError);
     const proxy = network?.system === "pje" && !network.direct && proxyAppliesTo(network.targetKey) ? pjeProxy : null;
     // PJe: o CloudFront dos tribunais recusa o nome "HeadlessChrome"; o robô se apresenta como o Chrome comum que ele é.
     const userAgent = network?.system === "pje" ? browserUserAgent(active.version()) : undefined;
@@ -108,7 +130,13 @@ async function esajLoop() {
   }
 }
 
+/** Sinal de vida: se parar, o sistema avisa que o robô está parado. */
+const beat = () => beatRobotHeartbeat().catch((e) => log("robot.heartbeat.error", { error: e instanceof Error ? e.message.slice(0, 200) : "erro" }));
+
 async function main() {
+  await beat();
+  setInterval(() => { void beat(); }, 60_000).unref();
+  if (pjeProxyError) log("robot.proxy.invalid", { error: pjeProxyError });
   void djenLoop();
   void esajLoop();
   log("robot.worker.start", { djenIntervalMin: DJEN_INTERVAL_MS / 60_000, esajIntervalMin: ESAJ_INTERVAL_MS / 60_000, pollMs: POLL_MS, concurrency: CONCURRENCY, httpConcurrency: HTTP_CONCURRENCY, role: ROLE, once, pjeProxy: Boolean(pjeProxy) });

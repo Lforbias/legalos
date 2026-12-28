@@ -55,6 +55,10 @@ services:
     # até ROBOT_CONCURRENCY (padrão 3) navegadores, cada um numa aba isolada do mesmo Chromium, e ROBOT_HTTP_CONCURRENCY (padrão 10) checagens leves sem navegador
     mem_limit: 2000m
     shm_size: 512m
+    # tempo para o robô devolver à fila o que estava rodando antes de o deploy derrubar o contêiner
+    stop_grace_period: 45s
+    # init repassa os sinais ao worker e recolhe processos órfãos do Chromium
+    init: true
     depends_on:
       db: { condition: service_healthy }
 

@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { Prisma } from "@prisma/client";
-import { datajudAlias, datajudApiKey, DatajudError, fetchDatajud, movementKey, testDatajudKey, type DatajudInstance, type DatajudResult } from "@/lib/datajud/client";
+import { datajudAlias, datajudApiKey, DatajudError, fetchDatajud, newDatajudMovements, testDatajudKey, type DatajudInstance, type DatajudResult } from "@/lib/datajud/client";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError, ValidationError } from "@/lib/permissions/check";
@@ -58,6 +58,9 @@ async function assertSyncable(organizationId: string, caseId: string) {
   return { ...c, number: c.number };
 }
 
+/** Erro interno (banco etc.): costuma passar sozinho. */
+const INTERNAL_RETRY_MS = 30 * 60_000;
+
 /** Faz uma consulta, grava os andamentos novos e deixa registrado o que aconteceu (sucesso, aviso ou erro). */
 async function performSync(actor: Actor, caseId: string, fetcher?: Fetcher): Promise<DatajudSyncResult> {
   const { organizationId, userId, meta } = actor;
@@ -91,9 +94,13 @@ async function performSync(actor: Actor, caseId: string, fetcher?: Fetcher): Pro
       },
       () => (fetcher ? fetcher(cnj) : fetchDatajud(cnj, key)),
     );
+    // O número pode ter sido corrigido (ou o sigilo ligado) enquanto o CNJ respondia: não grava dados de outro processo.
+    const current = await db.case.findFirst({ where: { id: caseId, organizationId }, select: { number: true, confidential: true } });
+    if (!current || current.number !== cnj || current.confidential) throw new ValidationError("O processo mudou durante a consulta. Nada foi importado; consulte de novo.");
     let imported = 0;
     if (r.found && r.movements.length) {
-      const rows = r.movements.map((m) => ({
+      const existing = await db.caseEvent.findMany({ where: { organizationId, caseId, kind: "DATAJUD_MOVEMENT" }, select: { externalKey: true, description: true } });
+      const rows = newDatajudMovements(r.movements, existing).map(({ movement: m, externalKey }) => ({
         organizationId,
         caseId,
         source: "IMPORTED" as const,
@@ -101,7 +108,7 @@ async function performSync(actor: Actor, caseId: string, fetcher?: Fetcher): Pro
         title: m.name,
         description: m.complements.length ? m.complements.join("; ") : null,
         occurredAt: m.at,
-        externalKey: movementKey(m),
+        externalKey,
         createdById: userId,
       }));
       imported = (await db.caseEvent.createMany({ data: rows, skipDuplicates: true })).count;
@@ -117,6 +124,7 @@ async function performSync(actor: Actor, caseId: string, fetcher?: Fetcher): Pro
     if (userId || imported > 0) await audit({ action: "datajud.sync", organizationId, userId, resourceType: "case", resourceId: caseId, metadata: { alias: r.alias, found: r.found, imported, partial: Boolean(r.warning) }, meta });
     return { alias: r.alias, found: r.found, total: r.movements.length, imported, classe: r.classe, orgaoJulgador: r.orgaoJulgador, warning: r.warning ?? null };
   } catch (e) {
+    if (e instanceof ValidationError) throw e;
     if (e instanceof DatajudError) {
       await fail(e.code, e.message);
       throw new ConflictError(e.message);
@@ -134,10 +142,29 @@ export async function syncCaseFromDatajud(ctx: TenantContext, caseId: string, fe
   return performSync({ organizationId: ctx.organizationId, userId: ctx.userId, meta: ctx.meta }, caseId, fetcher);
 }
 
-/** Trava o processo para uma consulta; `false` quando outra já está rodando. */
+/**
+ * Trava o processo para uma consulta; `false` quando outra já está rodando ou ele deixou de ser elegível desde que foi
+ * escolhido (excluído, encerrado, desvinculado, já consultado). Pedido da tela vale para encerrado e desvinculado.
+ */
 async function claim(organizationId: string, caseId: string): Promise<boolean> {
   await db.caseDatajudState.createMany({ data: [{ caseId, organizationId }], skipDuplicates: true });
-  const r = await db.caseDatajudState.updateMany({ where: { caseId, organizationId, OR: [{ startedAt: null }, { startedAt: { lt: new Date(Date.now() - STALE_MS) } }] }, data: { startedAt: new Date() } });
+  const now = new Date();
+  const r = await db.caseDatajudState.updateMany({
+    where: {
+      caseId,
+      organizationId,
+      organization: { deletedAt: null, suspendedAt: null },
+      case: { deletedAt: null },
+      AND: [
+        { OR: [{ startedAt: null }, { startedAt: { lt: new Date(now.getTime() - STALE_MS) } }] },
+        { OR: [
+          { queuedAt: { not: null } },
+          { OR: [{ nextAt: null }, { nextAt: { lte: now } }], case: { status: { notIn: ["CLOSED", "ARCHIVED"] }, archivedAt: null, courtMonitoring: true } },
+        ] },
+      ],
+    },
+    data: { startedAt: now },
+  });
   return r.count === 1;
 }
 
@@ -156,9 +183,11 @@ export async function runDatajudJob(organizationId: string, caseId: string, fetc
   } catch (e) {
     message = e instanceof ConflictError || e instanceof ValidationError ? e.message : "Erro interno ao consultar o DataJud.";
     outcome = e instanceof ValidationError ? "SKIPPED" : "FAILED";
+    // Só recusa de cadastro/configuração espera dias; falha interna passageira volta logo.
+    const refused = e instanceof ConflictError || e instanceof ValidationError;
     // Recusas anteriores à consulta (desligado, sigiloso, sem número) também aparecem na tela e saem da fila.
-    await db.caseDatajudState.updateMany({ where: { caseId, startedAt: { not: null } }, data: { startedAt: null, queuedAt: null, queuedById: null, attemptedAt: new Date(), nextAt: new Date(Date.now() + 7 * REFRESH_MS), errorCode: "CONFIG", errorMessage: message.slice(0, 500) } });
-    if (!(e instanceof ConflictError || e instanceof ValidationError)) logger.error("datajud.job_failed", { caseId, error: e instanceof Error ? e.message : String(e) });
+    await db.caseDatajudState.updateMany({ where: { caseId, startedAt: { not: null } }, data: { startedAt: null, queuedAt: null, queuedById: null, attemptedAt: new Date(), nextAt: new Date(Date.now() + (refused ? 7 * REFRESH_MS : INTERNAL_RETRY_MS)), errorCode: refused ? "CONFIG" : "INTERNAL", errorMessage: message.slice(0, 500) } });
+    if (!refused) logger.error("datajud.job_failed", { caseId, error: e instanceof Error ? e.message : String(e) });
   }
   // Fecha os itens de importação em lote que esperavam esta consulta.
   await db.caseImportItem.updateMany({ where: { organizationId, caseId, syncStatus: "PARTIAL" }, data: { syncStatus: outcome === "FAILED" || outcome === "SKIPPED" ? "FAILED" : "OK", syncMessage: message.slice(0, 200) } });
@@ -174,14 +203,17 @@ function startSoon(organizationId: string, caseId: string): void {
   }
 }
 
-/** Põe o processo na fila e devolve na hora: ninguém fica preso na tela esperando o CNJ. */
-export async function requestDatajudSync(ctx: TenantContext, caseId: string): Promise<void> {
+/**
+ * Põe o processo na fila e devolve na hora: ninguém fica preso na tela esperando o CNJ.
+ * `start: false` (lotes) só enfileira: a rotina consulta aos poucos.
+ */
+export async function requestDatajudSync(ctx: TenantContext, caseId: string, opts: { start?: boolean } = {}): Promise<void> {
   assertCan(ctx, "cases:write");
   await assertCaseVisible(ctx, caseId);
   await assertSyncable(ctx.organizationId, caseId);
   const data = { queuedAt: new Date(), queuedById: ctx.userId };
   await db.caseDatajudState.upsert({ where: { caseId }, create: { caseId, organizationId: ctx.organizationId, ...data }, update: data });
-  startSoon(ctx.organizationId, caseId);
+  if (opts.start ?? true) startSoon(ctx.organizationId, caseId);
 }
 
 export async function datajudCaseState(ctx: TenantContext, caseId: string): Promise<DatajudCaseState> {
@@ -196,7 +228,8 @@ export async function datajudCaseState(ctx: TenantContext, caseId: string): Prom
 export type DatajudRoutineResult = { selected: number; ok: number; partial: number; failed: number; skipped: number; busy: number };
 
 /**
- * Rotina automática: primeiro os pedidos da tela, depois os processos há mais tempo sem consulta. Fica de fora quem é
+ * Rotina automática: reveza entre os escritórios (o 1º de cada um antes do 2º de qualquer um); dentro de cada um, primeiro
+ * os pedidos da tela, depois os processos há mais tempo sem consulta. Fica de fora quem é
  * sigiloso, encerrado, do acervo, desvinculado do tribunal ou de escritório com DataJud desligado (pedido da tela em
  * processo encerrado ou desvinculado continua valendo). Para de começar consultas novas quando o tempo do lote acaba.
  */
@@ -205,7 +238,10 @@ export async function runDatajudRoutine(opts: { limit?: number; concurrency?: nu
   const now = new Date();
   const stale = new Date(now.getTime() - STALE_MS);
   const due = await db.$queryRaw<{ id: string; organizationId: string }[]>`
-    SELECT c.id, c.organization_id AS "organizationId"
+    SELECT id, "organizationId" FROM (
+    SELECT c.id, c.organization_id AS "organizationId", s.queued_at AS queued_at,
+      COALESCE(s.attempted_at, c.datajud_synced_at) AS last_at, c.created_at AS created_at,
+      row_number() OVER (PARTITION BY c.organization_id ORDER BY s.queued_at ASC NULLS LAST, COALESCE(s.attempted_at, c.datajud_synced_at) ASC NULLS FIRST, c.created_at ASC) AS turn
     FROM cases c
     JOIN organizations o ON o.id = c.organization_id
     LEFT JOIN case_datajud_states s ON s.case_id = c.id
@@ -217,7 +253,8 @@ export async function runDatajudRoutine(opts: { limit?: number; concurrency?: nu
         AND (s.next_at IS NULL OR s.next_at <= ${now})
       ))
       ${opts.organizationId ? Prisma.sql`AND c.organization_id = ${opts.organizationId}::uuid` : Prisma.empty}
-    ORDER BY s.queued_at ASC NULLS LAST, COALESCE(s.attempted_at, c.datajud_synced_at) ASC NULLS FIRST, c.created_at ASC
+    ) due
+    ORDER BY turn ASC, queued_at ASC NULLS LAST, last_at ASC NULLS FIRST, created_at ASC
     LIMIT ${limit}`;
   const total: DatajudRoutineResult = { selected: due.length, ok: 0, partial: 0, failed: 0, skipped: 0, busy: 0 };
   const key = { OK: "ok", PARTIAL: "partial", FAILED: "failed", SKIPPED: "skipped", BUSY: "busy" } as const;

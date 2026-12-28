@@ -27,6 +27,7 @@ export async function checkSource(ctx: TenantContext, kind: CheckableKind, id: s
     if (kind === "MNI") {
       assertCan(ctx, "inbox:write");
       const r = await syncAvisos(ctx, id, opts.mniPost);
+      if (r.unidentified) return { tone: "error", title: "Consulta incompleta", detail: `${r.unidentified} comunicação(ões) vieram sem identificação e não foram importadas. Confira no portal do tribunal.`, durationMs: Date.now() - started };
       return { tone: "success", title: "Consulta concluída", detail: `Encontramos ${r.found} comunicação(ões): ${r.imported} nova(s) na Caixa de Entrada e ${r.alreadyKnown} que o LegalOS já tinha.`, durationMs: Date.now() - started };
     }
     await testPortalAccess(ctx, id);

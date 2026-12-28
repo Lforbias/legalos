@@ -86,7 +86,7 @@ export default async function FontesPage({ searchParams }: { searchParams: Promi
         </div>
       ) : null}
       {tab === "tribunais" ? <LinkagePanel data={linkage} env={env} timezone={ctx.timezone} /> : null}
-      {tab === "acessos" ? <ConnectionPanel key={`${sp.tribunal ?? ""}|${sp.editar ?? ""}`} timezone={ctx.timezone} court={sp.tribunal} edit={sp.editar} /> : null}
+      {tab === "acessos" ? <ConnectionPanel key={`${sp.tribunal ?? ""}|${sp.editar ?? ""}`} timezone={ctx.timezone} court={sp.tribunal} edit={sp.editar} certificateIds={certificates.map((c) => c.id).join()} /> : null}
       {catalog ? (
         <>
           <p className="mb-4 text-xs text-muted">O LegalOS atende o tribunal que você procura? Busque pela sigla, nome ou UF.</p>

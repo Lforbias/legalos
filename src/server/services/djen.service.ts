@@ -1,8 +1,8 @@
 import { db } from "@/lib/db/client";
-import { addDays, todayYmd, ymdToDate, dateToYmd } from "@/lib/dates/ymd";
-import { DJEN_PAGE_SIZE, defaultHttp, djenBase, type DjenHttp } from "@/lib/djen/client";
+import { addDays, diffDays, todayYmd, ymdToDate, dateToYmd } from "@/lib/dates/ymd";
+import { CLIENT_MONITOR_INTERVAL_MS, DJEN_PAGE_SIZE, defaultHttp, djenBase, djenHasNext, djenSleep, type DjenHttp, type DjenRef } from "@/lib/djen/client";
 import { createDjenAdapter } from "@/lib/djen/adapter";
-import { djenHeader } from "@/lib/judicial/communication";
+import { djenHeader, sourceKeyOf } from "@/lib/judicial/communication";
 import type { EvidenceEnvironment, OperationFailure } from "@/lib/judicial/contracts";
 import { coverageLevelOf, isLocalOrFakeUrl, type CoverageLevel } from "@/lib/judicial/evidence";
 import { UFS } from "@/lib/mni/tribunals";
@@ -54,7 +54,8 @@ export class SyncFailedError extends ConflictError {
   }
 }
 
-const OVERLAP_DAYS = 2;
+// o Diário recebe itens com data retroativa: reler uma semana (a chave por id oficial impede duplicar)
+const OVERLAP_DAYS = 7;
 const FIRST_SYNC_DAYS = 7;
 const MAX_DAYS = 30;
 
@@ -95,7 +96,7 @@ export async function createMonitor(ctx: TenantContext, input: CreateMonitorInpu
     const dup = await db.djenMonitor.findFirst({ where: { organizationId: ctx.organizationId, kind: input.kind, searchTerm: { equals: searchTerm, mode: "insensitive" } }, select: { id: true } });
     if (dup) throw new ValidationError("Esse nome/documento já está sendo monitorado.", { term: ["Já monitorado."] });
     try {
-      const m = await db.djenMonitor.create({ data: { organizationId: ctx.organizationId, label, kind: input.kind, searchTerm, personType, createdById: ctx.userId }, select: { id: true } });
+      const m = await db.djenMonitor.create({ data: { organizationId: ctx.organizationId, label, kind: input.kind, searchTerm, personType, recipientIds: [ctx.userId], createdById: ctx.userId }, select: { id: true } });
       await audit({ action: "djen.monitor_create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "djen_monitor", resourceId: m.id, metadata: { kind: input.kind, personType }, meta: ctx.meta });
       return m;
     } catch (e) {
@@ -109,7 +110,7 @@ export async function createMonitor(ctx: TenantContext, input: CreateMonitorInpu
   if (!UFS.includes(oabUf)) throw new ValidationError("Selecione a seccional (UF) da OAB.", { oabUf: ["UF inválida."] });
   try {
     const prof = await ensureProfessional(ctx.organizationId, { name: label, oabNumber, oabUf }, ctx.userId);
-    const m = await db.djenMonitor.create({ data: { organizationId: ctx.organizationId, label, oabNumber, oabUf, createdById: ctx.userId, professionalId: prof.id }, select: { id: true } });
+    const m = await db.djenMonitor.create({ data: { organizationId: ctx.organizationId, label, oabNumber, oabUf, recipientIds: [ctx.userId], createdById: ctx.userId, professionalId: prof.id }, select: { id: true } });
     await audit({ action: "djen.monitor_create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "djen_monitor", resourceId: m.id, metadata: { oabUf }, meta: ctx.meta });
     return m;
   } catch (e) {
@@ -205,16 +206,22 @@ export type DjenSyncResult = {
 };
 
 const MAX_PAGES_PER_RUN = 40;
+const CANCELLED_TAG = "cancelada no DJEN";
+/** O teor é gravado junto do cabeçalho, com teto de 50.000 caracteres. */
+const CONTENT_MAX = 49_000;
+const cutContent = (text: string, link: string | null) =>
+  text.length <= CONTENT_MAX ? text : `${text.slice(0, CONTENT_MAX)}\n\n[TEOR CORTADO: a publicação é maior do que o LegalOS guarda. Leia o texto completo no Diário${link ? `: ${link.slice(0, 500)}` : "."}]`;
 
 /** Estado de retomada guardado no monitoramento: só vale para a MESMA janela (a paginação depende dela). */
-type Checkpoint = { from: string; to: string; nextPage: number; fetched: number; created: number; known: number; cancelled: number; skipped: number; pages: number };
+type Checkpoint = { from: string; to: string; nextPage: number; fetched: number; created: number; known: number; cancelled: number; skipped: number; pages: number; bad?: DjenRef[]; unsaved?: DjenRef[] };
+const refs = (v: unknown) => (Array.isArray(v) ? (v as DjenRef[]).slice(0, 50) : []);
 const asCheckpoint = (v: unknown): Checkpoint | null => {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Record<string, unknown>;
   const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.floor(x) : null);
   const [fetched, created, known, cancelled, skipped, pages, nextPage] = [n(o.fetched), n(o.created), n(o.known), n(o.cancelled), n(o.skipped), n(o.pages), n(o.nextPage)];
   if (typeof o.from !== "string" || typeof o.to !== "string" || nextPage === null || nextPage < 1) return null;
-  return { from: o.from, to: o.to, nextPage, fetched: fetched ?? 0, created: created ?? 0, known: known ?? 0, cancelled: cancelled ?? 0, skipped: skipped ?? 0, pages: pages ?? 0 };
+  return { from: o.from, to: o.to, nextPage, fetched: fetched ?? 0, created: created ?? 0, known: known ?? 0, cancelled: cancelled ?? 0, skipped: skipped ?? 0, pages: pages ?? 0, bad: refs(o.bad), unsaved: refs(o.unsaved) };
 };
 
 export type SyncOptions = { days?: number; http?: DjenHttp; pauseMs?: number; trigger?: RunTrigger; evidenceEnvironment?: EvidenceEnvironment; now?: Date };
@@ -233,16 +240,23 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
   const now = opts.now ?? new Date();
   const today = todayYmd(ctx.timezone, now);
   const requested = opts.days && opts.days > 0 ? Math.min(opts.days, MAX_DAYS) : null;
-  let from = requested ? addDays(today, -requested) : m.lastWindowEnd ? addDays(dateToYmd(m.lastWindowEnd), -OVERLAP_DAYS) : addDays(today, -FIRST_SYNC_DAYS);
+  // ponto pendente: o que ainda não foi lido desde a última janela completa. Pedir "30 dias" nunca pula um intervalo mais antigo.
+  const pending = m.lastWindowEnd ? addDays(dateToYmd(m.lastWindowEnd), -OVERLAP_DAYS) : null;
+  let from = requested ? addDays(today, -requested) : pending ?? addDays(today, -FIRST_SYNC_DAYS);
+  if (requested && pending && pending < from) from = pending;
   let startPage = 1;
-  let acc: Omit<Checkpoint, "from" | "to" | "nextPage"> = { fetched: 0, created: 0, known: 0, cancelled: 0, skipped: 0, pages: 0 };
-  const cp = requested ? null : asCheckpoint(m.checkpoint);
+  let acc: Omit<Checkpoint, "from" | "to" | "nextPage" | "bad" | "unsaved"> = { fetched: 0, created: 0, known: 0, cancelled: 0, skipped: 0, pages: 0 };
+  const bad: DjenRef[] = []; // a fonte entregou e não dá para ler
+  const unsaved: DjenRef[] = []; // lido, mas não gravado: precisa ser relido
+  const cp = asCheckpoint(m.checkpoint);
   if (cp) {
     // retoma só se a janela for a mesma; senão recomeça a partir da data mais antiga ainda não concluída (idempotência cobre o reprocesso)
-    if (cp.to === today) {
+    if (!requested && cp.to === today) {
       from = cp.from;
       startPage = cp.nextPage;
       acc = { fetched: cp.fetched, created: cp.created, known: cp.known, cancelled: cp.cancelled, skipped: cp.skipped, pages: cp.pages };
+      bad.push(...(cp.bad ?? []));
+      unsaved.push(...(cp.unsaved ?? []));
     } else if (cp.from < from) {
       from = cp.from;
     }
@@ -276,12 +290,24 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
   let page = startPage;
   let complete = false;
   let firstPageOk = false;
+  const seen = new Set<string>();
+  let pause = opts.pauseMs ?? 500;
 
   const evidence = (operation: "checkAvailability" | "listNotices", outcome: "PASSED" | "FAILED" | "INCONCLUSIVE", reasonCode: string | null, summary: string, details: Record<string, unknown> = {}) =>
     recordEvidence({ organizationId: ctx.organizationId, source: { kind: "DJEN", id: m.id }, connectorKey: "djen", operation, accessMethod: "PUBLIC", environment, outcome, reasonCode, summary, details, runId: run.id }, now);
 
+  // avisa o que já entrou, inclusive quando uma página seguinte falha (na próxima execução esses itens já são "conhecidos")
+  const announce = async () => {
+    if (clientHits.length) await flagClientNewCases(ctx, m, clientHits, run.id).catch(() => undefined);
+    if (newIds.length && m.recipientIds.length) {
+      const link = newIds.length === 1 ? `/escritorio/juridico/publicacoes/${newIds[0]}` : "/escritorio/juridico/publicacoes";
+      await notify(m.recipientIds.map((userId) => ({ organizationId: ctx.organizationId, userId, kind: "djen.new", title: `${newIds.length} publicação(ões) nova(s) — ${m.label}`.slice(0, 200), body: "Capturadas no Diário de Justiça Eletrônico Nacional.", link, dedupeKey: `djen:${run.id}:${userId}` }))).catch(() => 0);
+    }
+  };
+
   const failRun = async (f: OperationFailure): Promise<never> => {
-    const checkpoint = { from, to: today, nextPage: page, fetched, created, known, cancelled, skipped, pages };
+    const checkpoint = { from, to: today, nextPage: page, fetched, created, known, cancelled, skipped, pages, bad: bad.slice(0, 50), unsaved: unsaved.slice(0, 50) };
+    await announce();
     await finishRun(run.id, "FAILED", { counters: { pages, fetched, reportedTotal, created, duplicates: known, skipped }, errorCode: f.code, errorMessage: f.message, cursor: checkpoint }, now);
     await db.djenMonitor.update({ where: { id: m.id }, data: { lastSyncAt: now, lastStatus: "ERROR", lastMessage: f.message.slice(0, 300), checkpoint: checkpoint as never } });
     if (!firstPageOk && page === startPage) await evidence("checkAvailability", "FAILED", f.code, f.message.slice(0, 200));
@@ -291,18 +317,28 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
 
   try {
     for (; page < startPage + MAX_PAGES_PER_RUN; page++) {
-      const r = await adapter.listNotices!({ oabNumber: m.oabNumber ?? "", oabUf: m.oabUf ?? "", ...(byText ? { text: m.searchTerm ?? "" } : {}), ...(singleCourt ? { courtCode: singleCourt } : {}), from, to: today, page, pageSize: DJEN_PAGE_SIZE });
+      if (page > startPage && pause) await djenSleep(pause);
+      const r = await adapter.listNotices({ oabNumber: m.oabNumber ?? "", oabUf: m.oabUf ?? "", ...(byText ? { text: m.searchTerm ?? "" } : {}), ...(singleCourt ? { courtCode: singleCourt } : {}), from, to: today, page, pageSize: DJEN_PAGE_SIZE });
       if (!r.ok) return await failRun(r);
       if (!firstPageOk && page === startPage) {
         firstPageOk = true;
         await evidence("checkAvailability", "PASSED", null, "O serviço respondeu com o formato esperado.", { latencyOk: true });
       }
+      if (r.throttled) pause = Math.min(8000, pause * 4);
+      // página só com itens já lidos: a fonte está repetindo — não conta de novo e não fica girando
+      if (r.items.length && r.items.every((c) => seen.has(c.officialId))) {
+        complete = true;
+        break;
+      }
+      for (const c of r.items) seen.add(c.officialId);
       pages++;
       fetched += r.rawCount;
       skipped += r.unparsed;
+      bad.push(...r.skippedRefs);
       if (r.reportedTotal !== null) reportedTotal = r.reportedTotal;
       for (const c of r.items) {
         if (c.cancelled) {
+          await markCancelled(ctx, m, c.officialId).catch(() => unsaved.push({ id: c.officialId, link: c.link }));
           cancelled++;
           continue;
         }
@@ -310,7 +346,14 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
           filtered++;
           continue;
         }
-        const out = await ingestCommunication(ctx, c, { receivedOn: today, header: djenHeader(c, who), professionalId, syncRunId: run.id, capturedAt: now, evidence: { page, windowFrom: from, windowTo: today, monitorId: m.id, djenHash: c.officialHash ?? null, link: c.link } });
+        let out: Awaited<ReturnType<typeof ingestCommunication>>;
+        try {
+          out = await ingestCommunication(ctx, { ...c, content: cutContent(c.content, c.link) }, { receivedOn: today, header: djenHeader(c, who), professionalId, syncRunId: run.id, capturedAt: now, evidence: { page, windowFrom: from, windowTo: today, monitorId: m.id, djenHash: c.officialHash ?? null, link: c.link } });
+        } catch {
+          // um item ruim não derruba os outros: a execução fica parcial e ele é relido
+          unsaved.push({ id: c.officialId, link: c.link });
+          continue;
+        }
         if (out.outcome === "KNOWN") {
           known++;
           continue;
@@ -339,8 +382,8 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
       }
       // checkpoint a cada página: sinal de vida + onde retomar
       await heartbeat(run.id, { cursor: { from, to: today, nextPage: page + 1 }, counters: { pages, fetched, reportedTotal, created, duplicates: known, skipped } }, new Date());
-      await db.djenMonitor.update({ where: { id: m.id }, data: { checkpoint: { from, to: today, nextPage: page + 1, fetched, created, known, cancelled, skipped, pages } as never } });
-      if (!r.hasMore) {
+      await db.djenMonitor.update({ where: { id: m.id }, data: { checkpoint: { from, to: today, nextPage: page + 1, fetched, created, known, cancelled, skipped, pages, bad: bad.slice(0, 50), unsaved: unsaved.slice(0, 50) } as never } });
+      if (!djenHasNext({ rawCount: r.rawCount, reportedTotal }, fetched)) {
         complete = true;
         page++;
         break;
@@ -349,29 +392,43 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
   } catch (e) {
     if (e instanceof ConflictError) throw e;
     // erro inesperado (banco, etc.): a execução não pode ficar "em andamento" para sempre
+    await announce();
     await finishRun(run.id, "FAILED", { counters: { pages, fetched, reportedTotal, created, duplicates: known, skipped }, errorCode: "INTERNAL", errorMessage: "Falha interna ao gravar as publicações." }, now);
     await db.djenMonitor.update({ where: { id: m.id }, data: { lastSyncAt: now, lastStatus: "ERROR", lastMessage: "Falha interna ao gravar as publicações." } });
     throw e;
   }
 
-  if (clientHits.length) await flagClientNewCases(ctx, m, clientHits, run.id);
-  if (newIds.length && m.recipientIds.length) {
-    const link = newIds.length === 1 ? `/escritorio/juridico/publicacoes/${newIds[0]}` : "/escritorio/juridico/publicacoes";
-    await notify(m.recipientIds.map((userId) => ({ organizationId: ctx.organizationId, userId, kind: "djen.new", title: `${newIds.length} publicação(ões) nova(s) — ${m.label}`.slice(0, 200), body: "Capturadas no Diário de Justiça Eletrônico Nacional.", link, dedupeKey: `djen:${run.id}:${userId}` }))).catch(() => 0);
-  }
+  await announce();
   // a fonte informou um total maior do que o recebido → leitura incompleta, mesmo que as páginas tenham acabado
   const shortfall = complete && reportedTotal !== null && fetched < reportedTotal;
-  const wholeWindow = complete && !shortfall;
+  const unread = [...unsaved, ...bad];
+  const readAll = complete && !shortfall && !unsaved.length; // só ficaram itens que a própria fonte entrega ilegíveis
+  const wholeWindow = readAll && !bad.length;
   const partial = !wholeWindow;
   const everCaptured = await db.courtNotice.count({ where: { organizationId: ctx.organizationId, originKind: "DJEN_PUBLICATION", deletedAt: null } });
   const coverage = coverageLevelOf({ reachable: true, queryCompleted: wholeWindow, partial, itemsEverCaptured: everCaptured });
   const found = fetched - skipped;
-  const why = !complete ? "A janela tem resultados demais para uma execução; a próxima continua de onde parou." : shortfall ? `O DJEN informou ${reportedTotal} publicação(ões) e entregou ${fetched}; a janela será relida.` : "";
+  const reasonCode = !partial ? null : !complete ? "WINDOW_TOO_LARGE" : shortfall ? "COUNT_MISMATCH" : "UNREADABLE_ITEMS";
+  const listed = unread.slice(0, 3).map((b) => `id ${b.id ?? "desconhecido"}${b.link ? ` (${b.link})` : ""}`).join("; ");
+  const why = !complete
+    ? "A janela tem resultados demais para uma execução; a próxima continua de onde parou."
+    : shortfall
+      ? `O DJEN informou ${reportedTotal} publicação(ões) e entregou ${fetched}; a janela será relida.`
+      : unread.length
+        ? `${unread.length} publicação(ões) não puderam ser lidas; confira no Diário: ${listed}${unread.length > 3 ? "…" : ""}`
+        : "";
   const message = partial ? why : `${found} publicação(ões) de ${from} a ${today}; ${created} nova(s)${filtered ? `; ${filtered} fora dos filtros` : ""}.`;
-  const checkpoint = partial ? { from, to: today, nextPage: complete ? 1 : page, fetched: complete ? 0 : fetched, created: complete ? 0 : created, known: complete ? 0 : known, cancelled: complete ? 0 : cancelled, skipped: complete ? 0 : skipped, pages: complete ? 0 : pages } : null;
+  // o que nunca fecha (total maior que o entregue, item que não grava) não pode fazer a janela crescer sem limite: passados 30 dias ela anda
+  const slideTo = addDays(today, -(MAX_DAYS - OVERLAP_DAYS));
+  const slide = !readAll && complete && diffDays(today, from) > MAX_DAYS && (!m.lastWindowEnd || dateToYmd(m.lastWindowEnd) < slideTo);
+  const checkpoint = !readAll && !slide ? { from, to: today, nextPage: complete ? 1 : page, fetched: complete ? 0 : fetched, created: complete ? 0 : created, known: complete ? 0 : known, cancelled: complete ? 0 : cancelled, skipped: complete ? 0 : skipped, pages: complete ? 0 : pages, bad: complete ? [] : bad.slice(0, 50), unsaved: complete ? [] : unsaved.slice(0, 50) } : null;
+  // um aviso por item ilegível (a chave impede repetir a cada releitura)
+  if (bad.length && m.recipientIds.length) {
+    await notify(bad.slice(0, 50).flatMap((b) => m.recipientIds.map((userId) => ({ organizationId: ctx.organizationId, userId, kind: "djen.unreadable", title: `Publicação que o LegalOS não conseguiu ler — ${m.label}`.slice(0, 200), body: `Confira no Diário: id ${b.id ?? "desconhecido"}${b.link ? ` — ${b.link}` : ""}`, link: "/escritorio/juridico/publicacoes", dedupeKey: `djen-unread:${m.id}:${b.id ?? b.link ?? today}:${userId}` })))).catch(() => 0);
+  }
 
-  await finishRun(run.id, partial ? "PARTIAL" : "SUCCEEDED", { counters: { pages, fetched, reportedTotal, created, duplicates: known, skipped }, coverage, errorCode: partial ? (shortfall ? "COUNT_MISMATCH" : "WINDOW_TOO_LARGE") : null, errorMessage: partial ? why : null, cursor: (checkpoint ?? null) as never }, now);
-  await evidence("listNotices", partial ? "INCONCLUSIVE" : "PASSED", partial ? (shortfall ? "COUNT_MISMATCH" : "WINDOW_TOO_LARGE") : null, message.slice(0, 200), { pages, fetched, reportedTotal, created, known, skipped, cancelled, from, to: today });
+  await finishRun(run.id, partial ? "PARTIAL" : "SUCCEEDED", { counters: { pages, fetched, reportedTotal, created, duplicates: known, skipped }, coverage, errorCode: reasonCode, errorMessage: partial ? why : null, cursor: (checkpoint ?? null) as never }, now);
+  await evidence("listNotices", partial ? "INCONCLUSIVE" : "PASSED", reasonCode, message.slice(0, 200), { pages, fetched, reportedTotal, created, known, skipped, cancelled, from, to: today, ...(unread.length ? { unread: unread.slice(0, 50) } : {}) });
 
   const verified = !partial && environment === "PRODUCTION";
   await db.djenMonitor.update({
@@ -381,13 +438,22 @@ export async function syncDjen(ctx: TenantContext, monitorId: string, opts: Sync
       lastStatus: partial ? "PARTIAL" : "OK",
       lastMessage: message.slice(0, 300),
       checkpoint: (checkpoint ?? null) as never,
-      ...(wholeWindow ? { lastWindowEnd: ymdToDate(today), lastSuccessAt: now } : {}),
+      ...(readAll ? { lastWindowEnd: ymdToDate(today), lastSuccessAt: now } : {}),
+      ...(slide ? { lastWindowEnd: ymdToDate(slideTo) } : {}),
       ...(created > 0 ? { lastCaptureAt: now } : {}),
       ...(verified && !m.firstVerifiedAt ? { firstVerifiedAt: now } : {}),
     },
   });
   await audit({ action: "djen.sync", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "djen_monitor", resourceId: m.id, metadata: { found, imported: created, from, to: today, complete: wholeWindow, runId: run.id }, meta: ctx.meta });
   return { found, imported: created, alreadyKnown: known, cancelled, skipped, from, to: today, complete: wholeWindow, coverage, runId: run.id, pages, reportedTotal, filtered };
+}
+
+/** A fonte cancelou depois da captura: a publicação que já está no escritório é marcada (o status não muda sozinho). */
+async function markCancelled(ctx: TenantContext, m: { label: string; recipientIds: string[] }, officialId: string) {
+  const n = await db.courtNotice.findFirst({ where: { organizationId: ctx.organizationId, externalKey: sourceKeyOf("djen", officialId) }, select: { id: true, title: true, tags: true } });
+  if (!n || n.tags.includes(CANCELLED_TAG)) return;
+  await db.courtNotice.update({ where: { id: n.id }, data: { tags: [...n.tags, CANCELLED_TAG], title: `[CANCELADA NO DJEN] ${n.title}`.slice(0, 200) } });
+  await notify(m.recipientIds.map((userId) => ({ organizationId: ctx.organizationId, userId, kind: "djen.cancelled", title: `Publicação cancelada no Diário — ${m.label}`.slice(0, 200), body: "Confira os prazos e tarefas criados a partir dela.", link: `/escritorio/juridico/publicacoes/${n.id}`, dedupeKey: `djen-cancel:${n.id}:${userId}` }))).catch(() => 0);
 }
 
 /**
@@ -460,8 +526,7 @@ export async function runDjenAll(opts: { http?: DjenHttp; pauseMs?: number; conc
 
 /* ───────────── "Seu cliente foi processado" ───────────── */
 
-/** Monitoramentos de cliente rodam 1 vez por dia (são muitos e o Diário é público, não precisa de 30 em 30 min). */
-export const CLIENT_MONITOR_INTERVAL_MS = Math.max(1, Number(process.env.DJEN_CLIENT_INTERVAL_HOURS ?? 20) || 20) * 3600_000;
+export { CLIENT_MONITOR_INTERVAL_MS };
 const CLIENT_MONITOR_MAX = Math.max(1, Number(process.env.DJEN_CLIENT_MONITOR_MAX ?? 300) || 300);
 const CLIENT_NEW_CASE_TAG = "cliente: processo novo";
 

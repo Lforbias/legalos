@@ -39,9 +39,10 @@ describe("configuração do monitoramento (nome, CPF, abrangência, homônimos, 
     expect((await listMonitors(A.ctx)).find((x) => x.id === m.id)).toMatchObject({ courts: ["TJSP", "TRT2"], requireTerms: ["Paulo"], excludeTerms: ["Campinas"], autoDiscardDuplicates: true });
 
     const same = "Intimação de MARIA APARECIDA SOUZA, residente em São Paulo, para pagar as custas.";
+    const CNJ = "0001234-03.2026.8.26.0100";
     const items = [
-      djenItem({ id: 7101, siglaTribunal: "TJSP", texto: same }),
-      djenItem({ id: 7102, siglaTribunal: "TJSP", texto: same }), // duplicada (mesmo teor)
+      djenItem({ id: 7101, siglaTribunal: "TJSP", texto: same, numero_processo: CNJ }),
+      djenItem({ id: 7102, siglaTribunal: "TJSP", texto: same, numero_processo: CNJ }), // duplicada (mesmo processo, data e teor)
       djenItem({ id: 7103, siglaTribunal: "TJMG", texto: "MARIA APARECIDA SOUZA, São Paulo." }), // fora da abrangência
       djenItem({ id: 7104, siglaTribunal: "TRT2", texto: "MARIA APARECIDA SOUZA, de Campinas." }), // homônimo excluído
       djenItem({ id: 7105, siglaTribunal: "TRT2", texto: "MARIA APARECIDA SOUZA, reclamante, São Paulo, audiência." }),

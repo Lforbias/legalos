@@ -19,5 +19,16 @@ function authorized(req: Request): boolean {
 export async function POST(req: Request) {
   if (!process.env.CRON_SECRET) return NextResponse.json({ error: "Agendamento não configurado." }, { status: 503 });
   if (!authorized(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
-  return NextResponse.json(await withJobRun("datajud", "CRON", () => runDatajudRoutine()));
+  let result: Awaited<ReturnType<typeof runDatajudRoutine>> | undefined;
+  try {
+    await withJobRun("datajud", "CRON", async () => {
+      result = await runDatajudRoutine();
+      // Várias falhas e nenhum sucesso: a execução fica registrada como erro, não como "OK".
+      if (result.failed >= 3 && result.ok + result.partial === 0) throw new Error(`DataJud: ${result.failed} consultas falharam e nenhuma deu certo.`);
+      return result;
+    });
+  } catch (e) {
+    if (!result) throw e;
+  }
+  return NextResponse.json(result);
 }

@@ -13,7 +13,7 @@ import { db } from "@/lib/db/client";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { assertCertificatePurpose, requireMfa } from "./certificate.service";
-import { connectionForCase, assertConnectionOperation, evidenceEnv, loadConnection, mtlsFor, record, type SoapPost } from "./mni.service";
+import { connectionForCase, assertConnectionOperation, evidenceEnv, loadConnection, mtlsFor, record, recordFailure, type SoapPost } from "./mni.service";
 
 const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
 const CODE = /^[A-Za-z0-9._-]{1,20}$/;
@@ -67,6 +67,8 @@ export const mniAdapter: PetitioningAdapter = {
   async preflight(input, env) {
     const ctx = env.ctx as TenantContext;
     await requireMfa(ctx.userId);
+    const kase = await db.case.findFirst({ where: { id: env.caseId, organizationId: ctx.organizationId }, select: { confidential: true } });
+    if (kase?.confidential) throw new ConflictError("Processo sigiloso: o LegalOS não protocola por MNI (o envio sairia sem sigilo). Protocole no sistema do tribunal.");
     const conn = await findConnection(ctx, input.caseNumber, env.caseId);
     const actual = await loadConnection(ctx, conn.id, { personal: true });
     if (actual.c.certificateId) await assertCertificatePurpose(ctx, actual.c.certificateId, "mni:entregarManifestacaoProcessual");
@@ -98,7 +100,14 @@ export const mniAdapter: PetitioningAdapter = {
       { tipoDocumento: types.PETICAO!, mimetype: input.document.mimeType, descricao: input.title.slice(0, 120), conteudo: env.files.main },
       ...input.attachments.map((a, i) => ({ tipoDocumento: types[a.classification]!, mimetype: a.mimeType, descricao: a.fileName.slice(0, 120), conteudo: env.files.attachments[i]! })),
     ];
-    const mtls = await mtlsFor(ctx, c.certificateId, "mni:entregarManifestacaoProcessual", env.caseId);
+    let mtls: Awaited<ReturnType<typeof mtlsFor>>;
+    try {
+      mtls = await mtlsFor(ctx, c.certificateId, "mni:entregarManifestacaoProcessual", env.caseId);
+    } catch (err) {
+      await recordFailure(c.id, err, "Protocolo: ");
+      // nada foi enviado: recusa definitiva
+      throw new ConflictError(err instanceof ConflictError || err instanceof ValidationError ? err.message : "Não foi possível usar o certificado. Nada foi enviado ao tribunal.");
+    }
     const xml = buildEntregarManifestacao(secret, cnj, docs, new Date());
 
     let response: string;
@@ -106,7 +115,8 @@ export const mniAdapter: PetitioningAdapter = {
       response = await post(c.endpointUrl, xml, mtls, connectionSoapAction(c, "entregarManifestacaoProcessual"));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const definite = /recusou o acesso|Falha de TLS/i.test(msg);
+      // só é definitivo quando é certo que nada chegou (ou o tribunal recusou o acesso); o resto fica para conferir
+      const definite = (err instanceof MniError && err.notFiled) || /recusou o acesso/i.test(msg);
       await record(c.id, false, `Protocolo: ${msg}`);
       if (definite) throw new ConflictError(msg);
       throw new SubmissionUncertainError(msg);
@@ -120,7 +130,8 @@ export const mniAdapter: PetitioningAdapter = {
     } catch (err) {
       if (!(err instanceof MniError)) throw err;
       await record(c.id, false, `Protocolo: ${err.message}`);
-      if (/sem número de protocolo|formato inesperado|não é um XML/i.test(err.message)) throw new SubmissionUncertainError(err.message);
+      // Fault desconhecido, XML estranho ou sem protocolo: pode ter sido gravado → não reenviável
+      if (!err.notFiled) throw new SubmissionUncertainError(err.message);
       throw new ConflictError(err.message);
     }
   },

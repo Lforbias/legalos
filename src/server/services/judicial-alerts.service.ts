@@ -8,19 +8,37 @@ import { notify } from "./notification.service";
 import { sendToSub, setup as pushReady } from "./push.service";
 import { isBusinessDay, noticeFollowup } from "./notice-followup.service";
 import type { TenantContext } from "@/server/context";
+import { evolutionJudicialLoginEnabled } from "@/lib/evolution-judicial-login";
+import { plural } from "@/lib/format/plural";
+import { CLIENT_MONITOR_INTERVAL_MS } from "@/lib/djen/client";
+import { lastRobotHeartbeat, ROBOT_DEAD_MS } from "@/server/job-runs";
+import { runCertificateExpiryCheck } from "./certificate.service";
+import { coverageOverview } from "./court-linkage.service";
 
 /**
  * Avisos judiciais (rotina a cada 15 min, idempotente por dedupeKey):
  *  1. intimação/publicação nova num processo → responsável(is) do processo (no sistema, no celular e por e-mail);
  *  2. movimentação nova do tribunal (ocorrida nos últimos dias) → responsável(is), no sistema e no celular;
- *  3. problema de captura (robô parado, login do tribunal recusado) → quem administra as integrações;
+ *  3. problema de captura (robô parado, login do tribunal recusado ou desligado, Diário sem rodar) → quem administra as
+ *     integrações; certificado vencendo → titular e administradores; 8h: processos sem fonte ou sem número (quando aumentam ou 1x por semana);
  *  4. às 8h (hora do escritório) → resumo diário por e-mail;
  *  5. dias úteis: publicação sem destino além do limite sobe a quem administra (8h–18h) e, às 18h, o fechamento do dia.
  * O aviso no celular é genérico (sem cliente nem número), como os de prazo.
  */
 
-const NOTICE_WINDOW_MS = 6 * 3600_000;
-const MOVEMENT_MAX_AGE_DAYS = 3;
+/** Janela larga: se a rotina ficar parada, o que ainda não foi avisado sai na volta. */
+const NOTICE_WINDOW_MS = 7 * 24 * 3600_000;
+const MOVEMENT_MAX_AGE_DAYS = 7;
+const DJEN_STALLED_MS = 12 * 3600_000;
+/** Monitor de cliente roda 1x por dia: o limite dele é outro. */
+const DJEN_CLIENT_STALLED_MS = CLIENT_MONITOR_INTERVAL_MS + 16 * 3600_000;
+/** E-mail (e celular) só do que acabou de chegar, com teto por pessoa em cada rodada; o resto fica no sistema. */
+const EMAIL_MAX_AGE_MS = 24 * 3600_000;
+const EMAIL_MAX_PER_RUN = 20;
+/** Sem aumento na contagem, o aviso de processos sem acompanhamento só volta depois destes dias. */
+const SOURCES_GAP_REPEAT_DAYS = 7;
+/** Falha passageira com nova tentativa marcada só vira aviso a partir desta quantidade de falhas seguidas. */
+const ALERT_AFTER_FAILURES = 3;
 const STALL_MS = 20 * 60_000;
 const DIGEST_HOUR = 8;
 const CLOSING_HOUR = 18;
@@ -32,7 +50,7 @@ const localHour = (tz: string, now: Date) => Number(new Intl.DateTimeFormat("en-
 type Prefs = { noticeAlerts: boolean; dailyDigest: boolean; emailAlerts: boolean };
 const DEFAULT_PREFS: Prefs = { noticeAlerts: true, dailyDigest: true, emailAlerts: true };
 
-export type JudicialAlertsResult = { orgs: number; whatsapp: number; noticeAlerts: number; movementAlerts: number; adminAlerts: number; stalledAlerts: number; closings: number; digests: number; emails: number; pushes: number; mailDriver: boolean };
+export type JudicialAlertsResult = { orgs: number; whatsapp: number; noticeAlerts: number; movementAlerts: number; adminAlerts: number; stalledAlerts: number; closings: number; certificateAlerts: number; coverageAlerts: number; errors: number; digests: number; emails: number; pushes: number; mailDriver: boolean };
 
 async function prefsFor(organizationId: string, userIds: string[]): Promise<Map<string, Prefs>> {
   if (!userIds.length) return new Map();
@@ -109,7 +127,7 @@ async function whatsappAsks(org: { id: string; timezone: string }, now: Date, ou
   if (!wanted.length) return;
   const notices = await db.courtNotice.findMany({
     where: { organizationId: org.id, deletedAt: null, caseId: { not: null }, createdAt: { gte: new Date(now.getTime() - 14 * 3600_000) }, status: { in: ["NEW", "DISTRIBUTED"] }, duplicateOfId: null },
-    select: { id: true, caseId: true }, take: 200,
+    orderBy: { createdAt: "asc" }, select: { id: true, caseId: true }, take: 2000,
   });
   if (!notices.length) return;
   const resp = await responsiblesOf(org.id, [...new Set(notices.map((n) => n.caseId!))]);
@@ -122,30 +140,46 @@ async function noticeAndMovementAlerts(org: { id: string; timezone: string }, no
   const since = new Date(now.getTime() - NOTICE_WINDOW_MS);
   const notices = await db.courtNotice.findMany({
     where: { organizationId: org.id, deletedAt: null, caseId: { not: null }, createdAt: { gte: since }, status: { in: ["NEW", "DISTRIBUTED"] } },
-    select: { id: true, title: true, caseId: true, caseNumber: true, court: true, courtCode: true, sourceSystem: true, case: { select: { title: true, number: true } } },
-    take: 300,
+    select: { id: true, title: true, caseId: true, caseNumber: true, court: true, courtCode: true, sourceSystem: true, createdAt: true, case: { select: { title: true, number: true } } },
+    orderBy: { createdAt: "asc" },
+    take: 5000,
   });
   const movFloor = new Date(now.getTime() - MOVEMENT_MAX_AGE_DAYS * 24 * 3600_000);
   const movements = await db.caseEvent.findMany({
     where: { organizationId: org.id, kind: "COURT_MOVEMENT", createdAt: { gte: since }, occurredAt: { gte: movFloor } },
     orderBy: { occurredAt: "desc" },
-    select: { id: true, caseId: true, title: true, case: { select: { title: true, number: true } } },
-    take: 500,
+    select: { id: true, caseId: true, title: true, createdAt: true, case: { select: { title: true, number: true } } },
+    take: 5000,
   });
   const caseIds = [...new Set([...notices.map((n) => n.caseId!), ...movements.map((m) => m.caseId)])];
   if (!caseIds.length) return;
   const resp = await responsiblesOf(org.id, caseIds);
   const prefs = await prefsFor(org.id, [...new Set([...resp.values()].flat().map((r) => r.userId))]);
+  const sent = await db.notification.findMany({ where: { organizationId: org.id, kind: { in: ["judicial.notice", "judicial.movement"] }, createdAt: { gte: since } }, select: { kind: true, userId: true, dedupeKey: true, link: true, createdAt: true } });
+  const noticed = new Set(sent.map((s) => s.dedupeKey));
+  // movimentação: até onde cada pessoa já foi avisada em cada processo (o aviso cita a mais nova que ele cobriu)
+  const cited = sent.filter((s) => s.kind === "judicial.movement").map((s) => ({ ...s, movementId: s.dedupeKey?.split(":")[1] ?? "" }));
+  const citedAt = new Map((await db.caseEvent.findMany({ where: { organizationId: org.id, id: { in: cited.map((c) => c.movementId).filter((id) => /^[0-9a-f-]{36}$/i.test(id)) } }, select: { id: true, createdAt: true } })).map((e) => [e.id, e.createdAt]));
+  const seen = new Map<string, number>();
+  for (const c of cited) {
+    const key = `${c.link}:${c.userId}`;
+    seen.set(key, Math.max(seen.get(key) ?? 0, (citedAt.get(c.movementId) ?? c.createdAt).getTime()));
+  }
 
+  const delivered = new Map<string, number>();
   for (const n of notices) {
+    const recent = n.createdAt.getTime() >= now.getTime() - EMAIL_MAX_AGE_MS;
     const kind = n.sourceSystem === "pje" || n.sourceSystem === "eproc" ? "Intimação" : "Publicação";
     const proc = n.case?.number ?? n.caseNumber ?? "";
     for (const r of resp.get(n.caseId!) ?? []) {
       const p = prefs.get(r.userId) ?? DEFAULT_PREFS;
-      if (!p.noticeAlerts) continue;
+      if (!p.noticeAlerts || noticed.has(`judicial-notice:${n.id}:${r.userId}`)) continue;
       const created = await notify({ organizationId: org.id, userId: r.userId, kind: "judicial.notice", title: `${kind} nova: ${n.case?.title ?? proc}`.slice(0, 200), body: [r.orphan ? "Processo sem responsável ativo" : null, proc, n.courtCode ?? n.court, n.title].filter(Boolean).join(" · "), link: `/escritorio/juridico/publicacoes/${n.id}`, dedupeKey: `judicial-notice:${n.id}:${r.userId}` });
       if (!created) continue;
       out.noticeAlerts++;
+      const count = delivered.get(r.userId) ?? 0;
+      if (!recent || count >= EMAIL_MAX_PER_RUN) continue;
+      delivered.set(r.userId, count + 1);
       out.pushes += await pushOnce(org.id, r.userId, `judicial-notice:${n.id}`, `LegalOS: ${kind.toLowerCase()} nova`, "Chegou uma comunicação num processo seu. Toque para ver.", `/escritorio/juridico/publicacoes/${n.id}`, org.timezone, now);
       if (p.emailAlerts) out.emails += await mail(org.id, r.email, `judicial-notice:${n.id}:${r.userId}`, `${kind} nova — processo ${proc}`, {
         title: `${kind} nova num processo seu`,
@@ -158,43 +192,111 @@ async function noticeAndMovementAlerts(org: { id: string; timezone: string }, no
   const byCase = new Map<string, typeof movements>();
   for (const m of movements) byCase.set(m.caseId, [...(byCase.get(m.caseId) ?? []), m]);
   for (const [caseId, list] of byCase) {
-    const first = list[0]!;
     for (const r of resp.get(caseId) ?? []) {
       const p = prefs.get(r.userId) ?? DEFAULT_PREFS;
       if (!p.noticeAlerts) continue;
-      const created = await notify({ organizationId: org.id, userId: r.userId, kind: "judicial.movement", title: `${list.length > 1 ? `${list.length} movimentações novas` : "Movimentação nova"}: ${first.case.title}`.slice(0, 200), body: [first.case.number, first.title].filter(Boolean).join(" · "), link: `/processos/${caseId}`, dedupeKey: `judicial-movement:${first.id}:${r.userId}` });
+      const fresh = list.filter((m) => m.createdAt.getTime() > (seen.get(`/processos/${caseId}:${r.userId}`) ?? 0));
+      if (!fresh.length) continue;
+      const first = fresh[0]!;
+      const newest = fresh.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
+      const created = await notify({ organizationId: org.id, userId: r.userId, kind: "judicial.movement", title: `${fresh.length > 1 ? `${fresh.length} movimentações novas` : "Movimentação nova"}: ${first.case.title}`.slice(0, 200), body: [first.case.number, first.title].filter(Boolean).join(" · "), link: `/processos/${caseId}`, dedupeKey: `judicial-movement:${newest.id}:${r.userId}` });
       if (!created) continue;
       out.movementAlerts++;
-      out.pushes += await pushOnce(org.id, r.userId, `judicial-movement:${first.id}`, "LegalOS: movimentação nova", "Um processo seu andou no tribunal. Toque para ver.", `/processos/${caseId}`, org.timezone, now);
+      out.pushes += await pushOnce(org.id, r.userId, `judicial-movement:${newest.id}`, "LegalOS: movimentação nova", "Um processo seu andou no tribunal. Toque para ver.", `/processos/${caseId}`, org.timezone, now);
     }
   }
 }
 
 /** Problemas de captura que quem administra precisa resolver. */
 export async function captureProblems(organizationId: string, now: Date) {
-  const [stalled, accesses] = await Promise.all([
+  const select = { id: true, label: true, status: true, statusMessage: true, statusAt: true, lastLoginAt: true, failureCount: true, nextAttemptAt: true } as const;
+  const [stalled, problems, disabled, djen, enabledAccesses] = await Promise.all([
     db.robotJob.findFirst({ where: { organizationId, status: "QUEUED", runAfter: { lt: new Date(now.getTime() - STALL_MS) } }, orderBy: { runAfter: "asc" }, select: { id: true, runAfter: true } }),
-    db.portalAccess.findMany({ where: { organizationId, enabled: true, status: { in: PROBLEM_STATUSES } }, select: { id: true, label: true, status: true, statusMessage: true, statusAt: true } }),
+    db.portalAccess.findMany({ where: { organizationId, enabled: true, status: { in: PROBLEM_STATUSES } }, select }),
+    db.portalAccess.findMany({ where: { organizationId, enabled: false, status: "NEEDS_ACTION" }, select: { ...select, jobs: { orderBy: { createdAt: "desc" }, take: 1, select: { summary: true } } } }),
+    db.djenMonitor.findMany({ where: { organizationId, enabled: true }, orderBy: { createdAt: "asc" }, select: { id: true, label: true, clientId: true, lastSuccessAt: true, createdAt: true } }),
+    db.portalAccess.count({ where: { organizationId, enabled: true } }),
   ]);
-  return { stalled, accesses };
+  // desligado pelo robô (conta bloqueada) é diferente de desligado por uma pessoa
+  const blocked = disabled.filter((a) => (a.jobs[0]?.summary as { code?: string } | null)?.code === "ACCOUNT_BLOCKED");
+  const accesses = problems.filter((a) => !(a.status === "ERROR" && a.nextAttemptAt && a.failureCount < ALERT_AFTER_FAILURES));
+  const beat = enabledAccesses && evolutionJudicialLoginEnabled(organizationId) ? await lastRobotHeartbeat() : null;
+  const robotDeadSince = beat && now.getTime() - beat.getTime() > ROBOT_DEAD_MS ? beat : null;
+  const djenStalled = djen.filter((m) => now.getTime() - (m.lastSuccessAt ?? m.createdAt).getTime() > (m.clientId ? DJEN_CLIENT_STALLED_MS : DJEN_STALLED_MS));
+  return { stalled, robotDeadSince, accesses, blocked, djen: djenStalled };
 }
 
 async function adminAlerts(org: { id: string; timezone: string }, now: Date, out: JudicialAlertsResult) {
-  const { stalled, accesses } = await captureProblems(org.id, now);
-  if (!stalled && !accesses.length) return;
+  const { stalled, robotDeadSince, accesses, blocked, djen } = await captureProblems(org.id, now);
+  if (!stalled && !robotDeadSince && !accesses.length && !blocked.length && !djen.length) return;
   const admins = await integrationAdmins(org.id);
   const prefs = await prefsFor(org.id, admins.map((a) => a.userId));
   const today = todayYmd(org.timezone, now);
-  const items: { key: string; title: string; body: string }[] = [];
-  if (stalled) items.push({ key: `robot-stalled:${org.id}:${today}`, title: "Robô dos tribunais parado", body: `Há trabalho na fila desde ${formatYmd(dateToYmd(stalled.runAfter))} sem começar. Nenhum tribunal está sendo atualizado até o serviço do robô voltar.` });
-  for (const a of accesses) items.push({ key: `access-problem:${a.id}:${a.statusAt?.toISOString() ?? a.status}`, title: `Tribunal com problema: ${a.label}`, body: plainRobotMessage(a.statusMessage) || "O login no tribunal precisa de atenção." });
+  const tribunal = "Enquanto isso, intimações e andamentos deste tribunal podem não chegar ao LegalOS.";
+  const items: { key: string; title: string; body: string; effect: string }[] = [];
+  if (robotDeadSince) items.push({ key: `robot-dead:${org.id}:${today}`, title: "Robô dos tribunais parado", body: `O robô não dá sinal de vida desde ${formatYmd(todayYmd(org.timezone, robotDeadSince))}. Nenhum tribunal está sendo atualizado. Avise o suporte.`, effect: tribunal });
+  else if (stalled) items.push({ key: `robot-stalled:${org.id}:${today}`, title: "Robô dos tribunais parado", body: `Há trabalho na fila desde ${formatYmd(dateToYmd(stalled.runAfter))} sem começar. Nenhum tribunal está sendo atualizado até o serviço do robô voltar.`, effect: tribunal });
+  // uma vez por dia (o horário do status muda a cada nova tentativa); volta a avisar se o acesso funcionar e cair de novo
+  for (const a of accesses) items.push({ key: `access-problem:${a.id}:${a.lastLoginAt?.toISOString() ?? "never"}:${today}`, title: `Tribunal com problema: ${a.label}`, body: plainRobotMessage(a.statusMessage) || "O login no tribunal precisa de atenção.", effect: tribunal });
+  for (const a of blocked) items.push({ key: `access-disabled:${a.id}:${a.statusAt?.toISOString() ?? today}`, title: `Acesso desligado pelo robô: ${a.label}`, body: `${plainRobotMessage(a.statusMessage) || "O tribunal informou bloqueio da conta."} Confira o acesso direto no portal e depois ligue de novo em Fontes e conexões.`, effect: tribunal });
+  // um aviso por escritório e por dia, com todos os monitoramentos parados (podem ser centenas)
+  if (djen.length) items.push({ key: `djen-stalled:${org.id}:${today}`, title: `Diário sem busca com sucesso em ${djen.length} ${plural(djen.length, "monitoramento", "monitoramentos")}`, body: `Sem busca completa recente: ${djen.slice(0, 5).map((m) => m.label).join(", ")}${djen.length > 5 ? ` e mais ${djen.length - 5}` : ""}.`, effect: "Enquanto isso, publicações podem não chegar ao LegalOS. Confira também direto no Diário." });
   for (const it of items) {
     for (const a of admins) {
       const created = await notify({ organizationId: org.id, userId: a.userId, kind: "judicial.capture_problem", title: it.title, body: it.body, link: "/escritorio/juridico/fontes", dedupeKey: `${it.key}:${a.userId}` });
       if (!created) continue;
       out.adminAlerts++;
-      if ((prefs.get(a.userId) ?? DEFAULT_PREFS).emailAlerts) out.emails += await mail(org.id, a.email, `${it.key}:${a.userId}`, it.title, { title: it.title, paragraphs: [it.body, "Enquanto isso, intimações e andamentos deste tribunal podem não chegar ao LegalOS."], button: { label: "Abrir Fontes e conexões", url: `${appUrl()}/escritorio/juridico/fontes` } });
+      if ((prefs.get(a.userId) ?? DEFAULT_PREFS).emailAlerts) out.emails += await mail(org.id, a.email, `${it.key}:${a.userId}`, it.title, { title: it.title, paragraphs: [it.body, it.effect], button: { label: "Abrir Fontes e conexões", url: `${appUrl()}/escritorio/juridico/fontes` } });
     }
+  }
+}
+
+/** Certificado vencendo (30 e 7 dias) ou vencido: titular e administradores, no sistema e por e-mail. */
+async function certificateAlerts(org: { id: string; timezone: string }, now: Date, out: JudicialAlertsResult) {
+  out.certificateAlerts += await runCertificateExpiryCheck(org.id, now, async (w) => {
+    const [user, prefs] = await Promise.all([db.user.findFirst({ where: { id: w.userId, disabledAt: null }, select: { email: true } }), prefsFor(org.id, [w.userId])]);
+    if (!(prefs.get(w.userId) ?? DEFAULT_PREFS).emailAlerts) return;
+    out.emails += await mail(org.id, user?.email, `${w.dedupeKey}:${w.userId}`, w.title, { title: w.title, paragraphs: [w.body], button: { label: "Abrir Fontes e conexões", url: `${appUrl()}/escritorio/juridico/fontes?aba=acessos` } });
+  });
+}
+
+/**
+ * Às 8h: processos que nada acompanha e processos judiciais sem número válido. Só avisa de novo quando a contagem
+ * aumenta ou uma semana depois; escritório que não configurou nenhuma fonte fica de fora.
+ */
+async function coverageAlerts(org: { id: string; timezone: string }, now: Date, out: JudicialAlertsResult) {
+  if (localHour(org.timezone, now) !== DIGEST_HOUR) return;
+  const [accesses, monitors] = await Promise.all([
+    db.portalAccess.count({ where: { organizationId: org.id, enabled: true } }),
+    db.djenMonitor.count({ where: { organizationId: org.id, enabled: true } }),
+  ]);
+  if (!accesses && !monitors) return;
+  const today = todayYmd(org.timezone, now);
+  const admins = await db.membership.findMany({
+    where: { organizationId: org.id, status: "ACTIVE", user: { disabledAt: null }, role: { permissions: { has: "integrations:manage" } } },
+    select: { userId: true, user: { select: { email: true } }, role: { select: { permissions: true } } },
+  });
+  const prefs = await prefsFor(org.id, admins.map((a) => a.userId));
+  for (const a of admins) {
+    // chave: sources-gap:escritório:dia:contagem:pessoa
+    const last = await db.notification.findFirst({ where: { organizationId: org.id, userId: a.userId, kind: "judicial.sources_gap" }, orderBy: { createdAt: "desc" }, select: { dedupeKey: true } });
+    const [, , lastDay, lastTotal] = last?.dedupeKey?.split(":") ?? [];
+    if (lastDay === today) continue;
+    // a contagem respeita o que cada pessoa pode ver (sigilosos)
+    const c = await coverageOverview({ organizationId: org.id, userId: a.userId, timezone: org.timezone, permissions: new Set(a.role.permissions) } as unknown as TenantContext, now);
+    const total = c.uncoveredTotal + c.withoutNumberTotal;
+    if (!total || (lastDay && total <= Number(lastTotal) && diffDays(today, lastDay) < SOURCES_GAP_REPEAT_DAYS)) continue;
+    const parts = [
+      ...(c.uncoveredTotal ? [`${c.uncoveredTotal} ${plural(c.uncoveredTotal, "processo", "processos")} sem nenhuma fonte`] : []),
+      ...(c.withoutNumberTotal ? [`${c.withoutNumberTotal} ${plural(c.withoutNumberTotal, "processo", "processos")} sem número válido`] : []),
+    ];
+    const key = `sources-gap:${org.id}:${today}:${total}:${a.userId}`;
+    const title = `Sem acompanhamento: ${parts.join(" e ")}`;
+    const body = "Abra Fontes e conexões para ver quais são e corrigir.";
+    const created = await notify({ organizationId: org.id, userId: a.userId, kind: "judicial.sources_gap", title, body, link: "/escritorio/juridico/fontes", dedupeKey: key });
+    if (!created) continue;
+    out.coverageAlerts++;
+    if ((prefs.get(a.userId) ?? DEFAULT_PREFS).emailAlerts) out.emails += await mail(org.id, a.user.email, key, title, { title, paragraphs: [body], button: { label: "Abrir Fontes e conexões", url: `${appUrl()}/escritorio/juridico/fontes` } });
   }
 }
 
@@ -264,9 +366,12 @@ export async function digestFor(organizationId: string, userId: string, tz: stri
     }
   }
   if (tasks) lines.push(`Tarefas para hoje ou atrasadas: ${tasks}.`);
-  if (problems && (problems.stalled || problems.accesses.length)) {
+  if (problems && (problems.stalled || problems.robotDeadSince || problems.accesses.length || problems.blocked.length || problems.djen.length)) {
     lines.push("Captura dos tribunais com problema:");
-    if (problems.stalled) lines.push("• O robô dos tribunais está parado (trabalho na fila sem começar).");
+    if (problems.robotDeadSince) lines.push("• O robô dos tribunais está parado (sem sinal de vida).");
+    else if (problems.stalled) lines.push("• O robô dos tribunais está parado (trabalho na fila sem começar).");
+    for (const a of problems.blocked) lines.push(`• ${a.label}: desligado pelo robô (conta bloqueada no tribunal).`);
+    if (problems.djen.length) lines.push(`• Diário: ${problems.djen.length} ${plural(problems.djen.length, "monitoramento", "monitoramentos")} sem busca com sucesso recente.`);
     for (const a of problems.accesses) lines.push(`• ${a.label}: ${(plainRobotMessage(a.statusMessage) || "precisa de atenção").slice(0, 160)}`);
   }
   return { lines, counts: { notices: newNotices, deadlines: deadlines.length, tasks } };
@@ -297,18 +402,23 @@ async function digests(org: { id: string; timezone: string }, now: Date, out: Ju
 
 export async function runJudicialAlerts(now: Date = new Date()): Promise<JudicialAlertsResult> {
   const { getMailer } = await import("@/lib/mail/mailer");
-  const out: JudicialAlertsResult = { orgs: 0, whatsapp: 0, noticeAlerts: 0, movementAlerts: 0, adminAlerts: 0, stalledAlerts: 0, closings: 0, digests: 0, emails: 0, pushes: 0, mailDriver: getMailer().delivers };
+  const out: JudicialAlertsResult = { orgs: 0, whatsapp: 0, noticeAlerts: 0, movementAlerts: 0, adminAlerts: 0, stalledAlerts: 0, closings: 0, certificateAlerts: 0, coverageAlerts: 0, errors: 0, digests: 0, emails: 0, pushes: 0, mailDriver: getMailer().delivers };
   const orgs = await db.organization.findMany({ where: { deletedAt: null, suspendedAt: null }, select: { id: true, timezone: true } });
+  const failedSteps = new Set<string>();
   for (const org of orgs) {
     out.orgs++;
-    for (const step of [noticeAndMovementAlerts, whatsappAsks, adminAlerts, followupAlerts, digests]) {
+    for (const step of [noticeAndMovementAlerts, whatsappAsks, adminAlerts, certificateAlerts, coverageAlerts, followupAlerts, digests]) {
       try {
         await step(org, now, out);
       } catch (e) {
+        out.errors++;
+        failedSteps.add(step.name);
         logger.warn("judicial_alerts.step_failed", { organizationId: org.id, step: step.name, error: e instanceof Error ? e.message : String(e) });
       }
     }
   }
+  // todos os passos rodam; no fim, a rotina é registrada como falha (e o dono é avisado)
+  if (out.errors) throw new Error(`Avisos judiciais: ${out.errors} passo(s) falharam (${[...failedSteps].join(", ")}).`);
   return out;
 }
 

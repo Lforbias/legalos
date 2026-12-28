@@ -313,7 +313,7 @@ describe.skipIf(!browser)("login eproc TJMG", () => {
     it("identifica falha de navegação TLS do navegador sem tratá-la como redirecionamento externo", async () => {
       await fixture(async (page) => {
         const { outcome, events } = await runCertificate(page);
-        expect(outcome).toMatchObject({ ok: false, code: "UNKNOWN_PAGE" });
+        expect(outcome).toMatchObject({ ok: false, code: "NETWORK", retryable: true, detail: "ERR_CONNECTION_FAILED" });
         expect(outcome.ok ? "" : outcome.message).toMatch(/eproc1g\.tjmg\.jus\.br.*ERR_CONNECTION_FAILED/i);
         expect(outcome.ok ? "" : outcome.message).not.toMatch(/não está na lista oficial/i);
         expect(events.join("\n")).toContain("Diagnóstico da tela");

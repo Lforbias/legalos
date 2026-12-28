@@ -3,6 +3,7 @@ import { totpCode, totpStep, TOTP_PERIOD } from "@/lib/security/totp";
 import { describeSignature, hostAndPath, pageSerializable, sanitizeSignature, type FrameSignature, type PageSignature } from "../pje/signature";
 import type { LoginOutcome, LoginProgress, PjeCredentials } from "../pje/login";
 import { eprocAllowedOrigins, type EprocPortalTarget } from "./targets";
+import { chromiumNetError, isServiceMessage, isTransientStatus, watchDocuments } from "../net-error";
 
 export const TJMG_EPROC_LOGIN_URL = "https://eproc1g.tjmg.jus.br/eproc/";
 const BLOCKED = /bloquead|excedeu|muitas tentativas|temporariamente|suspens/i;
@@ -97,6 +98,9 @@ export function detectEprocState({ targetHost, ssoHost, allowedHosts }: { target
   // o acesso (pode ser tela de erro, de espera ou área pública).
   const internalArea = /\/controlador\.php$/i.test(location.pathname);
   const logoutLink = Boolean(document.querySelector("a[href*='acao=logout' i], a[href*='logout' i]"));
+  // Tela de erro do servidor no endereço interno (mesmo com HTTP 200) não é área logada.
+  const head = `${title} ${document.body.innerText.slice(0, 300)}`;
+  if (/bad gateway|service (temporarily )?unavailable|gateway time-?out|internal server error|too many requests|HTTP Status (429|5\d\d)/i.test(head)) return { kind: "UNKNOWN", host, errorText };
   if (window.top === window && !one("#frmLogin") && !one("#pwdSenha") && document.body.innerText.trim().length > 0 && (internalArea || logoutLink)) return { kind: "APP", host, errorText };
   return { kind: "UNKNOWN", host, errorText };
 }
@@ -185,6 +189,21 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
     page.context().on("page", watchNavigationFailure);
   } catch { /* o contexto pode estar fechando */ }
   let failureCursor = 0;
+  let docs: ReturnType<typeof watchDocuments> | null = null;
+  try { docs = watchDocuments(page.context()); } catch { /* o contexto pode estar fechando */ }
+  /** Causa passageira (rede ou status HTTP da página), se houver. */
+  const transientCause = (focus: Page): string => {
+    const failure = navigationFailures.slice(failureCursor).at(-1);
+    if (failure) return failure.code;
+    try {
+      const subject = focus.isClosed() ? page : focus;
+      const status = docs?.status(subject) ?? 0;
+      if (isTransientStatus(status)) return `HTTP ${status}`;
+      return subject.url().startsWith("chrome-error:") ? "página de erro do navegador" : "";
+    } catch {
+      return "";
+    }
+  };
 
   const emptyFrame = (info: { host: string; path: string }) => ({ host: info.host, path: info.path, title: "", headings: [] as string[], fields: [] as string[], buttons: [] as string[] });
   const readFrameSignature = async (frame: Frame) => {
@@ -212,14 +231,23 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
       return sanitizeSignature({ ...top, ...(frames.length ? { frames } : {}), pages: subject.context().pages().length }, opts.names ?? []);
     } catch { return null; }
   };
-  const fail = async (code: Extract<LoginOutcome, { ok: false }>["code"], message: string, retryable: boolean, diagnose = false, focus: Page = page): Promise<LoginOutcome> => {
+  const fail = async (code: Extract<LoginOutcome, { ok: false }>["code"], message: string, retryable: boolean, diagnose = false, focus: Page = page, detail?: string): Promise<LoginOutcome> => {
+    // Tempo esgotado ou tela estranha por cima de erro de rede/servidor é falha passageira, não mudança de tela.
+    const cause = code === "TIMEOUT" || code === "UNKNOWN_PAGE" ? transientCause(focus) : "";
+    if (cause) {
+      // A mensagem de falha de navegação (com host e código) já explica o caso; as demais são trocadas.
+      if (!message.includes(cause)) message = `O eproc respondeu com erro (${cause}). O sistema tentará de novo.`;
+      code = "NETWORK";
+      retryable = true;
+      detail = cause;
+    }
     await opts.onProgress?.(message, code === "NEEDS_PERSON" || code === "OTP_NOT_CONFIGURED" || code === "OTP_MISSING" ? "WARN" : "ERROR");
     const sig = await signature(focus);
     // Diagnóstico no terminal: estrutura sanitizada (a mesma que vai para robot_jobs.summary.signature), nunca valores.
     if (diagnose) for (const line of describeSignature(sig)) await opts.onProgress?.(line);
-    return { ok: false, code, message, retryable, signature: sig };
+    return { ok: false, code, message, retryable, signature: sig, ...(detail ? { detail } : {}) };
   };
-  const failUnknown = (outcome: Outcome | null, phase: "initial" | "certificate" | "login" | "otp") => {
+  const failUnknown = async (outcome: Outcome | null, phase: "initial" | "certificate" | "login" | "otp") => {
     const foreignHost = outcome?.scan.foreignHosts[0];
     const navigationFailure = outcome?.scan.browserNavigationFailures.at(-1);
     const message = navigationFailure
@@ -233,7 +261,14 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
           : phase === "otp"
             ? "O eproc mostrou uma etapa inesperada depois do código de dois fatores; o LegalOS não considera o acesso validado. O diagnóstico da tela está no terminal."
             : "A tela de acesso do eproc mudou; o LegalOS parou sem enviar os dados.";
-    return fail("UNKNOWN_PAGE", message, false, true, outcome?.located?.frame.page() ?? page);
+    const focus = outcome?.located?.frame.page() ?? page;
+    // Tela em branco sem mensagem: portal lento, não tela nova.
+    if (!foreignHost && !navigationFailure && outcome?.located) {
+      const blank = await withTimeout(outcome.located.frame.evaluate(() => !(document.body?.innerText ?? "").trim() && !document.querySelector("input,select,textarea,button,iframe")), 800).catch(() => false);
+      if (blank) return fail("TIMEOUT", "O eproc demorou demais e não mostrou a tela. O sistema tentará de novo.", true, true, focus);
+    }
+    if (!foreignHost && outcome?.scan.browserErrorPages && !navigationFailure) return fail("NETWORK", "O navegador não conseguiu abrir a página do eproc. O sistema tentará de novo.", true, true, focus, "página de erro do navegador");
+    return fail("UNKNOWN_PAGE", message, false, true, focus);
   };
 
   /**
@@ -276,7 +311,9 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
       if (!read.state) continue;
       if (read.state.notice) result.notices.add(read.state.notice);
       if (read.isMain && read.state.kind === "WAIT" && !read.state.notice) result.mainLoading = true;
-      if (!result.best || RANK[read.state.kind] > RANK[result.best.state.kind]) result.best = { state: read.state, frame: read.frame };
+      // Página 403, 429 ou 5xx nunca conta como área autenticada.
+      const state: EprocState = read.state.kind === "APP" && isTransientStatus(docs?.status(read.frame.page()) ?? 0) ? { ...read.state, kind: "UNKNOWN" } : read.state;
+      if (!result.best || RANK[state.kind] > RANK[result.best.state.kind]) result.best = { state, frame: read.frame };
     }
     result.foreignHosts = [...foreign];
     return result;
@@ -332,11 +369,19 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
     await opts.onProgress?.(`Tela identificada: ${STAGE[located.state.kind]}${where}.`);
   };
 
+  /** Depois de um envio: erro que já estava na tela antes não conta como resposta. */
+  const freshError = (state: EprocState, before: string) => (state.errorText && state.errorText !== before ? state.errorText : "");
+  const serviceDown = () => fail("NETWORK", "O eproc informou instabilidade no portal. O sistema tentará de novo.", true);
+
+  const authenticate = async (): Promise<LoginOutcome> => {
   try {
     await opts.onProgress?.(`Abrindo o portal oficial do ${target.courtCode}, ${target.degree}º grau (eproc).`);
     await page.goto(target.loginUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
-  } catch {
-    return fail("NETWORK", `Não foi possível abrir o eproc do ${target.courtCode} agora.`, true);
+  } catch (e) {
+    const raw = e instanceof Error ? e.message : String(e);
+    const detail = chromiumNetError(raw) ?? (/timeout/i.test(raw) ? "tempo esgotado ao abrir a página de login" : (raw.split("\n")[0] ?? "").slice(0, 160));
+    await opts.onProgress?.(`Diagnóstico da conexão: ${detail || "sem detalhe"}.`, "WARN");
+    return fail("NETWORK", `Não foi possível abrir o eproc do ${target.courtCode} agora. O sistema tentará de novo.`, true, false, page, detail);
   }
   await opts.onProgress?.("Portal respondeu; identificando a etapa de autenticação.");
   let outcome = await waitOutcome({ done: () => true, giveUpOnUnknown: false });
@@ -356,22 +401,35 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
     await opts.onProgress?.("Selecionando a opção de entrada por certificado digital.");
     // noWaitAfter: o clique não espera a navegação terminar; quem acompanha a resposta (e o aviso de lentidão do eproc) é a varredura abaixo.
     failureCursor = navigationFailures.length;
+    const before = s.errorText;
     await certificateButton.click({ noWaitAfter: true });
     await opts.onProgress?.("Botão do certificado acionado. O LegalOS só considera o acesso válido quando o eproc mostrar a área autenticada ou pedir o código de dois fatores.");
-    outcome = await waitOutcome({ done: (state) => state.kind !== "LOGIN" || Boolean(state.errorText), giveUpOnUnknown: true, tentative: ["APP", "OTP_SETUP"] });
+    outcome = await waitOutcome({ done: (state) => state.kind !== "LOGIN" || Boolean(freshError(state, before)), giveUpOnUnknown: true, tentative: ["APP", "OTP_SETUP"] });
     if (!outcome) return fail("TIMEOUT", "O eproc demorou para iniciar o login por certificado.", true, true);
     if (outcome.unknown) return failUnknown(outcome, "certificate");
     located = outcome.located!;
     s = located.state;
     await announce(located);
+    if (s.kind === "LOGIN") {
+      const error = freshError(s, before);
+      if (isServiceMessage(error)) return serviceDown();
+      if (BLOCKED.test(error)) return fail("ACCOUNT_BLOCKED", "O eproc informou bloqueio ou excesso de tentativas. O LegalOS parou para não agravar.", false);
+      return fail("CERTIFICATE_REJECTED", "O eproc recusou o certificado digital.", false, true);
+    }
   } else if (!creds.certificateAuth) {
     if (s.kind !== "LOGIN") return failUnknown(outcome, "initial");
     await opts.onProgress?.("Enviando a autenticação configurada; valores de acesso ficam ocultos.");
     await page.fill(s.userSelector!, creds.document);
     await page.fill(s.passwordSelector!, creds.password);
+    const before = s.errorText;
+    const documentsBefore = docs?.count() ?? 0;
     await page.click(s.submitSelector!, { noWaitAfter: true });
-    outcome = await waitOutcome({ done: (state) => state.kind !== "LOGIN" || Boolean(state.errorText), giveUpOnUnknown: true, tentative: ["OTP_SETUP"] });
-    if (!outcome) return fail("TIMEOUT", `O eproc do ${target.courtCode} demorou demais para responder ao login.`, true, true);
+    outcome = await waitOutcome({ done: (state) => state.kind !== "LOGIN" || Boolean(freshError(state, before)), giveUpOnUnknown: true, tentative: ["OTP_SETUP"] });
+    if (!outcome) {
+      // Página nova com o formulário e sem mensagem: não dá para afirmar a recusa nem repetir a senha.
+      if ((docs?.count() ?? 0) > documentsBefore && (await scan()).best?.state.kind === "LOGIN") return fail("UNKNOWN_PAGE", "O eproc voltou à tela de acesso sem dizer o motivo. O robô parou para não repetir a senha; confira o acesso no portal.", false, true);
+      return fail("TIMEOUT", `O eproc do ${target.courtCode} demorou demais para responder ao login.`, true, true);
+    }
     if (outcome.unknown) return failUnknown(outcome, "login");
     located = outcome.located!;
     s = located.state;
@@ -379,7 +437,8 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
   }
 
   if (s.kind === "LOGIN") {
-    if (creds.certificateAuth) return fail("CERTIFICATE_REJECTED", "O eproc recusou o certificado digital.", false, true);
+    // Só chega aqui depois do envio de usuário e senha, com uma mensagem nova na tela.
+    if (isServiceMessage(s.errorText)) return serviceDown();
     if (BLOCKED.test(s.errorText)) return fail("ACCOUNT_BLOCKED", "O eproc informou bloqueio ou excesso de tentativas. O LegalOS parou para não agravar.", false);
     return fail("BAD_CREDENTIALS", "O eproc recusou o usuário ou a senha. Confira os dados no portal oficial; o LegalOS não repetirá senha errada automaticamente.", false);
   }
@@ -400,16 +459,22 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
     await opts.onProgress?.("Enviando o código temporário de forma protegida.");
     // O desafio pode estar em quadro/modal ou em outra aba: o código vai para o mesmo quadro em que o campo foi encontrado.
     await located.frame.fill(s.otpSelector!, totpCode(creds.otpSecret, step));
+    const before = s.errorText;
+    const documentsBefore = docs?.count() ?? 0;
     if (s.otpButton) await located.frame.click(s.otpButton, { noWaitAfter: true });
     else await located.frame.press(s.otpSelector!, "Enter", { noWaitAfter: true });
     await opts.onProgress?.("Código enviado; aguardando validação do portal.");
     // Depois do código só vale um resultado: área autenticada, código recusado, captcha ou erro. Um formulário de acesso sem erro
     // pode ser só a aba/quadro anterior ainda aberta.
-    outcome = await waitOutcome({ done: (state) => (state.kind !== "OTP" && state.kind !== "LOGIN") || Boolean(state.errorText), giveUpOnUnknown: true, tentative: ["OTP_SETUP"], afterOtp: true });
-    if (!outcome) return fail("TIMEOUT", "O eproc demorou demais para validar o código de dois fatores.", true, true);
+    outcome = await waitOutcome({ done: (state) => (state.kind !== "OTP" && state.kind !== "LOGIN") || Boolean(freshError(state, before)), giveUpOnUnknown: true, tentative: ["OTP_SETUP"], afterOtp: true });
+    if (!outcome) {
+      if ((docs?.count() ?? 0) > documentsBefore && (await scan()).best?.state.kind === "OTP") return fail("UNKNOWN_PAGE", "O eproc voltou a pedir o código de dois fatores sem dizer o motivo. O robô parou para não repetir o envio.", false, true);
+      return fail("TIMEOUT", "O eproc demorou demais para validar o código de dois fatores.", true, true);
+    }
     if (outcome.unknown) return failUnknown(outcome, "otp");
     located = outcome.located!;
     s = located.state;
+    if (isServiceMessage(freshError(s, before))) return serviceDown();
     if (s.kind === "OTP") return fail("OTP_REJECTED", "O eproc recusou o código de dois fatores. Confira a chave cadastrada e o relógio do servidor.", false);
     if (s.kind === "CAPTCHA") return fail("NEEDS_PERSON", "O eproc pediu uma verificação de segurança. O LegalOS parou para você concluir no portal oficial.", false);
   } else if (s.kind === "APP" && creds.certificateAuth) {
@@ -420,6 +485,20 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
   const final = await signature(finalPage);
   await opts.onProgress?.("Login confirmado pelo portal; área autenticada detectada.", "SUCCESS");
   return { ok: true, signature: final ?? { host: s.host, path: "", title: "", headings: [], fields: [], buttons: [] } };
+  };
+
+  try {
+    return await authenticate();
+  } catch (e) {
+    // Clique ou preenchimento que não respondeu, ou navegador que caiu no meio: falha passageira.
+    const raw = e instanceof Error ? e.message : String(e);
+    const net = chromiumNetError(raw);
+    if (e instanceof Error && e.name === "TimeoutError") return fail("TIMEOUT", "O eproc demorou demais para responder. O sistema tentará de novo.", true);
+    if (net || /has been closed|context was destroyed|Target crashed/i.test(raw)) return fail("NETWORK", "A conexão com o eproc caiu no meio do login. O sistema tentará de novo.", true, false, page, net ?? raw.split("\n")[0]!.slice(0, 160));
+    throw e;
+  } finally {
+    docs?.stop();
+  }
 }
 
 export async function loginEprocTjmg(page: Page, creds: PjeCredentials, opts: EprocLoginOptions = {}): Promise<LoginOutcome> {

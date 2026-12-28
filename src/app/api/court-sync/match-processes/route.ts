@@ -7,6 +7,7 @@ import { getTenant } from "@/server/session";
 import { authenticateApiKey } from "@/server/services/apikey.service";
 import { createCase } from "@/server/services/case.service";
 import { assertCan, can } from "@/server/context";
+import { courtFromCnj } from "./court";
 
 export const dynamic = "force-dynamic";
 const limiter = new RateLimiter(30, 60_000);
@@ -82,9 +83,8 @@ export async function POST(req: NextRequest) {
       else {
         try {
           const createdCase = await createCase(ctx, {
-            nature: "JUDICIAL", number: processNumber, legacyNumber: "", courtSystem: "eproc",
-            title: `Processo judicial ${processNumber}`, area: "", court: "TJSP", courtUnit: "",
-            courtState: "SP", subject: "", claimValue: "", status: "ACTIVE", phase: "",
+            nature: "JUDICIAL", number: processNumber, legacyNumber: "",
+            title: `Processo judicial ${processNumber}`, area: "", courtUnit: "", ...courtFromCnj(number), subject: "", claimValue: "", status: "ACTIVE", phase: "",
             distributedAt: "", confidential: false, notes: "", responsibleId: "",
             clientId: "", clientRole: "OTHER",
           });

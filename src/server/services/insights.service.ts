@@ -300,6 +300,7 @@ async function integrationItems(ctx: TenantContext): Promise<AlertItem[]> {
     for (const m of mons) {
       const stale = !m.lastSyncAt || now - m.lastSyncAt.getTime() > 36 * 3_600_000;
       if (m.lastStatus === "ERROR") out.push({ id: `djen-${m.id}`, title: `Captura do DJEN com erro: ${m.label}`, sub: m.lastMessage, when: m.lastSyncAt, whenKind: "datetime", href: "/caixa-de-entrada", action: "Ver capturas", tone: "danger", badge: "Erro" });
+      else if (m.lastStatus === "PARTIAL") out.push({ id: `djen-${m.id}`, title: `Captura do DJEN incompleta: ${m.label}`, sub: m.lastMessage, when: m.lastSyncAt, whenKind: "datetime", href: "/caixa-de-entrada", action: "Ver capturas", tone: "warning", badge: "Parcial" });
       else if (stale) out.push({ id: `djen-${m.id}`, title: `Captura do DJEN parada: ${m.label}`, sub: m.lastSyncAt ? "Sem verificação há mais de 36 horas." : "Nunca foi verificada.", when: m.lastSyncAt, whenKind: "datetime", href: "/caixa-de-entrada", action: "Ver capturas", tone: "warning", badge: "Parada" });
     }
   }
