@@ -2,8 +2,9 @@ import { Prisma } from "@prisma/client";
 import { assertExpansionAllowed } from "./plan.service";
 import { db } from "@/lib/db/client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isSubset } from "@/lib/permissions/check";
-import { OWNER_ROLE_KEY } from "@/lib/permissions/roles";
+import { OWNER_ROLE_KEY, roleLabel } from "@/lib/permissions/roles";
 import { generateToken, hashToken } from "@/lib/security/tokens";
+import { renderMail } from "@/lib/mail/layout";
 import { sendMailSafe } from "@/lib/mail/mailer";
 import { product } from "@/config/product";
 import { normalizeEmail } from "@/lib/validation/email";
@@ -69,11 +70,22 @@ export async function createInvitation(ctx: TenantContext, rawInput: { email: st
       },
     });
     const org = await db.organization.findUniqueOrThrow({ where: { id: ctx.organizationId }, select: { name: true } });
+    const inviter = await db.user.findUnique({ where: { id: ctx.userId }, select: { name: true } });
     const sent = await sendMailSafe({
       to: input.email,
       subject: `Convite para ${org.name} — ${product.name}`,
-      text: `Você foi convidado(a) para ${org.name} como ${role.name}. Aceite em: ${invitationLink(token)}`,
+      ...renderMail({
+        title: `Convite para ${org.name}`,
+        paragraphs: [
+          `${inviter?.name ?? "A equipe"} convidou você para ${org.name} como ${roleLabel(role)}.`,
+          `O ${product.name} é o sistema em que o escritório organiza processos, prazos, tarefas e atendimento.`,
+          "O convite vale por 7 dias. Se você não esperava este e-mail, ignore.",
+        ],
+        button: { label: "Aceitar convite", url: invitationLink(token) },
+      }),
     });
+    // Sem entrega de e-mail o link aparece na tela de quem convidou: o aceite deixa de comprovar o e-mail.
+    if (!sent.delivered) await db.invitation.updateMany({ where: { id: invitation.id, organizationId: ctx.organizationId }, data: { linkRevealedAt: new Date() } });
     await audit({
       action: "invitation.create",
       organizationId: ctx.organizationId,
@@ -83,8 +95,8 @@ export async function createInvitation(ctx: TenantContext, rawInput: { email: st
       metadata: { email: input.email, role: role.key },
       meta: ctx.meta,
     });
-    // O token em claro só existe agora; é devolvido uma única vez para exibição do link.
-    return { id: invitation.id, link: invitationLink(token), emailDelivered: sent.delivered };
+    // Com o e-mail entregue, o link vai só para o convidado (senão quem convida criaria a conta no lugar dele).
+    return { id: invitation.id, link: sent.delivered ? "" : invitationLink(token), emailDelivered: sent.delivered };
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
       throw new ConflictError("Já existe um convite pendente para este e-mail.");
@@ -98,9 +110,9 @@ export async function listInvitations(ctx: TenantContext) {
   const rows = await db.invitation.findMany({
     where: { organizationId: ctx.organizationId, acceptedAt: null, revokedAt: null },
     orderBy: { createdAt: "desc" },
-    select: { id: true, email: true, createdAt: true, expiresAt: true, role: { select: { name: true } } },
+    select: { id: true, email: true, createdAt: true, expiresAt: true, role: { select: { name: true, key: true } } },
   });
-  return rows.map((r) => ({ ...r, expired: r.expiresAt <= new Date() }));
+  return rows.map((r) => ({ ...r, role: { name: roleLabel(r.role) }, expired: r.expiresAt <= new Date() }));
 }
 
 export async function revokeInvitation(ctx: TenantContext, invitationId: string) {
@@ -130,12 +142,12 @@ export async function previewInvitation(token: string) {
       revokedAt: true,
       expiresAt: true,
       organization: { select: { name: true, deletedAt: true } },
-      role: { select: { name: true } },
+      role: { select: { name: true, key: true } },
     },
   });
   if (!inv || inv.acceptedAt || inv.revokedAt || inv.expiresAt <= new Date() || inv.organization.deletedAt) return null;
   const hasAccount = (await db.user.count({ where: { email: inv.email } })) > 0;
-  return { email: inv.email, organizationName: inv.organization.name, roleName: inv.role.name, hasAccount };
+  return { email: inv.email, organizationName: inv.organization.name, roleName: roleLabel(inv.role), hasAccount };
 }
 
 export async function acceptInvitation(userId: string, token: string, meta: RequestMeta) {
@@ -179,8 +191,10 @@ export async function acceptInvitation(userId: string, token: string, meta: Requ
     if (inv.clientId) {
       await tx.portalAccount.create({ data: { organizationId: inv.organizationId, userId, clientId: inv.clientId, createdById: inv.invitedById } });
     }
-    // Posse do token enviado ao e-mail convidado comprova controle do e-mail.
-    if (!user.emailVerifiedAt) await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+    // Posse do token enviado ao e-mail convidado comprova controle do e-mail — salvo se o link foi mostrado na tela
+    // para o escritório. Relido depois do consumo, para não perder uma revelação concorrente.
+    const { linkRevealedAt } = await tx.invitation.findUniqueOrThrow({ where: { id: inv.id }, select: { linkRevealedAt: true } });
+    if (!user.emailVerifiedAt && !linkRevealedAt) await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
     await audit(
       {
         action: "invitation.accept",

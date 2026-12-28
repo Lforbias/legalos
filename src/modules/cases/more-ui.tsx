@@ -3,8 +3,9 @@
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { Field, Input, Select } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
+import { CasePicker } from "./case-picker";
 import { APPEAL_STATUSES, APPEAL_STATUS_LABEL, DEGREES, DEGREE_LABEL, FEE_KINDS, FEE_KIND_LABEL, LINK_KINDS, LINK_KIND_LABEL } from "./case-extras-schemas";
 import { addFeeAction, linkCasesAction, manualIndexAction, removeAppealAction, removeFeeAction, saveAppealAction, setValuationAction, syncIndexesAction, unlinkCasesAction } from "./more-actions";
 
@@ -27,9 +28,19 @@ export function FeeForm({ caseId }: { caseId: string }) {
       <Field label="Descrição" htmlFor="fee-desc"><Input id="fee-desc" value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} maxLength={200} /></Field>
       <Field label="Valor fixo (R$)" htmlFor="fee-amount"><Input id="fee-amount" inputMode="decimal" placeholder="3.000,00" value={v.amount} onChange={(e) => setV({ ...v, amount: e.target.value })} /></Field>
       <Field label="ou percentual (%)" htmlFor="fee-pct"><Input id="fee-pct" inputMode="decimal" placeholder="30" value={v.percent} onChange={(e) => setV({ ...v, percent: e.target.value })} /></Field>
-      <div className="sm:col-span-2"><Field label="Observações" htmlFor="fee-notes"><Textarea id="fee-notes" rows={2} value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} maxLength={1000} /></Field></div>
       <div className="sm:col-span-2"><Button type="submit" size="sm" loading={pending}>Registrar honorário</Button></div>
     </form>
+  );
+}
+
+/** Cadastro de honorário fora do processo (Financeiro → Honorários): escolhe o processo e usa o mesmo formulário. */
+export function FeeRegister() {
+  const [c, setC] = React.useState({ id: "", label: "" });
+  return (
+    <div className="space-y-3">
+      <Field label="Processo" htmlFor="fee-case"><CasePicker id="fee-case" value={c.id} label={c.label} onChange={(id, label) => setC({ id, label })} /></Field>
+      {c.id ? <FeeForm key={c.id} caseId={c.id} /> : <p className="text-sm text-muted">Escolha o processo para registrar o honorário.</p>}
+    </div>
   );
 }
 
@@ -38,7 +49,7 @@ export function RemoveButton({ label, action }: { label: string; action: () => P
   return (
     <span className="inline-flex items-center gap-2">
       <Button type="button" variant="ghost" size="sm" loading={pending} onClick={() => run(action)}>{label}</Button>
-      {error ? <span className="text-xs text-danger">{error}</span> : null}
+      {error ? <span role="alert" className="text-xs text-danger">{error}</span> : null}
     </span>
   );
 }
@@ -46,13 +57,14 @@ export const RemoveFee = ({ caseId, id }: { caseId: string; id: string }) => <Re
 export const RemoveLink = ({ caseId, id }: { caseId: string; id: string }) => <RemoveButton label="Desvincular" action={() => unlinkCasesAction(caseId, id)} />;
 export const RemoveAppeal = ({ caseId, id }: { caseId: string; id: string }) => <RemoveButton label="Remover" action={() => removeAppealAction(caseId, id)} />;
 
-export function LinkForm({ caseId, options }: { caseId: string; options: { id: string; label: string }[] }) {
+export function LinkForm({ caseId }: { caseId: string }) {
   const [v, setV] = React.useState({ relatedCaseId: "", kind: "APENSO", notes: "" });
+  const [relatedLabel, setRelatedLabel] = React.useState("");
   const { run, pending, error, done } = useRun();
   return (
     <form className="grid gap-3 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); run(() => linkCasesAction(caseId, v), "Processos vinculados.", () => setV({ ...v, relatedCaseId: "", notes: "" })); }}>
       <div className="sm:col-span-3"><Msg error={error} done={done} /></div>
-      <Field label="Processo a vincular" htmlFor="link-case"><Select id="link-case" value={v.relatedCaseId} onChange={(e) => setV({ ...v, relatedCaseId: e.target.value })}><option value="">Escolha…</option>{options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</Select></Field>
+      <Field label="Processo a vincular" htmlFor="link-case"><CasePicker id="link-case" value={v.relatedCaseId} label={v.relatedCaseId ? relatedLabel : ""} onChange={(id, label) => { setRelatedLabel(label); setV({ ...v, relatedCaseId: id }); }} /></Field>
       <Field label="Tipo de vínculo" htmlFor="link-kind"><Select id="link-kind" value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value })}>{LINK_KINDS.map((k) => <option key={k} value={k}>{LINK_KIND_LABEL[k]}</option>)}</Select></Field>
       <Field label="Observação" htmlFor="link-notes"><Input id="link-notes" value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} maxLength={500} /></Field>
       <div className="sm:col-span-3"><Button type="submit" size="sm" loading={pending}>Vincular</Button></div>

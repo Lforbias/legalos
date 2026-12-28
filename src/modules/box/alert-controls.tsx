@@ -5,6 +5,7 @@ import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { acknowledgeAlertAction, recheckHealthAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 export function AcknowledgeButton({ id }: { id: string }) {
   const router = useRouter();
@@ -24,7 +25,7 @@ export function RecheckButton() {
   const [msg, setMsg] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
   return (
     <div className="space-y-2">
-      <Button variant="secondary" loading={pending} onClick={() => start(async () => { setMsg(null); const r = await recheckHealthAction(); setMsg(r.ok && r.data ? { tone: "success", text: `Verificação feita agora: ${r.data.opened} alerta(s) novo(s) ou agravado(s), ${r.data.resolved} resolvido(s).` } : { tone: "error", text: r.message ?? "Não foi possível reavaliar." }); router.refresh(); })}>Reavaliar agora</Button>
+      <Button variant="secondary" loading={pending} onClick={() => start(async () => { setMsg(null); const r = await recheckHealthAction(); setMsg(r.ok && r.data ? { tone: "success", text: `Verificação feita agora: ${r.data.opened} ${plural(r.data.opened, "alerta novo", "alertas novos")} ou ${plural(r.data.opened, "agravado", "agravados")}, ${r.data.resolved} ${plural(r.data.resolved, "resolvido", "resolvidos")}.` } : { tone: "error", text: r.message ?? "Não foi possível reavaliar." }); router.refresh(); })}>Reavaliar agora</Button>
       <div aria-live="polite">{msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}</div>
     </div>
   );

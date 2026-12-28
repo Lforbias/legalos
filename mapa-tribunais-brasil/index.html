@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f2">
+  <meta name="description" content="Mapa interativo e catálogo pesquisável dos tribunais brasileiros e seus sistemas de processo eletrônico, com fontes oficiais.">
+  <title>Mapa dos Tribunais do Brasil</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="Mapa dos Tribunais do Brasil, início"><span class="brand-mark">M</span><span>Mapa dos Tribunais</span></a>
+    <a class="source-chip" href="https://www.cnj.jus.br/poder-judiciario/tribunais/" target="_blank" rel="noreferrer">Catálogo nacional <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main id="top" class="page-shell">
+    <section class="intro">
+      <div>
+        <p class="eyebrow"><span class="eyebrow-dot"></span> BRASIL · JUSTIÇA DIGITAL</p>
+        <h1>Os tribunais do Brasil,<br><em>em um só mapa.</em></h1>
+        <p class="intro-copy">Explore os tribunais por estado, ramo e sistema processual. Abra uma ficha para consultar o portal oficial e a fonte da informação.</p>
+      </div>
+      <div class="intro-stats" aria-label="Cobertura do catálogo">
+        <div><strong id="stat-courts">—</strong><span>tribunais no catálogo</span></div>
+        <div><strong>27</strong><span>unidades federativas</span></div>
+        <div><strong id="stat-confirmed">—</strong><span>com sistema individualizado</span></div>
+      </div>
+    </section>
+
+    <section class="workspace" aria-label="Mapa e catálogo de tribunais">
+      <aside class="map-card">
+        <div class="section-heading">
+          <div><p class="section-kicker">NAVEGUE POR ESTADO</p><h2>Mapa do Brasil</h2></div>
+          <button id="clear-uf" class="text-button" type="button">Ver todos</button>
+        </div>
+        <div class="map-caption"><span class="live-dot"></span><span id="map-caption-text">Selecione uma UF para filtrar os tribunais</span></div>
+        <div class="cartogram-wrap"><svg id="brazil-map" class="cartogram" viewBox="0 0 460 455" role="group" aria-label="Mapa geográfico do Brasil com limites estaduais clicáveis"></svg></div>
+        <div class="map-footer"><span class="map-outline" aria-hidden="true"></span><span>Limites estaduais</span><span class="footer-divider">·</span><a href="https://www.ibge.gov.br/geociencias/organizacao-do-territorio/malhas-territoriais/15774-malhas" target="_blank" rel="noreferrer">Malha geográfica · IBGE ↗</a></div>
+        <div class="legend-wrap"><p class="legend-title">SISTEMA DO TJ ESTADUAL</p><div id="map-legend" class="legend"></div></div>
+      </aside>
+
+      <section class="catalog-card" aria-labelledby="catalog-title">
+        <div class="catalog-head">
+          <div class="section-heading"><div><p class="section-kicker">CATÁLOGO NACIONAL</p><h2 id="catalog-title">Encontre um tribunal</h2></div><span id="result-count" class="result-count">—</span></div>
+          <div class="searchbox"><span aria-hidden="true" class="search-icon">⌕</span><input id="search" type="search" placeholder="Buscar por sigla, tribunal ou UF" autocomplete="off"><kbd>⌘ K</kbd></div>
+          <div class="filters">
+            <label><span>UF</span><select id="uf-filter"><option value="">Todas</option></select></label>
+            <label><span>Ramo</span><select id="branch-filter"><option value="">Todos os ramos</option></select></label>
+            <label><span>Tribunal</span><select id="court-filter"><option value="">Todos os tribunais</option></select></label>
+            <label><span>Sistema</span><select id="system-filter"><option value="">Todos os sistemas</option></select></label>
+          </div>
+        </div>
+        <div id="court-list" class="court-list" aria-live="polite"></div>
+        <div class="catalog-end"><span class="end-line"></span><span>Fim dos resultados</span><span class="end-line"></span></div>
+      </section>
+    </section>
+
+    <section class="source-note">
+      <div class="source-icon" aria-hidden="true">i</div>
+      <div><strong>Como ler este mapa</strong><p>O CNJ informa sistemas agregados por ramo e registra parte dos tribunais nominalmente. O levantamento soma 22 órgãos da Justiça do Trabalho com PJe e 26 da Justiça Eleitoral; não informa as siglas desses órgãos no quadro. Nos TJs, publica PJe (14), eproc (3), e-SAJ (5), PROJUDI (3) e SPCv (1); na Justiça Federal, PJe (3), eproc (2) e uso conjunto PJe/eproc (1). O texto lista seis nomes para e-SAJ e repete TJMS, então as fichas mantêm essa ressalva. Totais não foram distribuídos por tribunal sem identificação explícita.</p><p>A ficha mostra “não individualizado na fonte” quando o CNJ não permite atribuir um sistema a um tribunal específico. A fonte consultada não separa o sistema por grau; a situação pode variar entre 1ª e 2ª instância e entre classes processuais.</p><p class="source-links"><a href="https://bibliotecadigital.cnj.jus.br/jspui/bitstream/123456789/1092/1/Diagnostico_da_Resolucao_CNJ_324_2020_V4_2026_01_28.pdf" target="_blank" rel="noreferrer">Diagnóstico do CNJ · seção 4.7 · jan. 2026 ↗</a><a href="https://www.cnj.jus.br/poder-judiciario/tribunais/" target="_blank" rel="noreferrer">Lista oficial de tribunais do CNJ ↗</a></p></div>
+    </section>
+    <footer class="footer"><span>Mapa dos Tribunais do Brasil</span><span>Fontes públicas · sistemas: CNJ, 28 jan. 2026</span></footer>
+  </main>
+
+  <dialog id="court-dialog" class="court-dialog"><button id="close-dialog" class="close-dialog" aria-label="Fechar" type="button">×</button><div id="dialog-content"></div></dialog>
+</body>
+</html>

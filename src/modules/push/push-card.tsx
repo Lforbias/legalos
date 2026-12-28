@@ -1,5 +1,6 @@
 "use client";
 
+import { deviceLabel } from "@/lib/devices";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -7,13 +8,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/form";
 import { saveOrgPushAction, savePushPrefsAction, sendPushTestAction, subscribePushAction, unsubscribePushAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 export type PushView = {
   configured: boolean;
   publicKey: string | null;
   orgEnabled: boolean;
   canManageOrg: boolean;
-  prefs: { deadlines: boolean; tasks: boolean; announcements: boolean; leadDays: number };
+  prefs: { deadlines: boolean; tasks: boolean; announcements: boolean; leadDays: number; noticeAlerts: boolean; dailyDigest: boolean; emailAlerts: boolean };
   devices: { id: string; endpoint: string; userAgent: string | null; createdAt: string; lastSentAt: string | null }[];
 };
 type Msg = { tone: "error" | "success" | "info"; text: string } | null;
@@ -63,7 +65,7 @@ export function PushCard({ view }: { view: PushView }) {
   const enable = () => start(async () => {
     setMsg(null);
     try {
-      if (!view.publicKey) { setMsg({ tone: "error", text: "O servidor ainda não tem as chaves de aviso (veja docs/push.md)." }); return; }
+      if (!view.publicKey) { setMsg({ tone: "error", text: "Os avisos no celular ainda não estão disponíveis. Fale com o suporte do LegalOS." }); return; }
       const perm = await Notification.requestPermission();
       if (perm !== "granted") { setMsg({ tone: "error", text: "O aparelho não permitiu avisos. Libere nas configurações do navegador para este site." }); await refreshLocal(); return; }
       const reg = await navigator.serviceWorker.ready;
@@ -92,7 +94,7 @@ export function PushCard({ view }: { view: PushView }) {
 
   const test = () => start(async () => {
     const r = await sendPushTestAction();
-    setMsg(r.ok ? (r.data && r.data.sent > 0 ? { tone: "success", text: `Teste enviado a ${r.data.sent} aparelho(s). Olhe a tela do celular.` } : { tone: "error", text: "O serviço de avisos recusou o envio. Desative e ative de novo." }) : { tone: "error", text: errText(r) });
+    setMsg(r.ok ? (r.data && r.data.sent > 0 ? { tone: "success", text: `Teste enviado a ${r.data.sent} ${plural(r.data.sent, "aparelho", "aparelhos")}. Olhe a tela do celular.` } : { tone: "error", text: "O serviço de avisos recusou o envio. Desative e ative de novo." }) : { tone: "error", text: errText(r) });
     router.refresh();
   });
 
@@ -112,7 +114,7 @@ export function PushCard({ view }: { view: PushView }) {
     <div className="space-y-4" data-testid="push-card">
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
       <Alert tone="info">Você recebe um aviso no celular quando prazos ou tarefas seus estiverem perto de vencer. O aviso é genérico (só a quantidade): <strong>nunca mostra nome de cliente nem número de processo</strong>. Só chega entre 7h e 20h.</Alert>
-      {!view.configured ? <div data-testid="push-not-configured"><Alert tone="warning">O servidor ainda não está com as chaves de aviso configuradas. Peça à equipe de TI para seguir o passo a passo em docs/push.md.</Alert></div> : null}
+      {!view.configured ? <div data-testid="push-not-configured"><Alert tone="warning">Os avisos no celular ainda não estão disponíveis. Fale com o suporte do LegalOS.</Alert></div> : null}
       {support === "ios-install" ? <div data-testid="push-ios"><Alert tone="warning">No iPhone, o aviso só funciona com o app instalado: abra este site no Safari, toque em Compartilhar e em <strong>Adicionar à Tela de Início</strong>. Depois abra o app pelo ícone e volte aqui. Precisa do iOS 16.4 ou mais novo.</Alert></div> : null}
       {support === "no-sw" ? <Alert tone="warning">Este navegador não suporta avisos no celular. No Android use o Chrome.</Alert> : null}
       {support === "denied" ? <Alert tone="warning">Os avisos estão bloqueados para este site no navegador. Libere nas configurações do navegador e volte aqui.</Alert> : null}
@@ -139,13 +141,19 @@ export function PushCard({ view }: { view: PushView }) {
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.deadlines} onChange={(e) => setPrefs({ ...prefs, deadlines: e.target.checked })} /> Avisar sobre prazos</label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.tasks} onChange={(e) => setPrefs({ ...prefs, tasks: e.target.checked })} /> Avisar sobre tarefas</label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.announcements} onChange={(e) => setPrefs({ ...prefs, announcements: e.target.checked })} /> Receber comunicados da plataforma (novidades e manutenção)</label>
+      <div className="space-y-2 rounded-md border border-border p-3" data-testid="judicial-alert-prefs">
+        <div className="text-sm font-medium">Avisos judiciais</div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.noticeAlerts} onChange={(e) => setPrefs({ ...prefs, noticeAlerts: e.target.checked })} /> Avisar quando chegar intimação, publicação ou movimentação nos processos em que sou responsável</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.emailAlerts} onChange={(e) => setPrefs({ ...prefs, emailAlerts: e.target.checked })} /> Também por e-mail (intimações novas e falhas de captura dos tribunais)</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.dailyDigest} onChange={(e) => setPrefs({ ...prefs, dailyDigest: e.target.checked })} /> Resumo diário às 8h por e-mail (intimações a tratar, prazos da semana, tarefas e tribunais com problema)</label>
+      </div>
       <Button loading={pending} onClick={savePrefs}>Salvar preferências</Button>
 
       {view.devices.length ? (
         <div className="space-y-1 text-sm">
           <div className="text-xs font-medium">Aparelhos ativados</div>
           <ul className="divide-y divide-border rounded-md border border-border">
-            {view.devices.map((d) => <li key={d.id} className="flex justify-between gap-2 p-2"><span className="truncate">{(d.userAgent ?? "Aparelho").slice(0, 60)}</span><span className="shrink-0 text-xs text-muted">{fmt(d.createdAt)}</span></li>)}
+            {view.devices.map((d) => <li key={d.id} className="flex justify-between gap-2 p-2"><span className="truncate">{d.userAgent ? deviceLabel(d.userAgent) : "Aparelho"}</span><span className="shrink-0 text-xs text-muted">{fmt(d.createdAt)}</span></li>)}
           </ul>
         </div>
       ) : null}

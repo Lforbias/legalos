@@ -1,4 +1,6 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
+import { extractInBackground } from "@/server/services/document-text.service";
+import type { TenantContext } from "@/server/context";
 import { uuidSchema } from "@/lib/validation/common";
 import { RateLimiter } from "@/lib/security/rate-limit";
 import { MAX_DOCUMENT_BYTES, addDocumentVersion } from "@/server/services/document.service";
@@ -7,6 +9,15 @@ import { getTenant } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 const limiter = new RateLimiter(30, 60_000);
+
+/** O texto do arquivo é lido depois da resposta, para a busca por conteúdo. */
+function readTextLater(ctx: TenantContext, documentId: string) {
+  try {
+    after(() => extractInBackground(ctx, documentId));
+  } catch {
+    // fora de uma requisição (testes): o texto pode ser lido depois pela tela de Documentos
+  }
+}
 
 /** Nova versão de um documento (multipart): campos `file` e `note` (opcional). */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -26,6 +37,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (file.size > MAX_DOCUMENT_BYTES) return NextResponse.json({ error: "O tamanho máximo é 8 MB." }, { status: 413 });
     const note = form.get("note");
     const res = await addDocumentVersion(ctx, id.data, { name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }, typeof note === "string" ? note : null);
+    readTextLater(ctx, id.data);
     return NextResponse.json(res, { status: 201 });
   } catch (err) {
     return errorResponse(err);

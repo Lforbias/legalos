@@ -1,0 +1,50 @@
+# Ambiente exclusivamente local, com banco, arquivos e rede próprios.
+name: legalos-pitch
+x-demo-env: &demo-env
+  DATABASE_URL: postgresql://pitch:pitch_local_only@db:5432/legalos_pitch_demo
+  APP_URL: http://localhost:3200
+  STORAGE_DIR: /data/storage
+  REGISTRATION_MODE: closed
+  MFA_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+  WHATSAPP_QR_DISABLE_RESUME: "1"
+  LOG_LEVEL: warn
+services:
+  db:
+    image: postgres:16
+    ports: ["127.0.0.1:5439:5432"]
+    environment:
+      POSTGRES_USER: pitch
+      POSTGRES_PASSWORD: pitch_local_only
+      POSTGRES_DB: legalos_pitch_demo
+    volumes: ["pitch-db:/var/lib/postgresql/data"]
+    networks: [pitch]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pitch -d legalos_pitch_demo"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  prepare:
+    build:
+      context: .
+      dockerfile: demo/pitch/Dockerfile
+    environment: *demo-env
+    command: ["node_modules/.bin/tsx", "demo/pitch/prepare.ts"]
+    networks: [pitch]
+    depends_on:
+      db: { condition: service_healthy }
+  app:
+    build:
+      context: .
+      dockerfile: demo/pitch/Dockerfile
+    environment: *demo-env
+    ports: ["127.0.0.1:3200:3000"]
+    volumes: ["pitch-storage:/data/storage"]
+    networks: [pitch]
+    depends_on:
+      prepare: { condition: service_completed_successfully }
+networks:
+  pitch:
+    driver: bridge
+volumes:
+  pitch-db:
+  pitch-storage:

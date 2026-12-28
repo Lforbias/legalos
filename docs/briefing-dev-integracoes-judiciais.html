@@ -1,0 +1,335 @@
+<title>LegalOS Judicial Briefing</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: coluna de leitura única com índice lateral fixo em telas largas; blocos de referência (tabelas, diagrama, código) com rolagem própria. */
+:root {
+  --bg: #f5f7f7;
+  --surface: #ffffff;
+  --fg: #16201f;
+  --muted: #56636a;
+  --line: #d6dfdf;
+  --accent: #0d7c74;        /* verde-água: a cor que o Box tinha no produto */
+  --accent-soft: #e0f1ef;
+  --ok: #1d7a3e; --ok-bg: #e3f3e8;
+  --warn: #8a5a00; --warn-bg: #fbefd6;
+  --off: #9b2c2c; --off-bg: #f8e3e3;
+  --idle: #4c5866; --idle-bg: #e7ebef;
+  --display: "Manrope", "Segoe UI", system-ui, sans-serif;
+  --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1615; --surface: #162120; --fg: #e3ecea; --muted: #9aaba9; --line: #2a3a38;
+    --accent: #4fc2b6; --accent-soft: #173431;
+    --ok: #7fd49a; --ok-bg: #173323; --warn: #f0c46a; --warn-bg: #3a2d12;
+    --off: #f29b9b; --off-bg: #3b1d1d; --idle: #b5c0cc; --idle-bg: #242e38;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1615; --surface: #162120; --fg: #e3ecea; --muted: #9aaba9; --line: #2a3a38;
+  --accent: #4fc2b6; --accent-soft: #173431;
+  --ok: #7fd49a; --ok-bg: #173323; --warn: #f0c46a; --warn-bg: #3a2d12;
+  --off: #f29b9b; --off-bg: #3b1d1d; --idle: #b5c0cc; --idle-bg: #242e38;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 17px/1.6 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+.wrap { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; }
+@media (max-width: 900px) { .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px; } nav.toc { position: static !important; } }
+nav.toc { position: sticky; top: calc(24px + env(safe-area-inset-top, 0px)); align-self: start; font-size: 14px; }
+nav.toc p { font: 700 11px/1 var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; counter-reset: s; }
+nav.toc li { counter-increment: s; }
+nav.toc a { color: var(--muted); text-decoration: none; display: flex; gap: 8px; }
+nav.toc a::before { content: counter(s); font: 500 12px/1.7 var(--mono); color: var(--accent); min-width: 16px; }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--fg); }
+main { min-width: 0; }
+header.top { border-bottom: 1px solid var(--line); padding-bottom: 28px; margin-bottom: 8px; }
+.eyebrow { font: 700 12px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin: 0 0 14px; }
+h1 { font: 800 clamp(30px, 5vw, 44px)/1.1 var(--display); margin: 0 0 14px; text-wrap: balance; letter-spacing: -.01em; }
+.lede { font-size: 19px; color: var(--muted); max-width: 66ch; margin: 0; }
+.meta { margin-top: 18px; font: 400 13px/1.5 var(--mono); color: var(--muted); }
+section { padding-top: 44px; scroll-margin-top: 20px; }
+h2 { font: 800 26px/1.2 var(--display); margin: 0 0 6px; text-wrap: balance; }
+h2 small { display: block; font: 500 14px/1.4 var(--body); color: var(--muted); margin-top: 4px; }
+h3 { font: 700 18px/1.3 var(--display); margin: 28px 0 8px; }
+p, li { max-width: 70ch; }
+code { font: 400 .86em/1.4 var(--mono); background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.say { border-left: 3px solid var(--accent); background: var(--surface); padding: 14px 18px; margin: 18px 0; max-width: 70ch; }
+.say b { font-family: var(--display); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 18px 0; }
+.term { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.term dt { font: 700 15px/1.3 var(--display); margin-bottom: 4px; }
+.term dd { margin: 0; font-size: 15px; color: var(--muted); }
+.scroll { overflow-x: auto; margin: 16px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 15px; min-width: 640px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 700 12px/1.3 var(--display); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; }
+.pill { display: inline-block; font: 600 12px/1 var(--body); padding: 5px 9px; border-radius: 99px; white-space: nowrap; }
+.pill.ok { color: var(--ok); background: var(--ok-bg); }
+.pill.warn { color: var(--warn); background: var(--warn-bg); }
+.pill.off { color: var(--off); background: var(--off-bg); }
+.pill.idle { color: var(--idle); background: var(--idle-bg); }
+/* linha do tempo do Box */
+ol.timeline { list-style: none; margin: 20px 0; padding: 0; position: relative; }
+ol.timeline::before { content: ""; position: absolute; left: 92px; top: 6px; bottom: 6px; width: 2px; background: var(--line); }
+ol.timeline li { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 26px; padding: 0 0 18px; position: relative; max-width: none; }
+ol.timeline li::after { content: ""; position: absolute; left: 87px; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); }
+ol.timeline li.end::after { background: var(--off); border-color: var(--off); }
+ol.timeline li.now::after { background: var(--accent); }
+ol.timeline time { font: 500 13px/1.6 var(--mono); color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+ol.timeline b { font-family: var(--display); }
+ol.timeline p { margin: 2px 0 0; font-size: 15px; color: var(--muted); }
+@media (max-width: 520px) {
+  ol.timeline::before { left: 6px; }
+  ol.timeline li { grid-template-columns: minmax(0, 1fr); gap: 0; padding-left: 26px; }
+  ol.timeline li::after { left: 1px; }
+  ol.timeline time { text-align: left; }
+}
+.ladder { display: grid; gap: 6px; margin: 18px 0; max-width: 720px; }
+.rung { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 15px; }
+.rung .n { font: 500 13px var(--mono); color: var(--accent); }
+.rung span:nth-child(2) { min-width: 0; }
+pre.mermaid { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; overflow-x: auto; }
+.rules { counter-reset: r; list-style: none; padding: 0; display: grid; gap: 10px; margin: 16px 0; }
+.rules li { counter-increment: r; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; }
+.rules li::before { content: counter(r); font: 700 14px/1.6 var(--display); color: var(--accent); }
+ul.qs li { margin-bottom: 6px; }
+pre.tree { font: 400 13px/1.65 var(--mono); padding: 16px 18px; margin: 0; white-space: pre; }
+footer { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="Índice">
+  <p>Roteiro da conversa</p>
+  <ol>
+    <li><a href="#produto">O que é o LegalOS</a></li>
+    <li><a href="#stack">Stack e infraestrutura</a></li>
+    <li><a href="#vocab">Vocabulário judicial</a></li>
+    <li><a href="#box">O que era o Box</a></li>
+    <li><a href="#hoje">Como funciona hoje</a></li>
+    <li><a href="#fontes">Fontes e motores</a></li>
+    <li><a href="#regras">Regras de ouro</a></li>
+    <li><a href="#plano">Como a gente planeja</a></li>
+    <li><a href="#codigo">Mapa do código</a></li>
+    <li><a href="#perguntas">Pauta da reunião</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="top">
+  <p class="eyebrow">Briefing para developer · 20/11/2026</p>
+  <h1>LegalOS, o Box e as integrações judiciais</h1>
+  <p class="lede">O que o produto é, o que foi o Box, por que ele saiu e como estamos reconstruindo a captura de publicações e movimentações dos tribunais, um sistema de cada vez.</p>
+  <p class="meta">Base: repositório legalos · branch claude/eproc-certificado-diagnostico · docs/ e src/lib/judicial</p>
+</header>
+
+<section id="produto">
+  <h2>1. O que é o LegalOS</h2>
+  <p>Um SaaS jurídico multiescritório para advocacia brasileira. Cada escritório é um <em>tenant</em>, com perfis e permissões próprios. O produto nasceu em 21/10/2026 com dois lados:</p>
+  <div class="grid2">
+    <dl class="term"><dt>Func · gestão do escritório</dt><dd>Inspirado em Astrea/Advbox. Clientes, processos, prazos, tarefas, agenda, documentos, financeiro, CRM, atendimento por WhatsApp e e-mail, relatórios, automações e a assistente de IA (RUTE). Segue no produto.</dd></dl>
+    <dl class="term"><dt>Box · braço judicial</dt><dd>Inspirado no LegalMail. Caixa de intimações, captura nos tribunais, certificados digitais, download de autos e peticionamento. Foi retirado em 14/11/2026 e está sendo reconstruído como Central Judicial.</dd></dl>
+  </div>
+  <p>Hoje a interface nova se chama <b>Evolution</b> e organiza tudo por departamento (Jurídico, Controladoria unificada ao Jurídico, Financeiro, Atendimento). A parte judicial vive no Jurídico, em <code>/evolution/juridico</code>.</p>
+</section>
+
+<section id="stack">
+  <h2>2. Stack e infraestrutura</h2>
+  <p>Monólito modular, sem microsserviços. A única peça separada é o robô dos portais, que roda em outro contêiner.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Camada</th><th>Tecnologia</th><th>Observação</th></tr></thead>
+    <tbody>
+      <tr><td>App</td><td>Next.js 16 (App Router), React 19, TypeScript strict</td><td>Next 16 tem mudanças de API. <code>src/proxy.ts</code> substitui o antigo middleware.</td></tr>
+      <tr><td>Banco</td><td>PostgreSQL 16 + Prisma 6</td><td><code>engineType = "client"</code> com <code>@prisma/adapter-pg</code>, sem binário Rust. Migrações em SQL escrito à mão com runner próprio (<code>npm run db:migrate</code>).</td></tr>
+      <tr><td>Formulários</td><td>React Hook Form + Zod</td><td>O mesmo schema valida no cliente e na Server Action.</td></tr>
+      <tr><td>UI</td><td>Tailwind 4, componentes próprios no estilo shadcn, Recharts</td><td>Sem Radix.</td></tr>
+      <tr><td>Robô</td><td>playwright-core + Chromium headless</td><td>Contêiner <code>robot</code>, lê a fila no Postgres a cada 10 s.</td></tr>
+      <tr><td>Integrações</td><td>fast-xml-parser (SOAP/MNI), node-forge (certificado .pfx), Baileys (WhatsApp por QR), imapflow/nodemailer, web-push, pdf-lib/docx</td><td>Segredos cifrados com AES-GCM; chaves fora do banco.</td></tr>
+      <tr><td>IA</td><td>Provedor plugável (Anthropic, Gemini), servidor MCP próprio</td><td>Só liga com chave real e sempre com aprovação humana.</td></tr>
+      <tr><td>Testes</td><td>Vitest (unit + integração com banco <code>legalos_test</code>), Playwright E2E</td><td>Na ordem de 1.350+ testes. <code>npm run check</code> roda typecheck, lint e testes.</td></tr>
+      <tr><td>Deploy</td><td>Docker Compose (db, app, migrate, robot), VPS Ubuntu no Brasil, proxy HTTPS, GitHub Actions</td><td>Servidor no Brasil é requisito: o DJEN recusa IP estrangeiro. Rotinas agendadas chamam <code>/api/cron/*</code> com <code>CRON_SECRET</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Fluxo de uma ação: formulário → Server Action → <code>requireTenant()</code> monta o contexto do escritório a partir da sessão → serviço checa permissão e filtra por <code>organizationId</code> → Prisma → auditoria.</p>
+</section>
+
+<section id="vocab">
+  <h2>3. Vocabulário judicial mínimo</h2>
+  <p>O dev não precisa saber Direito, mas precisa destes termos para entender o resto.</p>
+  <div class="grid2">
+    <dl class="term"><dt>Movimentação (andamento)</dt><dd>Cada evento registrado no processo: juntada, despacho, conclusão. É o histórico.</dd></dl>
+    <dl class="term"><dt>Publicação</dt><dd>Ato publicado no diário oficial. Hoje o diário nacional é o DJEN. Público, consultável por OAB.</dd></dl>
+    <dl class="term"><dt>Intimação</dt><dd>Comunicação dirigida ao advogado dentro do sistema do tribunal. Faz correr prazo. Exige login.</dd></dl>
+    <dl class="term"><dt>Ciência</dt><dd>Abrir o teor de uma intimação no sistema conta como ciência e começa o prazo. O robô nunca abre o teor.</dd></dl>
+    <dl class="term"><dt>Número CNJ</dt><dd><code>NNNNNNN-DD.AAAA.J.TR.OOOO</code>. O J e o TR dizem o ramo e o tribunal. É a chave que liga tudo ao processo.</dd></dl>
+    <dl class="term"><dt>Motor (sistema processual)</dt><dd>O software do tribunal: PJe (CNJ, a maioria), eproc (TRF4, TJMG, TJSP novo…), e-SAJ (TJSP legado, TJMS), PROJUDI, e sistemas próprios. Cada um tem tela e login diferentes.</dd></dl>
+    <dl class="term"><dt>MNI</dt><dd>Modelo Nacional de Interoperabilidade. Webservice SOAP oficial do CNJ para consultar processos, avisos e protocolar. Cada tribunal precisa liberar o acesso.</dd></dl>
+    <dl class="term"><dt>DataJud</dt><dd>API pública do CNJ com metadados e movimentações por número de processo. Não traz publicações nem autos.</dd></dl>
+    <dl class="term"><dt>Certificado A1 / A3</dt><dd>A1 é arquivo .pfx e funciona em servidor. A3 é token ou cartão físico e não funciona em robô.</dd></dl>
+    <dl class="term"><dt>SSO PDPJ / TOTP</dt><dd>Login central do PJe (um usuário para todos os tribunais). Muitos tribunais exigem segundo fator por código de 6 dígitos (TOTP).</dd></dl>
+  </div>
+</section>
+
+<section id="box">
+  <h2>4. O que era o Box<small>Do plano “igual ao LegalMail” até a retirada</small></h2>
+  <div class="say"><b>Para falar na reunião:</b> o Box era o lado judicial do LegalOS. Ele tentou fazer tudo de uma vez (captura, autos, certificados, protocolo) e tudo foi testado só com tribunal simulado. Nada foi comprovado em tribunal real. Por segurança, ele foi retirado e os dados exclusivos dele foram apagados. Agora reconstruímos com outra regra: só conta como pronto o que tem evidência real, um tribunal de cada vez.</div>
+
+  <ol class="timeline">
+    <li><time>21/10</time><div><b>Nasce com o produto.</b><p>Lado “Box” com cor verde-água, alternador Func | Box. Plano 3.0 lista 19 itens que o LegalMail faz (L1–L19): peticionamento por robô, monitoramento de intimações, autos, certificados por usuário.</p></div></li>
+    <li><time>21–23/10</time><div><b>Motor próprio de tribunais.</b><p>Cofre de certificado A1, conector PJe/MNI, DJEN por OAB, sincronização agendada do MNI, download de autos via MNI, fila de protocolos. Tudo marcado como “só testado com simulador”.</p></div></li>
+    <li><time>28/10</time><div><b>PJe assistido e primeiro robô.</b><p>Extensão Chrome que captura números CNJ da tela do PJe e preenche o OTP; certificados passam a ser “somente consulta”; robô de login no PJe com senha + 2º fator.</p></div></li>
+    <li><time>29/10</time><div><b>Box 2.0 e primeira retirada.</b><p>Reconstrução atrás de uma flag e, no mesmo dia, suspensão das operações judiciais.</p></div></li>
+    <li><time>30/10</time><div><b>Box 3.0 em prévia controlada.</b><p>Ideias que sobreviveram: orquestrador que grava evidência, motor de sincronização no Postgres, DJEN desacoplado do login, sondas reais (<code>djen:probe</code>, <code>mni:probe</code>).</p></div></li>
+    <li><time>11/11</time><div><b>Box desativado, DJEN público mantido.</b><p>Piloto do LegalMail para um escritório (importa movimentações sob demanda).</p></div></li>
+    <li class="end"><time>14/11</time><div><b>Retirada definitiva.</b><p>Rotas devolvem 404/410, flag antiga não religa (<code>BOX_AVAILABLE = false</code> em <code>src/lib/box-retirement.ts</code>). Migração <code>purge_removed_box_data</code> apaga credenciais, certificados, capturas, robôs e protocolos. Clientes, processos, documentos, prazos e DataJud foram preservados.</p></div></li>
+    <li class="now"><time>14–19/11</time><div><b>Central Judicial.</b><p>DJEN e DataJud no Jurídico, catálogo de 91 tribunais, arquitetura genérica de adaptadores e piloto autenticado no TJMG (PJe e eproc com certificado). É onde estamos.</p></div></li>
+  </ol>
+</section>
+
+<section id="hoje">
+  <h2>5. Como funciona hoje</h2>
+  <p>Toda informação judicial passa pelo mesmo caminho: uma fonte é consultada, o resultado vira evidência de funcionamento, o item é deduplicado, ligado ao processo pelo CNJ e cai na caixa de entrada e na ficha do processo.</p>
+<pre class="mermaid">
+flowchart LR
+  subgraph Fontes
+    A[DJEN<br/>público, por OAB]
+    B[DataJud<br/>API CNJ, por CNJ]
+    C[MNI<br/>SOAP do tribunal]
+    D[Robô de portal<br/>PJe / eproc]
+  end
+  A --> O
+  B --> O
+  C --> O
+  D --> W[Worker do robô<br/>Playwright + fila]
+  W --> O
+  O[Orquestrador<br/>runCapability grava evidência] --> S[Motor de sincronização<br/>SyncRun: trava, heartbeat, cursor]
+  S --> I[Ingestão<br/>dedupe por external_key<br/>vínculo por CNJ]
+  I --> X[Caixa de entrada<br/>do Jurídico]
+  I --> F[Ficha do processo<br/>publicações e linha do tempo]
+  I -. sem CNJ conhecido .-> R[Fila de revisão manual]
+  X --> P[Prazo em rascunho<br/>até validação humana]
+</pre>
+
+  <h3>As peças</h3>
+  <ul>
+    <li><b>Contrato de adaptador</b> (<code>src/lib/judicial/adapter.ts</code>): cada motor implementa <code>TribunalAdapter</code>, declara os destinos que suporta e devolve um resultado tipado. Falhas viram códigos fixos (<code>CAPTCHA</code>, <code>OTP_REQUIRED</code>, <code>CERTIFICATE_REJECTED</code>, <code>LAYOUT_CHANGED</code>, <code>GEO_BLOCKED</code>…) que a tela traduz para o advogado.</li>
+    <li><b>Registro de adaptadores</b> (<code>adapter-registry.ts</code> + <code>adapter-bootstrap.ts</code>): hoje registra PJe, eproc, e-SAJ e PROJUDI. Novo motor = novo arquivo em <code>src/lib/robots/&lt;motor&gt;/</code> + uma linha no bootstrap.</li>
+    <li><b>Worker do robô</b> (<code>scripts/robot-worker.ts</code>): contêiner próprio com Chromium. Pega um trabalho por vez da fila no Postgres, abre um contexto de navegador isolado por escritório, apresenta o certificado só para origens <code>.jus.br</code> do catálogo, bloqueia imagens e fontes e fecha o navegador quando a fila esvazia. Tentativas com espera crescente, no máximo 3.</li>
+    <li><b>Orquestrador</b> (<code>src/server/judicial/orchestrator.ts</code>): único ponto que grava evidência. Separa “existe código” de “funcionou agora, neste tribunal, neste ambiente”.</li>
+    <li><b>Motor de sincronização</b> (<code>sync-engine.ts</code>): sem Redis. Índice único parcial garante uma execução por fonte; heartbeat marca execução travada há mais de 10 min como interrompida; cursor permite retomar de onde parou.</li>
+  </ul>
+
+  <h3>Escada de capacidades</h3>
+  <p>Cada conector sobe degrau por degrau, com evidência em cada um. Conseguir logar não dá direito a ler intimação; ler não dá direito a protocolar.</p>
+  <div class="ladder">
+    <div class="rung"><span class="n">1</span><span>Conferir o acesso (login)</span><span class="pill warn">piloto TJMG</span></div>
+    <div class="rung"><span class="n">2</span><span>Acompanhar movimentações e listar processos</span><span class="pill warn">leitura de relatórios TJMG eproc</span></div>
+    <div class="rung"><span class="n">3</span><span>Receber publicações e intimações</span><span class="pill ok">DJEN público</span></div>
+    <div class="rung"><span class="n">4</span><span>Consultar o processo e baixar autos</span><span class="pill idle">não iniciado</span></div>
+    <div class="rung"><span class="n">5</span><span>Validar e protocolar petição</span><span class="pill off">bloqueado</span></div>
+  </div>
+</section>
+
+<section id="fontes">
+  <h2>6. Fontes e motores: estado real</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Fonte</th><th>Como acessa</th><th>O que traz</th><th>Estado</th></tr></thead>
+    <tbody>
+      <tr><td>DJEN</td><td>API pública <code>comunicaapi.pje.jus.br</code>, sem senha. Cadastro de OAB + UF</td><td>Publicações do advogado. Janela de 7 dias na primeira vez, depois sobreposição de 2 dias</td><td><span class="pill ok">No produto</span></td></tr>
+      <tr><td>DataJud</td><td>API pública do CNJ com chave do escritório, por número CNJ</td><td>Metadados e movimentações (aparecem como “DataJud · CNJ”)</td><td><span class="pill ok">No produto</span></td></tr>
+      <tr><td>Robô eproc</td><td>Navegador com certificado A1 ou senha + TOTP. 18 destinos fixos (TJMG, TJRS, TJSC, TJSP, TJRJ, TRF2, TRF4, TRF6)</td><td>TJMG: login, painel e relatórios “Relação de Processos” e “Últimas Movimentações”, só leitura</td><td><span class="pill warn">Piloto TJMG</span></td></tr>
+      <tr><td>Robô PJe</td><td>SSO PDPJ (<code>sso.cloud.pje.jus.br</code>) com senha + TOTP. 22 destinos (TRF1, TRF3, TJMG legado, TJES, TRTs)</td><td>Teste de login</td><td><span class="pill warn">Piloto</span></td></tr>
+      <tr><td>MNI</td><td>SOAP com certificado (mTLS) ou senha. Tribunal precisa autorizar, às vezes liberar IP</td><td>Avisos pendentes, consulta de processo, autos</td><td><span class="pill idle">Código antigo, sem homologação</span></td></tr>
+      <tr><td>e-SAJ / PROJUDI</td><td>Via MNI, quando o tribunal habilita</td><td>—</td><td><span class="pill idle">Adaptador em construção</span></td></tr>
+      <tr><td>LegalMail</td><td>API do LegalMail, piloto para um escritório</td><td>Importa movimentações sob demanda</td><td><span class="pill warn">Piloto</span></td></tr>
+      <tr><td>Protocolo</td><td>—</td><td>—</td><td><span class="pill off">Fora de escopo agora</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>O catálogo (<code>src/lib/judicial/court-catalog.ts</code>) lista 91 tribunais com motor e status (<code>CATALOG_ONLY</code> → <code>ADAPTER_WIP</code> → <code>PILOT</code> → <code>OPERATIONAL</code>). Nenhum está marcado como operacional ainda. Estar no catálogo não significa ter acesso.</p>
+  <p>Limites conhecidos: certificado A3 não funciona em servidor (o TJPR tem essa limitação documentada); CAPTCHA para o fluxo e pede uma pessoa; telas dos tribunais mudam sem aviso, então robô é manutenção contínua.</p>
+</section>
+
+<section id="regras">
+  <h2>7. Regras de ouro</h2>
+  <p>Estas regras estão no código e nos docs. Qualquer contribuição precisa respeitar.</p>
+  <ol class="rules">
+    <li>Nunca contornar CAPTCHA, 2FA ou bloqueio. O adaptador devolve <code>NEEDS_PERSON</code>.</li>
+    <li>Nunca repetir senha errada, porque bloqueia a conta do advogado.</li>
+    <li>Nunca adivinhar tela desconhecida. Devolve <code>UNKNOWN_PAGE</code> com diagnóstico sem dados pessoais.</li>
+    <li>Nunca abrir o teor de intimação (dá ciência e inicia prazo).</li>
+    <li>Segredos só no cofre, cifrados. Nunca em log, tela, resumo de job ou resposta de API.</li>
+    <li>URLs de tribunal vêm de lista fixa no código. Nunca de endereço digitado pelo usuário.</li>
+    <li>“Implementado” é diferente de “comprovado”. Só é pronto com evidência real em produção ou homologação.</li>
+    <li>Prazo gerado automaticamente fica em rascunho até uma pessoa validar. Protocolo, mensagem e cobrança sempre com confirmação humana.</li>
+    <li>Isolamento por escritório em tudo: sessão do navegador, fila, dados e auditoria.</li>
+  </ol>
+</section>
+
+<section id="plano">
+  <h2>8. Como a gente planeja</h2>
+  <ul>
+    <li><b>Roadmaps por versão</b> em <code>docs/roadmap-*.md</code>, divididos em fases (ex.: 2.0-F1 a F15). Cada fase fecha com testes, documentação, <code>CHANGELOG.md</code> e a aba Novidades.</li>
+    <li><b>Checkpoints</b> em <code>docs/evolution-*.md</code>: o que foi feito, arquivos alterados, o que foi validado e o que não foi. O estado geral fica em <code>docs/implementation-status.md</code>.</li>
+    <li><b>Um PR por fase</b>, com CI (typecheck, lint, Vitest, E2E) e deploy por imagem Docker.</li>
+    <li><b>Ordem da Central Judicial</b> (<code>docs/evolution-central-judicial-plan.md</code>):
+      <ol>
+        <li>Base: processos, permissões, auditoria e caixa de entrada. <span class="pill ok">feito</span></li>
+        <li>DJEN. <span class="pill ok">feito</span></li>
+        <li>DataJud. <span class="pill ok">feito</span></li>
+        <li>Publicações e movimentações na ficha do processo. <span class="pill ok">feito</span></li>
+        <li>Acesso privado aos tribunais, um sistema por vez, com o usuário. <span class="pill warn">em andamento (TJMG)</span></li>
+        <li>Autos completos e peticionamento, depois de cada integração validada. <span class="pill idle">depois</span></li>
+      </ol>
+    </li>
+    <li><b>Homologação com quem tem o certificado.</b> Nenhum conector é validado no ambiente de desenvolvimento. O teste real é feito pela advogada, com o certificado dela, no LegalOS publicado, e o resultado fica gravado como evidência.</li>
+  </ul>
+</section>
+
+<section id="codigo">
+  <h2>9. Mapa do código judicial</h2>
+  <div class="scroll"><pre class="tree">src/lib/judicial/          contratos, adaptador, registro, catálogo de 91 tribunais, evidência, estados
+src/lib/robots/pje/        login no SSO PDPJ, destinos, assinatura de tela sem dados pessoais
+src/lib/robots/eproc/      login (certificado e TOTP), destinos fixos, painel e relatórios
+src/lib/robots/esaj|projudi adaptadores via MNI (em construção)
+src/lib/djen/              cliente DJEN (paginação, espera crescente em 429/5xx)
+src/lib/datajud/           cliente DataJud (alias do índice a partir do CNJ)
+src/lib/mni/               transporte SOAP, XML, lista de tribunais
+src/server/judicial/       orquestrador, motor de sincronização, ingestão, saúde, conexões
+src/server/robots/         runner genérico de adaptadores, runner do PJe
+src/modules/court-catalog/ telas e ações de Fontes e Conexões
+scripts/robot-worker.ts    processo do contêiner do robô
+scripts/djen-probe.ts      sonda real do DJEN (rodar no servidor no Brasil)
+scripts/mni-probe.ts       sonda real do MNI
+src/lib/box-retirement.ts  trava que mantém o Box antigo desligado</pre></div>
+</section>
+
+<section id="perguntas">
+  <h2>10. Pauta sugerida para a reunião</h2>
+  <ul class="qs">
+    <li>Ele tem experiência com scraping autenticado (Playwright) e com certificado ICP-Brasil em servidor?</li>
+    <li>Já trabalhou com MNI/SOAP de algum tribunal? Sabe como pedir credenciamento?</li>
+    <li>Como ele manteria vários robôs de portal sem quebrar toda semana (testes de contrato da tela, alertas de mudança de layout)?</li>
+    <li>Ele concorda com a escada de capacidades e com a regra de evidência real antes de liberar?</li>
+    <li>Próximo passo concreto: sair do login no TJMG eproc para importar movimentações na ficha do processo, com deduplicação e vínculo por CNJ.</li>
+    <li>Depois: repetir no PJe (TRT3/TJMG legado) e decidir se o LegalMail continua como ponte enquanto o motor próprio cresce.</li>
+  </ul>
+</section>
+
+<footer>Montado a partir do código e dos documentos do repositório em 19/11/2026. Datas são de 2026. Estados “piloto” significam que existe código e teste com credencial real em andamento, ainda sem homologação.</footer>
+</main>
+</div>

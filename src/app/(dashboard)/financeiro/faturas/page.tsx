@@ -4,7 +4,8 @@ import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
-import { formatYmd } from "@/lib/dates/ymd";
+import { formatYmd, todayYmd } from "@/lib/dates/ymd";
+import { isOverdue } from "@/lib/finance/money";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { CancelInvoiceButton, ToBillList } from "@/modules/finance/invoice-ui";
 import { FinanceNav } from "@/modules/finance/finance-nav";
@@ -22,13 +23,17 @@ export default async function InvoicesPage() {
   if (!can(ctx, "finance:read")) return <AccessDenied />;
   const canWrite = can(ctx, "finance:write");
   const [toBill, invoices, boletos] = await Promise.all([listToBill(ctx), listInvoices(ctx), listOpenBoletos(ctx)]);
+  const today = todayYmd(ctx.timezone);
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const dueLabel = (d: Date) => `${iso(d) < today ? "venceu" : "vence"} ${ymd(d)}`;
+  const lateBadge = (status: string, d: Date) => (isOverdue(status, iso(d), today) ? <Badge tone="danger">Vencido</Badge> : null);
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto max-w-7xl">
       <PageHeader title="Faturas" description="Honorários a faturar, faturas emitidas e boletos em aberto." />
       <FinanceNav current="faturas" />
       <Card>
         <CardHeader title="A faturar" description="Honorários a receber, de clientes, que ainda não estão em nenhuma fatura. Marque os itens de um cliente e emita." />
-        <ToBillList canWrite={canWrite} groups={toBill.map((g) => ({ ...g, items: g.items.map((i) => ({ id: i.id, description: i.description, amount: i.amount, due: ymd(i.dueDate), installment: i.installment })) }))} />
+        <ToBillList canWrite={canWrite} groups={toBill.map((g) => ({ ...g, items: g.items.map((i) => ({ id: i.id, description: i.description, amount: i.amount, due: dueLabel(i.dueDate), overdue: isOverdue(i.status, iso(i.dueDate), today), installment: i.installment })) }))} />
       </Card>
 
       <Card className="mt-4">
@@ -52,7 +57,7 @@ export default async function InvoicesPage() {
                 <ul className="space-y-1 text-xs text-muted">
                   {i.entries.map((e) => (
                     <li key={e.id}>
-                      <Link className="text-primary-text hover:underline" href={`/financeiro/lancamentos/${e.id}`}>{e.description}</Link> · vence {ymd(e.dueDate)} · {formatMoneyBR(e.amount)}
+                      <Link className="text-primary-text hover:underline" href={`/financeiro/lancamentos/${e.id}`}>{e.description}</Link> · {dueLabel(e.dueDate)} · {formatMoneyBR(e.amount)} {lateBadge(e.status, e.dueDate)}
                       {e.boletoUrl ? <> · <a className="text-primary-text hover:underline" href={e.boletoUrl} target="_blank" rel="noopener noreferrer">boleto</a></> : null}
                     </li>
                   ))}
@@ -71,8 +76,8 @@ export default async function InvoicesPage() {
           {boletos.map((b) => (
             <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
               <div className="min-w-0">
-                <Link href={`/financeiro/lancamentos/${b.id}`} className="font-medium text-primary-text hover:underline">{b.description}</Link>
-                <p className="break-all text-xs text-muted">vence {ymd(b.dueDate)}{b.boletoCode ? ` · ${b.boletoCode}` : ""}</p>
+                <Link href={`/financeiro/lancamentos/${b.id}`} className="font-medium text-primary-text hover:underline">{b.description}</Link> {lateBadge("OPEN", b.dueDate)}
+                <p className="break-all text-xs text-muted">{dueLabel(b.dueDate)}{b.boletoCode ? ` · ${b.boletoCode}` : ""}</p>
               </div>
               <span className="tabular-nums">{formatMoneyBR(b.remaining)}</span>
             </li>

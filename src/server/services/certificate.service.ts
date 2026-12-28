@@ -1,3 +1,4 @@
+import { devSkipsMfa } from "@/lib/security/dev-mfa";
 import { assertBoxAvailable } from "@/server/box-guard";
 import { boxV3PreviewEnabled } from "@/lib/box-v3-preview";
 import { createSecureContext } from "node:tls";
@@ -30,7 +31,7 @@ function assertBoxSurface(surface: BoxSurface = "legacy") {
 
 /** The preview only permits local vault administration; signing/material access keeps the legacy guard. */
 function canManageVault(ctx: TenantContext, surface: BoxSurface): boolean {
-  if (surface === "portal") return evolutionJudicialLoginEnabled() && ctx.permissions.has("integrations:manage");
+  if (surface === "portal") return evolutionJudicialLoginEnabled(ctx.organizationId) && ctx.permissions.has("integrations:manage");
   return surface === "v3" ? boxV3PreviewEnabled() && ctx.permissions.has("certificates:manage") : can(ctx, "certificates:manage");
 }
 
@@ -46,6 +47,7 @@ function requireKey(): Buffer {
 
 export async function requireMfa(userId: string, surface: BoxSurface = "legacy") {
   assertBoxSurface(surface);
+  if (devSkipsMfa()) return;
   const m = await db.userMfa.findUnique({ where: { userId }, select: { enabledAt: true } });
   if (!m?.enabledAt) throw new ConflictError("Ative a verificação em duas etapas em Minha conta para gerenciar certificados digitais.");
 }

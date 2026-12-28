@@ -8,16 +8,18 @@
 .force-dark {
   color-scheme: dark;
   --bg: #0A0C13;
-  --surface: #10131a;
+  --surface: #12161f;
   --surface-2: #171b24;
   --surface-3: #1e232d;
   --border: #252b35;
   --border-strong: #343c48;
   --fg: #f2f4f7;
   --muted: #939ba8;
-  --primary: #FF3B4E;
-  --primary-hover: #ff5968;
-  --primary-fg: #0A0C13;
+  --primary: #D92036;
+  --primary-hover: #c71f34;
+  --primary-fg: #ffffff;
+  /* contorno dos campos: mais claro que --border para o campo aparecer no escuro */
+  --field-border: #525c6d;
   --primary-text: #ff8490;
   --accent: #7C8CFF;
   --accent-text: #a6b0ff;
@@ -29,6 +31,15 @@
   --warning-bg: #35290d;
   --info-bg: #14214a;
   --ring: #FF3B4E;
+  /* Direção DwarfOps: blocos de destaque */
+  --ink: #f2f4f7;
+  --on-ink: #0A0C13;
+  --block: #232a37;
+  --on-block: #f2f4f7;
+  --tint: #2a141c;
+  --grad: linear-gradient(165deg, #FF3B4E, #b3263c);
+  --card-border: #1e232d;
+  --on-grad: #ffffff;
   --wa-bg: #0b141a;
   --wa-dot: rgba(255, 255, 255, 0.035);
   --wa-out: #005c4b;
@@ -37,6 +48,15 @@
   --wa-in-fg: #e9edef;
   --wa-meta: rgba(233, 237, 239, 0.6);
   --wa-tick: #53bdeb;
+  --wa-link: #53bdeb;
+  --wa-bar: #202c33;
+  --wa-input: #2a3942;
+  --wa-chip: #182229;
+  --wa-play: #8696a0;
+  --wa-wave: rgba(233, 237, 239, 0.35);
+  --wa-wave-played: #53bdeb;
+  --wa-wave-played-out: #53bdeb;
+  --wa-viewer: rgba(11, 20, 26, 0.96);
 }
 
 :root[data-theme="light"],
@@ -48,6 +68,7 @@
   --surface-3: #e7eaee;
   --border: #e1e5ea;
   --border-strong: #c8cfd8;
+  --field-border: color-mix(in srgb, #e1e5ea 90%, transparent);
   --fg: #151821;
   --muted: #606777;
   --primary: #E5243B;
@@ -64,6 +85,14 @@
   --warning-bg: #fdf3d9;
   --info-bg: #edf0ff;
   --ring: #E5243B;
+  --ink: #151821;
+  --on-ink: #ffffff;
+  --block: #151821;
+  --on-block: #ffffff;
+  --tint: #fbe3e6;
+  --grad: linear-gradient(165deg, #E5243B, #c71f34);
+  --card-border: transparent;
+  --on-grad: #ffffff;
   --wa-bg: #efeae2;
   --wa-dot: rgba(0, 0, 0, 0.045);
   --wa-out: #d9fdd3;
@@ -72,6 +101,15 @@
   --wa-in-fg: #111b21;
   --wa-meta: rgba(17, 27, 33, 0.55);
   --wa-tick: #2a9fd6;
+  --wa-link: #027eb5;
+  --wa-bar: #f0f2f5;
+  --wa-input: #ffffff;
+  --wa-chip: #ffffff;
+  --wa-play: #54656f;
+  --wa-wave: rgba(17, 27, 33, 0.25);
+  --wa-wave-played: #027eb5;
+  --wa-wave-played-out: #34b7f1;
+  --wa-viewer: rgba(11, 20, 26, 0.96);
 }
 
 /* Os arquivos de marca têm versões próprias para fundos claros e escuros. */
@@ -110,7 +148,15 @@
   --color-success-bg: var(--success-bg);
   --color-warning-bg: var(--warning-bg);
   --color-info-bg: var(--info-bg);
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-block: var(--block);
+  --color-on-block: var(--on-block);
+  --color-tint: var(--tint);
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 1rem;
+  --font-sans: var(--font-inter-tight), Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -133,6 +179,13 @@ input,
 select,
 textarea { font: inherit; }
 
+/* Abaixo de 16px o iPhone amplia a tela ao tocar no campo. */
+@media screen and (max-width: 767px) {
+  input,
+  select,
+  textarea { font-size: 16px; }
+}
+
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -140,6 +193,27 @@ textarea { font: inherit; }
 
 ::selection {
   background: color-mix(in srgb, var(--primary) 35%, transparent);
+}
+
+/* DwarfOps: título com a última palavra em destaque e blocos cheios */
+.title-accent { font-style: italic; color: var(--primary); }
+.bg-grad { background: var(--grad); color: var(--on-grad); }
+
+/* Cartões sem moldura no claro e com contorno suave no escuro */
+main :is(.rounded-xl, .rounded-2xl).border.border-border.bg-surface:not(:hover),
+main :is(.rounded-xl, .rounded-2xl).border.border-border\/60.bg-surface:not(:hover) { border-color: var(--card-border); }
+
+/* Cabeçalho de tabela pequeno e espaçado */
+main thead th { text-transform: uppercase; font-size: 11px; letter-spacing: 0.08em; }
+
+/* Cartões de número são neutros; a cor só aparece quando há algo vencido, para hoje ou atrasado. */
+.stat-card[data-alert] { background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 45%, transparent) !important; }
+
+/* Sombra no rodapé do menu lateral enquanto houver itens abaixo (some ao chegar no fim). */
+.lo-scroll-more {
+  background:
+    linear-gradient(transparent, var(--scroll-bg, var(--bg)) 70%) bottom / 100% 40px no-repeat local,
+    linear-gradient(transparent, rgb(0 0 0 / 0.18)) bottom / 100% 18px no-repeat scroll;
 }
 
 /* Barras de rolagem discretas */
@@ -179,6 +253,14 @@ textarea { font: inherit; }
   background-size: 26px 26px;
   background-position: 0 0, 13px 13px;
 }
+/* Rabicho do primeiro balão de uma sequência, como no WhatsApp Web. */
+.wa-tail-in::before, .wa-tail-out::before {
+  content: ""; position: absolute; top: 0; width: 8px; height: 13px;
+}
+.wa-tail-in::before { left: -8px; background: var(--wa-in); clip-path: polygon(100% 0, 0 0, 100% 100%); }
+.wa-tail-out::before { right: -8px; background: var(--wa-out); clip-path: polygon(0 0, 100% 0, 0 100%); }
+.wa-scroll::-webkit-scrollbar { width: 6px; }
+.wa-scroll::-webkit-scrollbar-thumb { background: rgba(127, 127, 127, 0.35); border-radius: 3px; }
 
 /* ───── Página pública /produto ───── */
 .prod-grid-bg {
@@ -218,6 +300,42 @@ textarea { font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .prod-float, .prod-float-slow, .prod-glow, .prod-marquee, .prod-hero-in { animation: none; }
   .prod-reveal { opacity: 1; transform: none; transition: none; }
+}
+
+/* ───── Mapa do escritório: departamentos com a cor de cada área (site público e Lobby) ───── */
+.dept-tile {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+.dept-tile::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  right: -36px;
+  top: -36px;
+  width: 132px;
+  height: 132px;
+  border-radius: 9999px;
+  background: var(--dept);
+  opacity: 0.13;
+  filter: blur(30px);
+  transition: opacity 0.2s ease;
+}
+a.dept-tile:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--dept) 55%, var(--border)); }
+a.dept-tile:hover::before { opacity: 0.3; }
+.dept-tile-strong { background: linear-gradient(135deg, color-mix(in srgb, var(--dept) 22%, var(--surface)), var(--surface)); }
+.dept-swatch { background: var(--dept); }
+@keyframes dept-pop {
+  from { opacity: 0; transform: translateY(14px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.dept-pop { animation: dept-pop 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .dept-pop { animation: none; }
+  .dept-tile, .dept-tile::before { transition: none; }
+  a.dept-tile:hover { transform: none; }
 }
 
 /* Desktop is a separate, computer-first workspace. */
@@ -292,10 +410,19 @@ textarea { font: inherit; }
 @media (min-width: 1280px) {
   .chat-inbox-column { width: 350px; }
 }
+/* Tela baixa (celular deitado, zoom de 200%): a coluna inteira rola, senão a lista de conversas some. */
+@media (max-height: 560px) {
+  .chat-inbox-column { overflow-y: auto; }
+  .chat-inbox-column > * { flex-shrink: 0; }
+  .chat-inbox-column > [data-testid="wa-list"] { flex: none; overflow: visible; }
+  .chat-inbox-column > form { padding-block: 0.5rem; }
+  .chat-inbox-column > nav[aria-label="Caixas de conversa"] { flex-wrap: nowrap; overflow-x: auto; padding-block: 0.375rem; }
+  .chat-inbox-column > nav[aria-label="Caixas de conversa"] > a { flex-shrink: 0; }
+}
 
 :root { --chat-details-width: 320px; }
 
-@media (min-width: 1280px) {
+@media (min-width: 1440px) {
   [data-space="evolution"]:has([data-chat-info-panel]) .rute-launcher-chat {
     right: calc(var(--chat-details-width) + 1.25rem);
   }
@@ -347,4 +474,50 @@ textarea { font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .welcome-step-forward, .welcome-step-back, .welcome-pop, .welcome-rise { animation: none; }
   .welcome-tile, .welcome-tile:hover { transition: none; transform: none; }
+}
+
+/* ───── Impressão (Ctrl+P): só o conteúdo, inteiro, em todas as folhas e sempre claro. ───── */
+@media print {
+  @page { margin: 12mm; }
+  :root, :root[data-theme="dark"], :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #ffffff; --surface: #ffffff; --surface-2: #ffffff; --surface-3: #f0f2f4;
+    --border: #c8cfd8; --border-strong: #9aa3b0; --card-border: #c8cfd8; --fg: #111318; --muted: #454b59;
+    --primary-text: #9c1b2c; --accent-text: #35409f; --success: #0b5e41; --warning: #6f4800; --danger: #9d1f25;
+    --danger-bg: #ffffff; --success-bg: #ffffff; --warning-bg: #ffffff; --info-bg: #ffffff;
+    --ink: #111318; --on-ink: #ffffff; --block: #ffffff; --on-block: #111318; --tint: #ffffff; --grad: #ffffff; --on-grad: #111318;
+  }
+  html, body { height: auto; }
+  body { font-size: 11px; }
+  /* solta a casca: sem isso só a primeira tela sai no papel */
+  [data-app-shell] { position: static !important; display: block !important; overflow: visible !important; }
+  [data-app-shell] > :not([data-app-column]) { display: none !important; }
+  [data-app-column] { display: block !important; }
+  [data-app-column] > header { display: none !important; }
+  [data-app-shell] main { display: block; height: auto !important; min-height: 0; overflow: visible !important; padding: 0 !important; }
+  [data-app-shell] main :is(nav, form[role="search"], .fixed) { display: none !important; }
+  [data-app-shell] main .sticky { position: static !important; }
+  /* nada cortado: rolagens internas, linhas limitadas e tabelas largas */
+  [data-app-shell] main :is(.overflow-auto, .overflow-x-auto, .overflow-y-auto, .overflow-hidden) { overflow: visible !important; }
+  [data-app-shell] main [class*="max-h-"] { max-height: none !important; }
+  [data-app-shell] main .truncate { overflow: visible; white-space: normal; }
+  [data-app-shell] main [class*="line-clamp-"] { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  [data-app-shell] main table { width: 100% !important; min-width: 0 !important; font-size: 10px; }
+  [data-app-shell] main :is(th, td) { min-width: 0 !important; padding: 2px 4px !important; white-space: normal !important; overflow-wrap: anywhere; }
+  [data-app-shell] main tr { break-inside: avoid; }
+  [data-app-shell] main details::details-content { content-visibility: visible; display: block; }
+}
+
+/* Campos obrigatórios: o mesmo aviso em todo formulário que tem um rótulo marcado com * (Field required). */
+label[data-required]::after {
+  content: " *" / "";
+}
+form:has(label[data-required])::before {
+  content: "Campos com * são obrigatórios.";
+  display: block;
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  margin-bottom: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--color-muted);
 }

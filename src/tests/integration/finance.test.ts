@@ -91,8 +91,9 @@ describe("financeiro (Fase 7)", () => {
       await expect(createEntry(fin.ctx, entry({ caseId: secret.id }))).rejects.toBeInstanceOf(ValidationError);
       const e = await createEntry(A.ctx, entry({ caseId: secret.id, description: "Vinculado ao sigiloso" }));
       const asFin = await listEntries(fin.ctx, { status: "todos", q: "Vinculado ao sigiloso" });
-      expect(asFin.items[0]?.caseTitle).toBeNull();
-      expect((await getEntry(fin.ctx, e.id)).caseHidden).toBe(true);
+      // regra única de sigilo: o lançamento some por inteiro para quem não vê o processo (como na exportação)
+      expect(asFin.items).toHaveLength(0);
+      await expect(getEntry(fin.ctx, e.id)).rejects.toBeInstanceOf(NotFoundError);
       const asOwner = await listEntries(A.ctx, { status: "todos", q: "Vinculado ao sigiloso" });
       expect(asOwner.items[0]?.caseTitle).toBe("Segredo de justiça");
     });
@@ -218,8 +219,8 @@ describe("financeiro (Fase 7)", () => {
       await registerPayment(fin.ctx, e1.id, pay(acc.id, "40,00"));
       const open = await listEntries(fin.ctx, { clientId: cli.id });
       expect(open.total).toBe(2);
-      expect(open.totalAmount).toBe("150.00");
-      expect(open.totalRemaining).toBe("110.00");
+      expect(open.totals.amount.receivable).toBe("150.00");
+      expect(open.totals.remaining.receivable).toBe("110.00");
       expect((await listEntries(fin.ctx, { clientId: cli.id, status: "vencido" })).items.map((i) => i.description)).toEqual(["Extrato 1"]);
       expect((await listEntries(fin.ctx, { clientId: cli.id, status: "pago" })).total).toBe(0);
       expect((await listEntries(fin.ctx, { q: "extrato 2", status: "todos" })).total).toBe(1);

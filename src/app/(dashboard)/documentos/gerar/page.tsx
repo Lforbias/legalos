@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
+import { buttonVariants as bv } from "@/components/ui/button";
+import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { db } from "@/lib/db/client";
 import { GenerateForm } from "@/modules/templates/generate-form";
 import { can } from "@/server/context";
@@ -30,11 +33,27 @@ export default async function GeneratePage({ searchParams }: { searchParams: Pro
       clientLabel = c.name;
     }
   }
+  const starterHref = (exemplo?: "contrato" | "procuracao") => {
+    const q = new URLSearchParams({ voltar: "gerar" });
+    if (exemplo) q.set("exemplo", exemplo);
+    if (caseId) q.set("processo", caseId);
+    if (clientId) q.set("cliente", clientId);
+    return `/documentos/modelos/novo?${q.toString()}`;
+  };
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader title="Gerar documento de modelo" description="O documento é criado em .docx editável e guardado como versão 1." />
-      {templates.length === 0 ? (
-        <Alert tone="warning">Não há modelos ativos. {can(ctx, "templates:manage") ? "Crie um em Documentos › Modelos." : "Peça a um administrador para cadastrar modelos."}</Alert>
+      {templates.length === 0 && can(ctx, "templates:manage") ? (
+        <Card data-testid="modelos-prontos">
+          <CardHeader title="Escolha por onde começar" description="Ainda não há modelos ativos. Revise o texto, salve e o documento já pode ser gerado." />
+          <CardBody className="flex flex-wrap gap-2">
+            <Link href={starterHref("contrato")} className={bv({})}>Contrato de honorários</Link>
+            <Link href={starterHref("procuracao")} className={bv({})}>Procuração</Link>
+            <Link href={starterHref()} className={bv({ variant: "secondary" })}>Criar do zero</Link>
+          </CardBody>
+        </Card>
+      ) : templates.length === 0 ? (
+        <Alert tone="warning">Não há modelos ativos. Peça a um administrador para cadastrar modelos.</Alert>
       ) : (
         <GenerateForm
           letterheads={letterheads.map((l) => ({ id: l.id, name: l.name, isDefault: l.isDefault }))}

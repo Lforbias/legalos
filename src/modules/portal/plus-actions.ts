@@ -5,6 +5,7 @@ import { z } from "zod";
 import { isYmd } from "@/lib/dates/ymd";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
+import { chargePending } from "@/server/services/pending-charge.service";
 import { requireTenant } from "@/server/session";
 import { approvePortalUpdate, createClientPending, discardPortalUpdate, draftPortalUpdate, markMyPendingDone, replyToClient, sendMyMessage, setPendingStatus } from "@/server/services/portal-plus.service";
 
@@ -50,6 +51,14 @@ export async function setPendingStatusAction(id: string, clientId: string, statu
     await setPendingStatus(ctx, parse(uuidSchema, id), parse(z.enum(["DONE", "CANCELED", "OPEN"]), status));
     revalidatePath(`/clientes/${parse(uuidSchema, clientId)}`);
     return undefined;
+  });
+}
+export async function chargePendingAction(id: string, clientId: string, message: string): Promise<ActionState<{ status: string; error: string | null }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await chargePending(ctx, parse(uuidSchema, id), parse(text(1000), message));
+    revalidatePath(`/clientes/${parse(uuidSchema, clientId)}`);
+    return { status: r.status, error: r.error };
   });
 }
 export async function replyClientAction(clientId: string, body: string): Promise<ActionState> {

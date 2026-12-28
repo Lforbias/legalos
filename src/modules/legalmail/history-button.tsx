@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { syncLegalMailHistoryAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 type Candidate = { id: number; className: string | null; total: number | null; latest: string | null };
 
@@ -21,12 +22,17 @@ export function LegalMailHistoryButton({ caseId }: { caseId: string }) {
         setResult({ message: response.message ?? "Não foi possível consultar o LegalMail." });
         return;
       }
-      const { found, total, imported, candidates: options } = response.data;
+      const { found, total, imported, candidates: options, diagnostic } = response.data;
       setCandidates(options ?? []);
       if (options?.length) setResult({ message: "Mais de um cadastro tem este CNJ. Escolha o cadastro para importar." });
       else if (!found) setResult({ message: "Processo não encontrado na conta conectada ao LegalMail." });
-      else if (total === 0) setResult({ message: "O LegalMail não retornou andamentos em texto para este cadastro." });
-      else setResult({ message: `${imported} novo(s) de ${total} andamento(s) consultado(s).`, showTimeline: true });
+      else if (total === 0) {
+        const base = "O LegalMail não retornou andamentos em texto para este cadastro.";
+        if (!diagnostic) setResult({ message: base });
+        else if (diagnostic.rawCount === 0) setResult({ message: `${base} A resposta veio vazia: o cadastro não tem andamentos nem arquivos no LegalMail.` });
+        else setResult({ message: `${base} O LegalMail devolveu ${diagnostic.rawCount} ${plural(diagnostic.rawCount, "item", "itens")} (tipos: ${diagnostic.types.join(", ")}); ${diagnostic.rejected} não são andamentos legíveis${diagnostic.rejectedFields.length ? ` (campos: ${diagnostic.rejectedFields.join(", ")})` : ""}.` });
+      }
+      else setResult({ message: `${imported} ${plural(imported, "novo", "novos")} de ${total} ${plural(total, "andamento consultado", "andamentos consultados")}.`, showTimeline: true });
     });
   }
 
@@ -42,7 +48,7 @@ export function LegalMailHistoryButton({ caseId }: { caseId: string }) {
         <ul className="max-w-sm space-y-2 rounded-md border border-border bg-surface p-2 text-xs" aria-label="Cadastros no LegalMail">
           {candidates.map((candidate) => (
             <li key={candidate.id} className="space-y-1">
-              <p>{candidate.className ?? "Classe não informada"} · {candidate.total === null ? "Histórico indisponível para conferência" : `${candidate.total} andamento(s)`}{candidate.latest ? ` · Último em ${candidate.latest.split("-").reverse().join("/")}` : ""}</p>
+              <p>{candidate.className ?? "Classe não informada"} · {candidate.total === null ? "Histórico indisponível para conferência" : `${candidate.total} ${plural(candidate.total, "andamento", "andamentos")}`}{candidate.latest ? ` · Último em ${candidate.latest.split("-").reverse().join("/")}` : ""}</p>
               <Button size="sm" variant="secondary" disabled={pending} onClick={() => search(candidate.id)}>Importar cadastro {candidate.id}</Button>
             </li>
           ))}

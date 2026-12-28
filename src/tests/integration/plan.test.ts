@@ -6,6 +6,7 @@ import { totpCode, totpStep } from "@/lib/security/totp";
 import { confirmEnrollment, startEnrollment } from "@/server/services/mfa.service";
 import { addDocumentVersion, deleteDocument, getDocumentForDownload, listRepository, uploadDocument } from "@/server/services/document.service";
 import { createInvitation } from "@/server/services/invitation.service";
+import { ingestMessage } from "@/server/services/whatsapp-ingest.service";
 import { assertAiAllowed, effectiveAiLimit, getEntitlements, getUsage, resolveEntitlements } from "@/server/services/plan.service";
 import { listOrganizations, listPlans, setOrganizationSubscription, type PlatformCtx } from "@/server/services/platform.service";
 import { META, makeOrgWithOwner, makeUser, roleByKey } from "./helpers";
@@ -101,6 +102,19 @@ describe("planos, limites e assinatura (9d)", () => {
       await expect(assertAiAllowed(B.org.id, 500_000)).rejects.toBeInstanceOf(ConflictError);
       expect((await listRepository(B.ctx)).items.length).toBeGreaterThan(0);
       expect((await getDocumentForDownload(B.ctx, docId)).name).toBe("antes.pdf");
+    });
+
+    it("foto e áudio que o cliente manda pelo WhatsApp são guardados mesmo assim (não se perdem)", async () => {
+      const acc = await db.whatsappAccount.create({ data: { organizationId: B.org.id, label: "Teste", tokenEnc: "TESTE", phoneNumberId: String(Date.now()) } });
+      const waMessageId = `qr:${acc.id}:${randomUUID()}`;
+      await ingestMessage(
+        { id: acc.id, organizationId: B.org.id, awayEnabled: false, awayMessage: null, openFrom: "08:00", openUntil: "18:00", openDays: [1, 2, 3, 4, 5] },
+        { waMessageId, waId: "5511988887777", contactName: "Cliente", type: "image", text: null, timestamp: new Date(), fromMe: false,
+          media: { mime: "image/jpeg", filename: null, fetch: async () => ({ buffer: Buffer.from("jpeg"), mime: "image/jpeg" }) } },
+      );
+      const m = await db.whatsappMessage.findFirstOrThrow({ where: { waMessageId } });
+      expect(m.error).toBeNull();
+      expect(m.mediaKey).toBeTruthy();
     });
 
     it("assinatura cancelada também pausa; ativar de novo libera", async () => {

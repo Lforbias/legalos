@@ -19,6 +19,7 @@ describe("login TJMG com certificado + autenticador", () => {
     process.env.MFA_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
     process.env.EVOLUTION_PJE_LOGIN_ENABLED = "1";
     a = await makeOrgWithOwner("portal-cert-auth");
+    process.env.EVOLUTION_PJE_LOGIN_ORGS = a.org.id; // piloto só para escritórios autorizados
     const enrollment = await startEnrollment(a.owner.id, a.owner.email);
     authenticatorSecret = enrollment.secret;
     await confirmEnrollment(a.owner.id, totpCode(authenticatorSecret, totpStep()), META);
@@ -38,8 +39,11 @@ describe("login TJMG com certificado + autenticador", () => {
     expect(await db.certificateUsage.count({ where: { certificateId, purpose: "portal:login" } })).toBe(1);
   });
 
-  it("grava PJe apenas com certificado e rejeita chave TOTP ausente", async () => {
-    await expect(connectPje(a.ctx, { targets: ["tjmg-1g"], certificateId }, "evolution")).rejects.toThrow(/chave do autenticador/i);
+  it("grava PJe apenas com certificado; a chave TOTP é opcional (o SSO só pede quando a conta tem 2º fator)", async () => {
+    const withoutOtp = await connectPje(a.ctx, { targets: ["tjmg-1g"], certificateId }, "evolution");
+    const bare = await db.portalAccess.findUniqueOrThrow({ where: { id: withoutOtp.ids[0]! } });
+    const bareSecret = JSON.parse(openBytes(bare.secretEnc, Buffer.from(process.env.CERT_ENCRYPTION_KEY!, "base64")).toString("utf8")) as { otpSecret: string | null };
+    expect(bareSecret.otpSecret).toBeNull();
     const result = await connectPje(a.ctx, { targets: ["tjmg-1g"], certificateId, otp: authenticatorSecret }, "evolution");
     const row = await db.portalAccess.findUniqueOrThrow({ where: { id: result.ids[0]! } });
     const key = Buffer.from(process.env.CERT_ENCRYPTION_KEY!, "base64");

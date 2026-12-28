@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatWait } from "@/lib/whatsapp/wait-time";
 import { formatDateTime } from "@/lib/dates/format";
@@ -13,7 +14,7 @@ export async function AwaitingReplyCard({ ctx }: { ctx: TenantContext }) {
   return (
     <Card>
       <AutoRefresh everyMs={30_000} />
-      <CardHeader title="Clientes aguardando resposta" description="Conversas abertas com a espera mais longa." action={<Link href="/atendimento?f=waiting" className="text-sm text-primary-text hover:underline">Ver fila</Link>} />
+      <CardHeader title="Clientes aguardando resposta" description="Conversas abertas com a espera mais longa." action={<Link href="/atendimento?f=waiting" className={buttonVariants({ variant: "secondary", size: "sm", className: "shrink-0" })}>Ver fila</Link>} />
       {rows.length ? (
         <ul className="divide-y divide-border">
           {rows.map((row) => (

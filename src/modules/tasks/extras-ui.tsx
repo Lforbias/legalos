@@ -10,12 +10,10 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input, Select } from "@/components/ui/form";
 import { addTaskAttachmentAction, deleteTaskAttachmentAction, deleteTaskLabelAction, deleteTaskTypeAction, saveTaskLabelAction, saveTaskTypeAction, setTaskClassificationAction } from "./extras-actions";
-import { LABEL_COLORS, LABEL_COLOR_LABEL, taskLabelSchema, taskTypeSchema, type TaskLabelInput, type TaskTypeInput } from "./extras-schemas";
-
-export const LABEL_TONE = { gray: "neutral", blue: "info", green: "success", amber: "warning", red: "danger", purple: "accent" } as const;
-export function LabelBadge({ name, color }: { name: string; color: string }) {
-  return <Badge tone={LABEL_TONE[color as keyof typeof LABEL_TONE] ?? "neutral"}>{name}</Badge>;
-}
+import { LabelBadge, LabelPicker } from "./label-picker";
+export { LabelBadge };
+import { LABEL_COLORS, LABEL_COLOR_LABEL, TASK_ATTACHMENT_MAX_BYTES, taskLabelSchema, taskTypeSchema, type TaskLabelInput, type TaskTypeInput } from "./extras-schemas";
+import { safeAction } from "@/lib/safe-action";
 
 /* ---------- Configurações: tipos de tarefa ---------- */
 type TypeRow = { id: string; name: string; points: number };
@@ -137,9 +135,9 @@ export function ClassificationCard({ taskId, types, labels, typeId, labelIds, ca
   const save = () => {
     setMsg(null);
     start(async () => {
-      const res = await setTaskClassificationAction(taskId, { typeId: type, labelIds: sel });
+      const res = await safeAction(() => setTaskClassificationAction(taskId, { typeId: type, labelIds: sel }));
       setMsg(res.ok ? "Salvo." : (res.message ?? "Não foi possível salvar."));
-      router.refresh();
+      if (!res.offline) router.refresh();
     });
   };
   return (
@@ -153,18 +151,7 @@ export function ClassificationCard({ taskId, types, labels, typeId, labelIds, ca
             {types.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.points} pt)</option>)}
           </Select>
         </div>
-        <fieldset disabled={!canWrite || pending}>
-          <legend className="text-xs text-muted">Etiquetas</legend>
-          {labels.length === 0 ? <p className="text-xs text-muted">Nenhuma etiqueta cadastrada (Configurações → Tarefas).</p> : null}
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1.5">
-            {labels.map((l) => (
-              <label key={l.id} className="inline-flex items-center gap-1.5 text-sm">
-                <input type="checkbox" checked={sel.includes(l.id)} onChange={(e) => setSel((p) => (e.target.checked ? [...p, l.id] : p.filter((x) => x !== l.id)))} />
-                <LabelBadge name={l.name} color={l.color} />
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <LabelPicker labels={labels} value={sel} onChange={setSel} disabled={!canWrite || pending} />
         {canWrite ? <Button size="sm" onClick={save} loading={pending}>Salvar classificação</Button> : null}
         {msg ? <p role="status" className="text-xs text-muted">{msg}</p> : null}
       </CardBody>
@@ -177,6 +164,7 @@ export function AttachmentsCard({ taskId, items, canWrite, tz: _tz }: { taskId: 
   const router = useRouter();
   const [pending, start] = React.useTransition();
   const [msg, setMsg] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState(false);
   const formRef = React.useRef<HTMLFormElement>(null);
   const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   return (
@@ -203,20 +191,29 @@ export function AttachmentsCard({ taskId, items, canWrite, tz: _tz }: { taskId: 
               e.preventDefault();
               const fd = new FormData(e.currentTarget);
               setMsg(null);
+              setFailed(false);
+              const file = fd.get("file");
+              if (file instanceof File && file.size > TASK_ATTACHMENT_MAX_BYTES) {
+                setFailed(true);
+                setMsg("Arquivo grande demais: o máximo é 8 MB.");
+                return;
+              }
               start(async () => {
-                const res = await addTaskAttachmentAction(taskId, fd);
+                const res = await safeAction(() => addTaskAttachmentAction(taskId, fd), "Falha de conexão: não foi possível confirmar o envio do anexo. Verifique a internet, confira a lista e tente de novo.");
                 if (res.ok) formRef.current?.reset();
+                setFailed(!res.ok);
                 setMsg(res.ok ? "Anexo adicionado." : (res.fieldErrors?.file?.[0] ?? res.message ?? "Não foi possível anexar."));
-                router.refresh();
+                if (!res.offline) router.refresh();
               });
             }}
           >
             <label htmlFor="att-file" className="sr-only">Arquivo</label>
             <input id="att-file" name="file" type="file" className="text-xs" />
             <Button type="submit" size="sm" variant="secondary" loading={pending}>Anexar</Button>
+            <span className="text-xs text-muted">até 8 MB</span>
           </form>
         ) : null}
-        {msg ? <p role="status" className="text-xs text-muted">{msg}</p> : null}
+        {msg ? <p role={failed ? "alert" : "status"} className={failed ? "text-xs text-danger" : "text-xs text-muted"}>{msg}</p> : null}
       </CardBody>
     </Card>
   );

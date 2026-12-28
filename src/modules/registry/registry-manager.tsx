@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
@@ -12,6 +13,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { formatDocument } from "@/lib/validation/br-documents";
 import { createRegistryAction, deleteRegistryAction, updateRegistryAction } from "@/modules/cases/extras-actions";
 import { REGISTRY_KINDS, REGISTRY_KIND_LABEL, registrySchema, type RegistryInput } from "./schemas";
+import { plural } from "@/lib/format/plural";
 
 export type RegistryRow = { id: string; kind: string; name: string; document: string | null; profession: string | null; issuingOrgan: string | null; email: string | null; phone: string | null; notes: string | null; cases: number };
 
@@ -35,7 +37,7 @@ function RegistryForm({ id, initial, onDone, onCancel }: { id?: string; initial:
             {REGISTRY_KINDS.map((k) => <option key={k} value={k}>{REGISTRY_KIND_LABEL[k]}</option>)}
           </Select>
         </Field>
-        <Field label="Nome" htmlFor="reg-name" error={err("name")}>
+        <Field label="Nome" htmlFor="reg-name" required error={err("name")}>
           <Input id="reg-name" {...form.register("name")} />
         </Field>
         <Field label={kind === "LAWYER" ? "OAB (número e UF)" : "CPF/CNPJ"} htmlFor="reg-doc" error={err("document")}>
@@ -69,20 +71,29 @@ function RegistryForm({ id, initial, onDone, onCancel }: { id?: string; initial:
   );
 }
 
-export function RegistryManager({ rows, canWrite }: { rows: RegistryRow[]; canWrite: boolean }) {
+export function RegistryManager({ rows, canWrite, q }: { rows: RegistryRow[]; canWrite: boolean; q?: string }) {
   const router = useRouter();
   const [editing, setEditing] = React.useState<string | "new" | null>(null);
+  const [newName, setNewName] = React.useState("");
   const done = () => { setEditing(null); router.refresh(); };
   return (
     <Card>
       <CardHeader
         title="Cadastro único de partes"
         description="Adversários, advogados e órgãos reaproveitáveis em qualquer processo. Clientes ficam no cadastro de clientes."
-        action={canWrite && editing === null ? <Button size="sm" onClick={() => setEditing("new")}>Nova parte</Button> : undefined}
+        action={canWrite && editing === null ? <Button size="sm" onClick={() => { setNewName(""); setEditing("new"); }}>Nova parte</Button> : undefined}
       />
       <CardBody className="space-y-3">
-        {editing === "new" ? <RegistryForm initial={EMPTY} onDone={done} onCancel={() => setEditing(null)} /> : null}
-        {rows.length === 0 && editing !== "new" ? <p className="text-sm text-muted">Nenhuma parte cadastrada.</p> : null}
+        {editing === "new" ? <RegistryForm initial={{ ...EMPTY, name: newName }} onDone={done} onCancel={() => setEditing(null)} /> : null}
+        {rows.length === 0 && editing !== "new" ? (q ? (
+          <div className="space-y-2 text-sm text-muted">
+            <p>Nenhuma parte encontrada para “{q}”.</p>
+            <p className="flex flex-wrap items-center gap-3">
+              <Link href="/partes" className="text-primary-text underline">Limpar busca</Link>
+              {canWrite ? <Button size="sm" variant="secondary" onClick={() => { setNewName(q); setEditing("new"); }}>Cadastrar com esse nome</Button> : null}
+            </p>
+          </div>
+        ) : <p className="text-sm text-muted">Nenhuma parte cadastrada.</p>) : null}
         <ul className="divide-y divide-border">
           {rows.map((r) =>
             editing === r.id ? (
@@ -94,7 +105,7 @@ export function RegistryManager({ rows, canWrite }: { rows: RegistryRow[]; canWr
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                     {r.name} <Badge>{REGISTRY_KIND_LABEL[r.kind as (typeof REGISTRY_KINDS)[number]]}</Badge>
-                    {r.cases > 0 ? <Badge tone="info">{r.cases} processo(s)</Badge> : null}
+                    {r.cases > 0 ? <Badge tone="info">{r.cases} {plural(r.cases, "processo", "processos")}</Badge> : null}
                   </p>
                   <p className="text-xs text-muted">
                     {r.document ? (r.document.length === 11 ? formatDocument("PERSON", r.document) : r.document.length === 14 ? formatDocument("COMPANY", r.document) : r.document) : "Documento não informado"}

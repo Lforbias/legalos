@@ -10,9 +10,9 @@ export type TriageGuess = { requirement: string; summary: string; act: ActDef | 
 
 const act = (key: string) => ACTS.find((a) => a.key === key) ?? null;
 
-type Rule = { test: RegExp; requirement: string; key: string | ((ctx: { juizado: boolean; trabalho: boolean }) => string) };
+type Rule = { test: RegExp; not?: RegExp; requirement: string; key: string | ((ctx: { juizado: boolean; trabalho: boolean }) => string) };
 const RULES: Rule[] = [
-  { test: /para (apresentar )?contest|contestar|prazo para contesta|citad[oa]/, requirement: "Citação/intimação para apresentar contestação.", key: "cpc-contestacao" },
+  { test: /para (apresentar )?contest|contestar|prazo para contesta|citad[oa]/, not: /acordao|apelacao civel|(nega|da|deu|negou)\w* (parcial )?provimento/, requirement: "Citação/intimação para apresentar contestação.", key: "cpc-contestacao" },
   { test: /impugna[cç]ao ao cumprimento|intimad[oa] para pagar|cumprimento de senten.*(pagar|prazo)/, requirement: "Intimação no cumprimento de sentença (pagar ou impugnar).", key: "cpc-impugnacao-cumprimento" },
   { test: /embargos? [àa] execu[cç]ao fiscal/, requirement: "Embargos à execução fiscal.", key: "lef-embargos" },
   { test: /(manifest|especific|impugn)\w* .*laudo|laudo pericial|vista do laudo/, requirement: "Manifestação sobre o laudo pericial.", key: "cpc-laudo" },
@@ -31,7 +31,7 @@ export function guessTriage(content: string, ctx: { court?: string | null }): Tr
   const court = norm(ctx.court ?? "");
   const juizado = /juizado|jef|jec|turma recursal/.test(court + " " + t);
   const trabalho = /trt|trabalho|vara do trabalho|tst/.test(court);
-  const hit = RULES.find((r) => r.test.test(t));
+  const hit = RULES.find((r) => r.test.test(t) && !r.not?.test(t));
   const key = hit ? (typeof hit.key === "function" ? hit.key({ juizado, trabalho }) : hit.key) : "";
   const a = key ? act(key) : null;
   let days: number | null = a?.days ?? null;
@@ -46,7 +46,8 @@ export function guessTriage(content: string, ctx: { court?: string | null }): Tr
       fromText = true;
       if (kind === "corridos") countType = "CALENDAR";
       else if (kind === "uteis") countType = "BUSINESS";
-      else if (!a) countType = juizado || trabalho ? "CALENDAR" : "BUSINESS";
+      // CPC (art. 219), CLT (art. 775, desde 2017) e Juizados (Lei 13.728/2018): contam em dias úteis
+      else if (!a) countType = "BUSINESS";
     }
   }
   const requirement = hit ? hit.requirement : "Não foi possível identificar o que a publicação exige. Leia o texto e defina a providência.";
@@ -79,4 +80,16 @@ export function skeletonMinuta(i: { actLabel: string | null; caseNumber: string 
     "[PREENCHER: local e data]",
     "[PREENCHER: advogado(a) e OAB]",
   ].join("\n");
+}
+
+const KIND_OF_ACT: Record<string, string> = {
+  "cpc-contestacao": "Contestação", "cpc-replica": "Réplica", "jec-contrarrazoes": "Contrarrazões", "cpc-impugnacao-cumprimento": "Cumprimento de sentença",
+  "cpc-embargos-declaracao": "Embargos", "jec-embargos": "Embargos", "clt-ed": "Embargos", "cpc-embargos-execucao": "Embargos", "lef-embargos": "Embargos",
+  "cpc-apelacao": "Recurso", "cpc-agravo-instrumento": "Recurso", "cpc-agravo-interno": "Recurso", "cpc-resp-re": "Recurso", "jec-recurso-inominado": "Recurso", "clt-ro": "Recurso", "clt-rr": "Recurso", "clt-ai": "Recurso",
+};
+
+/** Sugestão de prazo para pré-preencher a tela da publicação (regras, sem IA; a pessoa confere). */
+export function deadlineSuggestion(content: string, ctx: { court?: string | null }) {
+  const g = guessTriage(content, ctx);
+  return { days: g.days, countType: g.countType, kind: (g.act && KIND_OF_ACT[g.act.key]) ?? "Manifestação", actLabel: g.act?.label ?? null, basis: g.act?.basis ?? null, requirement: g.requirement, fromText: g.fromText };
 }

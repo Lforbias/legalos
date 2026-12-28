@@ -4,11 +4,13 @@ import { Check, Hash, Lock, UserMinus } from "lucide-react";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useConflictCheck } from "@/modules/agenda/conflict-check";
 import { addMembersAction, convertMessageAction, createChannelAction, createGroupAction, joinChannelAction, openDirectAction, removeMemberAction } from "./actions";
 import { COWORK_DEPARTMENT_LABEL, COWORK_DEPARTMENTS, WORK_PURPOSE_LABEL, WORK_PURPOSES, type WorkPurpose } from "./constants";
 import { SharePicker } from "./composer";
 import type { CoworkMessageDTO, CoworkPerms, Person } from "./types";
 import { fetchJson, Modal, newNonce, PersonAvatar } from "./ui";
+import { plural } from "@/lib/format/plural";
 
 const inputCls = "h-10 w-full rounded-lg border border-border bg-bg/45 px-3 text-sm focus:border-primary focus:outline-none";
 const labelCls = "mb-1 block text-xs font-medium text-muted";
@@ -119,7 +121,7 @@ export function NewChannelDialog({ people, meId, perms, onClose, onCreated }: { 
           <span className={labelCls}>Participantes iniciais</span>
           <PeoplePicker people={people} selected={members} onChange={setMembers} exclude={[meId]} />
         </div>
-        {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
+        {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancelar</Button>
           <Button type="submit" loading={pending} data-testid="cowork-channel-create">Criar canal</Button>
@@ -177,14 +179,14 @@ export function ExploreDialog({ onClose, onJoined }: { onClose: () => void; onJo
   }, []);
   return (
     <Modal title="Explorar canais públicos" onClose={onClose}>
-      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
       {!rows ? <p className="py-6 text-center text-sm text-muted">Carregando…</p> : rows.length === 0 ? <p className="py-6 text-center text-sm text-muted">Você já participa de todos os canais públicos.</p> : null}
       <ul className="divide-y divide-border">
         {rows?.map((c) => (
           <li key={c.id} className="flex items-center justify-between gap-3 py-2.5">
             <span className="min-w-0">
               <span className="flex items-center gap-1 text-sm font-medium"><Hash className="h-3.5 w-3.5 text-muted" aria-hidden />{c.name}</span>
-              <span className="block truncate text-xs text-muted">{[c.topic, `${c.memberCount} participante(s)`].filter(Boolean).join(" · ")}</span>
+              <span className="block truncate text-xs text-muted">{[c.topic, `${c.memberCount} ${plural(c.memberCount, "participante", "participantes")}`].filter(Boolean).join(" · ")}</span>
             </span>
             <Button size="sm" variant="secondary" loading={pending} onClick={() => start(async () => { const r = await joinChannelAction(c.id); if (r.ok) onJoined(c.id); else setError(r.message ?? "Não foi possível entrar."); })}>
               Entrar
@@ -251,6 +253,7 @@ export function ConvertDialog({ message, people, perms, onClose, onDone }: { mes
   const [requestKey] = React.useState(newNonce);
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
+  const conflicts = useConflictCheck();
   if (!purposes.length) {
     return (
       <Modal title="Transformar em trabalho" onClose={onClose}>
@@ -266,6 +269,7 @@ export function ConvertDialog({ message, people, perms, onClose, onDone }: { mes
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
+            if (purpose === "APPOINTMENT" && !(await conflicts.confirm({ date: dueDate, allDay: !startTime, startTime, endTime, userIds: assigneeId ? [assigneeId] : [] }))) return;
             const r = await convertMessageAction(message.id, { purpose, title, description, assigneeId, dueDate, priority, caseId: caseRef?.id ?? "", clientId: "", startTime, endTime, requestKey });
             if (r.ok) onDone(purpose === "APPOINTMENT" ? "Compromisso criado na agenda." : `${WORK_PURPOSE_LABEL[purpose]} criada no módulo de tarefas.`);
             else setError(r.message ?? "Não foi possível criar.");
@@ -323,13 +327,14 @@ export function ConvertDialog({ message, people, perms, onClose, onDone }: { mes
             )}
           </div>
         ) : null}
-        {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
+        {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancelar</Button>
           <Button type="submit" loading={pending} data-testid="cowork-convert-submit">Criar</Button>
         </div>
       </form>
       {pickCase ? <SharePicker kinds={["CASE"]} onClose={() => setPickCase(false)} onPick={(r) => { setCaseRef({ id: r.resourceId, title: r.title }); setPickCase(false); }} /> : null}
+      {conflicts.dialog}
     </Modal>
   );
 }

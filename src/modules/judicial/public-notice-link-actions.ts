@@ -12,7 +12,7 @@ export async function linkPublicDjenNoticeAction(noticeId: string, caseId: strin
     const id = parse(uuidSchema, noticeId);
     const caseKey = parse(uuidSchema, caseId);
     await linkPublicDjenNoticeToCase(ctx, id, caseKey);
-    revalidatePath("/evolution/juridico/publicacoes");
+    revalidatePath("/escritorio/juridico/publicacoes");
     revalidatePath(`/processos/${caseKey}`);
     return undefined;
   });
@@ -22,7 +22,7 @@ export async function processPublicDjenNoticeAction(noticeId: string): Promise<A
   return runAction(async () => {
     const { ctx } = await requireTenant();
     await markPublicDjenNoticeProcessed(ctx, parse(uuidSchema, noticeId));
-    revalidatePath("/evolution/juridico/publicacoes");
+    revalidatePath("/escritorio/juridico/publicacoes");
     return undefined;
   });
 }

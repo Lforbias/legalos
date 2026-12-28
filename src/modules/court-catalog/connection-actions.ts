@@ -11,6 +11,9 @@ import { listUsableCertificates } from "@/server/services/certificate.service";
 import { PJE_TARGETS } from "@/lib/robots/pje/targets";
 import { EPROC_PORTAL_TARGETS, getEprocPortalTarget } from "@/lib/robots/eproc/targets";
 import { isRegionalPjeTarget } from "@/server/services/portal-access.service";
+import { certKey } from "@/lib/security/pfx";
+import { decryptSecret } from "@/lib/security/totp";
+import type { EprocReportRow } from "@/lib/robots/eproc/report";
 
 export type AvailableTarget = {
   targetKey: string;
@@ -29,7 +32,7 @@ export async function listAvailableTargetsAction() {
     const { ctx } = await requireTenant();
     assertCan(ctx, "integrations:manage");
     ensureAdapters();
-    const pilotEnabled = evolutionJudicialLoginEnabled();
+    const pilotEnabled = evolutionJudicialLoginEnabled(ctx.organizationId);
     const all = allSupportedTargets().filter(({ adapter, target }) => adapter.descriptor.key === "pje-portal" && PJE_TARGETS.some((pje) => pje.key === target.unitCode && isRegionalPjeTarget(pje)));
     const targets: AvailableTarget[] = all.map(({ adapter, target }) => {
       const court = getCourtByCode(target.courtCode);
@@ -83,7 +86,20 @@ export type ConnectionInfo = {
   enabled: boolean;
   terminalEvents: { at: string; level: "INFO" | "SUCCESS" | "WARN" | "ERROR"; message: string }[];
   lastJobStatus: string | null;
+  eprocReports: { label: string; rows: EprocReportRow[]; truncated: boolean }[];
 };
+
+function eprocReportsFrom(summary: unknown): ConnectionInfo["eprocReports"] {
+  if (!summary || typeof summary !== "object" || !("eprocReportsEnc" in summary) ||
+    typeof summary.eprocReportsEnc !== "string") return [];
+  const key = certKey();
+  if (!key) return [];
+  try {
+    return JSON.parse(decryptSecret(summary.eprocReportsEnc, key)) as ConnectionInfo["eprocReports"];
+  } catch {
+    return [];
+  }
+}
 
 function terminalEventsFrom(summary: unknown): ConnectionInfo["terminalEvents"] {
   if (!summary || typeof summary !== "object" || Array.isArray(summary)) return [];
@@ -111,6 +127,9 @@ export async function listConnectionsAction() {
       },
       include: { jobs: { orderBy: { createdAt: "desc" }, take: 1, select: { status: true, summary: true } } },
     });
+    // O registro do robô cita números de processo: os sigilosos que esta pessoa não vê saem do texto.
+    const { hiddenCaseRedactor } = await import("@/server/services/case.service");
+    const { redact } = await hiddenCaseRedactor(ctx);
     const connections: ConnectionInfo[] = accesses.map((a) => {
       const eprocTarget = a.system === EVOLUTION_EPROC_SYSTEM ? getEprocPortalTarget(a.target) : null;
       const pjeTarget = a.system === "pje" ? PJE_TARGETS.find((target) => target.key === a.target) : null;
@@ -122,10 +141,13 @@ export async function listConnectionsAction() {
         adapterKey: a.system === "pje" ? "pje-portal" : a.system,
         hasConnection: true,
         status: a.status,
-        statusMessage: a.statusMessage,
+        statusMessage: redact(a.statusMessage),
         enabled: a.enabled,
-        terminalEvents: terminalEventsFrom(a.jobs[0]?.summary),
+        terminalEvents: terminalEventsFrom(a.jobs[0]?.summary).map((e) => ({ ...e, message: redact(e.message) })),
         lastJobStatus: a.jobs[0]?.status ?? null,
+        eprocReports: a.system === EVOLUTION_EPROC_SYSTEM && a.target === "tjmg-1g"
+          ? eprocReportsFrom(a.jobs[0]?.summary).map((report) => ({ ...report, rows: report.rows.map((row) => ({ ...row, processNumber: redact(row.processNumber), event: redact(row.event) })) }))
+          : [],
       };
     });
     return { connections };

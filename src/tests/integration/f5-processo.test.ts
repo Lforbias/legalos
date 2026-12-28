@@ -3,8 +3,8 @@ import { addDays, todayYmd } from "@/lib/dates/ymd";
 import { correct, monthsBetween, parseRate } from "@/lib/finance/correction";
 import { db } from "@/lib/db/client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
-import { createCase } from "@/server/services/case.service";
-import { addCaseFee, consolidatedHistory, getValuation, linkCases, listAppeals, listCaseFees, listCaseLinks, removeAppeal, removeCaseFee, saveAppeal, setValuation, unlinkCases } from "@/server/services/case-extras.service";
+import { createCase, listCaseEvents } from "@/server/services/case.service";
+import { addCaseFee, consolidatedHistory, getValuation, linkCases, listAppeals, listCaseFees, listFeeBoard, listCaseLinks, removeAppeal, removeCaseFee, saveAppeal, setValuation, unlinkCases } from "@/server/services/case-extras.service";
 import { createEntry } from "@/server/services/finance.service";
 import { correctValue, indexCoverage, parseBcbSeries, setManualIndex, syncOfficialIndexes } from "@/server/services/monetary-index.service";
 import { createTask } from "@/server/services/task.service";
@@ -78,6 +78,23 @@ describe("2.0-F5 — processo mais rico", () => {
     await removeCaseFee(A.ctx, main.id, r.fees[0]!.id);
     expect((await listCaseFees(A.ctx, main.id)).contractedFixed).toBe("0.00");
     await expect(removeCaseFee(A.ctx, main.id, r.fees[0]!.id)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("Financeiro → Honorários: lista respeita sigilo; fora da linha do tempo, dentro da auditoria", async () => {
+    await addCaseFee(A.ctx, main.id, { kind: "OUTRO", description: "Taxa do quadro", amount: "10,00", percent: "", notes: "" });
+    await addCaseFee(A.ctx, secret.id, { kind: "OUTRO", description: "Sigiloso", amount: "20,00", percent: "", notes: "" });
+    const all = await listFeeBoard(A.ctx);
+    expect(all.cases.map((c) => c.title).sort()).toEqual(["Principal", "Sigiloso"]);
+    expect((await listFeeBoard(finance.ctx)).cases.map((c) => c.title)).toEqual(["Principal"]);
+    expect((await listFeeBoard(A.ctx, { q: "sigil" })).cases.map((c) => c.title)).toEqual(["Sigiloso"]);
+    expect((await listFeeBoard(B.ctx)).cases).toEqual([]);
+    await expect(listFeeBoard(lawyer.ctx)).rejects.toBeInstanceOf(ForbiddenError);
+    await db.caseEvent.create({ data: { organizationId: A.org.id, caseId: main.id, source: "INTERNAL", kind: "FEE_ADDED", title: "registro antigo" } });
+    expect((await listCaseEvents(A.ctx, main.id)).some((e) => e.kind.startsWith("FEE_"))).toBe(false);
+    expect((await consolidatedHistory(A.ctx, main.id)).some((h) => h.title === "registro antigo")).toBe(false);
+    for (const c of all.cases) for (const f of c.fees) await removeCaseFee(A.ctx, c.id, f.id);
+    expect(await db.auditLog.count({ where: { organizationId: A.org.id, action: "case.fee_remove" } })).toBeGreaterThanOrEqual(2);
+    await db.caseEvent.deleteMany({ where: { organizationId: A.org.id, kind: "FEE_ADDED" } });
   });
 
   it("apensos: vale nos dois sentidos, não repete o par, não liga consigo mesmo, esconde sigilosos", async () => {
@@ -154,7 +171,10 @@ describe("2.0-F5 — processo mais rico", () => {
 
   it("histórico consolidado: junta fontes, ordena do mais novo e respeita permissão de cada fonte", async () => {
     await createTask(A.ctx, { title: "Protocolar contrarrazões", description: "", priority: "NORMAL", status: "TODO", dueDate: addDays(TODAY, 3), assigneeId: "", caseId: main.id, clientId: "" } as never);
+    await createEntry(A.ctx, { kind: "PAYABLE", type: "EXPENSE", description: "Custas do recurso", amount: "50,00", issueDate: TODAY, dueDate: TODAY, accountId: "", categoryId: "", costCenterId: "", clientId: "", caseId: main.id, counterparty: "", notes: "", installments: "1" });
     const h = await consolidatedHistory(A.ctx, main.id);
+    // cobrança (a receber) fica só no Financeiro
+    expect(h.some((i) => i.title.includes("Parcela 1"))).toBe(false);
     const sources = new Set(h.map((i) => i.source));
     for (const s of ["Registro", "Recurso", "Tarefa", "Financeiro"]) expect(sources.has(s)).toBe(true);
     expect([...h].sort((a, b) => (a.at < b.at ? 1 : -1))).toEqual(h);
@@ -162,5 +182,38 @@ describe("2.0-F5 — processo mais rico", () => {
     expect(hl.some((i) => i.source === "Financeiro")).toBe(false);
     expect(hl.some((i) => i.source === "Tarefa")).toBe(true);
     await expect(consolidatedHistory(B.ctx, main.id)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("histórico consolidado: agenda, reuniões e atendimentos, com origem, próximos e acesso de cada um", async () => {
+    const at = (days: number) => new Date(Date.now() + days * 86_400_000);
+    const org = { organizationId: A.org.id, caseId: main.id };
+    const event = await db.agendaEvent.create({ data: { ...org, title: "Audiência de instrução", kind: "HEARING", startsAt: at(10), createdById: A.ctx.userId } });
+    await db.agendaEvent.create({ data: { ...org, title: "Diligência feita", kind: "DILIGENCE", startsAt: at(-2), status: "DONE" } });
+    await db.agendaEvent.create({ data: { ...org, title: "Desmarcada", kind: "HEARING", startsAt: at(5), status: "CANCELED" } });
+    await db.agendaEvent.create({ data: { ...org, title: "Apagado", startsAt: at(1), deletedAt: new Date() } });
+    const twin = await db.agendaEvent.create({ data: { ...org, title: "Alinhamento", kind: "MEETING", startsAt: at(3) } });
+    await db.coworkMeeting.create({ data: { ...org, title: "Alinhamento", startsAt: at(3), hostId: A.ctx.userId, agendaEventId: twin.id, participants: { create: { userId: A.ctx.userId } } } as never });
+    await db.serviceSession.create({ data: { ...org, title: "Primeira conversa", transcript: "x", summary: "Resumo do atendimento", createdById: A.ctx.userId } });
+
+    const h = await consolidatedHistory(A.ctx, main.id, 200, { complete: true });
+    const find = (title: string) => h.filter((i) => i.title === title);
+    expect(find("Audiência de instrução")).toMatchObject([{ source: "Audiência", origin: "troca", upcoming: true, href: `/agenda/${event.id}` }]);
+    expect(find("Diligência feita")).toMatchObject([{ source: "Diligência", origin: "escritorio", upcoming: false }]);
+    expect(find("Desmarcada")).toMatchObject([{ upcoming: false, detail: "Cancelado" }]);
+    expect(find("Apagado")).toEqual([]);
+    expect(find("Alinhamento")).toMatchObject([{ source: "Reunião", upcoming: true }]);
+    expect(find("Primeira conversa")).toMatchObject([{ source: "Atendimento", origin: "cliente", detail: "Resumo do atendimento" }]);
+    // o limite vale para o passado: o que vem por aí continua aparecendo
+    expect((await consolidatedHistory(A.ctx, main.id, 1, { complete: true })).filter((i) => i.upcoming).length).toBeGreaterThanOrEqual(2);
+
+    // a aba do histórico continua como era: nada disso entra nela
+    expect((await consolidatedHistory(A.ctx, main.id)).filter((i) => ["Audiência", "Diligência", "Reunião", "Atendimento"].includes(i.source))).toEqual([]);
+
+    const other = await consolidatedHistory(lawyer.ctx, main.id, 200, { complete: true });
+    expect(other.some((i) => i.title === "Primeira conversa")).toBe(false);
+    // quem não participa da reunião vê só o compromisso da agenda
+    expect(other.filter((i) => i.title === "Alinhamento").map((i) => i.href)).toEqual([`/agenda/${twin.id}`]);
+    const noAgenda = { ...lawyer.ctx, permissions: new Set([...lawyer.ctx.permissions].filter((p) => p !== "deadlines:read" && p !== "tasks:read")) };
+    expect((await consolidatedHistory(noAgenda as typeof lawyer.ctx, main.id, 200, { complete: true })).some((i) => i.title === "Audiência de instrução")).toBe(false);
   });
 });

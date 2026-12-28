@@ -14,6 +14,7 @@ export function buildOpenApi(tools: Catalog) {
     ["/api/v1/clients/{id}", "get", "Consultar cliente", []],
     ["/api/v1/deadlines", "get", "Listar prazos", ["status", "caseId", "from", "to", "limit", "cursor"]],
     ["/api/v1/tools", "get", "Descobrir ferramentas autorizadas", []],
+    ["/api/v1/webhooks/events", "get", "Catálogo de eventos de webhook com exemplos de carga (escopo tools:read)", []],
     ["/api/v1/openapi", "get", "Consultar contrato OpenAPI", []],
   ] as const;
   for (const [path, method, summary, queries] of resources) {

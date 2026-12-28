@@ -1,10 +1,14 @@
+import { zonedToUtc } from "@/lib/dates/zoned";
 import type { Prisma } from "@prisma/client";
 import { emitWebhookEvent } from "./webhook.service";
 import { db, type Tx } from "@/lib/db/client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
-import { onlyDigits } from "@/lib/validation/br-documents";
+import { formatCnj, onlyDigits } from "@/lib/validation/br-documents";
 import {
   CASE_STATUS_LABEL,
+  PRE_STAGE_LABEL,
+  preCaseSchema,
+  promoteSchema,
   createCaseSchema,
   caseSchema,
   noteSchema,
@@ -14,13 +18,16 @@ import {
   type CreateCaseInput,
   type NoteInput,
   type PartyInput,
+  type PreCaseInput,
+  type PreStage,
+  type PromoteInput,
 } from "@/modules/cases/schemas";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { PAGE_SIZE } from "./client.service";
 import { isUniqueViolation } from "./db-errors";
 import { runWorkflows } from "./workflow.service";
-import { todayYmd } from "@/lib/dates/ymd";
+import { addDays, todayYmd } from "@/lib/dates/ymd";
 import { assertProcessCapacity } from "./plan.service";
 
 /**
@@ -30,6 +37,31 @@ import { assertProcessCapacity } from "./plan.service";
 export function caseVisibility(ctx: TenantContext): Prisma.CaseWhereInput {
   if (can(ctx, "organization:manage")) return {};
   return { OR: [{ confidential: false }, { members: { some: { userId: ctx.userId } } }] };
+}
+
+/**
+ * IDs dos processos que o usuário NÃO pode ver (sigilosos fora da equipe). Vazio para quem administra.
+ * Atenção: `NOT: {}` no Prisma não filtra nada — por isso o caso "vê tudo" é tratado à parte.
+ */
+export async function hiddenCaseIds(ctx: TenantContext, client: Tx | typeof db = db): Promise<string[]> {
+  const vis = caseVisibility(ctx);
+  if (Object.keys(vis).length === 0) return [];
+  return (await client.case.findMany({ where: { organizationId: ctx.organizationId, NOT: vis }, select: { id: true } })).map((c) => c.id);
+}
+
+/**
+ * Apaga de textos livres (mensagens e registro do robô) o número dos processos sigilosos que esta pessoa não vê,
+ * em qualquer máscara. Devolve também os ids escondidos.
+ */
+export async function hiddenCaseRedactor(ctx: TenantContext) {
+  const hidden = await hiddenCaseIds(ctx);
+  const rows = hidden.length ? await db.case.findMany({ where: { organizationId: ctx.organizationId, id: { in: hidden } }, select: { id: true, number: true } }) : [];
+  const patterns = rows.flatMap((c) => {
+    const digits = (c.number ?? "").replace(/\D/g, "");
+    return [new RegExp(c.id, "g"), ...(digits.length >= 10 ? [new RegExp(digits.split("").join("[.\\-]?"), "g")] : [])];
+  });
+  const redact = <T extends string | null>(text: T): T => (text === null ? text : patterns.reduce<string>((t, p) => t.replace(p, "(processo restrito)"), text) as T);
+  return { hidden, redact };
 }
 
 /** Garante que o processo existe NESTE escritório, não foi excluído e é visível ao usuário. Caso contrário, "não encontrado". */
@@ -42,31 +74,54 @@ export async function assertCaseVisible(ctx: TenantContext, caseId: string, clie
   return found;
 }
 
-export type CaseListFilters = {
+export type CaseListFilters = { movedFrom?: string; movedTo?: string; stillFrom?: string; stillTo?: string;
   q?: string;
   status?: (typeof import("@/modules/cases/schemas").CASE_STATUSES)[number];
   area?: string;
   departmentId?: string;
   nature?: (typeof import("@/modules/cases/schemas").CASE_NATURES)[number];
   responsibleId?: string;
+  /** Qualquer vínculo com o processo (responsável, colaborador…): é o que os cartões "meus processos" contam. */
+  memberId?: string;
+  /** Só processos sem nenhuma movimentação nos últimos N dias (cartão "Processos parados"). */
+  idleDays?: number;
   clientId?: string;
   /** 3.0-F1: "only" = só o acervo; padrão = só a carteira ativa (fora do acervo); "all" = tudo. */
   acervo?: "only" | "all";
+  sort?: "asc" | "desc";
   page?: number;
+  /** Itens por página (só valores de CASE_PAGE_SIZES; outro valor cai no padrão). */
+  pageSize?: number;
   /** Visão em quadro: traz até 200 processos sem paginação. */
   board?: boolean;
+  /** Ordem escolhida no cabeçalho da lista: título ou valor da causa; "-" inverte. */
+  order?: "titulo" | "-titulo" | "valor" | "-valor";
 };
 
-export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
-  assertCan(ctx, "cases:read");
-  const page = Math.max(1, f.page ?? 1);
+/** Tamanhos de página aceitos na lista de processos. */
+export const CASE_PAGE_SIZES = [10, 20, 50, 100] as const;
+
+/** Filtros da lista de processos, com o sigilo: usados pela tela e pela exportação. */
+export async function caseListWhere(ctx: TenantContext, f: CaseListFilters): Promise<Prisma.CaseWhereInput> {
   const and: Prisma.CaseWhereInput[] = [{ organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)];
   if (f.status) and.push({ status: f.status });
   if (f.area) and.push({ area: f.area });
   if (f.departmentId) and.push({ departmentId: f.departmentId });
   if (f.nature) and.push({ nature: f.nature });
-  if (f.responsibleId) and.push({ members: { some: { userId: f.responsibleId, role: "RESPONSIBLE" } } });
+  // "nenhum" = sem responsável (é o que o cartão "Processos sem responsável" conta)
+  if (f.responsibleId === "nenhum") and.push({ members: { none: { role: "RESPONSIBLE" } } });
+  else if (f.responsibleId) and.push({ members: { some: { userId: f.responsibleId, role: "RESPONSIBLE" } } });
+  if (f.memberId) and.push({ members: { some: { userId: f.memberId } } });
+  if (f.idleDays) and.push({ NOT: { events: { some: { occurredAt: { gte: new Date(Date.now() - f.idleDays * 86_400_000) } } } } });
   if (f.clientId) and.push({ parties: { some: { clientId: f.clientId } } });
+  // "Movimentação" é andamento do tribunal (importado), o mesmo da coluna "Últ. do tribunal"
+  const range = (from?: string, to?: string) => ({ source: "IMPORTED" as const, occurredAt: { ...(from ? { gte: zonedToUtc(from, "00:00", ctx.timezone) } : {}), ...(to ? { lt: zonedToUtc(addDays(to, 1), "00:00", ctx.timezone) } : {}) } });
+  if (f.movedFrom || f.movedTo) {
+    // a ÚLTIMA movimentação cai no intervalo: tem andamento nele e nenhum depois do fim
+    and.push({ events: { some: range(f.movedFrom, f.movedTo) } });
+    if (f.movedTo) and.push({ NOT: { events: { some: range(addDays(f.movedTo, 1)) } } });
+  }
+  if (f.stillFrom || f.stillTo) and.push({ NOT: { events: { some: range(f.stillFrom, f.stillTo) } } });
   if (f.acervo === "only") and.push({ archivedAt: { not: null } });
   else if (f.acervo !== "all") and.push({ archivedAt: null });
   const q = f.q?.trim().slice(0, 80);
@@ -88,27 +143,40 @@ export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
     } else if (q.includes(".") || q.includes("-")) or.push({ number: { contains: q } });
     and.push({ OR: or });
   }
-  const where: Prisma.CaseWhereInput = { AND: and };
-  const take = f.board ? 200 : PAGE_SIZE;
-  const [total, rows] = await Promise.all([
-    db.case.count({ where }),
-    db.case.findMany({
-      where,
-      orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-      skip: f.board ? 0 : (page - 1) * PAGE_SIZE,
-      take,
-      select: {
-        id: true, number: true, legacyNumber: true, title: true, area: true, nature: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true,
-        parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
-        members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
-      },
-    }),
-  ]);
+  return { AND: and };
+}
+
+export async function listCases(ctx: TenantContext, f: CaseListFilters = {}) {
+  assertCan(ctx, "cases:read");
+  const size = (CASE_PAGE_SIZES as readonly number[]).includes(f.pageSize ?? 0) ? (f.pageSize as number) : PAGE_SIZE;
+  let page = Number.isFinite(f.page) ? Math.min(100_000, Math.max(1, Math.trunc(f.page!))) : 1;
+  const where = await caseListWhere(ctx, f);
+  const take = f.board ? 200 : size;
+  const dir = f.order?.startsWith("-") ? "desc" as const : "asc" as const;
+  const chosen: Prisma.CaseOrderByWithRelationInput | null = f.order?.endsWith("titulo") ? { title: dir } : f.order?.endsWith("valor") ? { claimValue: { sort: dir, nulls: "last" } } : null;
+  const orderBy: Prisma.CaseOrderByWithRelationInput[] = chosen ? [chosen, { id: "asc" }] : f.acervo === "only"
+    ? [{ archivedAt: f.sort ?? "desc" }, { id: "asc" }]
+    : [{ updatedAt: "desc" }, { id: "asc" }];
+  const select = {
+    id: true, number: true, legacyNumber: true, title: true, area: true, subject: true, nature: true, preStage: true, department: { select: { id: true, name: true } }, court: true, status: true, phase: true, confidential: true, claimValue: true, updatedAt: true, archivedAt: true, courtMonitoring: true,
+    parties: { where: { isOurClient: true }, select: { name: true, clientId: true, client: { select: { name: true } } }, take: 3 },
+    members: { where: { role: "RESPONSIBLE" }, select: { user: { select: { id: true, name: true } } }, take: 1 },
+  } satisfies Prisma.CaseSelect;
+  const fetchPage = (p: number) => db.case.findMany({ where, orderBy, skip: f.board ? 0 : (p - 1) * size, take, select });
+  // contagem e página em paralelo, com os mesmos filtros; só a página pedida é lida
+  const [total, firstRows] = await Promise.all([db.case.count({ where }), fetchPage(page)]);
+  const pages = f.board ? 1 : Math.max(1, Math.ceil(total / size));
+  let rows = firstRows;
+  if (!f.board && page > pages) {
+    // página fora do intervalo (ex.: filtro encolheu a lista): mostra a última página
+    page = pages;
+    rows = await fetchPage(page);
+  }
   return {
     total,
     page,
     pageSize: take,
-    pages: f.board ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    pages,
     truncated: f.board ? total > rows.length : false,
     items: rows.map((r) => ({ ...r, responsible: r.members[0]?.user ?? null, members: undefined })),
   };
@@ -120,6 +188,7 @@ export async function getCase(ctx: TenantContext, id: string) {
     where: { AND: [{ id, organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)] },
     include: {
       department: true,
+      lead: { select: { id: true, name: true } },
       parties: { orderBy: [{ isOurClient: "desc" }, { createdAt: "asc" }], include: { client: { select: { id: true, name: true, deletedAt: true } } } },
       members: { orderBy: [{ role: "asc" }, { createdAt: "asc" }], include: { user: { select: { id: true, name: true, email: true } } } },
     },
@@ -238,7 +307,8 @@ export async function createCase(ctx: TenantContext, raw: CreateCaseInput) {
     const created = await db.$transaction(async (tx) => {
       await assertProcessCapacity(tx, ctx.organizationId);
       const departmentId = await resolveDepartment(tx, ctx, data.area, input.departmentId);
-      const c = await tx.case.create({ data: { ...data, nature: input.nature ?? (data.number ? "JUDICIAL" : "CASE"), departmentId, organizationId: ctx.organizationId, createdById: ctx.userId } });
+      const nature = input.nature ?? (data.number ? "JUDICIAL" : "CASE");
+      const c = await tx.case.create({ data: { ...data, nature, preStage: nature === "CASE" ? "TRIAGEM" : null, departmentId, organizationId: ctx.organizationId, createdById: ctx.userId } });
       await tx.caseMember.create({ data: { caseId: c.id, organizationId: ctx.organizationId, userId: responsibleId, role: "RESPONSIBLE" } });
       // quem cadastra sempre mantém acesso (relevante para processos sigilosos)
       if (responsibleId !== ctx.userId) {
@@ -289,7 +359,18 @@ export async function updateCase(ctx: TenantContext, id: string, raw: CaseInput)
     await db.$transaction(async (tx) => {
       const departmentId = input.departmentId === undefined && data.area === existing.area
         ? existing.departmentId : await resolveDepartment(tx, ctx, data.area, input.departmentId);
-      await tx.case.update({ where: { id }, data: { ...data, departmentId } });
+      const nextNature = data.nature ?? existing.nature;
+      const becameJudicial = existing.nature === "CASE" && nextNature === "JUDICIAL";
+      const becamePre = existing.nature !== "CASE" && nextNature === "CASE";
+      await tx.case.update({
+        where: { id },
+        data: {
+          ...data, departmentId,
+          ...(becameJudicial ? { judicializedAt: new Date() } : {}),
+          ...(becamePre && !existing.preStage ? { preStage: "TRIAGEM" } : {}),
+        },
+      });
+      if (becameJudicial) await logCaseEvent(tx, ctx, id, { kind: "JUDICIALIZED", title: "Caso pré-processual virou processo judicial", description: data.number ? `Número ${data.number}.` : null });
       if (departmentId !== existing.departmentId) await logCaseEvent(tx, ctx, id, { kind: "DEPARTMENT_CHANGED", title: "Departamento alterado" });
       if (input.responsibleId) {
         const current = await tx.caseMember.findFirst({ where: { caseId: id, role: "RESPONSIBLE" }, select: { userId: true } });
@@ -333,6 +414,92 @@ export async function changeCaseStatus(ctx: TenantContext, id: string, status: C
     });
     await audit({ action: "case.status_change", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: id, metadata: { from: existing.status, to: status }, meta: ctx.meta }, tx);
   });
+}
+
+// ---------- pré-processual ----------
+
+/** Muda a etapa de um caso pré-processual. Só vale para natureza "Caso (pré-processual)". */
+export async function changePreStage(ctx: TenantContext, id: string, stage: PreStage) {
+  assertCan(ctx, "cases:write");
+  await assertCaseVisible(ctx, id);
+  const existing = await db.case.findFirstOrThrow({ where: { id, organizationId: ctx.organizationId }, select: { nature: true, preStage: true } });
+  if (existing.nature !== "CASE") throw new ValidationError("A etapa pré-processual só existe em casos pré-processuais.");
+  if (existing.preStage === stage) return;
+  await db.$transaction(async (tx) => {
+    await tx.case.update({ where: { id }, data: { preStage: stage, ...(stage === "RESOLVIDO_SEM_ACAO" ? { status: "CLOSED" } : {}) } });
+    const from = existing.preStage ? PRE_STAGE_LABEL[existing.preStage as PreStage] : null;
+    await logCaseEvent(tx, ctx, id, {
+      kind: "PRE_STAGE_CHANGED",
+      title: `Etapa pré-processual: "${PRE_STAGE_LABEL[stage]}"`,
+      description: from ? `De "${from}" para "${PRE_STAGE_LABEL[stage]}".` : null,
+    });
+    await audit({ action: "case.pre_stage_change", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: id, metadata: { from: existing.preStage, to: stage }, meta: ctx.meta }, tx);
+  });
+}
+
+/**
+ * Converte um caso pré-processual em processo judicial, preservando tudo o que já existe (linha do tempo,
+ * documentos, tarefas, partes, vínculo com o lead). Grava o número CNJ e a data da conversão.
+ */
+export async function promoteToJudicial(ctx: TenantContext, id: string, raw: PromoteInput) {
+  assertCan(ctx, "cases:write");
+  await assertCaseVisible(ctx, id);
+  const input = promoteSchema.parse(raw);
+  const existing = await db.case.findFirstOrThrow({ where: { id, organizationId: ctx.organizationId }, select: { nature: true, status: true } });
+  if (existing.nature !== "CASE") throw new ValidationError("Só casos pré-processuais podem ser convertidos em processo judicial.");
+  const number = formatCnj(input.number);
+  await assertNumberFree(ctx, number, id);
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.case.update({
+        where: { id },
+        data: {
+          nature: "JUDICIAL", number, judicializedAt: new Date(),
+          court: input.court.trim() || undefined,
+          courtUnit: input.courtUnit.trim() || undefined,
+          courtState: input.courtState ? input.courtState.toUpperCase() : undefined,
+          distributedAt: input.distributedAt ? new Date(`${input.distributedAt}T00:00:00Z`) : undefined,
+          ...(existing.status === "CLOSED" || existing.status === "ARCHIVED" ? { status: "ACTIVE" } : {}),
+        },
+      });
+      await logCaseEvent(tx, ctx, id, { kind: "JUDICIALIZED", title: "Caso pré-processual virou processo judicial", description: `Número ${number}.` });
+      await audit({ action: "case.judicialize", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: id, metadata: { number }, meta: ctx.meta }, tx);
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new ConflictError("Já existe um processo com este número neste escritório.");
+    throw err;
+  }
+}
+
+/**
+ * Cria um caso pré-processual dentro de uma transação já aberta (usado pelo CRM ao fechar um lead).
+ * O cliente entra como parte (nosso cliente) e quem cria fica responsável.
+ */
+export async function createPreCaseTx(tx: Tx, ctx: TenantContext, p: { clientId: string; leadId: string | null; input: PreCaseInput }) {
+  assertCan(ctx, "cases:write");
+  const input = preCaseSchema.parse(p.input);
+  const client = await tx.client.findFirst({ where: { id: p.clientId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, name: true, document: true } });
+  if (!client) throw new ValidationError("Cliente não encontrado.");
+  await assertProcessCapacity(tx, ctx.organizationId);
+  const area = input.area.trim() || null;
+  const departmentId = await resolveDepartment(tx, ctx, area, undefined);
+  const c = await tx.case.create({
+    data: {
+      organizationId: ctx.organizationId, nature: "CASE", preStage: "TRIAGEM", leadId: p.leadId, title: input.title.trim(), area,
+      subject: input.subject.trim() || null, status: "ACTIVE", confidential: false, departmentId, createdById: ctx.userId,
+    },
+  });
+  await tx.caseMember.create({ data: { caseId: c.id, organizationId: ctx.organizationId, userId: ctx.userId, role: "RESPONSIBLE" } });
+  await tx.caseParty.create({ data: { caseId: c.id, organizationId: ctx.organizationId, clientId: client.id, role: "PLAINTIFF", name: client.name, document: client.document, isOurClient: true } });
+  await logCaseEvent(tx, ctx, c.id, { kind: "CASE_CREATED", title: p.leadId ? "Caso pré-processual aberto a partir do CRM" : "Caso pré-processual cadastrado no sistema" });
+  await audit({ action: "case.create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: c.id, metadata: { confidential: false, nature: "CASE", leadId: p.leadId }, meta: ctx.meta }, tx);
+  return c;
+}
+
+/** Avisos externos depois que o caso pré-processual foi criado (fora da transação). */
+export async function afterPreCaseCreated(ctx: TenantContext, c: { id: string; title: string }, clientId: string) {
+  await emitWebhookEvent(ctx.organizationId, "case.created", { caseId: c.id });
+  await runWorkflows(ctx, "CASE_CREATED", { type: "case", id: c.id, userId: ctx.userId, label: c.title, baseDate: todayYmd(ctx.timezone), caseId: c.id, clientId });
 }
 
 /** 3.0-F1: move o processo para o acervo (ou de volta à carteira). Não exclui nada. */
@@ -455,8 +622,47 @@ export async function listCaseOptions(ctx: TenantContext) {
     where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, status: { not: "ARCHIVED" } }, caseVisibility(ctx)] },
     orderBy: { updatedAt: "desc" },
     take: 200,
-    select: { id: true, title: true, number: true },
+    select: { id: true, title: true, number: true, ...caseClientSelect },
+  }).then((rows) => rows.map(withClient));
+}
+
+/** Cliente do escritório no processo, para o formulário preencher sozinho ao escolher o processo. */
+const caseClientSelect = {
+  parties: { where: { isOurClient: true, client: { deletedAt: null } }, orderBy: { createdAt: "asc" as const }, take: 1, select: { client: { select: { id: true, name: true } } } },
+};
+function withClient({ parties, ...c }: { id: string; title: string; number: string | null; parties: { client: { id: string; name: string } | null }[] }) {
+  return { ...c, client: parties[0]?.client ?? null };
+}
+
+/**
+ * Busca de processos para seletores (ex.: lançamento do financeiro). Com `clientId`, só os processos em que o cliente
+ * é parte. Busca pelo título ou pelo número (com ou sem pontuação). Respeita sigilo e visibilidade.
+ */
+export async function searchCaseOptions(ctx: TenantContext, opts: { q?: string; clientId?: string | null }) {
+  assertCan(ctx, "cases:read");
+  const term = (opts.q ?? "").trim().slice(0, 80);
+  const digits = term.replace(/\D/g, "");
+  // Número digitado sem pontuação: casa com o número guardado formatado (0001234-56.2024.8.26.0100).
+  const byDigits = digits.length >= 4
+    ? (await db.$queryRaw<{ id: string }[]>`SELECT id FROM cases WHERE organization_id = ${ctx.organizationId}::uuid AND deleted_at IS NULL AND regexp_replace(coalesce(number, ''), '\\D', '', 'g') LIKE ${`%${digits}%`} LIMIT 200`).map((r) => r.id)
+    : [];
+  const or: Prisma.CaseWhereInput[] = term
+    ? [{ title: { contains: term, mode: "insensitive" } }, { number: { contains: term } }, ...(byDigits.length ? [{ id: { in: byDigits } }] : [])]
+    : [];
+  const rows = await db.case.findMany({
+    where: {
+      AND: [
+        { organizationId: ctx.organizationId, deletedAt: null, status: { not: "ARCHIVED" } },
+        caseVisibility(ctx),
+        ...(opts.clientId ? [{ parties: { some: { clientId: opts.clientId } } }] : []),
+        ...(or.length ? [{ OR: or }] : []),
+      ],
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 30,
+    select: { id: true, title: true, number: true, ...caseClientSelect },
   });
+  return rows.map(withClient);
 }
 
 export async function listAssignableMembers(ctx: TenantContext) {
@@ -471,18 +677,97 @@ export async function listAssignableMembers(ctx: TenantContext) {
 
 // ---------- linha do tempo ----------
 
-export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
+/** Total de movimentações do processo (para dizer quantas ainda não estão na tela). */
+export async function countCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC") {
+  assertCan(ctx, "cases:read");
+  await assertCaseVisible(ctx, caseId);
+  return db.caseEvent.count({ where: { caseId, organizationId: ctx.organizationId, kind: { notIn: NON_TIMELINE_KINDS }, ...(source ? { source } : {}) } });
+}
+
+/** Registros antigos de honorários: ficam no banco (e na auditoria), mas fora da linha do tempo. */
+export const NON_TIMELINE_KINDS = ["FEE_ADDED", "FEE_REMOVED"];
+export const CASE_EVENTS_PAGE = 300;
+export const CASE_EVENTS_MAX = 3000;
+
+export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC", limit: number = CASE_EVENTS_PAGE) {
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
   const events = await db.caseEvent.findMany({
-    where: { caseId, organizationId: ctx.organizationId, ...(source ? { source } : {}) },
+    where: { caseId, organizationId: ctx.organizationId, kind: { notIn: NON_TIMELINE_KINDS }, ...(source ? { source } : {}) },
     orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
-    take: 300,
+    take: Math.min(Math.max(Math.floor(limit) || CASE_EVENTS_PAGE, 1), CASE_EVENTS_MAX),
   });
   const ids = [...new Set(events.map((e) => e.createdById).filter((v): v is string => Boolean(v)))];
-  const users = ids.length ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+  const includeDocuments = can(ctx, "documents:read");
+  const [users, attachedDocuments, courtSyncs] = await Promise.all([
+    ids.length ? db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : Promise.resolve([]),
+    includeDocuments && events.length ? db.caseEventDocument.findMany({
+      where: { organizationId: ctx.organizationId, caseId, caseEventId: { in: events.map((event) => event.id) }, document: { deletedAt: null } },
+      select: { caseEventId: true, document: { select: { id: true, name: true, mimeType: true, sizeBytes: true, externalKey: true } } },
+    }) : Promise.resolve([]),
+    includeDocuments ? db.courtSync.findMany({
+      where: { organizationId: ctx.organizationId, caseId },
+      orderBy: { retrievedAt: "desc" },
+      select: { source: true, documentManifest: true },
+    }) : Promise.resolve([]),
+  ]);
   const names = new Map(users.map((u) => [u.id, u.name]));
-  return events.map((e) => ({ ...e, authorName: e.createdById ? (names.get(e.createdById) ?? null) : null }));
+  const documentsByEvent = new Map<string, Array<{
+    id: string | null; externalId: string | null; label: string | null; name: string; mimeType: string | null;
+    sizeBytes: number | null; status: "captured" | "pending" | "failed" | "not_available"; error: string | null;
+  }>>();
+  const pushDocument = (eventKey: string, document: NonNullable<ReturnType<typeof documentsByEvent.get>>[number]) => {
+    documentsByEvent.set(eventKey, [...(documentsByEvent.get(eventKey) ?? []), document]);
+  };
+
+  for (const linked of attachedDocuments) {
+    pushDocument(linked.caseEventId, {
+      id: linked.document.id, externalId: null, label: null, name: linked.document.name,
+      mimeType: linked.document.mimeType, sizeBytes: linked.document.sizeBytes, status: "captured", error: null,
+    });
+  }
+
+  if (includeDocuments) {
+    const eventByExternalKey = new Map(events.filter((event) => event.externalKey).map((event) => [event.externalKey!, event.id]));
+    const attachedByExternalKey = new Map(attachedDocuments.filter((linked) => linked.document.externalKey).map((linked) => [linked.document.externalKey!, linked.document]));
+    const knownManifestDocs = new Set<string>();
+    for (const sync of courtSyncs) {
+      if (!Array.isArray(sync.documentManifest)) continue;
+      for (const raw of sync.documentManifest) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const entry = raw as Record<string, unknown>;
+        const externalId = typeof entry.externalId === "string" ? entry.externalId : null;
+        const eventExternalId = typeof entry.eventExternalId === "string" ? entry.eventExternalId : null;
+        if (!externalId || !eventExternalId) continue;
+        const eventId = eventByExternalKey.get(`court:${sync.source}:${eventExternalId}`);
+        if (!eventId) continue;
+        const externalKey = `court:${sync.source}:${caseId}:${externalId}`;
+        if (knownManifestDocs.has(externalKey)) continue;
+        knownManifestDocs.add(externalKey);
+        const saved = attachedByExternalKey.get(externalKey);
+        if (saved) continue;
+        const status = entry.retrievalStatus === "downloaded" ? "pending"
+          : entry.retrievalStatus === "failed" ? "failed"
+            : entry.retrievalStatus === "not_available" ? "not_available" : "pending";
+        const errorValue = entry.error && typeof entry.error === "object" && !Array.isArray(entry.error)
+          ? (entry.error as Record<string, unknown>).message : null;
+        pushDocument(eventId, {
+          id: null, externalId, label: typeof entry.label === "string" ? entry.label : null,
+          name: typeof entry.fileName === "string" ? entry.fileName : typeof entry.label === "string" ? entry.label : "Documento do tribunal",
+          mimeType: typeof entry.mediaType === "string" ? entry.mediaType : null,
+          sizeBytes: typeof entry.sizeBytes === "number" ? entry.sizeBytes : null,
+          status, error: typeof errorValue === "string" ? errorValue : null,
+        });
+      }
+    }
+  }
+
+  return events.map((e) => ({
+    ...e,
+    authorName: e.createdById ? (names.get(e.createdById) ?? null) : null,
+    courtEventNumber: e.externalKey?.startsWith("court:") ? (e.externalKey.split(":").at(-1) ?? null) : null,
+    documents: (documentsByEvent.get(e.id) ?? []).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
+  }));
 }
 
 /** Anotação interna (registro humano). Andamentos importados de tribunais só existirão a partir da Fase 4/8. */

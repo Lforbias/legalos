@@ -1,11 +1,14 @@
 import { ReviewPanel } from "@/modules/documents/review-panel";
 import { listDocumentReviews } from "@/server/services/document-review.service";
-import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
+import { RecordBackLink } from "@/components/layout/record-back-link";
+import { db } from "@/lib/db/client";
+import { buttonVariants } from "@/components/ui/button";
+import { GeneratePdfButton } from "@/modules/documents/generate-pdf-button";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -15,6 +18,7 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { uuidSchema } from "@/lib/validation/common";
 import { DocumentMetaForm } from "@/modules/documents/document-meta-form";
 import { DOCUMENT_CATEGORY_LABEL, type DocumentCategory } from "@/modules/documents/schemas";
+import { FileDocumentForm } from "@/modules/documents/upload-box";
 import { DocumentShareToggle } from "@/modules/portal/share-toggle";
 import { VersionUploader } from "@/modules/documents/version-uploader";
 import { PETITION_STATUS_LABEL, PETITION_STATUS_TONE, type PetitionStatusKey } from "@/modules/petitions/schemas";
@@ -29,8 +33,11 @@ import { driveEnabled, getDocumentDriveLink } from "@/server/services/google-dri
 import { SuggestOneButton, SuggestionItem } from "@/modules/documents/classify-ui";
 import { getPendingForDocument } from "@/server/services/doc-classify.service";
 import { requireTenant } from "@/server/session";
+import { recordMetadata } from "@/server/record-metadata";
 
-export const metadata: Metadata = { title: "Documento" };
+export function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  return recordMetadata("Documento", params, async (ctx, id) => (await getDocument(ctx, id)).doc.name);
+}
 
 export default async function DocumentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ faltam?: string }> }) {
   const { ctx, organization } = await requireTenant();
@@ -44,31 +51,74 @@ export default async function DocumentPage({ params, searchParams }: { params: P
   const textInfo = await getDocumentTextInfo(ctx, doc.id);
   const names = await userNames(ctx, versions.map((v) => v.uploadedById));
   const canWrite = can(ctx, "documents:write");
+  // a quem dá para enviar: o cliente do documento, ou os clientes do processo dele
+  const recipients = canWrite && can(ctx, "whatsapp:write") && can(ctx, "clients:read")
+    ? owner.client
+      ? [owner.client]
+      : owner.case
+        ? (await db.caseParty.findMany({ where: { organizationId: ctx.organizationId, caseId: owner.case.id, isOurClient: true, client: { is: { deletedAt: null } } }, select: { client: { select: { id: true, name: true } } }, take: 3 })).flatMap((p) => (p.client ? [p.client] : []))
+        : []
+    : [];
   const pendingClass = canWrite ? await getPendingForDocument(ctx, doc.id) : null;
-  const driveOn = canWrite && (await driveEnabled(ctx));
+  const unfiled = !doc.caseId && !doc.clientId;
+  const driveOn = canWrite && !unfiled && (await driveEnabled(ctx));
   const driveLink = driveOn ? await getDocumentDriveLink(ctx, doc.id) : null;
   const missing = (await searchParams).faltam?.split("|").filter(Boolean).slice(0, 30) ?? [];
   const tz = organization.timezone;
+  const current = versions.find((v) => v.version === doc.currentVersion);
+  const isPdf = doc.mimeType === "application/pdf";
+  const canMakePdf = canWrite && current?.source === "TEMPLATE" && current.fileName.toLowerCase().endsWith(".docx");
 
   return (
     <div className="mx-auto max-w-5xl">
+      <RecordBackLink href="/documentos">Documentos</RecordBackLink>
       <PageHeader
         title={doc.name}
-        description={owner.case ? `Processo: ${owner.case.title}` : owner.client ? `Cliente: ${owner.client.name}` : undefined}
+        description={owner.case ? <>Processo: <Link href={`/processos/${owner.case.id}`} className="underline hover:text-fg">{owner.case.title}</Link></> : owner.client ? <>Cliente: <Link href={`/clientes/${owner.client.id}`} className="underline hover:text-fg">{owner.client.name}</Link></> : undefined}
         actions={
-          <a href={`/api/documents/${doc.id}`} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-fg hover:opacity-90">
-            <Download className="h-4 w-4" aria-hidden /> Baixar versão atual (v{doc.currentVersion})
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            {canWrite && isPdf ? <Link href={`/assinaturas?documento=${doc.id}`} className={buttonVariants({})}>Enviar para assinar</Link> : null}
+            {recipients.map((c) => (
+              <Link key={c.id} href={`/clientes/${c.id}?documento=${doc.id}#conversar`} className={buttonVariants({ variant: "secondary" })}>{recipients.length > 1 ? `Enviar a ${c.name}` : "Enviar ao cliente"}</Link>
+            ))}
+            {canMakePdf ? <GeneratePdfButton documentId={doc.id} /> : null}
+            <a href={`/api/documents/${doc.id}`} className={buttonVariants({ variant: canWrite && (isPdf || canMakePdf) ? "secondary" : "primary" })}>
+              <Download className="h-4 w-4" aria-hidden /> Baixar versão atual (v{doc.currentVersion})
+            </a>
+          </div>
         }
       />
+      {unfiled ? (
+        <Card className="mb-4">
+          <CardHeader title="Sem cliente ou processo" description="Só você vê este arquivo. Vincule para a equipe ter acesso." />
+          {canWrite ? <CardBody><FileDocumentForm documentId={doc.id} canClients={can(ctx, "clients:read")} canCases={can(ctx, "cases:read")} /></CardBody> : null}
+        </Card>
+      ) : null}
       {missing.length > 0 ? (
         <Alert tone="warning" className="mb-4">
           Alguns dados não estavam cadastrados e ficaram marcados como <strong>[PREENCHER]</strong> no documento: {missing.join(", ")}. Abra o arquivo, complete e envie como nova versão.
+          {owner.client && can(ctx, "clients:write") ? <> Para os próximos, <Link href={`/clientes/${owner.client.id}/editar`} className="underline">complete os dados do cliente</Link>.</> : null}
         </Alert>
       ) : null}
       <div className="mb-4"><ReviewPanel documentId={doc.id} version={doc.currentVersion} reviews={reviews} canWrite={canWrite} userId={ctx.userId} /></div>
       <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
         <div className="space-y-4">
+          {["application/pdf", "text/html"].includes(doc.mimeType) ? (
+            <Card>
+              <CardHeader
+                title="Prévia do documento"
+                description={doc.mimeType === "text/html" ? "HTML isolado em sandbox; scripts e conteúdo externo não são executados." : "Visualização do PDF dentro do LegalOS."}
+              />
+              <CardBody>
+                <iframe
+                  src={`/api/documents/${doc.id}?inline=1`}
+                  title={`Prévia de ${doc.name}`}
+                  sandbox={doc.mimeType === "text/html" ? "" : undefined}
+                  className="h-[75vh] min-h-[32rem] w-full rounded-md border border-border bg-white"
+                />
+              </CardBody>
+            </Card>
+          ) : null}
           <Card>
             <CardHeader title="Histórico de versões" description="Cada envio gera uma nova versão; as anteriores continuam disponíveis para download." />
             <ul className="divide-y divide-border">
@@ -85,7 +135,10 @@ export default async function DocumentPage({ params, searchParams }: { params: P
                       {v.uploadedById ? ` · ${names.get(v.uploadedById) ?? "ex-membro"}` : ""}
                     </p>
                     {v.note ? <p className="mt-0.5 text-xs">{v.note}</p> : null}
-                    <p className="mt-0.5 font-mono text-[10px] text-muted" title="SHA-256 do arquivo">sha256 {v.sha256.slice(0, 16)}…</p>
+                    <details className="mt-0.5 text-[10px] text-muted">
+                      <summary className="cursor-pointer">Detalhes técnicos</summary>
+                      <p className="break-all font-mono" title="SHA-256 do arquivo">sha256 {v.sha256}</p>
+                    </details>
                   </div>
                   <a href={`/api/documents/${doc.id}?v=${v.version}`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface-2 px-3 text-sm hover:bg-surface-3" aria-label={`Baixar versão ${v.version}`}>
                     <Download className="h-3.5 w-3.5" aria-hidden /> Baixar
@@ -123,6 +176,7 @@ export default async function DocumentPage({ params, searchParams }: { params: P
                   <DocumentMetaForm id={doc.id} initial={{ name: doc.name, category: doc.category ?? "", description: doc.description ?? "" }} />
                 </CardBody>
               </Card>
+              {unfiled ? null : (
               <Card>
                 <CardHeader title="Portal do cliente" description="Somente a versão atual é entregue, e só se o processo (ou o cliente) também estiver compartilhado." />
                 <CardBody className="space-y-2">
@@ -130,6 +184,7 @@ export default async function DocumentPage({ params, searchParams }: { params: P
                   <DocumentShareToggle documentId={doc.id} shared={doc.sharedWithPortal} />
                 </CardBody>
               </Card>
+              )}
               {can(ctx, "ai:use") || pendingClass ? (
                 <Card>
                   <CardHeader title="Categoria por IA" description="A IA só sugere; você decide." />

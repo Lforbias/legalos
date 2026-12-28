@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AccessDenied } from "@/components/layout/access-denied";
+import { Alert } from "@/components/ui/alert";
 import { TaskLabelsAdmin, TaskTypesAdmin } from "@/modules/tasks/extras-ui";
 import { can } from "@/server/context";
 import { listTaskLabels, listTaskTypes } from "@/server/services/task-extras.service";
@@ -14,6 +15,7 @@ export default async function TaskSettingsPage() {
   const canEdit = can(ctx, "organization:manage");
   return (
     <div className="space-y-4">
+      {!canEdit ? <Alert tone="info">Somente leitura: quem cria e altera tipos e etiquetas é o administrador do escritório.</Alert> : null}
       <TaskTypesAdmin canEdit={canEdit} rows={types.map((t) => ({ id: t.id, name: t.name, points: t.points }))} />
       <TaskLabelsAdmin canEdit={canEdit} rows={labels.map((l) => ({ id: l.id, name: l.name, color: l.color }))} />
     </div>

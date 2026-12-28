@@ -6,9 +6,10 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import {
-  acceptProposal, addLeadActivity, changeLeadStage, convertLead, createLead, createProposal, deleteLead, markLeadLost, rejectProposal, reopenLead, sendProposal, updateLead, updateProposal,
+  acceptProposal, addLeadActivity, changeLeadStage, convertLead, openPreCaseForLead, createLead, createProposal, deleteLead, markLeadLost, rejectProposal, reopenLead, sendProposal, updateLead, updateProposal,
 } from "@/server/services/crm.service";
 import { activitySchema, convertSchema, leadSchema, lostSchema, proposalSchema } from "./schemas";
+import { preCaseSchema } from "@/modules/cases/schemas";
 
 const touch = (id?: string) => {
   revalidatePath("/crm");
@@ -69,13 +70,25 @@ export async function addLeadActivityAction(id: string, input: unknown): Promise
   });
 }
 
-export async function convertLeadAction(id: string, input: unknown): Promise<ActionState<{ clientId: string }>> {
+export async function convertLeadAction(id: string, input: unknown): Promise<ActionState<{ clientId: string; caseId: string | null }>> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     const data = parse(convertSchema, input);
-    const res = await convertLead(ctx, parse(uuidSchema, id), data.document, data.existingClientId || undefined);
+    const preCase = data.openCase ? { title: data.caseTitle ?? "", area: data.caseArea ?? "", subject: "" } : undefined;
+    const res = await convertLead(ctx, parse(uuidSchema, id), data.document, data.existingClientId || undefined, preCase);
     touch(id);
     revalidatePath("/clientes");
+    if (res.caseId) revalidatePath("/processos");
+    return res;
+  });
+}
+
+export async function openPreCaseForLeadAction(id: string, input: unknown): Promise<ActionState<{ caseId: string }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const res = await openPreCaseForLead(ctx, parse(uuidSchema, id), parse(preCaseSchema, input));
+    touch(id);
+    revalidatePath("/processos");
     return res;
   });
 }

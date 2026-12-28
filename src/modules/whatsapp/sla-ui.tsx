@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { saveSlaAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 export type SlaView = { enabled: boolean; minutes: number; notifyAssignee: boolean; notifyEmail: boolean; escalateUserId: string | null; recent: { id: string; at: string; recipients: number; who: string; conversationId: string }[] };
 type Msg = { tone: "error" | "success"; text: string } | null;
@@ -50,7 +51,7 @@ export function SlaPanel({ sla, agents }: { sla: SlaView; agents: { id: string; 
         <div className="space-y-1 text-sm">
           <div className="text-xs font-medium">Últimos alertas</div>
           <ul className="divide-y divide-border rounded-md border border-border">
-            {sla.recent.map((r) => <li key={r.id} className="flex justify-between gap-2 p-2"><span className="truncate">{r.who}</span><span className="shrink-0 text-xs text-muted">{fmt(r.at)} · {r.recipients} avisado(s)</span></li>)}
+            {sla.recent.map((r) => <li key={r.id} className="flex justify-between gap-2 p-2"><span className="truncate">{r.who}</span><span className="shrink-0 text-xs text-muted">{fmt(r.at)} · {r.recipients} {plural(r.recipients, "avisado", "avisados")}</span></li>)}
           </ul>
         </div>
       ) : null}

@@ -9,6 +9,7 @@ import { createGiftCode, previewGiftCode, reserveGiftCode } from "@/server/servi
 import { getWelcomeActivationState } from "@/server/services/welcome-onboarding.service";
 import { acceptInvitation, createInvitation } from "@/server/services/invitation.service";
 import { resolveTenantContext } from "@/server/services/tenant.service";
+import { setActiveOrganization } from "@/server/services/auth.service";
 import { totpCode, totpStep } from "@/lib/security/totp";
 import { makeUser, META, roleByKey } from "./helpers";
 
@@ -105,5 +106,23 @@ describe("LegalOS Welcome — piloto local", () => {
       welcomeOnboarding: { profile: { professionalType: "SOLO" }, office: { name: "Escritório com reserva", legalName: "", document: "", timezone: "America/Sao_Paulo" }, activationPath: "TRIAL", planKey: null, activationChecklist: { completed: [], completedAt: {}, dismissed: false } },
     })).rejects.toThrow(/Remova a reserva/);
     expect(await db.membership.count({ where: { userId: owner.id } })).toBe(0);
+  });
+
+  it("escritório do assistente excluído: refazer o assistente cria um novo e abre; suspenso explica", async () => {
+    const owner = await makeUser("welcome-recreate-owner");
+    const welcome = { profile: { professionalType: "SOLO" }, office: { name: "Escritório refeito", legalName: "", document: "", timezone: "America/Sao_Paulo" }, activationPath: "TRIAL", planKey: null, activationChecklist: { completed: [], completedAt: {}, dismissed: false } };
+    const first = await createOrganization(owner.id, { name: "Escritório refeito", timezone: "America/Sao_Paulo" }, META, { welcomeOnboarding: welcome });
+    // Reenvio com o escritório ativo devolve o mesmo (sem duplicar).
+    expect((await createOrganization(owner.id, { name: "Escritório refeito", timezone: "America/Sao_Paulo" }, META, { welcomeOnboarding: welcome })).id).toBe(first.id);
+
+    await db.organization.update({ where: { id: first.id }, data: { deletedAt: new Date(), suspendedAt: new Date(), suspendedReason: "Exclusão lógica (teste)" } });
+    const second = await createOrganization(owner.id, { name: "Escritório refeito", timezone: "America/Sao_Paulo" }, META, { welcomeOnboarding: welcome });
+    expect(second.id).not.toBe(first.id);
+    expect(second.deletedAt).toBeNull();
+    const session = await db.session.create({ data: { userId: owner.id, tokenHash: `t-${second.id}`, expiresAt: new Date(Date.now() + 3_600_000) } });
+    await expect(setActiveOrganization(owner.id, session.id, second.id)).resolves.toBeUndefined();
+
+    await db.organization.update({ where: { id: second.id }, data: { suspendedAt: new Date(), suspendedReason: "Suspensão (teste)" } });
+    await expect(createOrganization(owner.id, { name: "Escritório refeito", timezone: "America/Sao_Paulo" }, META, { welcomeOnboarding: welcome })).rejects.toThrow(/está suspenso/);
   });
 });

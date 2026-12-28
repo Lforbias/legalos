@@ -4,13 +4,16 @@ import { requirePlatform } from "@/server/platform";
 
 const LINKS = [
   { href: "/admin", label: "Visão geral" },
+  { href: "/admin/aprovacoes", label: "Aprovações" },
   { href: "/admin/conteudo", label: "Conteúdo e audiência" },
   { href: "/admin/comercial", label: "Comercial" },
   { href: "/admin/escritorios", label: "Escritórios" },
+  { href: "/admin/box", label: "Box Lab C" },
   { href: "/admin/planos", label: "Planos e preços" },
   { href: "/admin/onboarding", label: "Ativação Welcome" },
   { href: "/admin/codigos", label: "Códigos-presente" },
   { href: "/admin/usuarios", label: "Usuários" },
+  { href: "/admin/reportes", label: "Reportes" },
   { href: "/admin/auditoria", label: "Auditoria" },
   { href: "/admin/saude", label: "Saúde e integrações" },
   { href: "/admin/developer", label: "Developer" },

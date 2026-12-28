@@ -1,3 +1,4 @@
+import { conversationVisibility, usersWithConversationAccess } from "./chat-visibility";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
@@ -107,7 +108,7 @@ export async function listAgents(ctx: TenantContext): Promise<AgentRow[]> {
 type QueueRow = { id: string; name: string; teamId: string | null; strategy: string };
 
 /** Escolhe o atendente da fila (ou null se ninguém puder receber agora). Exportado para testes. */
-export async function pickAgent(organizationId: string, queue: QueueRow): Promise<{ id: string; name: string } | null> {
+export async function pickAgent(organizationId: string, queue: QueueRow, conversationId?: string): Promise<{ id: string; name: string } | null> {
   if (queue.strategy === "MANUAL") return null;
   const teamIds = queue.teamId ? (await db.workTeamMember.findMany({ where: { teamId: queue.teamId, organizationId }, select: { userId: true } })).map((t) => t.userId) : null;
   const members = await db.membership.findMany({
@@ -118,7 +119,10 @@ export async function pickAgent(organizationId: string, queue: QueueRow): Promis
   if (ids.length === 0) return null;
   const paused = await db.whatsappAgent.findMany({ where: { organizationId, userId: { in: ids }, available: false }, select: { userId: true } });
   const off = new Set(paused.map((p) => p.userId));
-  const cands = members.map((m) => m.user).filter((u) => !off.has(u.id));
+  const free = members.map((m) => m.user).filter((u) => !off.has(u.id));
+  // Processo sigiloso: não entrega a conversa a quem não pode vê-la.
+  const allowed = conversationId ? new Set(await usersWithConversationAccess(organizationId, conversationId, free.map((u) => u.id))) : null;
+  const cands = allowed ? free.filter((u) => allowed.has(u.id)) : free;
   if (cands.length === 0) return null;
   const cid = cands.map((c) => c.id);
   const last = await db.whatsappConversation.groupBy({ by: ["assignedToId"], where: { organizationId, assignedToId: { in: cid } }, _max: { assignedAt: true } });
@@ -154,7 +158,7 @@ export async function autoAssign(organizationId: string, conversationId: string,
   }
   const queue = await queueFor(organizationId, conv.queueId);
   if (!queue) return null;
-  const agent = await pickAgent(organizationId, queue);
+  const agent = await pickAgent(organizationId, queue, conversationId);
   const now = new Date();
   // Condicional: se alguém atribuiu manualmente enquanto isso, não sobrescreve.
   const claimed = await db.whatsappConversation.updateMany({
@@ -185,7 +189,7 @@ export async function distributePending(ctx: TenantContext) {
 /** Transfere a conversa para outra fila (e redistribui conforme a regra da fila) ou a tira de qualquer fila. */
 export async function transferToQueue(ctx: TenantContext, conversationId: string, queueId: string | null) {
   assertCan(ctx, "whatsapp:write");
-  const conv = await db.whatsappConversation.findFirst({ where: { id: conversationId, organizationId: ctx.organizationId }, select: { id: true } });
+  const conv = await db.whatsappConversation.findFirst({ where: { AND: [{ id: conversationId, organizationId: ctx.organizationId }, conversationVisibility(ctx)] }, select: { id: true } });
   if (!conv) throw new NotFoundError("Conversa não encontrada.");
   if (!queueId) {
     await db.whatsappConversation.update({ where: { id: conversationId }, data: { queueId: null } });

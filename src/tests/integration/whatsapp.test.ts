@@ -157,7 +157,7 @@ describe("atendimento por WhatsApp (Meta simulada)", () => {
     expect(r.status).toBe("SENT");
     const req = out()[before]!;
     expect(req.auth).toBe(`Bearer ${WA_TOKEN}`);
-    expect(req.body).toMatchObject({ messaging_product: "whatsapp", to: MARIA, type: "text", text: { body: "Olá, Maria! Recebemos seus documentos." } });
+    expect(req.body).toMatchObject({ messaging_product: "whatsapp", to: MARIA, type: "text", text: { body: expect.stringMatching(/^\*.+\*\nOlá, Maria! Recebemos seus documentos\.$/) } });
     const wamid = (await db.whatsappMessage.findUniqueOrThrow({ where: { id: r.id } })).waMessageId!;
     expect(wamid).toMatch(/^wamid\.OUT/);
     await post(statusEvent(PNID, { id: wamid, status: "delivered", recipient: MARIA }));
@@ -193,6 +193,10 @@ describe("atendimento por WhatsApp (Meta simulada)", () => {
     expect(fake.requests.some((x) => /\/media$/.test(x.path))).toBe(true);
     const last = out().at(-1)!;
     expect(last.body).toMatchObject({ type: "document", document: { filename: "procuracao.pdf", caption: "Segue a procuração" } });
+    const ogg = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(100, 1)]);
+    expect((await sendFile(A.ctx, convId, { name: "mensagem-de-voz.ogg", buffer: ogg }, "ignorada", { voice: true })).status).toBe("SENT");
+    expect(out().at(-1)!.body).toMatchObject({ type: "audio", audio: { voice: true } });
+    expect((out().at(-1)!.body as { audio: Record<string, unknown> }).audio.caption).toBeUndefined();
     await expect(sendFile(A.ctx, convId, { name: "virus.exe", buffer: Buffer.from("MZ") })).rejects.toBeInstanceOf(ValidationError);
     await expect(sendFile(A.ctx, convId, { name: "falso.pdf", buffer: Buffer.from("não é pdf") })).rejects.toBeInstanceOf(ValidationError);
     await expect(sendFile(A.ctx, convId, { name: "vazio.pdf", buffer: Buffer.alloc(0) })).rejects.toBeInstanceOf(ValidationError);
@@ -307,6 +311,7 @@ describe("atendimento por WhatsApp (Meta simulada)", () => {
     const oldK = Buffer.alloc(32, 7);
     await db.courtConnection.deleteMany(); // sobras de outros arquivos de teste, cifradas com outras chaves
     await db.certificate.deleteMany();
+    await db.feeItauPixConfig.deleteMany();
     const newK = Buffer.alloc(32, 8);
     const rep = await rotateKeys(db, { cert: { old: oldK, next: newK } }, { apply: true });
     expect(rep.cert?.whatsapp).toBeGreaterThanOrEqual(1);

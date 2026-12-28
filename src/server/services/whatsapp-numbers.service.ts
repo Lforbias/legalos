@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { qrConnectionEnabled } from "@/lib/whatsapp/qr";
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { sealBytes } from "@/lib/security/pfx";
@@ -9,6 +10,7 @@ import { assertMfaEnabled } from "./mfa.service";
 import { isUniqueViolation } from "./db-errors";
 import { requireCertKey } from "./whatsapp-auth";
 import { startQrSession, stopQrSession } from "./whatsapp-qr.service";
+import { getEntitlements } from "./plan.service";
 
 /**
  * 2.0-F8 — vários números de WhatsApp por escritório.
@@ -29,7 +31,9 @@ async function assertRoom(ctx: TenantContext) {
   const primary = await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true }, select: { id: true } });
   if (!primary) throw new ConflictError("Conecte primeiro o número principal; depois é possível adicionar outros.");
   const total = await db.whatsappAccount.count({ where: { organizationId: ctx.organizationId } });
-  if (total >= MAX_NUMBERS) throw new ConflictError(`O limite é de ${MAX_NUMBERS} números por escritório.`);
+  const entitlements = await getEntitlements(ctx.organizationId);
+  const limit = entitlements.limits.maxWhatsappNumbers ?? MAX_NUMBERS;
+  if (total >= limit) throw new ConflictError(`O plano ${entitlements.planName ?? "atual"} permite até ${limit} número(s) de WhatsApp. Selecione um plano maior para adicionar outro.`);
 }
 
 const cleanLabel = (raw: string) => {
@@ -76,6 +80,7 @@ export async function addMetaNumber(ctx: TenantContext, input: { label: string; 
 export async function addQrNumber(ctx: TenantContext, input: { label: string; riskAck: boolean }) {
   assertCan(ctx, "whatsapp:manage");
   assertCan(ctx, "integrations:manage");
+  if (!qrConnectionEnabled()) throw new ConflictError("A conexão por QR-Code está desativada nesta versão. Use a conexão oficial da Meta.");
   requireCertKey();
   await assertMfaEnabled(ctx.userId);
   await assertRoom(ctx);
@@ -115,7 +120,7 @@ export async function removeNumber(ctx: TenantContext, id: string, confirmLabel:
   assertCan(ctx, "whatsapp:manage");
   await assertMfaEnabled(ctx.userId);
   const a = await secondary(ctx, id);
-  if (a.isPrimary) throw new ConflictError("O número principal é removido na tela de configuração do Chat.");
+  if (a.isPrimary) throw new ConflictError("O número principal é removido na tela de configuração do WhatsApp.");
   const full = await db.whatsappAccount.findUniqueOrThrow({ where: { id }, select: { label: true } });
   if (confirmLabel.trim() !== full.label) throw new ValidationError("Digite o nome do número para confirmar.", { confirm: ["O nome digitado não confere."] });
   if (a.provider === "QR") await stopQrSession(id, { logout: true });

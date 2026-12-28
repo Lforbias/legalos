@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { checkMachineAccess } from "./org-security.service";
 import { BOX_AVAILABLE, isBoxPermission } from "@/lib/box-retirement";
 import { db } from "@/lib/db/client";
 import type { PermissionKey } from "@/lib/permissions/catalog";
@@ -10,8 +11,10 @@ import { resolveTenantContext } from "./tenant.service";
 
 /** Escopos da API pública. Cada escopo exige, além disso, a permissão equivalente de quem criou a chave. */
 export const API_SCOPES = {
-  "chat:send": { label: "Chat: enviar mensagem aprovada por pessoa", permission: "whatsapp:write" },
+  "chat:send": { label: "WhatsApp: enviar mensagem aprovada por pessoa", permission: "whatsapp:write" },
   "cases:read": { label: "Ler processos", permission: "cases:read" },
+  "court:sync": { label: "Sincronizar eventos de tribunal em processos existentes", permission: "cases:write" },
+  "court:documents:write": { label: "Enviar documentos capturados para processos", permission: "documents:write" },
   "clients:read": { label: "Ler clientes", permission: "clients:read" },
   "deadlines:read": { label: "Ler prazos", permission: "deadlines:read" },
   "tools:read": { label: "Ferramentas via API: consultar dados", permission: "ai:use" },
@@ -25,6 +28,7 @@ export type ApiScope = keyof typeof API_SCOPES;
 export const API_SCOPE_LIST = Object.keys(API_SCOPES) as ApiScope[];
 
 const MAX_ACTIVE_KEYS = 20;
+const MAX_SCOPES_PER_KEY = 20;
 const TOKEN_RE = /^lgos_([0-9a-f]{8})_([A-Za-z0-9_-]{43})$/;
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -61,7 +65,7 @@ async function issueApiKey(ctx: TenantContext, input: ApiKeyInput) {
   const name = input.name.trim();
   if (name.length < 3 || name.length > 80) throw new ValidationError("Nome inválido.", { name: ["Informe um nome de 3 a 80 caracteres."] });
   const scopes = [...new Set(input.scopes)];
-  if (scopes.length === 0 || scopes.some((s) => !Object.hasOwn(API_SCOPES, s))) throw new ValidationError("Escolha ao menos um acesso válido.", { scopes: ["Escolha ao menos um acesso."] });
+  if (scopes.length === 0 || scopes.length > MAX_SCOPES_PER_KEY || scopes.some((s) => !Object.hasOwn(API_SCOPES, s))) throw new ValidationError("Escolha entre 1 e 20 acessos válidos.", { scopes: ["Escolha entre 1 e 20 acessos válidos."] });
   if (scopes.includes("legalmail:ingest") && (scopes.length !== 1 || !(await canImportLegalMail(ctx)))) {
     throw new ConflictError("Use uma chave exclusiva do LegalMail no escritório autorizado.");
   }
@@ -124,6 +128,7 @@ export async function authenticateApiKey(token: string, meta: RequestMeta = {}):
   const real = Buffer.from(key?.keyHash ?? "0".repeat(64));
   const same = given.length === real.length && timingSafeEqual(given, real);
   if (!key || !same || key.revokedAt || (key.expiresAt && key.expiresAt <= new Date()) || !key.createdById) return null;
+  if (!(await checkMachineAccess(key.organizationId, key.createdById, meta.ipAddress))) return null;
   const ctx = await resolveTenantContext(key.createdById, key.organizationId, meta);
   if (!ctx) return null;
   const scopes = new Set<ApiScope>();

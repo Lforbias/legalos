@@ -65,7 +65,9 @@ export default async function Blog({
             ) : (
               <Empty
                 title={
-                  s.q || s.area
+                  s.q
+                    ? `Nada sobre "${s.q.slice(0, 80)}"`
+                    : s.area
                     ? "Nenhum post encontrado"
                     : "O próximo passo é uma boa leitura."
                 }
@@ -73,6 +75,14 @@ export default async function Blog({
                 {s.q || s.area
                   ? "Tente outro tema ou selecione todas as áreas."
                   : "Estamos preparando os primeiros resumos. Só publicamos após revisão jurídica e conferência da fonte oficial."}
+                {(s.q || s.area) && (
+                  <>
+                    <br />
+                    <Link className="aud-btn" href="/blog" style={{ display: "inline-block", marginTop: 14 }}>
+                      Ver todos os posts
+                    </Link>
+                  </>
+                )}
               </Empty>
             )}
             <div className="aud-actions">

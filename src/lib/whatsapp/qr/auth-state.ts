@@ -1,4 +1,4 @@
-import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from "@whiskeysockets/baileys";
+import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from "baileys";
 import type { AuthKv } from "./types";
 
 type Lib = {

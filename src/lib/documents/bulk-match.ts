@@ -12,7 +12,7 @@
 import { isValidCnj, isValidCnpj, isValidCpf, onlyDigits } from "@/lib/validation/br-documents";
 
 /** Extensões aceitas pelo upload (espelha ALLOWED_TYPES do serviço de documentos; um teste garante a igualdade). */
-export const BULK_ACCEPTED_EXTENSIONS = ["pdf", "png", "jpg", "jpeg", "docx", "xlsx", "pptx", "odt", "doc", "xls", "txt", "csv"] as const;
+export const BULK_ACCEPTED_EXTENSIONS = ["pdf", "png", "jpg", "jpeg", "docx", "xlsx", "pptx", "odt", "doc", "xls", "txt", "csv", "html", "htm", "webp", "gif", "ogg", "opus", "mp3", "m4a", "aac", "amr", "wav", "mp4", "3gp", "mov"] as const;
 export const BULK_MAX_FILE_BYTES = 8 * 1024 * 1024;
 export const BULK_MAX_FILES = 500;
 export const BULK_MAX_ZIP_BYTES = 300 * 1024 * 1024;

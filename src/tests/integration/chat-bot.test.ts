@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
-import { ForbiddenError, ValidationError } from "@/lib/permissions/check";
+import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { totpCode, totpStep } from "@/lib/security/totp";
-import { getBot, saveBot } from "@/server/services/chat-bot.service";
+import { getBot, officeHasAutoReplies, saveBot, setConversationBot } from "@/server/services/chat-bot.service";
 import { saveField, saveLabel } from "@/server/services/chat-meta.service";
 import { saveQueue } from "@/server/services/chat-queue.service";
 import { confirmEnrollment, startEnrollment } from "@/server/services/mfa.service";
@@ -178,5 +178,36 @@ describe("LegalOS Chat — menu de triagem", () => {
     const n = sentTexts().length;
     await say("5571966660007", "1");
     expect(sentTexts()).toHaveLength(n);
+  });
+
+  it("Chatbot: Não na conversa cala o robô só para aquele cliente; Sim volta a valer", async () => {
+    await reset();
+    await saveBot(A.ctx, config());
+    expect(await officeHasAutoReplies(A.org.id)).toBe(true);
+    await say("5571966660020", "Oi"); // começa o menu
+    const c = await conv("5571966660020");
+    expect(c.botPaused).toBe(false);
+    await expect(setConversationBot(B.ctx, c.id, false)).rejects.toBeInstanceOf(NotFoundError); // outro escritório
+    await setConversationBot(A.ctx, c.id, false);
+    const paused = await conv("5571966660020");
+    expect(paused).toMatchObject({ botPaused: true, botPausedById: A.owner.id });
+    expect((await db.whatsappBotSession.findUniqueOrThrow({ where: { conversationId: c.id } })).state).toBe("DONE");
+    expect((await notes(c.id)).some((x) => x.body?.startsWith("Chatbot desligado nesta conversa"))).toBe(true);
+    let n = sentTexts().length;
+    await say("5571966660020", "1");
+    await db.whatsappConversation.update({ where: { id: c.id }, data: { status: "CLOSED" } });
+    await say("5571966660020", "voltei"); // reaberta: normalmente recebe o menu, mas está pausado
+    expect(sentTexts()).toHaveLength(n);
+    // outro cliente continua recebendo o menu
+    await say("5571966660021", "Oi");
+    expect(sentTexts().length).toBe(n + 1);
+    // Sim: volta a valer (na próxima reabertura)
+    await setConversationBot(A.ctx, c.id, true);
+    expect((await conv("5571966660020")).botPaused).toBe(false);
+    await db.whatsappConversation.update({ where: { id: c.id }, data: { status: "CLOSED" } });
+    n = sentTexts().length;
+    await say("5571966660020", "de novo");
+    expect(sentTexts().at(-1)).toContain("Olá! Escolha:");
+    expect(sentTexts().length).toBe(n + 1);
   });
 });

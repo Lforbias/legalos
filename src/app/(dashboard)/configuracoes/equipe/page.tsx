@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
+import { Alert } from "@/components/ui/alert";
+import { formatYmd } from "@/lib/dates/ymd";
 import { isSubset } from "@/lib/permissions/check";
 import { OWNER_ROLE_KEY } from "@/lib/permissions/roles";
 import { TeamManager } from "@/modules/team/team-manager";
 import { can } from "@/server/context";
+import { openVacations } from "@/server/services/handoff.service";
 import { listInvitations } from "@/server/services/invitation.service";
 import { listMembers } from "@/server/services/membership.service";
 import { listRoles } from "@/server/services/role.service";
@@ -21,11 +25,24 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
     listRoles(ctx),
     can(ctx, "members:invite") ? listInvitations(ctx) : Promise.resolve([]),
   ]);
+  const canHandoff = can(ctx, "members:manage") && can(ctx, "organization:manage");
+  const vacations = canHandoff ? await openVacations(ctx) : [];
   const q = sp.q?.trim().toLowerCase();
   const filtered = q ? members.filter((m) => m.user.name.toLowerCase().includes(q) || m.user.email.toLowerCase().includes(q)) : members;
 
   return (
-    <TeamManager
+    <div className="space-y-4">
+      {vacations.length ? (
+        <Alert tone={vacations.some((v) => v.overdue) ? "warning" : "info"}>
+          {vacations.map((v) => (
+            <p key={v.id}>
+              {v.name}: {v.overdue ? "a volta prevista era" : "de férias, volta em"} {formatYmd(v.returnOn)}.{" "}
+              <Link href={`/configuracoes/equipe/passagem/${v.membershipId}`} className="underline">Ver carteira</Link>
+            </p>
+          ))}
+        </Alert>
+      ) : null}
+      <TeamManager
       members={filtered.map((m) => ({
         id: m.id,
         status: m.status,
@@ -52,7 +69,9 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
       canInvite={can(ctx, "members:invite")}
       canManage={can(ctx, "members:manage")}
       timezone={organization.timezone}
+      canHandoff={canHandoff}
       openInvite={sp.convidar === "1" && can(ctx, "members:invite")}
     />
+    </div>
   );
 }

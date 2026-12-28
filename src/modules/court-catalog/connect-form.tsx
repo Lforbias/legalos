@@ -1,9 +1,10 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
+import { readCourtOtpQr } from "@/modules/portal-access/otp-qr";
 import { connectAdapterAction, type ConnectAdapterInput } from "./connect-adapter-actions";
 import type { AvailableTarget } from "./connection-actions";
 
@@ -11,18 +12,21 @@ export function ConnectAdapterForm({
   targets,
   certificates,
   onDone,
+  onCancel,
 }: {
   targets: AvailableTarget[];
   certificates: { id: string; label: string }[];
   onDone?: () => void;
+  onCancel?: () => void;
 }) {
   const router = useRouter();
   const [selectedTarget, setSelectedTarget] = useState("");
   const [otp, setOtp] = useState("");
+  const [otpNote, setOtpNote] = useState<string>();
   const [certificateId, setCertificateId] = useState("");
   const [error, setError] = useState<string>();
-  const [done, setDone] = useState<string>();
   const [pending, start] = useTransition();
+  const otpFileRef = useRef<HTMLInputElement>(null);
 
   const selection = targets.length === 1
     ? `${targets[0]!.adapterKey}|${targets[0]!.targetKey}`
@@ -30,6 +34,8 @@ export function ConnectAdapterForm({
   const selected = targets.find(
     (t) => `${t.adapterKey}|${t.targetKey}` === selection,
   );
+  // eproc sempre pede o autenticador; no PJe por certificado o SSO só pede quando a conta tem 2º fator.
+  const otpRequired = selected?.adapterKey !== "pje-portal";
 
   return (
     <form
@@ -38,7 +44,6 @@ export function ConnectAdapterForm({
         event.preventDefault();
         if (!selected) return;
         setError(undefined);
-        setDone(undefined);
         start(async () => {
           const input: ConnectAdapterInput = {
             adapterKey: selected.adapterKey,
@@ -58,10 +63,8 @@ export function ConnectAdapterForm({
             return;
           }
           setOtp("");
+          setOtpNote(undefined);
           setCertificateId("");
-          setDone(
-            "Salvo. O teste de conexão foi colocado na fila. O resultado aparece quando o worker processar.",
-          );
           router.refresh();
           onDone?.();
         });
@@ -89,7 +92,7 @@ export function ConnectAdapterForm({
 
       {selected && (
         <>
-          <Field label="Certificado digital A1" htmlFor="adapter-certificate" hint="Escolha um certificado válido do cofre ou cadastre um arquivo .pfx/.p12 acima.">
+          <Field label="Certificado digital A1" htmlFor="adapter-certificate" hint="Escolha um certificado válido. Para usar outro, envie-o em “Certificados”.">
             <Select id="adapter-certificate" value={certificateId} onChange={(e) => setCertificateId(e.target.value)} required disabled={pending || certificates.length === 0}>
               <option value="">Selecione o certificado…</option>
               {certificates.map((certificate) => <option key={certificate.id} value={certificate.id}>{certificate.label}</option>)}
@@ -98,47 +101,74 @@ export function ConnectAdapterForm({
 
           <div className="rounded-xl border border-border p-3 text-xs text-muted">
             Login somente por certificado digital A1. A senha é a do arquivo .pfx/.p12, solicitada apenas ao cadastrar o certificado no cofre.
-            Certificado A3 em token físico/cartão não pode ser usado pelo navegador remoto do Legal OS.
+            Certificado A3 (token ou cartão) não funciona.
           </div>
 
           <Field
-            label="Chave do autenticador (obrigatória)"
+            label={otpRequired ? "Chave do autenticador (obrigatória)" : "Chave do autenticador (só se o PJe pedir o código)"}
             htmlFor="adapter-otp"
-            hint="Informe a chave de configuração Base32 ou o endereço otpauth do aplicativo autenticador. O Legal OS gera o código temporário e guarda a chave cifrada."
+            hint="Envie o print do QR Code do aplicativo autenticador ou cole a chave. O QR é lido neste computador; o LegalOS guarda a chave cifrada."
           >
             <Input
               id="adapter-otp"
               type="password"
-              required
+              required={otpRequired}
               value={otp}
-              onChange={(e) => setOtp(e.target.value)}
+              onChange={(e) => { setOtp(e.target.value); setOtpNote(undefined); }}
               autoComplete="off"
               maxLength={2048}
               disabled={pending}
             />
           </Field>
 
+          <div className="-mt-2 flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => otpFileRef.current?.click()}>
+              Enviar print do QR Code
+            </Button>
+            {otp ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => { setOtp(""); setOtpNote(undefined); }}>Limpar chave</Button> : null}
+            <input
+              ref={otpFileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                setError(undefined);
+                try {
+                  setOtp(await readCourtOtpQr(file));
+                  setOtpNote("QR Code lido no navegador. A chave será cifrada ao conectar.");
+                } catch (cause) {
+                  setOtp("");
+                  setOtpNote(undefined);
+                  setError(cause instanceof Error ? cause.message : "Não consegui ler o QR Code.");
+                }
+              }}
+            />
+            {otpNote ? <span className="text-xs text-success" role="status">{otpNote}</span> : null}
+          </div>
+
           <div className="rounded-xl border border-dashed border-border p-3 text-xs text-muted">
             <p>
-              O teste usa o login oficial do destino escolhido; ainda não foi homologado. CAPTCHA, bloqueio ou
-              autenticação que exija ação humana interrompem o teste; não há tentativa de
-              contornar esses controles. O resultado só aparece após o worker verificar o acesso.
+              Salvar faz um login real no tribunal para testar o acesso. Se o tribunal pedir CAPTCHA ou outra ação sua,
+              o teste para; o LegalOS não contorna esses controles.
             </p>
           </div>
         </>
       )}
 
       {error ? <Alert tone="error">{error}</Alert> : null}
-      {done ? <Alert tone="success">{done}</Alert> : null}
 
       <div className="flex flex-wrap gap-2">
         <Button
           type="submit"
           loading={pending}
-          disabled={!selection || !certificateId || !otp || (certificates.length === 0)}
+          disabled={!selection || !certificateId || (otpRequired && !otp) || (certificates.length === 0)}
         >
           Salvar e conectar
         </Button>
+        {onCancel ? <Button type="button" variant="ghost" disabled={pending} onClick={onCancel}>Cancelar</Button> : null}
       </div>
     </form>
   );

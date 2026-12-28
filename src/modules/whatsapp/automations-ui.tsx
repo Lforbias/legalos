@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -32,6 +33,7 @@ function errText(r: { message?: string; fieldErrors?: Record<string, string[] | 
 }
 
 export function AutomationsPanel({ automations, labels, queues, agents, runs }: { automations: AutomationView[]; labels: Opt[]; queues: Opt[]; agents: Opt[]; runs: RunView[] }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const empty = { name: "", trigger: "NEW_CONVERSATION" as ChatTrigger, triggerValue: "", once: true, active: false, actions: [blank()] };
   const [editing, setEditing] = React.useState<string | null>(null);
@@ -81,7 +83,7 @@ export function AutomationsPanel({ automations, labels, queues, agents, runs }: 
           <div className="flex gap-2">
             <Button size="sm" variant="secondary" loading={pending} onClick={() => start(async () => { const r = await setAutomationActiveAction(a.id, !a.active); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); })}>{a.active ? "Desligar" : "Ligar"}</Button>
             <Button size="sm" variant="secondary" onClick={() => edit(a)}>Editar</Button>
-            <Button size="sm" variant="danger" loading={pending} onClick={() => { if (window.confirm("Excluir a automação?")) start(async () => { const r = await deleteAutomationAction(a.id); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); }); }}>Excluir</Button>
+            <Button size="sm" variant="danger" loading={pending} onClick={async () => { if (await confirm.ask("Excluir a automação?", "Excluir automação")) start(async () => { const r = await deleteAutomationAction(a.id); setMsg(r.ok ? null : { tone: "error", text: errText(r, "Erro.") }); router.refresh(); }); }}>Excluir</Button>
           </div>
         </div>
       ))}
@@ -160,6 +162,7 @@ export function AutomationsPanel({ automations, labels, queues, agents, runs }: 
           ))}
         </ul>
       </div>
+      {confirm.dialog}
     </div>
   );
 }

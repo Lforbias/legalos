@@ -100,7 +100,7 @@ describe("importador Astrea (dados fictícios)", () => {
     expect(r.usuariosSemVinculo).toBe(1);
     expect(r.entidades.processos?.ignorados["atendimento (não é processo)"]).toBe(1);
     expect(r.entidades.prazos?.ignorados["processo não importado"]).toBe(1);
-    expect(r.entidades.agenda?.ignorados["cancelado no Astrea"]).toBe(1);
+    expect(r.entidades.agenda?.importados).toBe(3);
 
     // clientes
     const ana = await db.client.findFirstOrThrow({ where: { organizationId: A.org.id, name: "Ana Cliente" } });
@@ -150,7 +150,8 @@ describe("importador Astrea (dados fictícios)", () => {
     expect(hearing.startsAt.toISOString()).toBe("2025-04-23T11:00:00.000Z");
     expect(hearing.endsAt?.toISOString()).toBe("2025-04-23T12:00:00.000Z");
     expect((await db.agendaEvent.findFirstOrThrow({ where: { organizationId: A.org.id, title: "Reunião interna" } })).allDay).toBe(true);
-    expect(await db.agendaEvent.count({ where: { organizationId: A.org.id, title: "Audiência cancelada" } })).toBe(0);
+    expect(await db.agendaEvent.findFirstOrThrow({ where: { organizationId: A.org.id, title: "Audiência cancelada" } })).toMatchObject({ status: "CANCELED" });
+    expect(hearing.status).toBe("DONE");
 
     // intimações
     const n = await db.courtNotice.findMany({ where: { organizationId: A.org.id }, orderBy: { content: "asc" } });

@@ -50,6 +50,40 @@ export function nationalHolidays(year: number): Map<string, string> {
   return map;
 }
 
+/**
+ * Dias sem expediente forense comuns a quase todos os tribunais (Carnaval, Quinta-feira Santa, Corpus Christi) e, quando o
+ * tribunal é informado, os da Justiça Federal/Trabalho (Lei 5.010/66, art. 62) e os feriados estaduais mais conhecidos.
+ * Feriados municipais e portarias de suspensão de cada tribunal continuam fora: a pessoa confere.
+ */
+const STATE_HOLIDAYS: Record<string, [string, string][]> = {
+  SP: [["07-09", "Revolução Constitucionalista (feriado estadual de SP)"]],
+  RJ: [["04-23", "São Jorge (feriado estadual do RJ)"]],
+  BA: [["07-02", "Independência da Bahia (feriado estadual)"]],
+};
+const TJ_UF: Record<string, string> = { TJSP: "SP", TJRJ: "RJ", TJBA: "BA" };
+const TRT_UF: Record<string, string> = { TRT2: "SP", TRT15: "SP", TRT1: "RJ", TRT5: "BA" };
+
+export function forensicHolidays(year: number, court?: string | null): Map<string, string> {
+  const y = String(year);
+  const e = easter(year);
+  const map = new Map<string, string>([
+    [addDays(e, -48), "Carnaval (segunda-feira)"],
+    [addDays(e, -47), "Carnaval (terça-feira)"],
+    [addDays(e, -3), "Quinta-feira Santa"],
+    [addDays(e, 60), "Corpus Christi"],
+  ]);
+  const code = (court ?? "").toUpperCase().replace(/\s+/g, "");
+  if (/^(TRF\d|TRT\d{1,2}|TST|STJ|STF|CJF|JF|JT)/.test(code)) {
+    map.set(addDays(e, -4), "Quarta-feira Santa (Lei 5.010/66)");
+    map.set(`${y}-08-11`, "Dia da Justiça (Lei 5.010/66)");
+    map.set(`${y}-11-01`, "Todos os Santos (Lei 5.010/66)");
+    map.set(`${y}-12-08`, "Dia da Justiça (Lei 5.010/66)");
+  }
+  const uf = TJ_UF[code] ?? TRT_UF[code] ?? (/^TRF3/.test(code) ? "SP" : null);
+  for (const [md, name] of (uf ? STATE_HOLIDAYS[uf] : undefined) ?? []) map.set(`${y}-${md}`, name);
+  return map;
+}
+
 /** Recesso/suspensão de prazos: 20 de dezembro a 20 de janeiro (CPC, art. 220). */
 export function isRecess(ymd: string): boolean {
   const month = Number(ymd.slice(5, 7));
@@ -59,12 +93,16 @@ export function isRecess(ymd: string): boolean {
 
 export type DayStatus = { business: boolean; reason?: string };
 
-export function dayStatus(ymd: string, { applyRecess }: { applyRecess: boolean }): DayStatus {
+export function dayStatus(ymd: string, { applyRecess, forensic = false, court = null }: { applyRecess: boolean; forensic?: boolean; court?: string | null }): DayStatus {
   const wd = weekday(ymd);
   if (wd === 0) return { business: false, reason: "domingo" };
   if (wd === 6) return { business: false, reason: "sábado" };
   const holiday = nationalHolidays(Number(ymd.slice(0, 4))).get(ymd);
   if (holiday) return { business: false, reason: `feriado nacional (${holiday})` };
+  if (forensic) {
+    const f = forensicHolidays(Number(ymd.slice(0, 4)), court).get(ymd);
+    if (f) return { business: false, reason: f };
+  }
   if (applyRecess && isRecess(ymd)) return { business: false, reason: "suspensão de 20/12 a 20/01 (CPC, art. 220)" };
   return { business: true };
 }
@@ -80,8 +118,9 @@ export type CalculationResult = {
  * @param startDate data da ciência/publicação (o dia do início NÃO é contado — CPC, art. 224)
  * @param days quantidade de dias do prazo (1 a 3650)
  */
-export function calculateDeadline(input: { startDate: string; days: number; countType: CountType }): CalculationResult {
+export function calculateDeadline(input: { startDate: string; days: number; countType: CountType; forensic?: boolean; court?: string | null }): CalculationResult {
   const { startDate, days, countType } = input;
+  const extra = { forensic: input.forensic ?? false, court: input.court ?? null };
   if (!Number.isInteger(days) || days < 1 || days > 3650) throw new RangeError("Quantidade de dias inválida.");
   const skipped: { date: string; reason: string }[] = [];
   let cursor = startDate;
@@ -90,7 +129,7 @@ export function calculateDeadline(input: { startDate: string; days: number; coun
   if (countType === "BUSINESS") {
     while (counted < days) {
       cursor = addDays(cursor, 1);
-      const st = dayStatus(cursor, { applyRecess: true });
+      const st = dayStatus(cursor, { applyRecess: true, ...extra });
       if (st.business) counted += 1;
       else skipped.push({ date: cursor, reason: st.reason ?? "dia não útil" });
     }
@@ -98,7 +137,7 @@ export function calculateDeadline(input: { startDate: string; days: number; coun
     cursor = addDays(startDate, days);
     // vencendo em dia sem expediente, prorroga para o primeiro dia útil seguinte (CPC, art. 224, § 1º)
     for (;;) {
-      const st = dayStatus(cursor, { applyRecess: false });
+      const st = dayStatus(cursor, { applyRecess: false, ...extra });
       if (st.business) break;
       skipped.push({ date: cursor, reason: `${st.reason ?? "dia não útil"} — vencimento prorrogado` });
       cursor = addDays(cursor, 1);
@@ -109,10 +148,10 @@ export function calculateDeadline(input: { startDate: string; days: number; coun
   const lines = [
     `Cálculo auxiliar: ${days} ${label} a partir de ${formatYmd(startDate)} (dia do início não contado).`,
     countType === "BUSINESS"
-      ? "Excluídos sábados, domingos, feriados nacionais e o período de 20/12 a 20/01."
+      ? `Excluídos sábados, domingos, feriados nacionais${extra.forensic ? ", Carnaval, Quinta-feira Santa, Corpus Christi" + (extra.court ? ` e os dias sem expediente conhecidos do ${extra.court}` : "") : ""} e o período de 20/12 a 20/01.`
       : "Dias corridos; se o vencimento cair em dia sem expediente, prorroga-se ao primeiro dia útil seguinte.",
     skipped.length ? `Dias não contados/ajustados: ${skipped.map((s) => `${formatYmd(s.date)} (${s.reason})`).join("; ")}.` : "Nenhum dia pulado.",
-    "Não considera feriados estaduais/municipais, suspensões do tribunal, prazo em dobro ou regras específicas. Requer validação humana.",
+    extra.forensic ? "Não considera feriados municipais, portarias de suspensão do tribunal, prazo em dobro ou regras específicas. Requer validação humana." : "Não considera feriados estaduais/municipais, suspensões do tribunal, prazo em dobro ou regras específicas. Requer validação humana.",
   ];
   return { dueDate: cursor, note: lines.join("\n"), skipped };
 }

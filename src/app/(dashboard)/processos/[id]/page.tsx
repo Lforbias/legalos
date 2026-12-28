@@ -1,85 +1,83 @@
 import { BOX_AVAILABLE } from "@/lib/box-retirement";
-import { CASE_NATURE_LABEL } from "@/modules/cases/schemas";
-import type { Metadata } from "next";
+import { CASE_NATURE_LABEL, type PreStage } from "@/modules/cases/schemas";
+import { PreStageControl, PromoteToJudicialForm } from "@/modules/cases/pre-case-ui";
+import * as React from "react";
 import Link from "next/link";
-import { notFound } from "next/navigation";
-import { Bot, Lock, Pencil, PenLine, Server } from "lucide-react";
+import { notFound, redirect } from "next/navigation";
+import { Lock, TriangleAlert } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { RecordBackLink } from "@/components/layout/record-back-link";
-import { PageActionsMenu } from "@/components/layout/page-actions-menu";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { CaseSectionsNav } from "@/modules/cases/case-sections-nav";
 import { formatDate, formatDateTime } from "@/lib/dates/format";
+import { formatPhone } from "@/lib/format/phone";
 import { NotFoundError } from "@/lib/permissions/check";
 import { formatCnj, CNJ_SEGMENTS, isValidCnj, parseCnj } from "@/lib/validation/br-documents";
 import { uuidSchema } from "@/lib/validation/common";
 import { formatMoneyBR } from "@/lib/validation/money";
-import { ArchiveCaseButton, MembersPanel, NoteForm, PartiesPanel, StatusControl } from "@/modules/cases/case-panels";
-import { CASE_STATUS_LABEL, EVENT_KIND_LABEL } from "@/modules/cases/schemas";
-import { deadlineDue, DUE_BADGE, dueText, STATUS_TONE } from "@/modules/deadlines/tone";
-import { DEADLINE_STATUS_LABEL } from "@/modules/deadlines/schemas";
-import { TASK_STATUS_LABEL } from "@/modules/tasks/schemas";
-import { listDeadlinesForCase } from "@/server/services/deadline.service";
+import { ArchiveCaseButton, MembersPanel, NoteForm, PartiesPanel } from "@/modules/cases/case-panels";
+import { CASE_STATUS_LABEL } from "@/modules/cases/schemas";
 import { CaseShareToggle } from "@/modules/portal/share-toggle";
 import { listPetitions } from "@/server/services/petition.service";
 import { PETITION_STATUS_LABEL, PETITION_STATUS_TONE, type PetitionStatusKey } from "@/modules/petitions/schemas";
 import { NOTICE_KIND_LABEL, NOTICE_STATUS_LABEL } from "@/modules/inbox/schemas";
 import { LegalMailHistoryButton } from "@/modules/legalmail/history-button";
-import { canImportLegalMail, canReadLegalMailInFunc } from "@/server/legalmail-access";
+import { canReadLegalMailInFunc, canSyncLegalMailHistory } from "@/server/legalmail-access";
 import { listCaseNoticesForFunc } from "@/server/services/notice.service";
-import { listTasksForCase } from "@/server/services/task.service";
-import { dateToYmd, formatYmd } from "@/lib/dates/ymd";
-import { AcervoButton, CaseNotesPanel, CustomValuesCard } from "@/modules/cases/extras-ui";
+import { formatYmd } from "@/lib/dates/ymd";
+import { CaseNotesPanel, CustomValuesCard } from "@/modules/cases/extras-ui";
 import { listCaseNotes, listNoteHistory } from "@/server/services/case-note.service";
 import { listCustomFields } from "@/server/services/custom-field.service";
 import { DocumentsPanel } from "@/modules/documents/documents-panel";
 import { can } from "@/server/context";
 import { MniAutosButton, MniConsultButton } from "@/modules/mni/mni-ui";
 import { connectionForCase } from "@/server/services/mni.service";
-import { DatajudSyncButton } from "@/modules/cases/datajud-button";
-import { datajudStatus } from "@/server/services/datajud.service";
-import { getCase, listAssignableMembers, listCaseEvents } from "@/server/services/case.service";
+import { CourtUpdatePanel } from "@/modules/cases/datajud-button";
+import { datajudCaseState, datajudStatus } from "@/server/services/datajud.service";
+import { CASE_EVENTS_MAX, CASE_EVENTS_PAGE, countCaseEvents, getCase, listAssignableMembers, listCaseEvents } from "@/server/services/case.service";
 import { listDocuments } from "@/server/services/document.service";
-import { ConversationsCard } from "@/modules/whatsapp/conversations-card";
-import { SendClientCard } from "@/modules/whatsapp/send-client-card";
+import { CaseStandingCard } from "@/modules/cases/case-standing";
 import { caseMessageTargets } from "@/server/services/chat-send.service";
-import { conversationsOfCase } from "@/server/services/chat-links.service";
-import { RunPackageCard } from "@/modules/kanban/packages-ui";
-import { listPackages, listRunsForCase } from "@/server/services/workflow-package.service";
-import { listBoards } from "@/server/services/kanban.service";
 import { todayYmd } from "@/lib/dates/ymd";
-import { APPEAL_STATUS_LABEL, DEGREE_LABEL, FEE_KIND_LABEL } from "@/modules/cases/case-extras-schemas";
-import { AppealForm, EditableAppeal, FeeForm, IndexTools, LinkForm, RemoveAppeal, RemoveFee, RemoveLink, ValuationForm } from "@/modules/cases/more-ui";
+import { APPEAL_STATUS_LABEL, DEGREE_LABEL } from "@/modules/cases/case-extras-schemas";
+import { AppealForm, EditableAppeal, IndexTools, LinkForm, RemoveAppeal, RemoveLink, ValuationForm } from "@/modules/cases/more-ui";
 import { INDEX_LABEL, INDEX_SERIES } from "@/lib/finance/correction";
 import { consolidatedHistory, getValuation, listAppeals, listCaseFees, listCaseLinks } from "@/server/services/case-extras.service";
 import { indexCoverage } from "@/server/services/monetary-index.service";
-import { listCaseOptions } from "@/server/services/case.service";
 import { LinkedDocumentsCard } from "@/modules/documents/linked-ui";
+import { SignaturesPanel } from "@/modules/signatures/signatures-panel";
 import { listLinkedDocuments } from "@/server/services/linked-document.service";
-import { listPublicDjenNoticesForCase } from "@/server/services/public-judicial.service";
+import { countPendingPublicNoticesForCase, listPublicDjenNoticesForCase } from "@/server/services/public-judicial.service";
 import { PlainUpdatesPanel } from "@/modules/portal/plus-ui";
 import { listPortalUpdatesForCase } from "@/server/services/portal-plus.service";
 import { listCalculations } from "@/server/services/calculation.service";
-import { CALC_KINDS, CALC_KIND_LABEL } from "@/modules/calculos/schemas";
+import { CALC_KIND_LABEL, enabledCalcKinds } from "@/modules/calculos/schemas";
 import { requireTenant } from "@/server/session";
+import { listTaskLabels } from "@/server/services/task-extras.service";
+import { CaseNewActivity, CasePendingCard } from "@/modules/cases/case-activities";
+import { getClient } from "@/server/services/client.service";
+import { NewActivityDialog } from "@/modules/agenda/new-activity-dialog";
+import { listActiveMembers } from "@/server/services/members";
+import { TimelineTree } from "@/modules/cases/timeline-tree";
+import { cachedInterpretation, movementAiAvailability } from "@/server/services/movement-ai.service";
+import { ConsolidatedHistoryPanel } from "@/modules/cases/consolidated-history-panel";
+import { FullTimelineButton } from "@/modules/cases/full-timeline-drawer";
+import { CaseChatPanel } from "@/modules/whatsapp/case-chat-panel";
+import { CaseCourtMenu, CourtLinkBadge } from "@/modules/cases/case-court-menu";
+import { courtLinkState } from "@/modules/cases/court-link";
+import { CaseCoverageLine } from "@/modules/court-catalog/coverage-panel";
+import { caseCoverage } from "@/server/services/court-linkage.service";
+import { instancesForEvents } from "@/server/services/case-monitoring.service";
+import { recordMetadata } from "@/server/record-metadata";
 
-export const metadata: Metadata = { title: "Processo" };
+export function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  return recordMetadata("Processo", params, async (ctx, id) => (await getCase(ctx, id)).title);
+}
 
 const TONE = { ACTIVE: "success", SUSPENDED: "warning", ARCHIVED: "neutral", CLOSED: "neutral" } as const;
-
-const SOURCE = {
-  IMPORTED: { label: "Importado do tribunal", tone: "info" as const, Icon: Server },
-  INTERNAL: { label: "Registro interno", tone: "accent" as const, Icon: PenLine },
-  AUTOMATIC: { label: "Automático do sistema", tone: "neutral" as const, Icon: Bot },
-};
-
-/** Anotações com data informada são gravadas ao meio-dia UTC (sem hora); nesse caso exibimos apenas a data. */
-function isDateOnly(d: Date) {
-  return d.getUTCHours() === 12 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
-}
 
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -95,7 +93,7 @@ export default async function CaseDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ aba?: string; fonte?: string }>;
+  searchParams: Promise<{ aba?: string; conversa?: string; limite?: string; nota?: string }>;
 }) {
   const { ctx, organization } = await requireTenant();
   if (!can(ctx, "cases:read")) return <AccessDenied />;
@@ -105,95 +103,135 @@ export default async function CaseDetailPage({
   if (!c) notFound();
 
   const canWrite = can(ctx, "cases:write");
-  const dj = canWrite && c.number && !c.confidential ? await datajudStatus(ctx) : null;
-  const showDatajud = Boolean(dj?.keyConfigured && dj.orgEnabled);
+  const dj = c.number && !c.confidential ? await datajudStatus(ctx) : null;
+  const datajudState = dj?.keyConfigured && dj.orgEnabled ? await datajudCaseState(ctx, c.id) : null;
   const mni = BOX_AVAILABLE && canWrite && c.number && !c.confidential ? await connectionForCase(ctx, c.id).catch(() => null) : null;
   const canDocs = can(ctx, "documents:read");
-  const canDeadlines = can(ctx, "deadlines:read");
-  const canTasks = can(ctx, "tasks:read");
-  const canSyncLegalMail = canWrite && Boolean(c.number && isValidCnj(c.number)) && await canImportLegalMail(ctx);
+  const canSyncLegalMail = canWrite && Boolean(c.number && isValidCnj(c.number)) && await canSyncLegalMailHistory(ctx);
   const canNotices = can(ctx, "inbox:read") || await canReadLegalMailInFunc(ctx);
   const canPetitions = can(ctx, "petitions:read");
+  // Notas novas vão no histórico; a aba só aparece onde já há algo escrito, para nada se perder (texto, anexos e histórico).
+  const [caseNotes, noteHistory] = await Promise.all([listCaseNotes(ctx, c.id), listNoteHistory(ctx, c.id)]);
+  const pendingPublications = await countPendingPublicNoticesForCase(ctx, c.id);
   const tabs = [
     { key: "resumo", label: "Resumo" },
     { key: "partes", label: "Partes", count: c.parties.length },
-    { key: "notas", label: "Notas" },
-    { key: "andamentos", label: "Linha do tempo" },
-    { key: "publicacoes", label: "Publicações" },
-    ...(canDeadlines ? [{ key: "prazos", label: "Prazos" }] : []),
-    ...(canTasks ? [{ key: "tarefas", label: "Tarefas" }] : []),
+    { key: "historico", label: "Atividades e histórico" },
+    { key: "andamentos", label: "Movimentações do tribunal" },
+    ...(caseNotes.length || noteHistory.length ? [{ key: "notas", label: "Notas" }] : []),
+    { key: "publicacoes", label: "Publicações", count: pendingPublications || undefined },
     ...(canNotices ? [{ key: "intimacoes", label: "Intimações" }] : []),
     ...(canDocs ? [{ key: "documentos", label: "Documentos" }] : []),
     ...(canPetitions ? [{ key: "peticoes", label: "Petições" }] : []),
-    ...(can(ctx, "finance:read") ? [{ key: "honorarios", label: "Honorários" }] : []),
     ...(can(ctx, "cases:write") ? [{ key: "portal", label: "Portal do cliente" }] : []),
     { key: "recursos", label: "Recursos e apensos" },
-    { key: "valores", label: "Valores" },
-    { key: "historico", label: "Histórico" },
+    { key: "valores", label: can(ctx, "finance:read") ? "Valores" : "Valores e cálculos" },
     { key: "equipe", label: "Equipe", count: c.members.length },
   ];
   const sp = await searchParams;
-  const tab = tabs.some((t) => t.key === sp.aba) ? (sp.aba as string) : "resumo";
+  // Os honorários saíram do processo para o Financeiro; links antigos continuam valendo.
+  if (sp.aba === "honorarios" && can(ctx, "finance:read")) redirect(`/financeiro/honorarios?processo=${c.id}`);
+  const watch = c.number && c.courtMonitoring && c.status !== "CLOSED" ? await caseCoverage(ctx, c.id).catch(() => null) : null;
+  const courtLink = courtLinkState({ number: c.number, monitoring: c.courtMonitoring, covered: watch?.covered ?? null });
+  // links antigos (?aba=atividades / prazos / tarefas) caem no bloco único
+  const wanted = sp.aba === "atividades" || sp.aba === "prazos" || sp.aba === "tarefas" ? "historico" : sp.aba;
+  const tab = tabs.some((t) => t.key === wanted) ? (wanted as string) : "resumo";
   const tz = organization.timezone;
+  const tjspSync = canWrite && (/\bTJSP\b/i.test(c.court ?? "") || (c.number ?? "").replace(/\D/g, "").slice(13, 16) === "826");
   const cnj = c.number ? parseCnj(c.number) : null;
-  const caseDeadlines = tab === "prazos" && canDeadlines ? await listDeadlinesForCase(ctx, c.id) : null;
   const caseNotices = tab === "intimacoes" && canNotices ? await listCaseNoticesForFunc(ctx, c.id) : null;
   const publicNotices = tab === "publicacoes" ? await listPublicDjenNoticesForCase(ctx, c.id) : null;
-  const caseTasks = tab === "tarefas" && canTasks ? await listTasksForCase(ctx, c.id) : null;
   const casePetitions = tab === "peticoes" && canPetitions ? await listPetitions(ctx, { caseId: c.id }) : null;
-  const caseNotes = tab === "notas" ? await listCaseNotes(ctx, c.id) : null;
-  const noteHistory = tab === "notas" ? await listNoteHistory(ctx, c.id) : [];
   const customDefs = tab === "resumo" ? await listCustomFields(ctx) : [];
-  const feesData = tab === "honorarios" && can(ctx, "finance:read") ? await listCaseFees(ctx, c.id) : null;
   const appealsData = tab === "recursos" ? await listAppeals(ctx, c.id) : null;
   const linksData = tab === "recursos" ? await listCaseLinks(ctx, c.id) : null;
-  const linkOptions = tab === "recursos" && canWrite ? (await listCaseOptions(ctx)).filter((o) => o.id !== c.id) : [];
   const valuation = tab === "valores" ? await getValuation(ctx, c.id) : null;
   const coverage = tab === "valores" ? await indexCoverage(ctx) : [];
   const caseCalcs = tab === "valores" ? await listCalculations(ctx, { caseId: c.id }) : [];
+  const caseFees = tab === "valores" && can(ctx, "finance:read") ? await listCaseFees(ctx, c.id) : null;
   const portalUpdates = tab === "portal" ? await listPortalUpdatesForCase(ctx, c.id) : [];
   const history = tab === "historico" ? await consolidatedHistory(ctx, c.id) : null;
+  // cadastro dos nossos clientes neste processo (só para quem pode ver clientes)
+  const clientIds = tab === "resumo" && can(ctx, "clients:read") ? c.parties.filter((p) => p.isOurClient && p.client && !p.client.deletedAt).map((p) => p.client!.id) : [];
+  const clientCards = await Promise.all(clientIds.map((id) => getClient(ctx, id)));
   const responsible = c.members.find((m) => m.role === "RESPONSIBLE");
+  const noticeTask = tab === "intimacoes" && can(ctx, "tasks:write")
+    ? { types: ["tarefa" as const], kase: { id: c.id, title: c.title, number: c.number }, client: c.parties.find((p) => p.isOurClient && p.client && !p.client.deletedAt)?.client ?? null, members: (await listActiveMembers(ctx)).map((m) => ({ id: m.id, name: m.name })), labels: can(ctx, "tasks:read") ? await listTaskLabels(ctx) : [], userId: ctx.userId, today: todayYmd(ctx.timezone) }
+    : null;
+  const ourClients = c.parties.filter((p) => p.isOurClient && p.client && !p.client.deletedAt);
+  const createdBy = c.createdById ? (await listActiveMembers(ctx)).find((m) => m.id === c.createdById)?.name : undefined;
 
   return (
     <div className="mx-auto max-w-7xl">
       <RecordBackLink href="/processos">Processos</RecordBackLink>
       <PageHeader
         title={c.title}
+        badge={<span data-testid="case-status"><Badge tone={TONE[c.status]}>{CASE_STATUS_LABEL[c.status]}</Badge></span>}
         description={c.number ? `Nº ${formatCnj(c.number)}` : c.legacyNumber ? `Nº ${c.legacyNumber}` : (CASE_NATURE_LABEL[c.nature as keyof typeof CASE_NATURE_LABEL] ?? "Caso")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {BOX_AVAILABLE && canDocs ? <Link href={`/processos/${c.id}/autos`} className={buttonVariants({ variant: "secondary" })}>Autos digitais</Link> : null}
+            <CaseNewActivity ctx={ctx} caseId={c.id} />
+            {datajudState || tjspSync ? <CourtUpdatePanel caseId={c.id} initial={datajudState} eproc={tjspSync} canSync={canWrite} timeZone={organization.timezone} /> : null}
+            <CaseCourtMenu caseId={c.id} monitoring={c.courtMonitoring} status={c.status} inAcervo={c.archivedAt !== null} canWrite={canWrite}>
+              {BOX_AVAILABLE && canDocs ? <Link href={`/processos/${c.id}/autos`} className={buttonVariants({ variant: "ghost" })}>Autos digitais</Link> : null}
+              {can(ctx, "ai:use") ? <Link href={`/ia?processo=${c.id}`} className={buttonVariants({ variant: "ghost" })}>Perguntar à IA</Link> : null}
+              {can(ctx, "finance:read") ? <Link href={`/financeiro/honorarios?processo=${c.id}`} className={buttonVariants({ variant: "ghost" })}>Honorários</Link> : null}
+              {canSyncLegalMail ? <LegalMailHistoryButton caseId={c.id} /> : null}
+              {mni ? <MniConsultButton caseId={c.id} label={mni.label} /> : null}
+              {mni && can(ctx, "documents:write") ? <MniAutosButton caseId={c.id} label={mni.label} /> : null}
+              {courtLink === "linked" ? <p className="flex items-center gap-1 px-2 py-1 text-xs text-muted"><CourtLinkBadge monitoring />Vinculado ao tribunal</p> : null}
+              {c.datajudSyncedAt && (c.datajudClass || c.datajudCourtUnit) ? <p className="px-2 py-1 text-xs text-muted">DataJud · {[c.datajudClass ? `Classe ${c.datajudClass}` : null, c.datajudCourtUnit].filter(Boolean).join(" · ")}</p> : null}
+            </CaseCourtMenu>
             {c.confidential ? (
               <Badge tone="warning">
                 <Lock className="mr-1 h-3 w-3" aria-hidden /> Sigiloso
               </Badge>
             ) : null}
-            <Badge tone={TONE[c.status]}>{CASE_STATUS_LABEL[c.status]}</Badge>
             {c.archivedAt ? <Badge>Acervo</Badge> : null}
-            {can(ctx, "ai:use") ? (
-              <PageActionsMenu label="Mais ações do processo" items={[
-                { href: `/ia?processo=${c.id}`, label: "Perguntar à IA sobre este processo" },
-              ]} />
+            {courtLink === "unlinked" ? <span className="inline-flex items-center gap-1 text-xs text-muted"><CourtLinkBadge monitoring={false} />Desvinculado do tribunal</span> : null}
+            {courtLink === "uncovered" ? (
+              <span className="inline-flex items-center gap-2" data-testid="court-uncovered">
+                <Badge tone="warning"><TriangleAlert className="mr-1 h-3 w-3" aria-hidden /> Ninguém está acompanhando</Badge>
+                {can(ctx, "integrations:manage") ? <Link href="/escritorio/juridico/fontes" className={buttonVariants({ variant: "secondary", size: "sm" })}>Resolver</Link> : null}
+              </span>
             ) : null}
-            {canSyncLegalMail ? <LegalMailHistoryButton caseId={c.id} /> : null}
-            {showDatajud ? <DatajudSyncButton caseId={c.id} /> : null}
-            {c.datajudSyncedAt && (c.datajudClass || c.datajudCourtUnit) ? <p className="mt-2 text-xs text-muted">DataJud · {[c.datajudClass ? `Classe ${c.datajudClass}` : null, c.datajudCourtUnit].filter(Boolean).join(" · ")}</p> : null}
-            {mni ? <MniConsultButton caseId={c.id} label={mni.label} /> : null}
-            {mni && can(ctx, "documents:write") ? <MniAutosButton caseId={c.id} label={mni.label} /> : null}
-            {canWrite ? (
-              <Link href={`/processos/${c.id}/editar`} className={buttonVariants({ variant: "secondary" })}>
-                <Pencil className="h-4 w-4" aria-hidden /> Editar
-              </Link>
-            ) : null}
+            {watch ? <div className="order-last basis-full"><CaseCoverageLine data={watch} /></div> : null}
           </div>
         }
       />
+      {/* identificação do processo logo abaixo do título, como no Astrea */}
+      <dl className="-mt-3 mb-5 space-y-1 text-sm" data-testid="case-facts">
+        {[
+          ["Cliente", ourClients.length ? ourClients.map((p, i) => <React.Fragment key={p.id}>{i ? ", " : null}{can(ctx, "clients:read") ? <Link href={`/clientes/${p.client!.id}`} className="hover:underline">{p.client!.name}</Link> : p.client!.name}</React.Fragment>) : null],
+          ["Responsável", responsible?.user.name],
+          ["Criado por", createdBy],
+        ].map(([label, value]) => (
+          <div key={label as string} className="flex gap-1.5">
+            <dt className="text-muted">{label}:</dt>
+            <dd>{value || <span className="text-muted">—</span>}</dd>
+          </div>
+        ))}
+      </dl>
       <CaseSectionsNav base={`/processos/${c.id}`} current={tab} tabs={tabs} />
 
       {tab === "resumo" ? (
         <div className="grid gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-2">
+          <div className="order-first lg:col-span-3"><CaseStandingCard ctx={ctx} caseId={c.id} orgName={organization.name} /></div>
+          <div className="space-y-4 lg:col-span-2">
+          {clientCards.map((person) => (
+            <Card key={person.id} data-testid="case-client">
+              <CardHeader title="Dados do cliente" description="Cadastro da pessoa, separado dos dados do processo." action={<Link href={`/clientes/${person.id}`} className={buttonVariants({ size: "sm", variant: "secondary" })}>Abrir cadastro</Link>} />
+              <CardBody>
+                <dl className="grid gap-4 sm:grid-cols-2">
+                  <Item label="Nome">{person.name}</Item>
+                  <Item label="CPF / CNPJ">{person.document}</Item>
+                  <Item label="Telefone">{person.phone ? <a className="underline" href={`tel:${person.phone.replace(/[^\d+]/g, "")}`}>{formatPhone(person.phone)}</a> : null}</Item>
+                  <Item label="E-mail">{person.email}</Item>
+                </dl>
+              </CardBody>
+            </Card>
+          ))}
+          <Card>
             <CardHeader title="Dados do processo" />
             <CardBody>
               <dl className="grid gap-4 sm:grid-cols-2">
@@ -218,17 +256,28 @@ export default async function CaseDetailPage({
               </dl>
             </CardBody>
           </Card>
-          <div className="space-y-4">
-            <SendClientCard targets={await caseMessageTargets(ctx, c.id, organization.name)} source="case" caseId={c.id} />
-            <ConversationsCard rows={await conversationsOfCase(ctx, c.id)} />
-            <Card>
-              <CardHeader title="Situação" />
-              <CardBody className="space-y-2">
-                <StatusControl caseId={c.id} status={c.status} canWrite={canWrite} />
-                <p className="text-xs text-muted">Cada alteração é registrada na linha do tempo e na auditoria.</p>
-                {canWrite ? <AcervoButton caseId={c.id} inAcervo={c.archivedAt !== null} /> : null}
-              </CardBody>
-            </Card>
+          </div>
+          {/* no celular, as próximas atividades vêm antes dos dados */}
+          <div className="contents lg:block lg:space-y-4">
+            <div className="order-first"><CasePendingCard ctx={ctx} caseId={c.id} tz={tz} /></div>
+            {c.nature === "CASE" ? (
+              <Card>
+                <CardHeader title="Pré-processual" description="Antes de existir ação judicial." />
+                <CardBody className="space-y-3">
+                  <PreStageControl caseId={c.id} stage={(c.preStage ?? "TRIAGEM") as PreStage} canWrite={canWrite} />
+                  {canWrite ? <PromoteToJudicialForm caseId={c.id} defaults={{ court: c.court ?? "", courtUnit: c.courtUnit ?? "", courtState: c.courtState ?? "" }} /> : null}
+                </CardBody>
+              </Card>
+            ) : null}
+            {c.judicializedAt || c.lead ? (
+              <Card>
+                <CardHeader title="Origem" />
+                <CardBody className="space-y-1 text-sm">
+                  {c.lead ? <p>Veio do CRM: {can(ctx, "crm:read") ? <Link href={`/crm/${c.lead.id}`} className="underline">{c.lead.name}</Link> : c.lead.name}</p> : null}
+                  {c.judicializedAt ? <p className="text-xs text-muted">Pré-processual convertido em processo judicial em {formatDate(c.judicializedAt, tz)}.</p> : null}
+                </CardBody>
+              </Card>
+            ) : null}
             <CustomValuesCard
               caseId={c.id}
               canWrite={canWrite}
@@ -241,13 +290,10 @@ export default async function CaseDetailPage({
                 <CardBody className="space-y-2">
                   <p className="text-xs">{c.sharedWithPortal ? "Compartilhado com o portal." : "Não compartilhado."}</p>
                   <CaseShareToggle caseId={c.id} shared={c.sharedWithPortal} />
+                  <Link href={`/processos/${c.id}?aba=portal`} className={buttonVariants({ size: "sm", variant: "secondary" })}>Portal do cliente: andamentos em linguagem simples</Link>
                 </CardBody>
               </Card>
             ) : null}
-            <Card>
-              <CardHeader title="Responsável" />
-              <CardBody className="text-sm">{responsible ? responsible.user.name : <span className="text-muted">Não definido</span>}</CardBody>
-            </Card>
             <Card>
               <CardHeader title="Registro" />
               <CardBody className="space-y-1 text-xs text-muted">
@@ -260,81 +306,23 @@ export default async function CaseDetailPage({
         </div>
       ) : null}
 
-      {tab === "notas" && caseNotes ? (
+      {tab === "resumo" && can(ctx, "whatsapp:read") ? (
+        <section className="mt-5 space-y-2" aria-labelledby="case-chat-heading">
+          <div>
+            <h2 id="case-chat-heading" className="text-lg font-semibold">WhatsApp do processo</h2>
+            <p className="text-sm text-muted">Acompanhe e responda às conversas vinculadas sem sair desta visão geral.</p>
+          </div>
+          <CaseChatPanel ctx={ctx} caseId={c.id} selectedConversationId={sp.conversa} />
+        </section>
+      ) : null}
+
+      {tab === "notas" ? (
         <CaseNotesPanel
-          caseId={c.id}
           canWrite={canWrite}
           tz={tz}
           notes={caseNotes.map((n) => ({ id: n.id, title: n.title, body: n.body, pinned: n.pinned, authorName: n.authorName, createdAt: n.createdAt.toISOString(), bulk: n.bulkId !== null, attachments: n.attachments }))}
           events={noteHistory.map((e) => ({ id: e.id, kind: e.kind, detail: e.detail, previous: e.previous, userName: e.userName, createdAt: e.createdAt.toISOString() }))}
         />
-      ) : null}
-
-      {tab === "prazos" && canDeadlines ? (
-        <Card>
-          <CardHeader
-            title="Prazos do processo"
-            description="Prazos em rascunho ainda precisam de validação humana."
-            action={can(ctx, "deadlines:write") ? <Link href={`/prazos/novo?processo=${c.id}`} className={buttonVariants({ size: "sm" })}>Novo prazo</Link> : undefined}
-          />
-          <CardBody>
-            {caseDeadlines && caseDeadlines.items.length > 0 ? (
-              <ul className="divide-y divide-border">
-                {caseDeadlines.items.map((d) => {
-                  const due = dateToYmd(d.dueDate);
-                  const st = deadlineDue(due, d.status, tz);
-                  return (
-                    <li key={d.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-                      <Badge tone={DUE_BADGE[st.state]}>{formatYmd(due)}</Badge>
-                      <Link href={`/prazos/${d.id}`} className="font-medium hover:underline">{d.title}</Link>
-                      <Badge tone={STATUS_TONE[d.status]}>{DEADLINE_STATUS_LABEL[d.status]}</Badge>
-                      {dueText(st.state, st.days) ? <span className="text-xs text-muted">{dueText(st.state, st.days)}</span> : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted">Nenhum prazo cadastrado para este processo.</p>
-            )}
-          </CardBody>
-        </Card>
-      ) : null}
-
-      {tab === "tarefas" && canTasks && can(ctx, "tasks:write") ? (
-        <div className="mb-4">
-          <RunPackageCard
-            caseId={c.id}
-            packages={(await listPackages(ctx, { onlyActive: true })).map((p) => ({ id: p.id, name: p.name, steps: p.steps.map((st) => ({ id: st.id, title: st.title, ask: st.ask ?? "" })) }))}
-            boards={(await listBoards(ctx)).map((b) => ({ id: b.id, name: b.name }))}
-            today={todayYmd(ctx.timezone)}
-            history={(await listRunsForCase(ctx, c.id)).map((r) => ({ id: r.id, name: r.name, taskCount: r.taskCount, when: formatDateTime(r.createdAt) }))}
-          />
-        </div>
-      ) : null}
-
-      {tab === "tarefas" && canTasks ? (
-        <Card>
-          <CardHeader
-            title="Tarefas do processo"
-            action={can(ctx, "tasks:write") ? <Link href={`/tarefas/nova?processo=${c.id}`} className={buttonVariants({ size: "sm" })}>Nova tarefa</Link> : undefined}
-          />
-          <CardBody>
-            {caseTasks && caseTasks.items.length > 0 ? (
-              <ul className="divide-y divide-border">
-                {caseTasks.items.map((t) => (
-                  <li key={t.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-                    <Link href={`/tarefas/${t.id}`} className="font-medium hover:underline">{t.title}</Link>
-                    <Badge>{TASK_STATUS_LABEL[t.status]}</Badge>
-                    {t.dueDate ? <span className="text-xs text-muted">{formatYmd(dateToYmd(t.dueDate))}</span> : null}
-                    {t.assigneeName ? <span className="text-xs text-muted">· {t.assigneeName}</span> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted">Nenhuma tarefa vinculada a este processo.</p>
-            )}
-          </CardBody>
-        </Card>
       ) : null}
 
       {tab === "intimacoes" && canNotices ? (
@@ -358,7 +346,7 @@ export default async function CaseDetailPage({
                       <p className="mt-2 whitespace-pre-wrap text-sm">{n.content}{n.contentTruncated ? "\n\n[Texto exibido parcialmente]" : ""}</p>
                     </details>
                     <div className="flex flex-wrap gap-2">
-                      {can(ctx, "tasks:write") ? <Link href={`/tarefas/nova?intimacao=${n.id}${n.sourceSystem === "LEGALMAIL" ? "&origem=func" : ""}`} className={buttonVariants({ size: "sm", variant: "secondary" })}>Criar tarefa no FUNC</Link> : null}
+                      {noticeTask ? <NewActivityDialog {...noticeTask} label="Criar tarefa no FUNC" size="sm" variant="secondary" notice={{ id: n.id, title: n.title, fromFunc: n.sourceSystem === "LEGALMAIL" }} /> : null}
                       {canDocs ? <Link href={`/processos/${c.id}?aba=documentos`} className={buttonVariants({ size: "sm", variant: "ghost" })}>Ver documentos do processo</Link> : null}
                     </div>
                   </li>
@@ -388,24 +376,44 @@ export default async function CaseDetailPage({
         </Card>
       ) : null}
 
-      {tab === "partes" ? (
-        <PartiesPanel
-          caseId={c.id}
-          canWrite={canWrite}
-          parties={c.parties.map((p) => ({
-            id: p.id,
-            role: p.role,
-            name: p.name,
-            document: p.document,
-            lawyerName: p.lawyerName,
-            isOurClient: p.isOurClient,
-            clientId: p.client && !p.client.deletedAt ? p.client.id : null,
-            clientName: p.client?.name ?? null,
-          }))}
-        />
+      {tab === "partes" || tab === "equipe" ? (
+        // quem chega por um link de "equipe" vê a equipe primeiro
+        <div className={`flex gap-4 ${tab === "equipe" ? "flex-col-reverse" : "flex-col"}`}>
+          <PartiesPanel
+            caseId={c.id}
+            canWrite={canWrite}
+            parties={c.parties.map((p) => ({
+              id: p.id,
+              role: p.role,
+              name: p.name,
+              document: p.document,
+              lawyerName: p.lawyerName,
+              isOurClient: p.isOurClient,
+              clientId: p.client && !p.client.deletedAt ? p.client.id : null,
+              clientName: p.client?.name ?? null,
+            }))}
+          />
+          <MembersPanel
+            caseId={c.id}
+            canWrite={canWrite}
+            confidential={c.confidential}
+            members={c.members.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, role: m.role }))}
+            candidates={await listAssignableMembers(ctx)}
+          />
+        </div>
       ) : null}
 
-      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} source={sp.fonte} canWrite={canWrite} /> : null}
+      {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} limit={Number(sp.limite) || CASE_EVENTS_PAGE} canWrite={canWrite} orgName={organization.name} /> : null}
+
+      {tab === "documentos" ? (
+        <DocumentsPanel
+          owner={{ caseId: c.id }}
+          canWrite={can(ctx, "documents:write")}
+          timezone={tz}
+          revalidate={`/processos/${c.id}`}
+          documents={(await listDocuments(ctx, { caseId: c.id })).map((d) => ({ id: d.id, name: d.name, mimeType: d.mimeType, sizeBytes: d.sizeBytes, createdAt: d.createdAt.toISOString(), currentVersion: d.currentVersion }))}
+        />
+      ) : null}
 
       {tab === "documentos" && canDocs ? (
         <LinkedDocumentsCard
@@ -415,15 +423,7 @@ export default async function CaseDetailPage({
         />
       ) : null}
 
-      {tab === "documentos" ? (
-        <DocumentsPanel
-          owner={{ caseId: c.id }}
-          canWrite={can(ctx, "documents:write")}
-          timezone={tz}
-          revalidate={`/processos/${c.id}`}
-          documents={(await listDocuments(ctx, { caseId: c.id })).map((d) => ({ id: d.id, name: d.name, sizeBytes: d.sizeBytes, createdAt: d.createdAt.toISOString(), currentVersion: d.currentVersion }))}
-        />
-      ) : null}
+      {tab === "documentos" && canDocs ? <SignaturesPanel ctx={ctx} caseId={c.id} caseLabel={c.number ?? c.title} /> : null}
 
       {casePetitions ? (
         <Card>
@@ -444,29 +444,6 @@ export default async function CaseDetailPage({
         </Card>
       ) : null}
 
-
-      {tab === "honorarios" && feesData ? (
-        <div className="space-y-4">
-          <Card>
-            <CardHeader title="Honorários do processo" description={`Contratado em valor fixo: ${formatMoneyBR(feesData.contractedFixed)}. Lançado no financeiro: ${formatMoneyBR(feesData.finance.receivable.total)} (recebido ${formatMoneyBR(feesData.finance.receivable.paid)}, a receber ${formatMoneyBR(feesData.finance.receivable.remaining)}).`} />
-            <CardBody>
-              {feesData.fees.length === 0 ? <p className="text-sm text-muted">Nenhum honorário registrado.</p> : null}
-              <ul className="divide-y divide-border">
-                {feesData.fees.map((f) => (
-                  <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                    <div><Badge>{FEE_KIND_LABEL[f.kind as keyof typeof FEE_KIND_LABEL] ?? f.kind}</Badge> <span className="ml-1 font-medium">{f.description}</span>{f.notes ? <p className="text-xs text-muted">{f.notes}</p> : null}</div>
-                    <div className="flex items-center gap-3"><span className="tabular-nums">{f.amount ? formatMoneyBR(f.amount) : ""}{f.amount && f.percent ? " + " : ""}{f.percent ? `${f.percent}%` : ""}</span>{canWrite && can(ctx, "finance:write") ? <RemoveFee caseId={c.id} id={f.id} /> : null}</div>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-3 text-xs text-muted">Os valores a receber e as parcelas ficam em <Link className="text-primary-text hover:underline" href={`/financeiro/lancamentos?processo=${c.id}`}>Financeiro › Lançamentos</Link>.</p>
-            </CardBody>
-          </Card>
-          {canWrite && can(ctx, "finance:write") ? (
-            <Card><CardHeader title="Registrar honorário" /><CardBody><FeeForm caseId={c.id} /></CardBody></Card>
-          ) : null}
-        </div>
-      ) : null}
 
       {tab === "recursos" && appealsData && linksData ? (
         <div className="space-y-4">
@@ -502,7 +479,7 @@ export default async function CaseDetailPage({
                   </li>
                 ))}
               </ul>
-              {canWrite ? <div className="mt-4 border-t border-border pt-4"><LinkForm caseId={c.id} options={linkOptions.map((o) => ({ id: o.id, label: `${o.title}${o.number ? ` (${formatCnj(o.number)})` : ""}` }))} /></div> : null}
+              {canWrite ? <div className="mt-4 border-t border-border pt-4"><LinkForm caseId={c.id} /></div> : null}
             </CardBody>
           </Card>
         </div>
@@ -517,6 +494,24 @@ export default async function CaseDetailPage({
 
       {tab === "valores" && valuation ? (
         <div className="space-y-4">
+          {!can(ctx, "finance:read") ? <p className="text-sm text-muted">Honorários visíveis só para o Financeiro.</p> : null}
+          {caseFees ? (
+            <Card data-testid="case-fees-summary">
+              <CardHeader
+                title="Honorários do processo"
+                description="Contratado em valor fixo; recebido e em aberto conforme os lançamentos deste processo."
+                action={can(ctx, "finance:write") ? <Link href={`/financeiro/lancamentos/novo?processo=${c.id}${ourClients[0] ? `&cliente=${ourClients[0].client!.id}` : ""}`} className={buttonVariants({ size: "sm" })}>Lançar</Link> : undefined}
+              />
+              <CardBody className="space-y-3">
+                <dl className="grid gap-4 sm:grid-cols-3">
+                  <Item label="Contratado">{formatMoneyBR(caseFees.contractedFixed)}</Item>
+                  <Item label="Recebido">{formatMoneyBR(caseFees.finance.receivable.paid)}</Item>
+                  <Item label="Em aberto">{formatMoneyBR(caseFees.finance.receivable.remaining)}</Item>
+                </dl>
+                <Link href={`/financeiro/honorarios?processo=${c.id}`} className="text-sm text-primary-text hover:underline">Ver e registrar honorários</Link>
+              </CardBody>
+            </Card>
+          ) : null}
           <Card>
             <CardHeader title="Cálculos do processo" description="Atrasados, débitos, verbas e prazos calculados e salvos neste processo. Ferramenta de apoio." />
             <CardBody>
@@ -525,14 +520,14 @@ export default async function CaseDetailPage({
                   {caseCalcs.map((x) => (
                     <li key={x.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
                       <Link href={`/calculos/${x.id}`} className="font-medium hover:underline">{x.title}</Link>
-                      <span className="text-xs text-muted">{x.kind !== "PRAZO" ? formatMoneyBR(x.total) : "prazo"} · {x.createdAt.toLocaleDateString("pt-BR")}</span>
+                      <span className="text-xs text-muted">{x.kind !== "PRAZO" ? formatMoneyBR(x.total) : "prazo"} · {formatDate(x.createdAt, tz)}</span>
                     </li>
                   ))}
                 </ul>
               )}
               {can(ctx, "cases:write") ? (
                 <div className="flex flex-wrap gap-2">
-                  {CALC_KINDS.map((k) => <Link key={k} href={`/calculos/novo?tipo=${k}&processo=${c.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>{CALC_KIND_LABEL[k]}</Link>)}
+                  {enabledCalcKinds().map((k) => <Link key={k} href={`/calculos/novo?tipo=${k}&processo=${c.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>{CALC_KIND_LABEL[k]}</Link>)}
                 </div>
               ) : null}
             </CardBody>
@@ -574,97 +569,58 @@ export default async function CaseDetailPage({
         </div>
       ) : null}
 
+      {tab === "historico" ? <div className="mb-4"><CasePendingCard ctx={ctx} caseId={c.id} tz={tz} /></div> : null}
+
       {tab === "historico" && history ? (
         <Card>
-          <CardHeader title="Histórico consolidado" description="Tudo do processo numa linha só: registros, tarefas, prazos, intimações, petições, recursos, documentos e lançamentos. Cada fonte aparece conforme as suas permissões." />
+          <CardHeader title="Histórico" description="Tudo o que aconteceu no processo, do mais recente ao mais antigo: andamentos, tarefas, prazos, petições, documentos e anotações. Documentos abrem no painel à direita." action={<FullTimelineButton caseId={c.id} />} />
+          {canWrite ? (
+            <div className="px-4 pb-1 sm:px-5">
+              <details id="nova-anotacao" open={sp.nota === "1"} className="rounded-lg border border-border bg-surface-2 px-3 py-2">
+                <summary className="cursor-pointer text-sm font-medium text-primary-text">+ Nova anotação</summary>
+                <div className="pt-3"><NoteForm caseId={c.id} taskAssigneeId={can(ctx, "tasks:write") ? ctx.userId : undefined} /></div>
+              </details>
+            </div>
+          ) : null}
           <CardBody>
-            {history.length === 0 ? <p className="text-sm text-muted">Sem registros.</p> : null}
-            <ol className="relative space-y-3 border-l border-border pl-5">
-              {history.map((h, i) => (
-                <li key={i} className="relative text-sm">
-                  <span className="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full bg-primary" aria-hidden />
-                  <div className="flex flex-wrap items-center gap-2"><Badge>{h.source}</Badge><span className="text-xs text-muted">{formatDateTime(new Date(h.at))}</span></div>
-                  <p className="mt-0.5">{h.href ? <Link className="text-primary-text hover:underline" href={h.href}>{h.title}</Link> : h.title}</p>
-                  {h.detail ? <p className="text-xs text-muted">{h.detail}</p> : null}
-                </li>
-              ))}
-            </ol>
+            <ConsolidatedHistoryPanel items={history} timezone={tz} />
           </CardBody>
         </Card>
       ) : null}
 
-      {tab === "equipe" ? (
-        <MembersPanel
-          caseId={c.id}
-          canWrite={canWrite}
-          confidential={c.confidential}
-          members={c.members.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, role: m.role }))}
-          candidates={await listAssignableMembers(ctx)}
-        />
-      ) : null}
     </div>
   );
 }
 
-async function Timeline({ caseId, ctx, tz, source, canWrite }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; source?: string; canWrite: boolean }) {
-  const filter = source === "IMPORTED" || source === "INTERNAL" || source === "AUTOMATIC" ? source : undefined;
-  const events = await listCaseEvents(ctx, caseId, filter);
-  const filters = [
-    { key: undefined, label: "Tudo" },
-    { key: "INTERNAL", label: "Registros internos" },
-    { key: "AUTOMATIC", label: "Automáticos" },
-    { key: "IMPORTED", label: "Importados do tribunal" },
-  ] as const;
+async function Timeline({ caseId, ctx, tz, limit, canWrite, orgName }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0]; tz: string; limit: number; canWrite: boolean; orgName: string }) {
+  const [events, totalEvents] = await Promise.all([listCaseEvents(ctx, caseId, undefined, limit), countCaseEvents(ctx, caseId)]);
+  const nextLimit = Math.min(Math.max(limit, CASE_EVENTS_PAGE) + CASE_EVENTS_PAGE, CASE_EVENTS_MAX);
+  const instances = await instancesForEvents(ctx, caseId, events);
+  const targets = can(ctx, "whatsapp:read") ? await caseMessageTargets(ctx, caseId, orgName) : [];
+  const ai = await movementAiAvailability(ctx, caseId);
   return (
-    <div className="space-y-4">
-      {canWrite ? (
-        <Card>
-          <CardHeader title="Nova anotação" description="Registro interno do escritório, identificado como tal na linha do tempo." />
-          <CardBody>
-            <NoteForm caseId={caseId} />
-          </CardBody>
-        </Card>
-      ) : null}
-      <Card>
-        <CardHeader title="Linha do tempo" description="Andamentos importados, registros internos e ações automáticas deste processo." />
-        <CardBody>
-          <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por origem">
-            {filters.map((f) => (
-              <Link
-                key={f.label}
-                href={`/processos/${caseId}?aba=andamentos${f.key ? `&fonte=${f.key}` : ""}`}
-                aria-current={filter === f.key ? "true" : undefined}
-                className={`rounded-full border px-2.5 py-1 text-xs ${filter === f.key ? "border-primary bg-info-bg text-primary-text" : "border-border text-muted hover:text-fg"}`}
-              >
-                {f.label}
-              </Link>
-            ))}
-          </div>
-          {events.length === 0 ? <p className="text-sm text-muted">Nenhum evento para este filtro.</p> : null}
-          <ol className="relative space-y-4 border-l border-border pl-5">
-            {events.map((e) => {
-              const s = SOURCE[e.source];
-              return (
-                <li key={e.id} className="relative">
-                  <span className="absolute -left-[27px] top-1 flex h-4 w-4 items-center justify-center rounded-full border border-border bg-surface">
-                    <s.Icon className="h-2.5 w-2.5 text-muted" aria-hidden />
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium">{e.title}</p>
-                    <Badge tone={s.tone}>{e.kind === "DATAJUD_MOVEMENT" ? "DataJud · CNJ" : s.label}</Badge>
-                    {e.kind !== "NOTE" ? <span className="text-xs text-muted">{EVENT_KIND_LABEL[e.kind] ?? e.kind}</span> : null}
-                  </div>
-                  {e.description ? <p className="mt-1 whitespace-pre-wrap text-sm text-muted">{e.description}</p> : null}
-                  <p className="mt-1 text-xs text-muted">
-                    {isDateOnly(e.occurredAt) ? formatDate(e.occurredAt, "UTC") : formatDateTime(e.occurredAt, tz)}
-                    {e.authorName ? ` · ${e.authorName}` : ""}
-                  </p>
-                </li>
-              );
-            })}
-          </ol>
-        </CardBody>
-      </Card>
-    </div>
+    <Card>
+      <CardHeader title="Linha do tempo" description="Tudo numa lista só, do mais recente ao mais antigo. Abra um evento para visualizar os arquivos capturados." />
+      <CardBody>
+        {ai.notice && events.some((e) => e.source === "IMPORTED") ? <p className="mb-3 text-xs text-muted" data-testid="movement-ai-notice">{ai.notice}</p> : null}
+        <TimelineTree
+          timezone={tz}
+          events={events.map(({ aiInterpretation, ...event }) => ({ ...event, occurredAt: event.occurredAt.toISOString(), instance: instances.get(event.id), interpretation: ai.confidential ? null : cachedInterpretation({ ...event, aiInterpretation }) }))}
+          canInterpret={ai.canAsk}
+          caseId={caseId}
+          canWrite={canWrite}
+          clientTargets={targets}
+        />
+        {totalEvents > 0 ? (
+          <p className="mt-3 text-xs text-muted" data-testid="timeline-count">
+            Mostrando {events.length.toLocaleString("pt-BR")} de {totalEvents.toLocaleString("pt-BR")} movimentações (as mais recentes primeiro).
+            {events.length < totalEvents && events.length < CASE_EVENTS_MAX ? (
+              <> <Link scroll={false} className="font-medium text-primary-text hover:underline" data-testid="timeline-more" href={`/processos/${caseId}?aba=andamentos&limite=${nextLimit}`}>Mostrar mais antigas</Link></>
+            ) : null}
+            {events.length < totalEvents && events.length >= CASE_EVENTS_MAX ? <> Este é o máximo exibido de uma vez.</> : null}
+          </p>
+        ) : null}
+      </CardBody>
+    </Card>
   );
 }

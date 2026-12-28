@@ -2,13 +2,13 @@ import { BOX_AVAILABLE } from "@/lib/box-retirement";
 import { assertBoxAvailable } from "@/server/box-guard";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
-import { fetchDatajud, type DatajudResult } from "@/lib/datajud/client";
+import { type DatajudResult } from "@/lib/datajud/client";
 import { IMPORT_MAX, parseNumberList } from "@/lib/case-import";
 import { NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { createCase } from "./case.service";
-import { datajudStatus, syncCaseFromDatajud } from "./datajud.service";
+import { datajudStatus, requestDatajudSync, syncCaseFromDatajud } from "./datajud.service";
 import { connectionForCase, importAutosMni, type SoapPost } from "./mni.service";
 
 /**
@@ -131,7 +131,7 @@ export async function listImportBatches(ctx: TenantContext) {
 type Deps = { fetcher?: (cnj: string) => Promise<DatajudResult>; post?: SoapPost };
 
 /**
- * Um passo: até 5 consultas ao DataJud e 2 downloads de autos (MNI). Cada item falha sozinho, com a mensagem anotada.
+ * Um passo: põe até 5 consultas ao DataJud na fila (rodam sozinhas, sem prender a tela) e faz 2 downloads de autos (MNI). Cada item falha sozinho, com a mensagem anotada.
  * Devolve quantos itens ainda esperam trabalho; a tela repete até zerar. Pode ser chamado de novo a qualquer momento.
  */
 export async function processBatchStep(ctx: TenantContext, batchId: string, deps: Deps = {}) {
@@ -144,7 +144,13 @@ export async function processBatchStep(ctx: TenantContext, batchId: string, deps
   const syncItems = await db.caseImportItem.findMany({ where: { batchId, syncStatus: "PENDING" }, orderBy: { position: "asc" }, take: 5 });
   for (const it of syncItems) {
     try {
-      const r = await syncCaseFromDatajud(ctx, it.caseId!, deps.fetcher ?? fetchDatajud);
+      if (!deps.fetcher) {
+        // marca antes de enfileirar: quem terminar a consulta fecha o item
+        await db.caseImportItem.update({ where: { id: it.id }, data: { syncStatus: "PARTIAL", syncMessage: "Na fila: a consulta ao DataJud roda sozinha em segundo plano." } });
+        await requestDatajudSync(ctx, it.caseId!);
+        continue;
+      }
+      const r = await syncCaseFromDatajud(ctx, it.caseId!, deps.fetcher);
       await db.caseImportItem.update({ where: { id: it.id }, data: r.found ? { syncStatus: "OK", syncMessage: `${r.imported} andamento(s) novo(s) de ${r.total}.` } : { syncStatus: "OK", syncMessage: "Não encontrado no DataJud (pode ser sigiloso ou ainda não indexado)." } });
     } catch (err) {
       await db.caseImportItem.update({ where: { id: it.id }, data: { syncStatus: "FAILED", syncMessage: msg(err) } });

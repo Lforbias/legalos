@@ -12,7 +12,7 @@ test("indicadores e central de alertas: abrem para o dono, abas navegam e o escr
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ind ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   // Menu lateral leva às duas páginas.
   await page.getByRole("button", { name: "Administração & Gestão", exact: true }).click();
@@ -24,10 +24,12 @@ test("indicadores e central de alertas: abrem para o dono, abas navegam e o escr
   await expect(page.getByTestId("ind-evolution").locator("> div")).toHaveCount(12);
   await expect(page.getByText("Nenhum processo ativo com cliente vinculado.")).toBeVisible();
 
-  await page.getByRole("link", { name: "Central de alertas" }).first().click();
+  // o sino leva à Central, na aba "Para mim"
+  await page.getByRole("link", { name: /^Notificações/ }).click();
   await expect(page.getByTestId("alerts-page")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Seções" }).getByRole("link", { name: /^Publicações/ })).toHaveCount(0);
-  await expect(page.getByTestId("alerts-empty")).toContainText("Nenhum andamento novo");
+  await page.getByRole("navigation", { name: "Seções" }).getByRole("link", { name: /^Prazos/ }).click();
+  await expect(page.getByTestId("alerts-empty")).toContainText("Nenhum prazo vencido");
   await page.getByRole("navigation", { name: "Seções" }).getByRole("link", { name: /^Tarefas/ }).click();
   await expect(page).toHaveURL(/aba=tarefas/);
   await expect(page.getByTestId("alerts-empty")).toContainText("Nenhuma tarefa atrasada");
@@ -35,5 +37,5 @@ test("indicadores e central de alertas: abrem para o dono, abas navegam e o escr
   await expect(page.getByTestId("alerts-empty")).toContainText("Nenhum lançamento vencido");
   // Aba inexistente cai na primeira permitida, sem erro.
   await page.goto("/alertas?aba=naoexiste");
-  await expect(page.getByTestId("alerts-empty")).toContainText("Nenhum andamento novo");
+  await expect(page.getByTestId("alerts-empty")).toContainText("Nenhum prazo vencido");
 });

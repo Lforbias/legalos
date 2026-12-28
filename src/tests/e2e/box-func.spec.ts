@@ -13,7 +13,7 @@ test("Evolution mantém navegação de trabalho sem atalhos do Box retirado", as
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca box ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   // Menu da Evolution sem os atalhos do Box retirado
   const shell = page.locator("[data-space]").first();
@@ -21,8 +21,8 @@ test("Evolution mantém navegação de trabalho sem atalhos do Box retirado", as
   const funcNav = page.getByRole("navigation", { name: "Navegação Evolution" });
   await funcNav.getByRole("button", { name: "Jurídico", exact: true }).click();
   await expect(funcNav.getByRole("link", { name: /^Processos/ })).toBeVisible();
-  await page.goto("/evolution/controladoria");
-  await expect(page).toHaveURL(/\/evolution\/juridico$/);
+  await page.goto("/escritorio/controladoria");
+  await expect(page).toHaveURL(/\/escritorio\/juridico$/);
   await expect(funcNav.getByRole("link", { name: /Caixa de entrada/ })).toHaveCount(0);
   await expect(funcNav.getByRole("link", { name: /Certificados/ })).toHaveCount(0);
   await expect(page.getByTestId("func-to-box")).toHaveCount(0);

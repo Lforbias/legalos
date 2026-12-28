@@ -9,17 +9,17 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerKey, string> = {
   CASE_CREATED: "Quando um processo for cadastrado",
   DEADLINE_VALIDATED: "Quando um prazo for validado",
   NOTICE_RECEIVED: "Quando uma intimação for registrada",
-  LEAD_WON: "Quando um lead virar cliente",
+  LEAD_WON: "Quando uma oportunidade virar cliente",
   TASK_COMPLETED: "Quando uma tarefa for concluída",
   DOCUMENT_UPLOADED: "Quando um documento for enviado",
 };
 export const TRIGGER_HINT: Record<WorkflowTriggerKey, string> = {
-  CASE_CREATED: "{{gatilho}} = título do processo; prazo contado a partir da data do cadastro.",
-  DEADLINE_VALIDATED: "{{gatilho}} = título do prazo; prazo contado a partir da data fatal do prazo (0 = na própria data).",
-  NOTICE_RECEIVED: "{{gatilho}} = título da intimação; prazo contado a partir da data de recebimento.",
-  LEAD_WON: "{{gatilho}} = nome do cliente; prazo contado a partir de hoje.",
-  TASK_COMPLETED: "{{gatilho}} = título da tarefa concluída; contado a partir da conclusão. Cada tarefa dispara cada regra uma única vez, mesmo se reaberta.",
-  DOCUMENT_UPLOADED: "{{gatilho}} = nome do documento enviado; contado a partir do envio de um novo documento. Novas versões não disparam a regra.",
+  CASE_CREATED: "O prazo da tarefa conta a partir da data do cadastro.",
+  DEADLINE_VALIDATED: "O prazo da tarefa conta a partir da data fatal do prazo (0 = na própria data).",
+  NOTICE_RECEIVED: "O prazo da tarefa conta a partir da data de recebimento.",
+  LEAD_WON: "O prazo da tarefa conta a partir de hoje.",
+  TASK_COMPLETED: "Conta a partir da conclusão. Cada tarefa dispara cada regra uma única vez, mesmo se reaberta.",
+  DOCUMENT_UPLOADED: "Conta a partir do envio de um documento novo. Novas versões não disparam a regra.",
 };
 export const WORKFLOW_ASSIGNEES = ["TRIGGER_USER", "CASE_RESPONSIBLE", "FIXED"] as const;
 export const ASSIGNEE_LABEL: Record<(typeof WORKFLOW_ASSIGNEES)[number], string> = {
@@ -47,7 +47,7 @@ export const ruleSchema = z
     if (!BOX_AVAILABLE && v.trigger === "NOTICE_RECEIVED") ctx.addIssue({ code: "custom", path: ["trigger"], message: "O Box foi retirado; este gatilho está indisponível." });
     if (v.trigger !== "NOTICE_RECEIVED" && (v.noticeAssigneeId || v.noticeTags)) ctx.addIssue({ code: "custom", path: ["trigger"], message: "Distribuição e etiquetas só se aplicam a intimações." });
     if (v.assigneeMode === "FIXED" && !v.assigneeId) ctx.addIssue({ code: "custom", path: ["assigneeId"], message: "Escolha o membro." });
-    if (v.assigneeMode === "CASE_RESPONSIBLE" && v.trigger === "LEAD_WON") ctx.addIssue({ code: "custom", path: ["assigneeMode"], message: "Lead ganho não tem processo." });
+    if (v.assigneeMode === "CASE_RESPONSIBLE" && v.trigger === "LEAD_WON") ctx.addIssue({ code: "custom", path: ["assigneeMode"], message: "Oportunidade ganha não tem processo." });
   });
 export type RuleInput = z.infer<typeof ruleSchema>;
 export const EMPTY_RULE: RuleInput = { name: "", trigger: "CASE_CREATED", taskTitle: "", taskDescription: "", dueDays: "3", priority: "NORMAL", assigneeMode: "TRIGGER_USER", assigneeId: "", active: true };

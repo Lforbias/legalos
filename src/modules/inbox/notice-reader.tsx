@@ -33,6 +33,7 @@ import { getNoticeTimeline } from "@/server/judicial/inbox-v2.service";
 import { NoticeStatesCard, NoticeTimelineCard } from "@/modules/box/notice-states";
 import { ViewTracker } from "@/modules/box/view-tracker";
 import { db } from "@/lib/db/client";
+import { plural } from "@/lib/format/plural";
 
 
 const TONE = { NEW: "warning", DISTRIBUTED: "info", PROCESSED: "success", DISCARDED: "neutral" } as const;
@@ -98,7 +99,7 @@ export async function NoticeReader({ id, embedded = false }: { id: string; embed
             <CardBody className="space-y-3">
               {p.suggestedDays ? (
                 <Alert tone="info">
-                  O texto menciona prazo de <strong>{p.suggestedDays} dia(s){p.suggestedCount ? ` (${COUNT_TYPE_LABEL[p.suggestedCount].toLowerCase()})` : ""}</strong>. É apenas uma leitura automática do texto: confira o dispositivo e as regras aplicáveis antes de cadastrar o prazo.
+                  O texto menciona prazo de <strong>{p.suggestedDays} {plural(p.suggestedDays, "dia", "dias")}{p.suggestedCount ? ` (${COUNT_TYPE_LABEL[p.suggestedCount].toLowerCase()})` : ""}</strong>. É apenas uma leitura automática do texto: confira o dispositivo e as regras aplicáveis antes de cadastrar o prazo.
                 </Alert>
               ) : null}
               {canWrite && open ? <SuggestPanel noticeId={n.id} query={q.toString()} canTask={can(ctx, "tasks:write")} canDeadline={can(ctx, "deadlines:write")} hasCase={Boolean(n.caseId)} disabledReason={sug.reason} /> : null}

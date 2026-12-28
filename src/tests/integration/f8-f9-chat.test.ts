@@ -37,6 +37,7 @@ describe("2.0-F8/F9 — vários números e extras do Chat", () => {
   beforeAll(async () => {
     process.env.MFA_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
     process.env.CERT_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+    process.env.WHATSAPP_QR_ENABLED = "1"; // QR desligado no MVP; aqui testamos o fluxo quando religado
     const url = await fake.start();
     Object.assign(process.env, { WHATSAPP_API_URL: url, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: "verifica-0123456789" });
     setQrDriver(fakeDriver);
@@ -96,6 +97,9 @@ describe("2.0-F8/F9 — vários números e extras do Chat", () => {
   });
 
   it("número por QR exige aceitar os riscos e nasce conectando", async () => {
+    delete process.env.WHATSAPP_QR_ENABLED;
+    await expect(addQrNumber(A.ctx, { label: "QR", riskAck: true })).rejects.toThrow(/QR-Code está desativada/);
+    process.env.WHATSAPP_QR_ENABLED = "1";
     await expect(addQrNumber(A.ctx, { label: "QR", riskAck: false })).rejects.toBeInstanceOf(ValidationError);
     const r = await addQrNumber(A.ctx, { label: "QR", riskAck: true });
     const n = (await listNumbers(A.ctx)).find((x) => x.id === r.id)!;
@@ -137,7 +141,7 @@ describe("2.0-F8/F9 — vários números e extras do Chat", () => {
     expect(r).toMatchObject({ picked: 1, sent: 1, failed: 0 });
     expect(sentTo(P1).length).toBe(before + 1);
     expect((await runScheduledMessages(new Date(at.getTime() + 5000))).picked).toBe(0); // não reenvia
-    const msg = await db.whatsappMessage.findFirstOrThrow({ where: { conversationId: c1, body: "Lembrete da audiência" } });
+    const msg = await db.whatsappMessage.findFirstOrThrow({ where: { conversationId: c1, body: { endsWith: "*\nLembrete da audiência" } } });
     expect(msg.authorId).toBe(ana.user.id);
     expect(msg.automatic).toBe(false);
     const rows = await listScheduled(A.ctx, c1);
@@ -200,7 +204,7 @@ describe("2.0-F8/F9 — vários números e extras do Chat", () => {
     expect(rep.byDay.length).toBeGreaterThan(0);
 
     const one = await exportConversationCsv(ana.ctx, c1);
-    expect(one.csv.startsWith("﻿data_hora;numero")).toBe(true);
+    expect(one.csv.startsWith("\uFEFFData;Hora;Número;Contato;Quem;Mensagem")).toBe(true);
     expect(one.csv).toContain("Olá pelo principal");
     expect(one.count).toBeGreaterThan(3);
     await expect(exportAllCsv(ana.ctx, range)).rejects.toBeInstanceOf(ForbiddenError);

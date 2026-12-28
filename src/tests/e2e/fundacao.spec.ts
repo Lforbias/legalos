@@ -21,7 +21,7 @@ test("cadastro → escritório → dashboard com dados reais → convite → ace
   // visitante na raiz vê a página pública (sem dados do sistema) e entra pelo botão; rota protegida vai ao login
   await page.goto("/");
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("heading", { name: /O escritório inteiro/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "O sistema operacional do escritório de advocacia" })).toBeVisible();
   await page.goto("/inicio");
   await expect(page.getByRole("heading", { name: /Advocacia com atenção/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Áreas de atuação" })).toBeVisible();
@@ -38,7 +38,7 @@ test("cadastro → escritório → dashboard com dados reais → convite → ace
   await completeWelcomeOnboarding(page, `Escritório ${id}`);
 
   // dashboard conectado ao banco
-  await expect(page.getByRole("heading", { name: /Bom dia, Talita/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /(Bom dia|Boa tarde|Boa noite), Talita/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: "O que precisa da sua atenção" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Financeiro do escritório" })).toBeVisible();
   // todos os módulos do menu estão implementados: Relatórios abre a tela real
@@ -70,8 +70,8 @@ test("cadastro → escritório → dashboard com dados reais → convite → ace
   await guest.getByLabel("Nome completo").fill("Advogado Convidado");
   await guest.getByLabel("Senha", { exact: true }).fill(password);
   await guest.getByRole("button", { name: "Criar conta" }).click();
-  await expect(guest).toHaveURL(/\/dashboard(?:\?|$)/);
-  await expect(guest.getByRole("heading", { name: /Bom dia, Advogado/ })).toBeVisible();
+  await expect(guest).toHaveURL(/\/escritorio\?visao=escritorio/);
+  await expect(guest.getByRole("heading", { name: /(Bom dia|Boa tarde|Boa noite), Advogado/ })).toBeVisible();
   // convidado entra como membro do escritório existente: não passa pelo Welcome nem cria outro escritório
   const db = new Client({ connectionString: testDatabaseUrl() });
   await db.connect();
@@ -91,7 +91,7 @@ test("cadastro → escritório → dashboard com dados reais → convite → ace
 
   // permissões: advogado não vê auditoria nem gestão de equipe
   await guest.goto("/configuracoes/auditoria");
-  await expect(guest.getByText("Acesso negado")).toBeVisible();
+  await expect(guest.getByText("Você não tem acesso a esta área")).toBeVisible();
   await guest.goto("/configuracoes/equipe");
   await expect(guest.getByRole("button", { name: "Convidar usuário" })).toHaveCount(0);
 
@@ -103,7 +103,7 @@ test("cadastro → escritório → dashboard com dados reais → convite → ace
   await page.goto("/configuracoes/equipe");
   await expect(page.getByText("Advogado Convidado")).toBeVisible();
   await page.goto("/configuracoes/auditoria");
-  await expect(page.getByText("invitation.accept")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Aceitou um convite" })).toBeVisible();
 
   // logout invalida a sessão
   await guestCtx.close();
@@ -131,7 +131,7 @@ test("escritórios são isolados: um usuário não enxerga a equipe de outro esc
   for (const [p, label] of [[a, "A"], [b, "B"]] as const) {
     await register(p, `Dono ${label}${id}`, `dono-${label.toLowerCase()}-${id}@example.test`);
     await completeWelcomeOnboarding(p, `Banca ${label} ${id}`);
-    await expect(p.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await expect(p.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   }
   await a.goto("/configuracoes/equipe");
   await expect(a.getByText(`Dono A${id}`)).toBeVisible();

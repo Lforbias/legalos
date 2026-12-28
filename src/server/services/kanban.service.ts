@@ -6,6 +6,7 @@ import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { assertActiveMember, assertCaseVisible, caseVisibility } from "./case.service";
 import { userNames } from "./members";
+import { emitDomainEvent } from "./webhook-dispatch.service";
 
 /**
  * 2.0-F3 — quadros Kanban de gestão. Livres por escritório: o escritório cria quadros e colunas.
@@ -222,6 +223,7 @@ export async function moveCard(ctx: TenantContext, id: string, columnId: string)
     await tx.kanbanCard.update({ where: { id }, data: { columnId: col.id, position: await nextPosition(col.id), closedAt: col.isDone ? new Date() : null } });
     await event(tx, ctx, id, "moved", `Movido de "${cur.column.name}" para "${col.name}"`);
   });
+  emitDomainEvent({ organizationId: ctx.organizationId, type: "kanban.card.moved", actorUserId: ctx.userId, resource: { type: "kanban_card", id }, data: { boardId: cur.boardId, fromColumnId: cur.columnId, toColumnId: col.id, done: col.isDone } });
 }
 
 export async function deleteCard(ctx: TenantContext, id: string) {

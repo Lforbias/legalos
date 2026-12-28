@@ -2,6 +2,7 @@
 
 import { X } from "lucide-react";
 import * as React from "react";
+import { ModalDialog } from "@/components/ui/modal-dialog";
 import { cn } from "@/lib/utils";
 import { avatarColor, initials } from "./constants";
 
@@ -21,22 +22,11 @@ export function PersonAvatar({ id, name, size = 32, className }: { id: string | 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   const ref = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>("input, textarea, select, button:not([data-close])");
-    first?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      prev?.focus?.();
-    };
-  }, [onClose]);
+    ref.current?.querySelector<HTMLElement>("input, textarea, select, button:not([data-close])")?.focus();
+  }, []);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
-      <button type="button" aria-label="Fechar" className="absolute inset-0 cursor-default bg-black/55" onClick={onClose} />
-      <div ref={ref} className={cn("lo-pop relative max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-border bg-surface p-5 shadow-xl sm:rounded-2xl", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
+    <ModalDialog label={title} onClose={onClose} className={cn("lo-pop m-0 mt-auto max-h-[92dvh] w-full max-w-none overflow-y-auto rounded-t-2xl border border-border bg-surface p-0 text-left text-fg shadow-xl backdrop:bg-black/55 sm:m-auto sm:rounded-2xl", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
+      <div ref={ref} className="p-5">
         <div className="mb-4 flex items-start justify-between gap-3">
           <h2 className="text-base font-semibold">{title}</h2>
           <button type="button" data-close onClick={onClose} aria-label="Fechar" className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-fg">
@@ -45,7 +35,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
         </div>
         {children}
       </div>
-    </div>
+    </ModalDialog>
   );
 }
 

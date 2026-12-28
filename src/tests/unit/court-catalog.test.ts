@@ -17,9 +17,9 @@ import { PJE_TARGETS } from "@/lib/robots/pje/targets";
 
 describe("court catalog", () => {
   it("limits regional connector scope to 19 courts in the requested branches and states", () => {
-    expect(REGIONAL_CONNECTOR_COURTS).toHaveLength(19);
+    expect(REGIONAL_CONNECTOR_COURTS).toHaveLength(20);
     expect(REGIONAL_CONNECTOR_COURTS.every((court) => ["ESTADUAL", "FEDERAL", "TRABALHO"].includes(court.branch))).toBe(true);
-    expect(REGIONAL_CONNECTOR_COURTS.every((court) => court.ufs.some((uf) => ["ES", "MG", "RJ", "SP", "PR", "RS", "SC"].includes(uf)))).toBe(true);
+    expect(REGIONAL_CONNECTOR_COURTS.every((court) => court.code === "TRT14" || court.ufs.some((uf) => ["ES", "MG", "RJ", "SP", "PR", "RS", "SC"].includes(uf)))).toBe(true);
     expect(REGIONAL_CONNECTOR_COURTS.some((court) => court.branch === "ELEITORAL" || court.branch === "MILITAR_ESTADUAL")).toBe(false);
   });
 

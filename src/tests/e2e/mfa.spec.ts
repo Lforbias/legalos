@@ -14,7 +14,7 @@ test("2FA: ativar na conta, login pede o código, código errado falha, recupera
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca mfa ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   const res = await page.goto("/conta");
   expect(res?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
@@ -40,5 +40,7 @@ test("2FA: ativar na conta, login pede o código, código errado falha, recupera
   await expect(page.getByText("Código inválido.")).toBeVisible();
   await page.getByLabel("Código").fill(codes[0]!);
   await page.getByRole("button", { name: "Verificar" }).click();
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  // Login comum cai no Lobby (Meu Escritório).
+  await expect(page).toHaveURL(/\/escritorio$/);
+  await expect(page.getByRole("navigation", { name: "Navegação Evolution" })).toBeVisible();
 });

@@ -71,7 +71,7 @@ const ESTADUAIS: CourtEntry[] = [
   { code: "TJBA", name: "Tribunal de Justiça da Bahia", branch: "ESTADUAL", ufs: ["BA"], degrees: ["1", "2"], portalUrl: "https://www.tjba.jus.br", engine: "PJE", engineSource: "Portal público do TJBA", integrationStatus: "CATALOG_ONLY", verifiedAt: "2026-11", verifiedSource: "CNJ / portal público" },
   { code: "TJCE", name: "Tribunal de Justiça do Ceará", branch: "ESTADUAL", ufs: ["CE"], degrees: ["1", "2"], portalUrl: "https://www.tjce.jus.br", engine: "PJE", engineSource: "Portal público do TJCE", integrationStatus: "CATALOG_ONLY", verifiedAt: "2026-11", verifiedSource: "CNJ / portal público" },
   { code: "TJDFT", name: "Tribunal de Justiça do Distrito Federal e dos Territórios", branch: "ESTADUAL", ufs: ["DF"], degrees: ["1", "2"], portalUrl: "https://www.tjdft.jus.br", engine: "PJE", engineSource: "Portal público do TJDFT", integrationStatus: "CATALOG_ONLY", verifiedAt: "2026-11", verifiedSource: "CNJ / portal público" },
-  { code: "TJES", name: "Tribunal de Justiça do Espírito Santo", branch: "ESTADUAL", ufs: ["ES"], degrees: ["1", "2"], portalUrl: "https://www.tjes.jus.br", engine: "PJE", engineSource: "Portal público do TJES", integrationStatus: "CATALOG_ONLY", verifiedAt: "2026-11", verifiedSource: "CNJ / portal público" },
+  { code: "TJES", name: "Tribunal de Justiça do Espírito Santo", branch: "ESTADUAL", ufs: ["ES"], degrees: ["1", "2"], portalUrl: "https://www.tjes.jus.br", engine: "PJE", engineSource: "Portal público do TJES", integrationStatus: "ADAPTER_WIP", verifiedAt: "2026-11", verifiedSource: "CNJ / portal público" },
   { code: "TJGO", name: "Tribunal de Justiça de Goiás", branch: "ESTADUAL", ufs: ["GO"], degrees: ["1", "2"], portalUrl: "https://www.tjgo.jus.br", engine: "PJE", engineSource: "Portal público do TJGO", integrationStatus: "CATALOG_ONLY", verifiedAt: "2026-11", verifiedSource: "CNJ / portal público" },
   { code: "TJMA", name: "Tribunal de Justiça do Maranhão", branch: "ESTADUAL", ufs: ["MA"], degrees: ["1", "2"], portalUrl: "https://www.tjma.jus.br", engine: "PJE", engineSource: "Portal público do TJMA", integrationStatus: "CATALOG_ONLY", verifiedAt: "2026-11", verifiedSource: "CNJ / portal público" },
   { code: "TJMT", name: "Tribunal de Justiça de Mato Grosso", branch: "ESTADUAL", ufs: ["MT"], degrees: ["1", "2"], portalUrl: "https://www.tjmt.jus.br", engine: "PJE", engineSource: "Portal público do TJMT", integrationStatus: "CATALOG_ONLY", verifiedAt: "2026-11", verifiedSource: "CNJ / portal público" },
@@ -123,7 +123,8 @@ const TRABALHO: CourtEntry[] = Array.from({ length: 24 }, (_, i) => {
     portalUrl: `https://www.trt${n}.jus.br`,
     engine: "PJE" as CourtEngine,
     engineSource: "PJe é o sistema padrão da Justiça do Trabalho",
-    integrationStatus: "CATALOG_ONLY" as IntegrationStatus,
+    // TRTs com destino do robô (lib/robots/pje/targets) já têm adaptador
+    integrationStatus: ([1, 2, 3, 4, 9, 12, 14, 15, 17].includes(n) ? "ADAPTER_WIP" : "CATALOG_ONLY") as IntegrationStatus,
     verifiedAt: "2026-11",
     verifiedSource: "CNJ / portal público",
   };
@@ -199,8 +200,10 @@ export const REFERENCE_INSTITUTIONS = COURT_CATALOG.filter((c) => c.branch === "
 /** Tribunais dentro do escopo de conectores solicitado: Sul/Sudeste, estadual/federal/trabalho. */
 export const CONNECTOR_SCOPE_UFS = ["ES", "MG", "RJ", "SP", "PR", "RS", "SC"] as const;
 export const CONNECTOR_SCOPE_BRANCHES: readonly CourtBranch[] = ["ESTADUAL", "FEDERAL", "TRABALHO"];
+/** Tribunais fora do Sul/Sudeste incluídos a pedido de escritórios do piloto (TRT14: Rondônia e Acre). */
+export const CONNECTOR_EXTRA_COURTS: readonly string[] = ["TRT14"];
 export const REGIONAL_CONNECTOR_COURTS = JURISDICTIONAL_COURTS.filter(
-  (court) => CONNECTOR_SCOPE_BRANCHES.includes(court.branch) && court.ufs.some((uf) => CONNECTOR_SCOPE_UFS.includes(uf as (typeof CONNECTOR_SCOPE_UFS)[number])),
+  (court) => CONNECTOR_EXTRA_COURTS.includes(court.code) || (CONNECTOR_SCOPE_BRANCHES.includes(court.branch) && court.ufs.some((uf) => CONNECTOR_SCOPE_UFS.includes(uf as (typeof CONNECTOR_SCOPE_UFS)[number]))),
 );
 
 export const getCourtByCode = (code: string) => COURT_CATALOG.find((c) => c.code === code) ?? null;

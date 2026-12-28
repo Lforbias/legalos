@@ -12,22 +12,25 @@ import { EVENT_KIND_LABEL } from "@/modules/agenda/schemas";
 import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL } from "@/modules/tasks/schemas";
 import { DEADLINE_STATUS_LABEL } from "@/modules/deadlines/schemas";
 import type { PanelData } from "@/server/services/chat-panel.service";
+import { useRouter } from "next/navigation";
+import { sendPixAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 type Serial<T> = T extends Date ? string : T extends (infer U)[] ? Serial<U>[] : T extends object ? { [K in keyof T]: Serial<T[K]> } : T;
 export type PanelView = Serial<PanelData>;
 
 const TABS = [
   { key: "contato", label: "Contato", Icon: UserRound },
-  { key: "processo", label: "Processo", Icon: Scale },
+  { key: "processo", label: "Processos", Icon: Scale },
   { key: "agenda", label: "Agenda", Icon: CalendarDays },
-  { key: "financeiro", label: "Financeiro", Icon: CircleDollarSign },
+  { key: "financeiro", label: "Cobrança", Icon: CircleDollarSign },
   { key: "historico", label: "Histórico", Icon: History },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
 const dt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 const day = (ymd: string) => ymd.split("-").reverse().join("/");
-const minutes = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} dia(s)`);
+const minutes = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} ${plural(Math.round(m / 1440), "dia", "dias")}`);
 const label = <T extends Record<string, string>>(map: T, k: string) => (map as Record<string, string>)[k] ?? k;
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -43,8 +46,44 @@ const Row = ({ k, v }: { k: string; v: React.ReactNode }) => (
 );
 const Empty = ({ children }: { children: React.ReactNode }) => <p className="text-sm text-muted">{children}</p>;
 
-export function SidePanel({ title, phone, data, meta, actions, controls, extras }: { title: string; phone: string; data: PanelView; meta: React.ReactNode; actions: React.ReactNode; controls?: React.ReactNode; extras?: React.ReactNode }) {
+/** Dois cliques: o primeiro pede confirmação, o segundo envia. Evita mandar cobrança ao cliente sem querer. */
+function SendPixButton({ chatId, entryId, amount }: { chatId: string; entryId: string; amount: string }) {
+  const router = useRouter();
+  const [confirm, setConfirm] = React.useState(false);
+  const [msg, setMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, start] = React.useTransition();
+  const send = () => start(async () => {
+    const r = await sendPixAction(chatId, entryId);
+    setConfirm(false);
+    if (!r.ok) setMsg({ ok: false, text: r.message ?? "Não foi possível enviar o Pix." });
+    else if (r.data?.status === "FAILED") setMsg({ ok: false, text: `O WhatsApp não entregou: ${r.data.error ?? "falha no envio"}.` });
+    else setMsg({ ok: true, text: r.data?.created ? "Pix gerado e enviado." : "Pix enviado." });
+    router.refresh();
+  });
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      {confirm ? (
+        <>
+          <button type="button" disabled={pending} onClick={send} className="rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-fg disabled:opacity-60">{pending ? "Enviando…" : `Confirmar envio de ${amount}`}</button>
+          <button type="button" disabled={pending} onClick={() => setConfirm(false)} className="rounded-md px-2 py-1 text-[11px] text-muted hover:text-fg">Cancelar</button>
+        </>
+      ) : (
+        <button type="button" onClick={() => { setMsg(null); setConfirm(true); }} className="rounded-md border border-border px-2 py-1 text-[11px] font-medium hover:bg-surface-2">Enviar Pix</button>
+      )}
+      {msg ? <span role={msg.ok ? "status" : "alert"} className={`w-full text-[11px] ${msg.ok ? "text-success" : "text-danger"}`}>{msg.text}</span> : null}
+    </div>
+  );
+}
+
+export function SidePanel({ chatId, title, phone, data, meta, actions, actionsSignal = 0, controls, extras }: { actionsSignal?: number; chatId?: string; title: string; phone: string; data: PanelView; meta: React.ReactNode; actions: React.ReactNode; controls?: React.ReactNode; extras?: React.ReactNode }) {
   const [tab, setTab] = React.useState<Tab>("contato");
+  // "Ações rápidas" começa fechada (não tampa o contato) e abre quando uma mensagem pede uma ação.
+  const [actionsOpen, setActionsOpen] = React.useState(false);
+  const [seenSignal, setSeenSignal] = React.useState(actionsSignal);
+  if (seenSignal !== actionsSignal) {
+    setSeenSignal(actionsSignal);
+    setActionsOpen(true);
+  }
   const d = data;
   const counts: Partial<Record<Tab, number>> = {
     agenda: d.agenda ? d.agenda.tasks.length + d.agenda.deadlines.length + d.agenda.events.length : undefined,
@@ -52,12 +91,12 @@ export function SidePanel({ title, phone, data, meta, actions, controls, extras 
   };
   return (
     <aside className="flex h-full min-h-0 w-full flex-col" data-testid="wa-side">
-      <div role="tablist" aria-label="Informações da conversa" className="flex overflow-x-auto border-b border-border">
+      <div role="tablist" aria-label="Informações da conversa" className="flex flex-wrap border-b border-border">
         {TABS.map((t) => (
-          <button key={t.key} role="tab" type="button" title={t.label} aria-label={t.label} aria-selected={tab === t.key} data-testid={`side-tab-${t.key}`} onClick={() => setTab(t.key)} className={`relative flex min-w-0 flex-1 items-center justify-center gap-1 px-2 py-3 text-xs font-medium transition-colors sm:text-sm ${tab === t.key ? "border-b-[3px] border-primary bg-surface text-primary-text" : "border-b-[3px] border-transparent text-muted hover:bg-surface-2 hover:text-fg"}`}>
+          <button key={t.key} role="tab" type="button" title={t.label} aria-label={t.label} aria-selected={tab === t.key} data-testid={`side-tab-${t.key}`} onClick={() => setTab(t.key)} className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-2 text-[11px] font-medium transition-colors ${tab === t.key ? "border-b-[3px] border-primary bg-surface text-primary-text" : "border-b-[3px] border-transparent text-muted hover:bg-surface-2 hover:text-fg"}`}>
             <t.Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden truncate sm:inline xl:hidden 2xl:inline">{t.label}</span>
-            {counts[t.key] ? <span className="rounded-full bg-danger px-1.5 text-[10px] text-white" data-testid={`side-count-${t.key}`}>{counts[t.key]}</span> : null}
+            <span className="whitespace-nowrap">{t.label}</span>
+            {counts[t.key] ? <span className="absolute right-0.5 top-0.5 rounded-full bg-primary px-1.5 text-[10px] text-primary-fg" data-testid={`side-count-${t.key}`}>{counts[t.key]}</span> : null}
           </button>
         ))}
       </div>
@@ -114,24 +153,27 @@ export function SidePanel({ title, phone, data, meta, actions, controls, extras 
         ) : null}
 
         {tab === "processo" ? (
-          <Section title="Processo vinculado">
-            {d.caseInfo ? (
-              <div className="space-y-1" data-testid="side-case">
-                <Link href={`/processos/${d.caseInfo.id}`} className="text-sm font-medium underline">{d.caseInfo.number ?? d.caseInfo.title}</Link>
-                {d.caseInfo.number ? <div className="text-xs">{d.caseInfo.title}</div> : null}
-                <Row k="Situação" v={label(CASE_STATUS_LABEL, d.caseInfo.status)} />
-                {d.caseInfo.area ? <Row k="Área" v={d.caseInfo.area} /> : null}
-                {d.caseInfo.court ? <Row k="Tribunal" v={d.caseInfo.court} /> : null}
-                {d.caseInfo.phase ? <Row k="Fase" v={d.caseInfo.phase} /> : null}
-                {d.caseInfo.claimValue ? <Row k="Valor da causa" v={formatMoneyBR(d.caseInfo.claimValue)} /> : null}
+          <Section title={(d.caseInfos?.length ?? (d.caseInfo ? 1 : 0)) > 1 ? `${d.caseInfos.length} processos do cliente` : "Processos do cliente"}>
+            {(d.caseInfos?.length ? d.caseInfos : d.caseInfo ? [d.caseInfo] : []).length ? (d.caseInfos?.length ? d.caseInfos : [d.caseInfo!]).map((item) => (
+              <div key={item.id} className="space-y-1 border-b border-border pb-3 last:border-0" data-testid="side-case">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link href={`/processos/${item.id}`} className="text-sm font-medium underline">{item.number ?? item.title}</Link>
+                  <Badge tone={item.conversationLinked ? "success" : "neutral"}>{item.conversationLinked ? "Vinculado ao chat" : "Outro processo do cliente"}</Badge>
+                </div>
+                {item.number ? <div className="text-xs">{item.title}</div> : null}
+                <Row k="Situação" v={label(CASE_STATUS_LABEL, item.status)} />
+                {item.area ? <Row k="Área" v={item.area} /> : null}
+                {item.court ? <Row k="Tribunal" v={item.court} /> : null}
+                {item.phase ? <Row k="Fase" v={item.phase} /> : null}
+                {item.claimValue ? <Row k="Valor da causa" v={formatMoneyBR(item.claimValue)} /> : null}
                 <div className="pt-2 text-xs font-medium">Últimos andamentos</div>
-                {d.caseInfo.recent.length === 0 ? <Empty>Sem andamentos registrados.</Empty> : (
+                {item.recent.length === 0 ? <Empty>Sem andamentos registrados.</Empty> : (
                   <ul className="space-y-1">
-                    {d.caseInfo.recent.map((e) => <li key={e.id} className="text-xs"><span className="text-muted">{dt(e.at)}</span> — {e.title}</li>)}
+                    {item.recent.map((e) => <li key={e.id} className="text-xs"><span className="text-muted">{dt(e.at)}</span> — {e.title}</li>)}
                   </ul>
                 )}
               </div>
-            ) : <Empty>Nenhum processo vinculado (ou você não tem acesso). Use “Vincular processo” em Ações rápidas.</Empty>}
+            )) : <Empty>Nenhum processo vinculado (ou você não tem acesso). Use “Vincular processo” em Ações rápidas.</Empty>}
           </Section>
         ) : null}
 
@@ -178,11 +220,12 @@ export function SidePanel({ title, phone, data, meta, actions, controls, extras 
                       <li key={e.id} className="text-xs" data-testid="side-entry">
                         <Link href={`/financeiro/lancamentos/${e.id}`} className="font-medium underline">{e.description}{e.installment ? ` · ${e.installment}` : ""}</Link>
                         <div className={e.overdue ? "text-danger" : "text-muted"}>{formatMoneyBR(e.remaining)} · {e.overdue ? "venceu " : "vence "}{day(e.due)}</div>
+                        {chatId && d.finance!.canSendPix ? <SendPixButton chatId={chatId} entryId={e.id} amount={formatMoneyBR(e.remaining)} /> : null}
                       </li>
                     ))}
                   </ul>
                 )}
-                <p className="pt-2 text-[11px] text-muted">Para cobrar pelo WhatsApp, abra o lançamento e use “Cobrar pelo WhatsApp”.</p>
+                <p className="pt-2 text-[11px] text-muted">{d.finance.canSendPix ? "“Enviar Pix” manda o QR Code e o Pix Copia e Cola nesta conversa (usa o Pix em aberto ou gera um novo com o prazo do painel)." : "Para cobrar pelo WhatsApp, abra o lançamento e use “Cobrar pelo WhatsApp”."}</p>
               </div>
             ) : <Empty>Vincule um cliente (e ter permissão do Financeiro) para ver os valores a receber.</Empty>}
           </Section>
@@ -199,7 +242,7 @@ export function SidePanel({ title, phone, data, meta, actions, controls, extras 
         ) : null}
       </div>
 
-      <details open className="border-t border-border" data-testid="side-actions">
+      <details open={actionsOpen} onToggle={(e) => setActionsOpen(e.currentTarget.open)} className="max-h-[55%] shrink-0 overflow-y-auto border-t border-border" data-testid="side-actions">
         <summary className="cursor-pointer px-3 py-2 text-xs font-bold uppercase tracking-[0.08em] text-primary-text sm:text-sm">Ações rápidas</summary>
         {actions}
       </details>

@@ -18,3 +18,9 @@ export function formatMoneyBR(value: string | number | { toString(): string } | 
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   return `R$ ${grouped},${frac.padEnd(2, "0").slice(0, 2)}`;
 }
+
+/** Texto de campo em reais no padrão "31.200,00". O que não for um valor válido volta como foi digitado. */
+export function formatMoneyInput(input: string): string {
+  const parsed = parseMoneyBR(input);
+  return parsed === null ? input : formatMoneyBR(parsed).replace("R$ ", "");
+}

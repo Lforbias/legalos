@@ -7,6 +7,7 @@ import { sealBytes } from "@/lib/security/pfx";
 import { attachMessageToDocuments, caseOptions, conversationsOfCase, conversationsOfClient, conversationsOfLead, createDeadlineFromConversation, createEventFromConversation, createLeadFromConversation, createTaskFromConversation, linkCase } from "@/server/services/chat-links.service";
 import { convertLead } from "@/server/services/crm.service";
 import { listDocuments } from "@/server/services/document.service";
+import { openConversation } from "@/server/services/whatsapp.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 
 const saved = { ...process.env };
@@ -127,6 +128,44 @@ describe("LegalOS Chat ↔ resto do sistema", () => {
     await expect(attachMessageToDocuments(B.ctx, imgMsgId, "case")).rejects.toBeInstanceOf(NotFoundError);
     const lidFile = await db.whatsappMessage.create({ data: { organizationId: A.org.id, conversationId: convLid, direction: "IN", type: "document", status: "RECEIVED", mediaKey: (await db.whatsappMessage.findUniqueOrThrow({ where: { id: imgMsgId } })).mediaKey, mediaMime: "application/pdf", mediaName: "x.pdf", waMessageId: `w-${randomUUID()}` } });
     await expect(attachMessageToDocuments(A.ctx, lidFile.id, "case")).rejects.toBeInstanceOf(ConflictError); // conversa sem processo
+  });
+
+  it("arquiva áudio e vídeo do cliente uma vez só e marca a mensagem como arquivada", async () => {
+    const ogg = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(64, 3)]);
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(64, 1)]);
+    const audioKey = `${A.org.id}/${randomUUID()}`;
+    const videoKey = `${A.org.id}/${randomUUID()}`;
+    await putObject(audioKey, ogg);
+    await putObject(videoKey, mp4);
+    const at = new Date("2026-12-10T14:05:00Z");
+    const audio = await db.whatsappMessage.create({ data: { organizationId: A.org.id, conversationId: convA, direction: "IN", type: "audio", status: "RECEIVED", mediaKey: audioKey, mediaMime: "audio/ogg; codecs=opus", mediaSize: ogg.length, waMessageId: `w-${randomUUID()}`, createdAt: at } });
+    const video = await db.whatsappMessage.create({ data: { organizationId: A.org.id, conversationId: convA, direction: "IN", type: "video", status: "RECEIVED", mediaKey: videoKey, mediaMime: "video/mp4", mediaSize: mp4.length, waMessageId: `w-${randomUUID()}`, createdAt: at } });
+
+    const a1 = await attachMessageToDocuments(A.ctx, audio.id, "client");
+    expect(a1.already).toBe(false);
+    const doc = await db.document.findUniqueOrThrow({ where: { id: a1.id } });
+    expect(doc).toMatchObject({ clientId, mimeType: "audio/ogg" });
+    expect(doc.name).toMatch(/^whatsapp-audio-2026-12-10-\d\dh05\.ogg$/);
+    expect(doc.description).toContain("Recebido por WhatsApp");
+    // segundo clique não duplica
+    const a2 = await attachMessageToDocuments(A.ctx, audio.id, "client");
+    expect(a2).toEqual({ id: a1.id, already: true });
+    expect((await listDocuments(A.ctx, { clientId })).filter((d) => d.id === a1.id)).toHaveLength(1);
+
+    const v = await attachMessageToDocuments(A.ctx, video.id, "client");
+    expect((await db.document.findUniqueOrThrow({ where: { id: v.id } })).mimeType).toBe("video/mp4");
+
+    const page = await openConversation(A.ctx, convA);
+    const flags = Object.fromEntries(page.messages.map((m) => [m.id, m.archived]));
+    expect(flags[audio.id]).toBe(true);
+    expect(flags[video.id]).toBe(true);
+
+    // documento excluído: pode arquivar de novo
+    await db.document.update({ where: { id: a1.id }, data: { deletedAt: new Date() } });
+    expect((await openConversation(A.ctx, convA)).messages.find((m) => m.id === audio.id)!.archived).toBe(false);
+    const a3 = await attachMessageToDocuments(A.ctx, audio.id, "client");
+    expect(a3.already).toBe(false);
+    expect(a3.id).not.toBe(a1.id);
   });
 
   it("mostra as conversas na ficha do processo e do cliente, só com permissão", async () => {

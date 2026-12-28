@@ -4,10 +4,10 @@ import type { QrDriver, QrEvent, QrSession } from "./types";
  * Driver FALSO, só para testes (integração e E2E). Não fala com o WhatsApp. Ativado por `WHATSAPP_QR_FAKE=1` (o `check:prod` recusa isso em produção).
  * Controle: `fakeQr.sessions` guarda as sessões; `emit(accountId, evento)` injeta eventos como se viessem do WhatsApp.
  */
-type Sent = { chat: string; kind: "text" | "media"; body: string | null; filename?: string };
-type FakeState = { handlers: Map<string, (e: QrEvent) => void>; sent: Sent[]; sessions: number; autoOpen: boolean; failSend: string | null; counter: number };
+type Sent = { chat: string; kind: "text" | "media"; body: string | null; filename?: string; voice?: boolean; mime?: string };
+type FakeState = { handlers: Map<string, (e: QrEvent) => void>; sent: Sent[]; sessions: number; autoOpen: boolean; failSend: string | null; counter: number; /** Imita o `emitOwnEvents`: o envio volta como evento antes de o envio retornar. */ echo: null | "message" | "history"; /** O envio só retorna depois que isto resolver (envio travado). */ hang: Promise<void> | null };
 const g = globalThis as unknown as { __fakeQr?: FakeState };
-const initial: FakeState = { handlers: new Map(), sent: [], sessions: 0, autoOpen: false, failSend: null, counter: 0 };
+const initial: FakeState = { handlers: new Map(), sent: [], sessions: 0, autoOpen: false, failSend: null, counter: 0, echo: null, hang: null };
 const st: FakeState = (g.__fakeQr ??= initial);
 
 export const fakeQr = {
@@ -21,6 +21,8 @@ export const fakeQr = {
     st.sessions = 0;
     st.failSend = null;
     st.autoOpen = false;
+    st.echo = null;
+    st.hang = null;
   },
 };
 
@@ -46,14 +48,20 @@ export const fakeDriver: QrDriver = {
         }
       }
     }, 10);
-    const send = async (chat: string, body: string | null, kind: "text" | "media", filename?: string) => {
+    const send = async (chat: string, body: string | null, kind: "text" | "media", filename?: string, extra: { voice?: boolean; mime?: string } = {}) => {
       if (st.failSend) throw new Error(st.failSend);
-      st.sent.push({ chat, kind, body, filename });
-      return `FAKE${++st.counter}`;
+      st.sent.push({ chat, kind, body, filename, ...extra });
+      const id = `FAKE${++st.counter}`;
+      if (st.echo) {
+        const msg = { id, chat, fromMe: true, name: null, text: body, timestamp: new Date(), media: null };
+        onEvent(st.echo === "message" ? { type: "message", msg } : { type: "history", messages: [msg] });
+      }
+      if (st.hang) await st.hang;
+      return id;
     };
     const session: QrSession = {
       sendText: (chat, body) => send(chat, body, "text"),
-      sendMedia: (chat, m) => send(chat, m.caption, "media", m.filename),
+      sendMedia: (chat, m) => send(chat, m.caption, "media", m.filename, { voice: m.voice, mime: m.mime }),
       async logout() {
         closed = true;
         await kv.clear();

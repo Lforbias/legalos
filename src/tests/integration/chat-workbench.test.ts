@@ -22,7 +22,8 @@ describe("Chat workbench — tenant boundaries, review and delivery",()=>{
   const acc=await db.whatsappAccount.create({data:{organizationId:a.org.id,label:"Número teste",provider:"META",phoneNumberId:"998877",wabaId:"998866",tokenEnc:sealBytes(Buffer.from(WA_TOKEN),Buffer.alloc(32,7)),enabled:true}});accountId=acc.id;
   const c=await db.whatsappConversation.create({data:{organizationId:a.org.id,accountId,waId:"5571999991111",lastInboundAt:new Date()}});id=c.id;
  });
- afterAll(async()=>{__setAiProviderForTests(undefined);await fake.stop();process.env={...saved};});
+ // Outros testes contam linhas de todo o banco: tira o número e as conversas criados aqui.
+ afterAll(async()=>{await db.whatsappAccount.deleteMany({where:{organizationId:{in:[a.org.id,b.org.id]}}});__setAiProviderForTests(undefined);await fake.stop();process.env={...saved};});
  it("isolates shared resources, checks management and updates only the same office",async()=>{
   await saveChatResource(a.ctx,{kind:"KNOWLEDGE",name:"Atendimento inicial",payload:{body:"Confirme com a equipe os documentos necessários para cada caso."}});
   await saveChatResource(a.ctx,{kind:"VIEW",name:"Minhas",payload:{f:"mine"}});
@@ -51,7 +52,7 @@ describe("Chat workbench — tenant boundaries, review and delivery",()=>{
   expect(await chatPresence(a.ctx,id,false)).toHaveLength(0);
  });
  it("requires AI switch, masks identifiers, uses approved Chat knowledge and keeps suggestions unsent",async()=>{
-  await expect(assistChat(a.ctx,{conversationId:id,mode:"reply"})).rejects.toThrow("desligado");
+  await expect(assistChat(a.ctx,{conversationId:id,mode:"reply"})).rejects.toThrow("desligadas");
   await setChatAssistEnabled(a.ctx,true);await db.organization.update({where:{id:a.org.id},data:{aiEnabled:true}});
   await db.whatsappMessage.create({data:{organizationId:a.org.id,conversationId:id,direction:"IN",type:"text",status:"RECEIVED",body:"Meu e-mail é teste@cliente.test e meu CPF é 123.456.789-09"}});
   let sent="";

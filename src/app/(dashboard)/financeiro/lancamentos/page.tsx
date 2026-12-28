@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
-import { ExportLinks } from "@/modules/export/export-links";
+import { ExportLinks, exportQuery } from "@/modules/export/export-links";
 import { PageHeader } from "@/components/layout/page-header";
+import { MobileFilters } from "@/components/layout/mobile-filters";
+import { PageActionsMenu } from "@/components/layout/page-actions-menu";
 import { Pagination } from "@/components/ui/pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants as bv } from "@/components/ui/button";
@@ -15,8 +17,12 @@ import { fromCents, toCents } from "@/lib/finance/money";
 import { FinanceNav } from "@/modules/finance/finance-nav";
 import { ENTRY_STATUS_LABEL, ENTRY_TYPE_LABEL } from "@/modules/finance/schemas";
 import { can } from "@/server/context";
-import { listCategories, listEntries } from "@/server/services/finance.service";
+import { listAccounts, listCategories, listEntries } from "@/server/services/finance.service";
+import { pixQuickChargeInfo } from "@/server/services/fee-pix-itau.service";
+import { QuickPixButton } from "@/modules/finance/pix-itau-ui";
+import { QuickSettleButton, QuickSettleProvider } from "@/modules/finance/quick-settle";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Lançamentos" };
 
@@ -28,20 +34,31 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const kind = sp.tipo === "receber" ? "RECEIVABLE" : sp.tipo === "pagar" ? "PAYABLE" : undefined;
   const status = sp.status ?? "aberto";
-  const [res, categories] = await Promise.all([
+  const canWrite = can(ctx, "finance:write");
+  const [res, categories, accounts] = await Promise.all([
     listEntries(ctx, { kind, status, q: sp.q, from: sp.de, to: sp.ate, clientId: sp.cliente, caseId: sp.processo, categoryId: sp.categoria, page: Number(sp.pagina) || 1 }),
     listCategories(ctx, { includeInactive: true }),
+    canWrite ? listAccounts(ctx) : [],
   ]);
   const today = todayYmd(ctx.timezone);
+  // em aberto/vencidos interessa o que falta; nos demais, o valor dos lançamentos
+  const open = status === "aberto" || status === "vencido";
+  const totals = open ? res.totals.remaining : res.totals.amount;
+  const diff = totals.difference.startsWith("-") ? `−${formatMoneyBR(totals.difference.slice(1))}` : formatMoneyBR(totals.difference);
+  const pix = await pixQuickChargeInfo(ctx, res.items);
   const pages = Math.max(1, Math.ceil(res.total / res.pageSize));
+  const filtered = status !== "aberto" || Boolean(sp.tipo || sp.q || sp.de || sp.ate || sp.cliente || sp.processo || sp.categoria);
   const params: Record<string, string> = {};
   for (const [k, v] of Object.entries(sp)) if (v && k !== "pagina") params[k] = v;
+  const filtersToExport = status === "todos" && !(sp.tipo || sp.q || sp.de || sp.ate || sp.cliente || sp.processo || sp.categoria) ? {} : { ...params, status };
+  const exportFilters = exportQuery(filtersToExport);
   return (
-    <div className="mx-auto max-w-6xl">
-      <PageHeader title="Lançamentos" actions={<div className="flex flex-wrap items-center gap-2"><ExportLinks kind="lancamentos" />{can(ctx, "finance:write") ? <Link href="/financeiro/lancamentos/novo" className={bv({})}><Plus className="h-4 w-4" aria-hidden /> Novo lançamento</Link> : null}</div>} />
-      <FinanceNav current="lancamentos" />
-      <form method="get" className="mb-4 grid gap-2 rounded-lg border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-6" aria-label="Filtros">
+    <div className="mx-auto max-w-7xl">
+      <PageHeader title="Lançamentos" actions={<div className="flex flex-wrap items-center gap-2"><span className="hidden sm:contents"><ExportLinks kind="lancamentos" count={res.total} filters={filtersToExport} /></span><span className="sm:hidden"><PageActionsMenu label="Exportar" items={[{ href: `/api/export?tipo=lancamentos${exportFilters}`, label: exportFilters ? "Excel (filtrado)" : "Exportar Excel", download: true }, { href: `/api/export?tipo=lancamentos&formato=csv${exportFilters}`, label: exportFilters ? "CSV (filtrado)" : "Exportar CSV", download: true }]} /></span>{can(ctx, "finance:write") ? <Link href="/financeiro/lancamentos/novo" className={bv({})}><Plus className="h-4 w-4" aria-hidden /> Novo lançamento</Link> : null}</div>} />
+      <FinanceNav current="lancamentos" tipo={sp.tipo} />
+      <form key={JSON.stringify(sp)} method="get" className="mb-4 grid gap-2 rounded-lg border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Filtros">
         <Input name="q" defaultValue={sp.q ?? ""} placeholder="Buscar descrição ou parte" aria-label="Buscar" className="lg:col-span-2" />
+        <MobileFilters activeCount={[sp.tipo, sp.status, sp.categoria, sp.de, sp.ate].filter(Boolean).length}>
         <Select name="tipo" defaultValue={sp.tipo ?? ""} aria-label="Tipo">
           <option value="">A receber e a pagar</option>
           <option value="receber">A receber</option>
@@ -58,19 +75,33 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
           <option value="">Todas as categorias</option>
           {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>
-        <div className="flex gap-2">
+        <div className="flex gap-2 lg:col-span-3">
           <Input type="date" name="de" defaultValue={sp.de ?? ""} aria-label="Vencimento de" />
           <Input type="date" name="ate" defaultValue={sp.ate ?? ""} aria-label="Vencimento até" />
         </div>
-        <div className="sm:col-span-2 lg:col-span-6"><Button type="submit" size="sm">Filtrar</Button></div>
+        </MobileFilters>
+        <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-4"><Button type="submit" size="sm" variant="secondary">Filtrar</Button>{filtered ? <Link href="/financeiro/lancamentos" className={bv({ variant: "ghost", size: "sm" })}>Limpar filtros</Link> : null}</div>
       </form>
 
+      <QuickSettleProvider>
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5 text-sm">
-          <span data-testid="entries-count">{res.total} lançamento(s)</span>
-          <span className="tabular-nums text-muted">Total {formatMoneyBR(res.totalAmount)} · Saldo em aberto {formatMoneyBR(res.totalRemaining)}</span>
+          <span data-testid="entries-count">{res.total} {plural(res.total, "lançamento", "lançamentos")}</span>
+          <span className="flex flex-wrap gap-x-4 tabular-nums text-muted" data-testid="entries-totals">
+            <span>{open ? "A receber" : "Receitas"} {formatMoneyBR(totals.receivable)}</span>
+            <span>{open ? "A pagar" : "Despesas"} <span className={totals.payable === "0.00" ? "" : "text-danger"}>{totals.payable === "0.00" ? "" : "−"}{formatMoneyBR(totals.payable)}</span></span>
+            <span>Diferença <span className={totals.difference.startsWith("-") ? "text-danger" : ""}>{diff}</span></span>
+          </span>
         </div>
-        {res.items.length === 0 ? <p className="p-8 text-center text-sm text-muted">Nenhum lançamento encontrado com estes filtros.</p> : null}
+        {res.items.length === 0 ? (
+          <div className="p-8 text-center text-sm text-muted">
+            <p>{status !== "aberto" ? "Nenhum lançamento encontrado com estes filtros." : sp.q?.trim() ? `Nada em aberto para “${sp.q.trim()}”.` : filtered ? "Nada em aberto com estes filtros." : "Nenhum lançamento em aberto."}</p>
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              {status === "aberto" ? <Link href={`/financeiro/lancamentos?${new URLSearchParams({ ...params, status: "todos" })}`} className={bv({ variant: "secondary", size: "sm" })}>Procurar também nos pagos</Link> : null}
+              {filtered ? <Link href="/financeiro/lancamentos" className={bv({ variant: "ghost", size: "sm" })}>Limpar filtros</Link> : null}
+            </div>
+          </div>
+        ) : null}
         <ul className="divide-y divide-border">
           {res.items.map((e) => {
             const due = e.dueDate.toISOString().slice(0, 10);
@@ -78,9 +109,9 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
             const remaining = fromCents((toCents(e.amount.toString()) ?? 0n) - (toCents(e.paidAmount.toString()) ?? 0n));
             return (
               <li key={e.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">
-                    <Link href={`/financeiro/lancamentos/${e.id}`} className="text-primary-text hover:underline">{e.description}</Link>{" "}
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-medium">
+                    <Link href={`/financeiro/lancamentos/${e.id}`} className={overdue ? "text-danger hover:underline" : "text-fg hover:underline"}>{e.description}</Link>{" "}
                     <Badge tone={e.status === "PAID" ? "success" : e.status === "CANCELED" ? "neutral" : overdue ? "danger" : e.status === "PARTIAL" ? "warning" : "info"}>
                       {overdue ? "Vencido" : ENTRY_STATUS_LABEL[e.status]}
                     </Badge>
@@ -92,16 +123,32 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
                     {e.caseTitle ? ` · ${e.caseTitle}` : ""}
                   </p>
                 </div>
-                <div className="text-right text-sm tabular-nums">
-                  <p>{formatMoneyBR(e.amount.toString())}</p>
-                  {e.status === "PARTIAL" ? <p className="text-xs text-muted">restam {formatMoneyBR(remaining)}</p> : null}
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  <div className="text-right text-sm tabular-nums">
+                    <p className={e.kind === "PAYABLE" ? "text-danger" : undefined}>{e.kind === "PAYABLE" ? "−" : ""}{formatMoneyBR(e.amount.toString())}</p>
+                    {e.status === "PARTIAL" ? <p className="text-xs text-muted">restam {formatMoneyBR(remaining)}</p> : null}
+                  </div>
+                  {canWrite && (e.status === "OPEN" || e.status === "PARTIAL") ? (
+                    <QuickSettleButton
+                      entryId={e.id}
+                      receivable={e.kind === "RECEIVABLE"}
+                      amount={remaining}
+                      accounts={accounts.map((a) => ({ id: a.id, name: a.name }))}
+                      accountId={accounts.some((a) => a.id === e.accountId) ? e.accountId! : accounts.length === 1 ? accounts[0]!.id : ""}
+                      canUndo={can(ctx, "finance:manage")}
+                      description={e.description}
+                    />
+                  ) : null}
+                  {canWrite && overdue && e.kind === "RECEIVABLE" ? <Link href={`/financeiro/lancamentos/${e.id}`} className={bv({ variant: "ghost", size: "sm" })}>Cobrar</Link> : null}
+                  {pix[e.id] ? <QuickPixButton entryId={e.id} openPix={pix[e.id]!.openPix} /> : null}
                 </div>
               </li>
             );
           })}
         </ul>
       </Card>
-      <Pagination basePath="/financeiro/lancamentos" params={params} page={res.page} pages={pages} total={res.total} />
+      </QuickSettleProvider>
+      <Pagination basePath="/financeiro/lancamentos" countShownAbove params={params} page={res.page} pages={pages} total={res.total} />
     </div>
   );
 }

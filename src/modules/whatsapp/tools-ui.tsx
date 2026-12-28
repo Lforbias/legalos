@@ -1,14 +1,19 @@
 "use client";
 import { parseCampaignContacts } from "@/lib/whatsapp/campaign-import";
 
+import Link from "next/link";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { deviceLabel, ipLabel } from "@/lib/devices";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import type { ActionState } from "@/lib/validation/common";
 import { useRun } from "@/modules/kanban/use-run";
 import { setExtrasSettingsAction } from "./extras-actions";
-import { campaignClientOptionsAction, approveCampaignAction, cancelCampaignAction, campaignReportAction, createCampaignAction, deleteChatStatusAction, deleteChecklistAction, deleteDialogAction, deleteIntentAction, deleteLibraryFileAction, forwardMessageAction, pauseCampaignAction, presetLabelsAction, saveChatStatusAction, saveChecklistAction, saveDialogAction, saveIntentAction, saveReportScheduleAction, saveSecurityAction, revokeOrgSessionAction, sendChecklistAction, sendLibraryFileAction, setChatStatusAction, setDialogActiveAction, setIntentActiveAction, testIntentsAction, transcribeAction } from "./tools-actions";
+import { campaignClientOptionsAction, approveCampaignAction, cancelCampaignAction, campaignReportAction, createCampaignAction, deleteChatStatusAction, deleteChecklistAction, deleteDialogAction, deleteIntentAction, deleteLibraryFileAction, forwardMessageAction, forwardToCoworkAction, pauseCampaignAction, presetLabelsAction, saveChatStatusAction, saveChecklistAction, saveDialogAction, saveIntentAction, saveReportScheduleAction, saveSecurityAction, revokeOrgSessionAction, sendChecklistAction, sendLibraryFileAction, setChatStatusAction, setDialogActiveAction, setIntentActiveAction, testIntentsAction, transcribeAction } from "./tools-actions";
+import { WHATSAPP_FILE_MAX_BYTES, WHATSAPP_FILE_TOO_BIG } from "@/modules/whatsapp/limits";
+import { plural } from "@/lib/format/plural";
 
 const Msg = ({ error, done }: { error: string | null; done: string | null }) => (error ? <Alert tone="error">{error}</Alert> : done ? <Alert tone="success">{done}</Alert> : null);
 const fmt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
@@ -29,11 +34,13 @@ export function ToolsAdminPanel({ d }: { d: ToolsAdminData }) {
   async function upload() {
     const f = fileRef.current?.files?.[0];
     if (!f) return;
+    if (f.size > WHATSAPP_FILE_MAX_BYTES) return setLib((l) => ({ ...l, msg: null, err: WHATSAPP_FILE_TOO_BIG }));
     setLib((l) => ({ ...l, busy: true, msg: null, err: null }));
     const fd = new FormData();
     fd.set("title", lib.title);
     fd.set("file", f);
-    const res = await fetch("/api/chat/library", { method: "POST", body: fd });
+    const res = await fetch("/api/chat/library", { method: "POST", body: fd }).catch(() => null);
+    if (!res) return setLib((l) => ({ ...l, busy: false, err: "Falha de conexão ao guardar o arquivo. Verifique a internet e tente de novo." }));
     const j = (await res.json().catch(() => ({}))) as { error?: string; fieldErrors?: Record<string, string[]> };
     if (!res.ok) setLib((l) => ({ ...l, busy: false, err: j.fieldErrors?.title?.[0] ?? j.error ?? "Não foi possível guardar o arquivo." }));
     else { setLib({ title: "", busy: false, msg: "Arquivo guardado.", err: null }); if (fileRef.current) fileRef.current.value = ""; window.location.reload(); }
@@ -214,7 +221,7 @@ export function IntentsPanel({ intents, labels, agents, queues }: { intents: Int
         <h4 className="font-semibold">Testar uma frase</h4>
         <Input aria-label="Frase de teste" placeholder="Ex.: qual a data da minha audiência?" value={test.text} onChange={(e) => setTest({ ...test, text: e.target.value })} />
         <Button size="sm" variant="secondary" disabled={!test.text.trim()} onClick={async () => { const r = await testIntentsAction(test.text); if (r.ok && r.data) setTest((t) => ({ ...t, rows: r.data!.rows })); }}>Ver pontuação (não executa nada)</Button>
-        {test.rows.length ? <ul className="text-xs">{test.rows.map((r, i) => <li key={i}>{r.name}: {r.score} ponto(s) — {r.score >= r.threshold ? <strong>acionaria</strong> : "não aciona"}{r.active ? "" : " (desligada)"}</li>)}</ul> : null}
+        {test.rows.length ? <ul className="text-xs">{test.rows.map((r, i) => <li key={i}>{r.name}: {r.score} {plural(r.score, "ponto", "pontos")} — {r.score >= r.threshold ? <strong>acionaria</strong> : "não aciona"}{r.active ? "" : " (desligada)"}</li>)}</ul> : null}
       </div>
     </div>
   );
@@ -286,7 +293,7 @@ export function CampaignsPanel({ campaigns, clients, templates, enabled, canAppr
             <Button size="sm" variant="secondary" disabled={loadingClients||!!matching} onClick={() => setSel(new Set([...sel, ...shown.map((c) => c.id)]))}>Marcar os exibidos</Button>
             <Button size="sm" variant="secondary" disabled={loadingClients||options.total>10000||!options.total} onClick={()=>{setMatching({q:f.q,total:options.total,clientTag,clientStatus});setSel(new Set());}}>Selecionar todos do filtro</Button>
             <Button size="sm" variant="secondary" onClick={() => {setSel(new Set());setMatching(null);}}>Limpar</Button>
-            <span className="text-xs text-muted">{matching?.total??sel.size} selecionado(s){matching?" — todos os clientes do filtro":""}</span>
+            <span className="text-xs text-muted">{matching?.total??sel.size} {plural(matching?.total??sel.size, "selecionado", "selecionados")}{matching?" — todos os clientes do filtro":""}</span>
           </div>
           <Button size="sm" loading={pending} disabled={!f.name.trim() || !f.text.trim() || (sel.size === 0&&!matching&&!imported.length)||!!importError||(!!imported.length&&!importConsent)||loadingClients||!!clientError||sel.size>10000} onClick={() => run(() => createCampaignAction({ name: f.name, text: f.text, templateId: f.templateId || null, clientIds: [...sel],allMatching:!!matching,query:matching?.q??"",clientTag:matching?.clientTag??"",clientStatus:matching?.clientStatus||undefined,scheduledAt:schedule?new Date(schedule).toISOString():null,imported,importConsent }), "Campanha criada como rascunho. Falta a aprovação.", () => { setF({ name: "", text: "", templateId: "", q: "" }); setSel(new Set());setMatching(null);setImportText("");setImportConsent(false);setSchedule(""); })}>Criar rascunho</Button>
         </div>
@@ -334,7 +341,7 @@ export function SecurityPanel({ s, sessions }: { s: { ipAllowlist: string[]; ipE
         <ul className="divide-y divide-border rounded-md border border-border">
           {sessions.map((x) => (
             <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
-              <span><strong>{x.userName}</strong> · IP {x.ipAddress ?? "—"} · último uso {fmt(x.lastSeenAt)}<br /><span className="text-muted">{(x.userAgent ?? "").slice(0, 90)}</span></span>
+              <span><strong>{x.userName}</strong> · {deviceLabel(x.userAgent)}<br /><span className="text-muted">{ipLabel(x.ipAddress)} · último uso {fmt(x.lastSeenAt)}</span></span>
               <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => revokeOrgSessionAction(x.id), "Sessão encerrada.")}>Encerrar</Button>
             </li>
           ))}
@@ -355,7 +362,15 @@ export type ConvToolsData = {
   library: { id: string; title: string }[];
   forwardable: { id: string; label: string }[]; // últimas mensagens desta conversa
   others: { id: string; name: string }[]; // outras conversas abertas
+  /** Encaminhar ao Cowork: conversas do Cowork onde a pessoa pode escrever e as últimas mensagens (inclusive mídia). */
+  cowork: { channels: { id: string; name: string }[]; messages: { id: string; label: string }[] } | null;
 };
+
+/** O envio pode voltar "ok" com a mensagem gravada como falha: a tela não pode confirmar que saiu. */
+function failedAsError<T>(r: ActionState<T>, notSent: string): ActionState<T> {
+  const failed = r.ok && (r.data as { status?: string } | undefined)?.status === "FAILED";
+  return failed ? { ...r, ok: false, message: `${notSent} Veja o balão com falha na conversa e confira a conexão do WhatsApp.` } : r;
+}
 
 export function ConversationTools({ d }: { d: ConvToolsData }) {
   const { run, pending, error, done } = useRun();
@@ -380,22 +395,23 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
         <section className="space-y-1">
           <h4 className="font-semibold uppercase tracking-wide text-primary-text">Enviar arquivo da biblioteca</h4>
           <Select aria-label="Arquivo da biblioteca" value={lib} onChange={(e) => setLib(e.target.value)}><option value="">Escolha…</option>{d.library.map((f) => <option key={f.id} value={f.id}>{f.title}</option>)}</Select>
-          <Button size="sm" loading={pending} disabled={!lib} onClick={() => run(() => sendLibraryFileAction(d.conversationId, lib), "Arquivo enviado.", () => setLib(""))}>Enviar</Button>
+          <Button size="sm" loading={pending} disabled={!lib} onClick={() => run(async () => failedAsError(await sendLibraryFileAction(d.conversationId, lib), "O arquivo não foi enviado."), "Arquivo enviado.", () => setLib(""))}>Enviar</Button>
         </section>
       ) : null}
       {d.canWrite && d.checklists.length ? (
         <section className="space-y-1">
           <h4 className="font-semibold uppercase tracking-wide text-primary-text">Enviar checklist</h4>
           <Select aria-label="Checklist" value={ck} onChange={(e) => setCk(e.target.value)}><option value="">Escolha…</option>{d.checklists.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</Select>
-          <Button size="sm" loading={pending} disabled={!ck} onClick={() => run(() => sendChecklistAction(d.conversationId, ck), "Checklist enviada.", () => setCk(""))}>Enviar</Button>
+          <Button size="sm" loading={pending} disabled={!ck} onClick={() => run(async () => failedAsError(await sendChecklistAction(d.conversationId, ck), "A checklist não foi enviada."), "Checklist enviada.", () => setCk(""))}>Enviar</Button>
         </section>
       ) : null}
+      {d.cowork && d.cowork.channels.length ? <ForwardToCowork conversationId={d.conversationId} data={d.cowork} /> : null}
       {d.canWrite && d.forwardable.length && d.others.length ? (
         <details className="space-y-1">
           <summary className="cursor-pointer font-semibold uppercase tracking-wide text-primary-text">Encaminhar mensagem a outros chats</summary>
           <Select aria-label="Mensagem a encaminhar" value={fm} onChange={(e) => setFm(e.target.value)}><option value="">Escolha a mensagem…</option>{d.forwardable.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select>
           <div className="max-h-32 space-y-1 overflow-y-auto rounded border border-border p-1.5">{d.others.map((o) => <label key={o.id} className="flex items-center gap-2"><input type="checkbox" checked={targets.has(o.id)} onChange={() => toggle(o.id)} />{o.name}</label>)}</div>
-          <Button size="sm" loading={pending} disabled={!fm || targets.size === 0} onClick={() => run(() => forwardMessageAction(fm, [...targets]), undefined, (r) => { const ok = r?.results.filter((x) => x.ok).length ?? 0; const bad = (r?.results.length ?? 0) - ok; setFwdMsg(`Encaminhada para ${ok} chat(s)${bad ? `; ${bad} falharam (janela de 24 h fechada ou outro motivo).` : "."}`); setTargets(new Set()); })}>Encaminhar ({targets.size})</Button>
+          <Button size="sm" loading={pending} disabled={!fm || targets.size === 0} onClick={() => run(() => forwardMessageAction(fm, [...targets]), undefined, (r) => { const ok = r?.results.filter((x) => x.ok).length ?? 0; const bad = (r?.results.length ?? 0) - ok; setFwdMsg(`Encaminhada para ${ok} ${plural(ok, "chat", "chats")}${bad ? `; ${bad} falharam (janela de 24 h fechada ou outro motivo).` : "."}`); setTargets(new Set()); })}>Encaminhar ({targets.size})</Button>
           {fwdMsg ? <p role="status">{fwdMsg}</p> : null}
           <p className="text-muted">Até 10 chats por vez. Respeita a janela de 24 h de cada conversa.</p>
         </details>
@@ -404,17 +420,63 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
   );
 }
 
+function ForwardToCowork({ conversationId, data }: { conversationId: string; data: NonNullable<ConvToolsData["cowork"]> }) {
+  const { run, pending, error } = useRun();
+  const [what, setWhat] = React.useState("");
+  const [to, setTo] = React.useState("");
+  const [comment, setComment] = React.useState("");
+  const [sent, setSent] = React.useState<{ href: string; attached: boolean; withMessage: boolean } | null>(null);
+  return (
+    <details className="space-y-1.5" data-testid="fwd-cowork">
+      <summary className="cursor-pointer font-semibold uppercase tracking-wide text-primary-text">Encaminhar ao Cowork</summary>
+      {error ? <Alert tone="error">{error}</Alert> : null}
+      <Select aria-label="O que encaminhar ao Cowork" value={what} onChange={(e) => { setWhat(e.target.value); setSent(null); }}>
+        <option value="">A conversa inteira</option>
+        {data.messages.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+      </Select>
+      <Select aria-label="Conversa do Cowork" value={to} onChange={(e) => { setTo(e.target.value); setSent(null); }}>
+        <option value="">Para qual conversa do Cowork…</option>
+        {data.channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </Select>
+      <Textarea aria-label="Comentário para o Cowork" rows={2} maxLength={2000} placeholder="Comentário (opcional): ex. @Luana, pode ver este caso?" value={comment} onChange={(e) => setComment(e.target.value)} />
+      <Button size="sm" loading={pending} disabled={!to} onClick={() => run(() => forwardToCoworkAction({ conversationId, messageId: what || null, channelId: to, comment }), undefined, (r) => {
+        if (!r) return;
+        setSent({ href: `/cowork?c=${r.channelId}&m=${r.messageId}`, attached: r.attached, withMessage: !!what });
+        setComment("");
+      })}>Encaminhar ao Cowork</Button>
+      {sent ? (
+        <p role="status" className="text-success">
+          {sent.withMessage ? (sent.attached ? "Mensagem e arquivo encaminhados." : "Mensagem encaminhada.") : "Conversa encaminhada."}{" "}
+          <Link href={sent.href} className="font-medium underline">Abrir no Cowork</Link>
+        </p>
+      ) : null}
+      <p className="text-muted">A conversa aparece como cartão: cada colega só a abre se tiver acesso ao WhatsApp.</p>
+    </details>
+  );
+}
+
 // ======================= áudio =======================
 export function TranscribeButton({ messageId, initial, enabled }: { messageId: string; initial: string | null; enabled: boolean }) {
   const [text, setText] = React.useState<string | null>(initial);
   const [err, setErr] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-  if (text) return <p className="mt-1 whitespace-pre-wrap rounded border border-border/60 bg-surface/60 p-1.5 text-xs" data-testid="audio-transcript"><span className="font-semibold">Transcrição:</span> {text}</p>;
+  const [open, setOpen] = React.useState(true);
+  if (text) {
+    return (
+      <div className="mt-1 border-t border-black/10 pt-1.5 dark:border-white/10" data-testid="audio-transcript">
+        <button type="button" className="mb-0.5 text-[11.5px] font-medium text-[var(--wa-link)] hover:underline" onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? "Ocultar transcrição" : "Ver transcrição"}</button>
+        {open ? <p className="whitespace-pre-wrap break-words text-[13.5px] leading-[18px]">{text}</p> : null}
+      </div>
+    );
+  }
   if (!enabled) return null;
   return (
-    <div className="mt-1">
-      <button type="button" disabled={busy} className="text-xs underline disabled:opacity-50" onClick={async () => { setBusy(true); setErr(null); const r = await transcribeAction(messageId); setBusy(false); if (r.ok && r.data) setText(r.data.text); else setErr(r.message ?? "Não foi possível transcrever."); }}>{busy ? "Transcrevendo…" : "Transcrever áudio"}</button>
-      {err ? <p className="text-xs text-danger">{err}</p> : null}
+    <div className="mt-0.5 pl-1">
+      <button type="button" disabled={busy} data-testid="audio-transcribe" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--wa-link)] hover:underline disabled:no-underline disabled:opacity-60" onClick={async () => { setBusy(true); setErr(null); const r = await transcribeAction(messageId); setBusy(false); if (r.ok && r.data) setText(r.data.text); else setErr(r.message ?? "Não foi possível transcrever."); }}>
+        {busy ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : null}
+        {busy ? "Transcrevendo…" : "Transcrever"}
+      </button>
+      {err ? <p role="alert" className="text-[11.5px] text-danger">{err}</p> : null}
     </div>
   );
 }

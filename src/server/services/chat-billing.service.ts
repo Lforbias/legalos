@@ -282,15 +282,16 @@ async function claim(organizationId: string, entryId: string, clientId: string |
 
 // ---------------- resposta do cliente ----------------
 
-/** O cliente respondeu "PARAR" a uma cobrança recente: registra, confirma e não cobra mais por aqui. Devolve true se tratou. */
-export async function handleBillingReply(organizationId: string, conversationId: string, waId: string, text: string | null): Promise<boolean> {
+/** O cliente respondeu "PARAR" a uma cobrança recente: registra, confirma e não cobra mais por aqui. Devolve true se tratou.
+ * `quiet`: mensagem atrasada, registra sem responder. */
+export async function handleBillingReply(organizationId: string, conversationId: string, waId: string, text: string | null, quiet = false): Promise<boolean> {
   try {
     if (!text || !STOP_WORDS.includes(norm(text))) return false;
     const recent = await db.whatsappBillingSend.findFirst({ where: { conversationId, organizationId, status: "SENT", createdAt: { gt: new Date(Date.now() - 14 * 24 * 3600_000) } }, select: { id: true } });
     if (!recent) return false;
     await db.whatsappBillingOptout.upsert({ where: { organizationId_waId: { organizationId, waId } }, create: { organizationId, waId, source: "REPLY" }, update: {} });
     await db.whatsappMessage.create({ data: { organizationId, conversationId, direction: "NOTE", type: "text", body: "O cliente pediu para não receber mais lembretes automáticos de cobrança. Registrado.", status: "NOTE" } });
-    await systemSendText(organizationId, conversationId, "Certo! Não enviaremos mais lembretes automáticos de cobrança por aqui. Se precisar de algo, é só chamar.").catch(() => undefined);
+    if (!quiet) await systemSendText(organizationId, conversationId, "Certo! Não enviaremos mais lembretes automáticos de cobrança por aqui. Se precisar de algo, é só chamar.").catch(() => undefined);
     return true;
   } catch (e) {
     logger.error("whatsapp.billing_reply_failed", { error: e instanceof Error ? e.message : String(e) });

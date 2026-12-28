@@ -1,6 +1,9 @@
 "use client";
 
+import { flash } from "@/components/ui/flash";
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { useRouter } from "next/navigation";
+import { moneyField } from "@/components/forms/money-field";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -22,6 +25,7 @@ export function LeadForm({ leadId, initial, members }: { leadId?: string; initia
       return createLeadAction(v);
     },
     onSuccess: (d) => {
+      flash("Oportunidade salva.");
       router.replace(`/crm/${d?.id ?? leadId}`);
       router.refresh();
     },
@@ -32,7 +36,7 @@ export function LeadForm({ leadId, initial, members }: { leadId?: string; initia
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Card>
         <CardBody className="grid gap-4 md:grid-cols-2">
-          <Field label="Nome" htmlFor="lead-name" error={err("name")}>
+          <Field label="Nome" htmlFor="lead-name" required error={err("name")}>
             <Input id="lead-name" aria-invalid={Boolean(err("name"))} {...form.register("name")} />
           </Field>
           <Field label="Tipo" htmlFor="lead-type" error={err("type")}>
@@ -54,7 +58,7 @@ export function LeadForm({ leadId, initial, members }: { leadId?: string; initia
             <Input id="lead-interest" {...form.register("interest")} />
           </Field>
           <Field label="Valor estimado (R$)" htmlFor="lead-value" error={err("estimatedValue")}>
-            <Input id="lead-value" inputMode="decimal" placeholder="0,00" {...form.register("estimatedValue")} />
+            <Input id="lead-value" inputMode="decimal" placeholder="0,00" {...moneyField(form.register("estimatedValue"))} />
           </Field>
           <Field label="Responsável" htmlFor="lead-owner" error={err("ownerId")} hint="Padrão: você.">
             <Select id="lead-owner" {...form.register("ownerId")}>
@@ -75,8 +79,8 @@ export function LeadForm({ leadId, initial, members }: { leadId?: string; initia
         </CardBody>
       </Card>
       <div className="flex gap-2">
-        <Button type="submit" loading={pending}>{leadId ? "Salvar alterações" : "Cadastrar lead"}</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button type="submit" loading={pending}>{leadId ? "Salvar alterações" : "Salvar oportunidade"}</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

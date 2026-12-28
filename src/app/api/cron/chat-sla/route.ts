@@ -20,5 +20,8 @@ export async function POST(req: Request) {
   if (!process.env.CRON_SECRET) return NextResponse.json({ error: "Agendamento não configurado." }, { status: 503 });
   if (!authorized(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   const r = await withJobRun("chat-sla", "CRON", () => runSlaCheck());
-  return NextResponse.json(r);
+  // Assistente no WhatsApp: retoma mensagens que ficaram sem resposta (ex.: servidor reiniciado no meio).
+  const { processPendingAgentMessages } = await import("@/server/services/whatsapp-agent.service");
+  const agent = await processPendingAgentMessages().catch(() => null);
+  return NextResponse.json({ ...(r as object), agent });
 }

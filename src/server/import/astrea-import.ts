@@ -20,11 +20,13 @@ import {
   mapTask,
   mapHistory,
   mapLinkedDocument,
+  isLawyerQualification,
   HISTORY_SKIPPED_TYPES,
   partyRoleFromQualification,
   type Row,
 } from "@/lib/import/astrea-map";
 import { parseNoticeText } from "@/lib/notices/parse";
+import { seedAstreaTeam, type TeamReport } from "@/server/import/astrea-team";
 import { audit } from "@/server/services/audit.service";
 
 export const SOURCE = "astrea";
@@ -38,6 +40,7 @@ export type ImportReport = {
   entidades: Partial<Record<ImportEntity, EntityReport>>;
   naoImportado: string[];
   usuariosSemVinculo: number;
+  equipe?: Pick<TeamReport, "contasCriadas" | "vinculosCriados" | "jaEramMembros">;
 };
 
 export type ImportOptions = {
@@ -49,6 +52,8 @@ export type ImportOptions = {
   timezone?: string;
   log?: (msg: string) => void;
   transaction?: Tx;
+  /** Cadastra no escritório a equipe ativa do Astrea (contas sem senha utilizável) antes de vincular os responsáveis. */
+  provisionTeam?: boolean;
 };
 
 const nfc = (s: string) => s.normalize("NFC");
@@ -101,6 +106,12 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
   const member = await client.membership.findFirst({ where: { organizationId, userId: importerUserId, status: "ACTIVE" }, select: { id: true } });
   if (!member) throw new Error("O usuário informado não é membro ativo do escritório.");
 
+  if (opts.provisionTeam && fs.readdirSync(dir).some((f) => nfc(f) === nfc("Usuário.csv"))) {
+    const importer = await client.user.findUnique({ where: { id: importerUserId }, select: { email: true } });
+    const team = await seedAstreaTeam({ organizationId, dir, ownerEmails: importer ? [importer.email] : [], dryRun, client });
+    report.equipe = { contasCriadas: team.contasCriadas, vinculosCriados: team.vinculosCriados, jaEramMembros: team.jaEramMembros };
+  }
+
   // ---- usuários do Astrea → membros do escritório (pelo e-mail de login) ----
   const members = await client.membership.findMany({ where: { organizationId, status: "ACTIVE" }, select: { userId: true, user: { select: { email: true } } } });
   const byEmail = new Map(members.map((m) => [m.user.email.toLowerCase(), m.userId]));
@@ -115,7 +126,9 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
   report.usuariosSemVinculo = unlinked;
   const who = (code: string) => userByCode.get(code) ?? importerUserId;
 
-  const qualificationType = new Map(readCsv(dir, "Qualificações").map((q) => [clean(q["Código"]), clean(q["Tipo"])]));
+  const qualifications = readCsv(dir, "Qualificações");
+  const qualificationType = new Map(qualifications.map((q) => [clean(q["Código"]), clean(q["Tipo"])]));
+  const lawyerQualifications = new Set(qualifications.filter((q) => isLawyerQualification(q["Nome"])).map((q) => clean(q["Código"])));
 
   const contactRows = readCsv(dir, "Contatos");
   const contactsByCode = new Map(contactRows.map((c) => [clean(c["Código"]), c]));
@@ -168,6 +181,10 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
         email: d.email,
         phone: d.phone,
         birthDate: d.birthDate ? dateOnly(d.birthDate) : null,
+        rg: d.rg,
+        maritalStatus: d.maritalStatus,
+        nationality: d.nationality,
+        profession: d.profession,
         tags: ["astrea"],
         notes,
         addressZip: d.addressZip,
@@ -227,17 +244,20 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
         const c = contactsByCode.get(code);
         if (!c || seenClients.has(code)) return;
         seenClients.add(code);
-        const role = partyRoleFromQualification(qualificationType.get(d.clientQualificationCodes[i] ?? ""));
-        parties.push({ organizationId, caseId: id, clientId: cid ?? null, role: role === "OTHER" || role === "THIRD_PARTY" ? "PLAINTIFF" : role, name: clean(c["Nome"]).slice(0, 200), isOurClient: true });
+        const qualification = d.clientQualificationCodes[i] ?? "";
+        const lawyer = lawyerQualifications.has(qualification);
+        const role = partyRoleFromQualification(qualificationType.get(qualification));
+        // No banco, parte ligada a um cadastro é sempre cliente nosso: advogado entra só pelo nome.
+        parties.push({ organizationId, caseId: id, clientId: lawyer ? null : (cid ?? null), role: lawyer ? role : role === "OTHER" || role === "THIRD_PARTY" ? "PLAINTIFF" : role, name: clean(c["Nome"]).slice(0, 200), isOurClient: !lawyer });
       });
       d.partyCodes.forEach((code, i) => {
         if (seenClients.has(code)) return;
         const c = contactsByCode.get(code);
         if (!c) return;
         seenClients.add(code);
-        const cid = clientMap.get(code);
         const role = partyRoleFromQualification(qualificationType.get(d.partyQualificationCodes[i] ?? ""));
-        parties.push({ organizationId, caseId: id, clientId: cid ?? null, role, name: clean(c["Nome"]).slice(0, 200), isOurClient: Boolean(cid) });
+        // Ter cadastro não faz da parte um cliente nosso (só a coluna "Clientes" diz isso), então não há vínculo.
+        parties.push({ organizationId, caseId: id, clientId: null, role, name: clean(c["Nome"]).slice(0, 200), isOurClient: false });
       });
       const respUser = who(d.responsibleCode);
       const memberSet = new Map<string, "RESPONSIBLE" | "COLLABORATOR">([[respUser, "RESPONSIBLE"]]);
@@ -346,6 +366,15 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
     const rows = readCsv(dir, "Tarefas");
     r.lidos = rows.length;
     const done = await loadMap(client, organizationId, "task");
+    // cliente da tarefa = cliente do processo, quando há um só marcado como "nosso cliente"
+    const clientOfCase = new Map<string, string>();
+    {
+      const byCase = new Map<string, Set<string>>();
+      for (const p of await client.caseParty.findMany({ where: { organizationId, clientId: { not: null }, isOurClient: true }, select: { caseId: true, clientId: true } })) {
+        byCase.set(p.caseId, (byCase.get(p.caseId) ?? new Set()).add(p.clientId!));
+      }
+      for (const [cid, ours] of byCase) if (ours.size === 1) clientOfCase.set(cid, [...ours][0]!);
+    }
     const data: Record<string, unknown>[] = [];
     const maps: { organizationId: string; source: string; entity: string; externalId: string; internalId: string }[] = [];
     for (const row of rows) {
@@ -375,6 +404,7 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
         dueDate: d.dueDate ? dateOnly(d.dueDate) : null,
         assigneeId: who(d.assigneeCode),
         caseId: caseId ?? null,
+        clientId: caseId ? (clientOfCase.get(caseId) ?? null) : null,
         createdById: importerUserId,
         completedAt: d.done ? dateAt(d.completedAt ?? d.dueDate ?? d.createdAt ?? new Date().toISOString().slice(0, 10)) : null,
         createdAt: d.createdAt ? dateAt(d.createdAt) : new Date(),
@@ -410,10 +440,6 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
         r.jaImportados++;
         continue;
       }
-      if (d.canceled) {
-        bump(r.ignorados, "cancelado no Astrea");
-        continue;
-      }
       const startsAt = zonedToUtc(d.startYmd, d.startHhmm ?? "00:00", tz);
       let endsAt: Date | null = d.endYmd && d.endHhmm ? zonedToUtc(d.endYmd, d.endHhmm, tz) : null;
       if (endsAt && endsAt < startsAt) endsAt = null;
@@ -426,6 +452,8 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
         startsAt,
         endsAt,
         allDay: d.allDay,
+        status: d.status,
+        completedAt: d.status === "DONE" ? new Date(Math.min((endsAt ?? startsAt).getTime(), Date.now())) : null,
         location: d.location,
         description: d.description,
         caseId: d.caseCode ? (caseMap.get(d.caseCode) ?? null) : null,
@@ -468,6 +496,8 @@ export async function runAstreaImport(opts: ImportOptions): Promise<ImportReport
         id,
         organizationId,
         source: "IMPORTED",
+        sourceSystem: "astrea",
+        originKind: "IMPORT",
         status: d.status,
         kind: parsed.kind ?? "INTIMACAO",
         title: d.title,

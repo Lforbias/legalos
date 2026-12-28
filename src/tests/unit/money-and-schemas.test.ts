@@ -65,3 +65,14 @@ describe("caseSchema", () => {
     expect(data.courtState).toBe("RJ");
   });
 });
+
+describe("campo em reais", () => {
+  it("separa o milhar sem mudar o valor e preserva o que não for valor", async () => {
+    const { formatMoneyInput } = await import("@/lib/validation/money");
+    expect(formatMoneyInput("31200,00")).toBe("31.200,00");
+    expect(formatMoneyInput("1.490")).toBe("1.490,00");
+    expect(formatMoneyInput("1490.5")).toBe("1.490,50");
+    expect(formatMoneyInput("")).toBe("");
+    expect(formatMoneyInput("abc")).toBe("abc");
+  });
+});

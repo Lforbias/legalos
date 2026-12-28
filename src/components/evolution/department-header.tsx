@@ -1,9 +1,8 @@
 import type { LucideIcon } from "lucide-react";
 import * as React from "react";
+import { AccentTitle } from "@/components/ui/accent-title";
 
 export function DepartmentHeader({
-  icon: Icon,
-  color,
   title,
   description,
   actions,
@@ -15,13 +14,10 @@ export function DepartmentHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-7 flex flex-wrap items-start justify-between gap-4 border-b border-border/70 pb-5">
+    <div className="mb-7 flex flex-wrap items-start justify-between gap-4 ">
       <div className="flex items-start gap-4">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" style={{ background: `${color}18` }}>
-          <Icon className="h-5 w-5" style={{ color }} aria-hidden />
-        </span>
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.035em] sm:text-[28px]">{title}</h1>
+          <h1 className="text-[28px] font-medium leading-[1.1] tracking-[-0.04em] sm:text-[36px]"><AccentTitle>{title}</AccentTitle></h1>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">{description}</p>
         </div>
       </div>

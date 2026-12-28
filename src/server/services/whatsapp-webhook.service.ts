@@ -1,8 +1,10 @@
+import { applyMessageEvent } from "./chat-message-events.service";
 import { timingSafeEqual } from "node:crypto";
 import { db } from "@/lib/db/client";
 import { downloadMedia } from "@/lib/whatsapp/client";
 import { parseWebhook, type InboundMessage, type StatusUpdate } from "@/lib/whatsapp/parse";
-import { normalizeWaId } from "@/lib/whatsapp/phone";
+import { logger } from "@/lib/logging/logger";
+import { onlyDigits } from "@/lib/whatsapp/phone";
 import { verifySignature } from "@/lib/whatsapp/signature";
 import { applyStatusUpdate, ingestMessage, type IngestAccount } from "./whatsapp-ingest.service";
 import { loadAuth } from "./whatsapp-auth";
@@ -25,16 +27,17 @@ export function verifyChallenge(mode: string | null, token: string | null, chall
 type Account = IngestAccount;
 
 async function processInbound(account: Account, m: InboundMessage): Promise<void> {
-  const waId = normalizeWaId(m.from) ?? m.from.replace(/\D/g, "");
+  // a Meta já manda com DDI: acrescentar 55 estragaria número estrangeiro. Sem telefone, vem só o identificador do usuário.
+  const waId = m.from.startsWith("bsuid:") ? m.from : onlyDigits(m.from);
   if (!waId) return;
   const media = m.media;
   await ingestMessage(account, {
-    waMessageId: m.id, waId, contactName: m.contactName, type: m.type, text: m.text, timestamp: m.timestamp, fromMe: false, referral:m.referral,
+    waMessageId: m.id, waId, contactName: m.contactName, type: m.type, text: m.text, timestamp: m.timestamp, fromMe: false, referral:m.referral, replyTo: m.replyTo ?? null,
     media: media
       ? {
           mime: media.mime, filename: media.filename,
           fetch: async () => {
-            const { auth, cfg } = await loadAuth(account.organizationId);
+            const { auth, cfg } = await loadAuth(account.organizationId, account.id);
             return downloadMedia(cfg, auth.token, media.id);
           },
         }
@@ -62,17 +65,36 @@ export async function handleWebhook(rawBody: string, signature: string | null): 
   }
   let nm = 0;
   let ns = 0;
+  // uma mensagem que falha não segura as demais do lote; o erro sobe no fim para a Meta reenviar
+  let failure: unknown = null;
   for (const change of parseWebhook(json)) {
     const account = await db.whatsappAccount.findFirst({ where: { phoneNumberId: change.phoneNumberId, enabled: true, provider: "META" }, select: { id: true, organizationId: true, awayEnabled: true, awayMessage: true, openFrom: true, openUntil: true, openDays: true } });
-    if (!account) continue; // número que não é de nenhum escritório (ou desligado)
+    if (!account) {
+      // número que não é de nenhum escritório (ou desligado)
+      logger.warn("whatsapp.webhook_unknown_phone_number_id", { phoneNumberId: change.phoneNumberId.slice(0, 40), messages: change.messages.length, statuses: change.statuses.length });
+      continue;
+    }
     for (const m of change.messages) {
-      await processInbound(account, m);
-      nm++;
+      try {
+        await processInbound(account, m);
+        nm++;
+      } catch (e) {
+        failure ??= e;
+      }
+    }
+    for (const a of change.actions) {
+      try {
+        const waId = a.from.startsWith("bsuid:") ? a.from : onlyDigits(a.from);
+        await applyMessageEvent(account, { kind: a.kind, target: a.target, value: a.value, at: a.timestamp, fromMe: false, waId });
+      } catch (e) {
+        failure ??= e;
+      }
     }
     for (const s of change.statuses) {
       await processStatus(account, s);
       ns++;
     }
   }
+  if (failure) throw failure;
   return { messages: nm, statuses: ns };
 }

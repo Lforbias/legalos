@@ -478,6 +478,9 @@
     order: 3;
     width: 100%;
     padding-bottom: 5px;
+    flex-wrap: wrap;
+    overflow: visible;
+    row-gap: 8px;
   }
   .aud-hero-grid {
     gap: 25px;

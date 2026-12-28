@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Briefcase, CalendarClock, CheckSquare, CornerDownRight, FileText, Folder, Hourglass, Lock, MessageSquare, MoreHorizontal, Paperclip, Pencil, Scale, Trash2, Users, Video } from "lucide-react";
+import { Bot, Briefcase, MessageCircle, CalendarClock, CheckSquare, CornerDownRight, FileText, Folder, Hourglass, Lock, MessageSquare, MoreHorizontal, Paperclip, Pencil, Scale, Trash2, Users, Video } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -17,6 +17,7 @@ const KIND_ICON: Record<ResourceKind, React.ComponentType<{ className?: string }
   DEADLINE: Hourglass,
   EVENT: CalendarClock,
   MEETING: Video,
+  CHAT: MessageCircle,
 };
 
 /** Cartão de recurso. Sem acesso, não mostra título, número, nome nem data: só o tipo e o aviso de restrição. */

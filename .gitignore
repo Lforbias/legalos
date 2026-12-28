@@ -32,3 +32,6 @@ _arquivos/
 Claude outputs/
 relatorio.json
 BACKUP_TOTAL*/
+
+# reversões dos scripts de correção do Astrea
+*-reversao-*.json

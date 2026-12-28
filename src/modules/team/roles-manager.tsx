@@ -40,7 +40,8 @@ export function RolesManager({ roles, actorPermissions, actorIsOwner, canManage 
       ) : null}
 
       <div className="grid gap-3 md:grid-cols-2">
-        {roles.map((r) => (
+        {/* do maior para o menor acesso; "Cliente externo" não é perfil da equipe (o acesso é dado na ficha do cliente) */}
+        {roles.filter((r) => r.key !== "CLIENT").sort((a, b) => b.permissions.length - a.permissions.length).map((r) => (
           <Card key={r.id}>
             <CardHeader
               title={r.name}
@@ -48,9 +49,8 @@ export function RolesManager({ roles, actorPermissions, actorIsOwner, canManage 
               action={r.isSystem ? <Badge tone="neutral">Sistema</Badge> : <Badge tone="accent">Personalizado</Badge>}
             />
             <CardBody className="space-y-3">
-              <p className="text-xs text-muted">
-                {r.permissions.length} permissões · {r.memberCount} membro(s)
-              </p>
+              <p className="text-xs text-muted">{r.memberCount === 0 ? "nenhuma pessoa" : r.memberCount === 1 ? "1 pessoa" : `${r.memberCount} pessoas`}</p>
+              <AccessSummary permissions={r.permissions} />
               <details className="text-xs">
                 <summary className="cursor-pointer text-primary-text">Ver permissões</summary>
                 <ul className="mt-2 columns-1 gap-4 text-muted sm:columns-2">
@@ -89,6 +89,19 @@ export function RolesManager({ roles, actorPermissions, actorIsOwner, canManage 
         ))}
       </div>
     </div>
+  );
+}
+
+/** "O que pode / não pode", por área. */
+function AccessSummary({ permissions }: { permissions: string[] }) {
+  const has = (g: (typeof VISIBLE_PERMISSION_GROUPS)[number]) => g.permissions.some((p) => permissions.includes(p.key));
+  const yes = VISIBLE_PERMISSION_GROUPS.filter(has).map((g) => g.label);
+  const no = VISIBLE_PERMISSION_GROUPS.filter((g) => !has(g)).map((g) => g.label);
+  return (
+    <dl className="space-y-1 text-xs">
+      <div><dt className="inline font-medium">Pode usar: </dt><dd className="inline text-muted">{yes.join(", ") || "nada"}</dd></div>
+      <div><dt className="inline font-medium">Não pode: </dt><dd className="inline text-muted">{no.join(", ") || "nada fica de fora"}</dd></div>
+    </dl>
   );
 }
 

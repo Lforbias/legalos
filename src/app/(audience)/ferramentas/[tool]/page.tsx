@@ -53,6 +53,7 @@ export default async function Tool({
                 <Report id={c.id} />
               </div>
             ))}
+            {m ? <RulesCard /> : null}
             <div className="aud-card">
               {m ? (
                 <Compose kind="comment" tool={tool} />
@@ -77,7 +78,14 @@ export default async function Tool({
                 Como cuidamos dos dados →
               </Link>
             </div>
-            <RulesCard />
+            <div className="aud-card warning">
+              <h3>Confira antes de usar</h3>
+              <p>
+                {tool === "prazos"
+                  ? "O cálculo é auxiliar. Confira o prazo na publicação oficial e os feriados e suspensões do tribunal."
+                  : "O cálculo é uma estimativa. Confira com o cálculo oficial e os documentos do contrato."}
+              </p>
+            </div>
           </aside>
         </div>
       </div>

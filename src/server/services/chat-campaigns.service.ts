@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { qrCampaignsEnabled } from "@/lib/whatsapp/qr";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
@@ -41,7 +42,7 @@ async function gate(ctx: TenantContext, perm: "whatsapp:read" | "whatsapp:write"
 
 async function requireEnabled(organizationId: string) {
   const s = await db.whatsappExtrasSettings.findUnique({ where: { organizationId }, select: { campaignsEnabled: true } });
-  if (!s?.campaignsEnabled) throw new ConflictError("As campanhas em massa estão desligadas. Quem administra o Chat precisa ligar a chave em Configurações do Chat.");
+  if (!s?.campaignsEnabled) throw new ConflictError("As campanhas em massa estão desligadas. Quem administra o WhatsApp precisa ligar a chave em Configurações do WhatsApp.");
 }
 
 const providerKind = async (organizationId: string, accountId: string) => (await db.whatsappAccount.findFirst({ where: { id: accountId, organizationId }, select: { provider: true } }))?.provider ?? null;
@@ -78,6 +79,7 @@ export async function createCampaign(ctx: TenantContext, raw: unknown) {
   assertCan(ctx,"clients:read");
   const account = d.accountId ? await db.whatsappAccount.findFirst({ where: { id: d.accountId, organizationId: ctx.organizationId, enabled: true }, select: { id: true, provider: true } }) : await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true, enabled: true }, select: { id: true, provider: true } });
   if (!account) throw new ConflictError("Nenhum número de WhatsApp conectado para enviar a campanha.");
+  if (account.provider === "QR" && !qrCampaignsEnabled()) throw new ConflictError("Campanhas pelo número conectado por QR-Code estão desativadas (risco de banimento do número). Use a conexão oficial da Meta com um modelo aprovado.");
   if (account.provider !== "QR") {
     if (!d.templateId) throw new ValidationError("Na conexão oficial da Meta, campanhas só saem com um modelo aprovado.", { templateId: ["Escolha um modelo aprovado."] });
     const t = await db.whatsappTemplate.findFirst({ where: { id: d.templateId, organizationId: ctx.organizationId, status: "APPROVED" }, select: { id: true } });
@@ -133,7 +135,7 @@ export async function cancelCampaign(ctx: TenantContext, id: string) {
   await gate(ctx, "whatsapp:write");
   const c = await db.whatsappCampaign.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { createdById: true, status: true } });
   if (!c) throw new NotFoundError("Campanha não encontrada.");
-  if (c.createdById !== ctx.userId && !can(ctx, "whatsapp:manage")) throw new ConflictError("Só quem criou ou quem gerencia o Chat pode cancelar.");
+  if (c.createdById !== ctx.userId && !can(ctx, "whatsapp:manage")) throw new ConflictError("Só quem criou ou quem gerencia o WhatsApp pode cancelar.");
   const r = await db.whatsappCampaign.updateMany({ where: { id, organizationId: ctx.organizationId, status: { in: ["DRAFT", "APPROVED", "SENDING", "PAUSED"] } }, data: { status: "CANCELED", finishedAt: new Date() } });
   if (r.count !== 1) throw new ConflictError("A campanha já terminou.");
   await audit({ action: "whatsapp.campaign_cancel", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_campaign", resourceId: id, meta: ctx.meta });

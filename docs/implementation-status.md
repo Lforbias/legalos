@@ -149,7 +149,7 @@ Código aplicado localmente às lacunas de confiabilidade, automações e implan
 - Não validado em produção: testes Asaas/DataJud/DJEN/SMTP dependem das chaves reais do servidor.
 
 ### Extra — Site público do produto /produto (concluído e verificado)
-- Páginas públicas (sem login; `/produto` está em `PUBLIC_PREFIXES` do `proxy.ts`): Início, Recursos, Segurança, Sobre, Contato. Layout em `src/app/(public)/produto/`, conteúdo em `src/config/showcase.ts` (fatos e módulos) e `src/lib/updates.ts` (entregas e fases — NUNCA colocar `TEAM_TODO` em página pública).
+- Páginas públicas (sem login; `/produto` está em `PUBLIC_PREFIXES` do `proxy.ts`): Início, Recursos, Segurança, Sobre, Contato. Página inicial em `src/app/(public)/produto/page.tsx` (segue o tema da pessoa; departamentos vindos de `src/config/office-map.ts`, que lê o menu Evolution), demais páginas em `src/app/(public)/produto/(secoes)/` (visual escuro), cabeçalho e rodapé em `site-shell.tsx`; conteúdo em `src/config/showcase.ts` (fatos e módulos) e `src/lib/updates.ts` (entregas e fases — NUNCA colocar `TEAM_TODO` em página pública).
 - Regras: só fatos verificados; sem depoimentos, clientes, preços ou concorrentes inventados; telas reais com dados fictícios. Números de `FACTS` conferidos em 2026-10-21 (atualizar a cada entrega).
 - Contato: `PUBLIC_CONTACT_WHATSAPP` (só dígitos com DDI+DDD) e `PUBLIC_CONTACT_EMAIL` no `.env.production`. Sem eles o botão leva ao login e a página de contato avisa "Contato em breve".
 - Capturas: `scripts/demo-seed.ts` cria um escritório fictício (recusa rodar fora de banco terminado em `_demo`); `scripts/demo-shots.mjs` gera `public/produto/*.webp`.
@@ -290,11 +290,9 @@ Todas (ver `integrations.md`). Nenhuma ativa.
 ### Implantação (guia pronto, não executado)
 VPS `187.127.59.92` e domínio `legalossync.tech` informados; `docs/deploy-vps.md` traz o passo a passo (DNS, Docker, Caddy/HTTPS, chaves, migrações, cron, backups). Nenhum acesso ao servidor foi feito por nós.
 
-### Página pública do escritório (concluída)
-- Visitante sem cookie em `/` vê a vitrine (`/inicio`, reescrita no `proxy.ts`; a URL continua `/`): áreas de atuação, como trabalhamos, portal do cliente, botão **Entrar**, aviso de caráter informativo (sem promessa de resultado) e nota de LGPD. Quem já tem sessão continua indo ao painel. Indexável por buscadores (o resto do sistema segue `noindex`).
-- **Nada inventado:** telefone/WhatsApp, e-mail, endereço e número da OAB só aparecem se definidos no ambiente: `PUBLIC_CONTACT_WHATSAPP` (só dígitos com DDI+DDD, ex. 5571999999999), `PUBLIC_CONTACT_EMAIL`, `PUBLIC_CONTACT_ADDRESS`, `PUBLIC_OAB`, `PUBLIC_FIRM_NAME`. Textos das áreas em `src/config/site.ts`.
-- **Limites honestos:** a OAB (Provimento 205/2021) restringe publicidade; **revise os textos antes de divulgar**. O cadastro de novos escritórios (`/register`) continua aberto a qualquer visitante: em produção, avalie fechá-lo.
-- E2E `fundacao.spec.ts` atualizado (vitrine na raiz, `/clientes` vai ao login, botão Entrar).
+### Página pública principal
+- A raiz `/` mostra a vitrine do produto LegalOS, reescrita para `/produto` no `proxy.ts`.
+- A antiga página genérica de escritório em `/inicio` foi removida; o endereço redireciona permanentemente para `/produto`.
 
 ### LegalOS Func e LegalOS Box — dois lados, dois painéis (concluído)
 - **Func** (gestão do escritório, estilo Astrea/Advbox): visão geral, processos, clientes, prazos, tarefas, agenda, documentos, financeiro, CRM, relatórios, equipe, automações, IA. **Box** (estilo LegalMail): caixa de entrada de intimações (e equipes), peticionamento, certificados digitais e integrações (capturas DJEN/MNI, chaves de API, webhooks).
@@ -385,7 +383,7 @@ O serviço `migrate` está no perfil `tools`; `docker compose build` não o reco
 - **Pronto:** caixa de atendimento `/atendimento` e configurações `/atendimento/configuracoes`, webhook assinado (`/api/whatsapp/webhook`), envio de texto/arquivo/modelo, notas, atribuição, vínculo com cliente por telefone, ausência, respostas rápidas, janela de 24 h, token cifrado (entra no `rotate-keys`), `check:prod`, `.env.example`, permissões `whatsapp:read|write|manage` (migração atualiza perfis existentes). Detalhes e limites: `docs/whatsapp.md`.
 - **Verificado:** tsc, eslint, vitest completo (470 testes em 62 arquivos), Playwright completo (33 E2E, incluindo 2 do WhatsApp em servidor próprio na porta 3101) e build, tudo contra um simulador da Graph API. **Nunca testado com a Meta real.**
 - **Não verificado:** versão vigente da Graph API, coexistência app+API, preços, revisão de app da Meta.
-- **Variáveis:** `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (16+), `WHATSAPP_API_VERSION` (padrão v21.0), `WHATSAPP_API_URL` e `WHATSAPP_ALLOW_LOCAL` (só testes).
+- **Variáveis:** `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (16+), `WHATSAPP_API_VERSION` (padrão v27.0), `WHATSAPP_API_URL` e `WHATSAPP_ALLOW_LOCAL` (só testes).
 - **Próximas fases:** tarefa/processo a partir da mensagem, resumo por IA, triagem por menu, avisos a clientes existentes, fluxo visual.
 
 ## LegalOS Chat — lugar próprio (2026-10-20)

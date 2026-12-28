@@ -1,0 +1,65 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { db } from "@/lib/db/client";
+import { digestFor, runJudicialAlerts } from "@/server/services/judicial-alerts.service";
+import { addMember, makeOrgWithOwner } from "./helpers";
+
+describe("avisos judiciais: intimação ao responsável, falha de captura ao administrador e resumo diário", () => {
+  let A: Awaited<ReturnType<typeof makeOrgWithOwner>>;
+  let lawyer: Awaited<ReturnType<typeof addMember>>;
+  let caseId: string;
+
+  beforeAll(async () => {
+    A = await makeOrgWithOwner("jud-alert");
+    lawyer = await addMember(A.org.id, "LAWYER", "jud-alert-law");
+    const c = await db.case.create({ data: { organizationId: A.org.id, title: "Maria x Empresa", number: "1000123-45.2026.5.02.0001", createdById: A.ctx.userId } });
+    caseId = c.id;
+    await db.caseMember.create({ data: { organizationId: A.org.id, caseId, userId: lawyer.ctx.userId, role: "RESPONSIBLE" } });
+  });
+
+  it("intimação nova vai só para o responsável do processo, uma vez", async () => {
+    const n = await db.courtNotice.create({ data: { organizationId: A.org.id, caseId, caseNumber: "1000123-45.2026.5.02.0001", title: "Intimação para manifestação", content: "Manifeste-se em 5 dias.", receivedAt: new Date(), contentHash: `h-${Date.now()}`, sourceSystem: "pje", courtCode: "TRT2" } });
+    await runJudicialAlerts(new Date());
+    const mine = await db.notification.findMany({ where: { organizationId: A.org.id, kind: "judicial.notice" } });
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ userId: lawyer.ctx.userId, link: `/escritorio/juridico/publicacoes/${n.id}` });
+    expect(mine[0]!.title).toMatch(/Intimação nova: Maria x Empresa/);
+    await runJudicialAlerts(new Date());
+    expect(await db.notification.count({ where: { organizationId: A.org.id, kind: "judicial.notice" } })).toBe(1);
+  });
+
+  it("quem desliga o aviso não recebe", async () => {
+    await db.pushPreference.create({ data: { organizationId: A.org.id, userId: lawyer.ctx.userId, noticeAlerts: false } });
+    await db.courtNotice.create({ data: { organizationId: A.org.id, caseId, title: "Outra", content: "x", receivedAt: new Date(), contentHash: `h2-${Date.now()}`, sourceSystem: "djen" } });
+    await runJudicialAlerts(new Date());
+    expect(await db.notification.count({ where: { organizationId: A.org.id, kind: "judicial.notice" } })).toBe(1);
+    await db.pushPreference.update({ where: { organizationId_userId: { organizationId: A.org.id, userId: lawyer.ctx.userId } }, data: { noticeAlerts: true } });
+  });
+
+  it("movimentação nova do tribunal avisa o responsável; histórico antigo não", async () => {
+    await db.caseEvent.create({ data: { organizationId: A.org.id, caseId, source: "IMPORTED", kind: "COURT_MOVEMENT", title: "Audiência designada", occurredAt: new Date(), externalKey: "court:t:1" } });
+    await db.caseEvent.create({ data: { organizationId: A.org.id, caseId, source: "IMPORTED", kind: "COURT_MOVEMENT", title: "Distribuído", occurredAt: new Date("2024-01-10T12:00:00Z"), externalKey: "court:t:0" } });
+    await runJudicialAlerts(new Date());
+    const mov = await db.notification.findMany({ where: { organizationId: A.org.id, kind: "judicial.movement" } });
+    expect(mov).toHaveLength(1);
+    expect(mov[0]!.body).toMatch(/Audiência designada/);
+  });
+
+  it("login recusado no tribunal avisa quem administra, não o advogado", async () => {
+    await db.portalAccess.create({ data: { organizationId: A.org.id, userId: A.ctx.userId, system: "pje", target: "trt2-1g", label: "TRT2 · 1º grau", authMethod: "PASSWORD_OTP", secretEnc: "x", status: "ERROR", statusMessage: "O tribunal recusou o login.", statusAt: new Date(), enabled: true } });
+    await runJudicialAlerts(new Date());
+    const alerts = await db.notification.findMany({ where: { organizationId: A.org.id, kind: "judicial.capture_problem" } });
+    expect(alerts.map((a) => a.userId)).toEqual([A.ctx.userId]);
+    expect(alerts[0]!.title).toMatch(/TRT2/);
+  });
+
+  it("resumo diário junta intimações, prazos e problemas de captura", async () => {
+    const tomorrow = new Date(Date.now() + 24 * 3600_000);
+    await db.deadline.create({ data: { organizationId: A.org.id, caseId, title: "Manifestação", kind: "Manifestação", dueDate: tomorrow, responsibleId: lawyer.ctx.userId, createdById: A.ctx.userId } });
+    const law = await digestFor(A.org.id, lawyer.ctx.userId, "America/Sao_Paulo", new Date(), false);
+    expect(law.lines.join("\n")).toMatch(/Intimações\/publicações a tratar/);
+    expect(law.lines.join("\n")).toMatch(/Manifestação/);
+    expect(law.lines.join("\n")).not.toMatch(/Captura/);
+    const adm = await digestFor(A.org.id, A.ctx.userId, "America/Sao_Paulo", new Date(), true);
+    expect(adm.lines.join("\n")).toMatch(/TRT2/);
+  });
+});

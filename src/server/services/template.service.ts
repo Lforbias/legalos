@@ -4,7 +4,9 @@ import { formatDocument, onlyDigits } from "@/lib/validation/br-documents";
 import { formatPhone } from "@/lib/format/phone";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { textToDocx } from "@/lib/templates/docx";
-import { renderPreviewPdf } from "@/lib/templates/pdf";
+import { renderPreviewPdf, UnsupportedPdfText } from "@/lib/templates/pdf";
+import { readGeneratedDocx } from "@/lib/templates/docx-read";
+import { getObjectStream } from "@/lib/storage/local-storage";
 import { resolveLetterhead } from "./letterhead.service";
 import { expandSnippets, findUnknownVariables, longDate, renderTemplate, shortDate, TEMPLATE_VARIABLES, type MergeValues } from "@/lib/templates/merge";
 import { assertCan, can, type TenantContext } from "@/server/context";
@@ -12,7 +14,7 @@ import { todayYmd } from "@/lib/dates/ymd";
 import { audit } from "./audit.service";
 import { assertCaseVisible } from "./case.service";
 import { DOCUMENT_CATEGORIES } from "@/modules/documents/schemas";
-import { sanitizeFileName, storeNewDocument } from "./document.service";
+import { loadDocumentChecked, sanitizeFileName, storeNewDocument } from "./document.service";
 import { isUniqueViolation } from "./db-errors";
 import { activeSnippetMap } from "./snippet.service";
 
@@ -137,6 +139,10 @@ async function collectValues(ctx: TenantContext, owner: { caseId?: string | null
     if (!cl) throw new NotFoundError("Cliente não encontrado.");
     values["cliente.nome"] = cl.name;
     values["cliente.documento"] = cl.document ? formatDocument(cl.type, cl.document) : null;
+    values["cliente.rg"] = cl.rg;
+    values["cliente.estado_civil"] = cl.maritalStatus;
+    values["cliente.nacionalidade"] = cl.nationality;
+    values["cliente.profissao"] = cl.profession;
     values["cliente.email"] = cl.email;
     values["cliente.telefone"] = cl.phone ? formatPhone(cl.phone) : null;
     const street = [cl.addressStreet, cl.addressNumber].filter(Boolean).join(", ");
@@ -188,4 +194,27 @@ export async function previewTemplatePdf(ctx: TenantContext, templateId: string,
   const letterhead = await resolveLetterhead(ctx, letterheadId);
   const pdf = await renderPreviewPdf(text, title, letterhead);
   return { pdf, title, missing };
+}
+
+/** Gera, como novo documento no mesmo cliente/processo, o PDF de um Word criado a partir de modelo (para enviar à assinatura). */
+export async function generatePdfFromDocument(ctx: TenantContext, documentId: string) {
+  assertCan(ctx, "documents:write");
+  const doc = await loadDocumentChecked(ctx, documentId);
+  const version = await db.documentVersion.findFirst({ where: { documentId: doc.id, organizationId: ctx.organizationId, version: doc.currentVersion }, select: { storageKey: true, source: true, mimeType: true, fileName: true } });
+  if (!version || version.source !== "TEMPLATE" || !version.fileName.toLowerCase().endsWith(".docx")) {
+    throw new ValidationError("Só dá para gerar o PDF de um Word criado aqui a partir de modelo. Se o arquivo foi alterado por fora, salve como PDF no Word e envie.");
+  }
+  const { text, letterhead } = await readGeneratedDocx(Buffer.from(await new Response(await getObjectStream(version.storageKey)).arrayBuffer()));
+  if (text.includes("[PREENCHER")) throw new ValidationError("O documento ainda tem campos [PREENCHER]. Complete o cadastro e gere o documento de novo antes de criar o PDF.");
+  const title = doc.name.replace(/\.docx$/i, "");
+  const pdf = await renderPreviewPdf(text, title, letterhead, { final: true, strict: true }).catch((e) => {
+    throw e instanceof UnsupportedPdfText ? new ValidationError(`O caractere "${e.char}" não sai no PDF automático. Salve o documento como PDF no Word e envie.`) : e;
+  });
+  const created = await storeNewDocument(
+    ctx,
+    { caseId: doc.caseId, clientId: doc.clientId },
+    { name: sanitizeFileName(`${title}.pdf`), mime: "application/pdf", buffer: Buffer.from(pdf) },
+    { category: doc.category, description: `PDF gerado de "${doc.name}".`, source: "TEMPLATE", templateId: doc.templateId },
+  );
+  return { id: created.id };
 }

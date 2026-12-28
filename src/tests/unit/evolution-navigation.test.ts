@@ -8,9 +8,9 @@ import {
 } from "@/config/evolution-navigation";
 
 describe("evolution navigation config", () => {
-  const allDepts: Department[] = ["lobby", "mesa", "juridico", "atendimento", "comercial", "financeiro", "administracao"];
+  const allDepts: Department[] = ["lobby", "juridico", "atendimento", "comercial", "financeiro", "administracao"];
 
-  it("defines all seven departments with name, color, icon and summary", () => {
+  it("defines all six departments with name, color, icon and summary", () => {
     for (const dept of allDepts) {
       const d = DEPARTMENTS[dept];
       expect(d.name).toBeTruthy();
@@ -56,7 +56,8 @@ describe("evolution navigation config", () => {
 
 it("links the office modules from Evolution navigation", () => {
   // Cowork é transversal (não pertence a um departamento): tem link próprio no topo do menu Evolution.
-  const separateLinks = ["overview", "portal", "prototypes", "help", "cowork"];
+  // Tarefas e Gestão (Kanban) foram absorvidas pela Agenda única: /tarefas redireciona para ela e /gestao abre pelo menu de ações da Agenda.
+  const separateLinks = ["overview", "portal", "prototypes", "help", "cowork", "tasks", "management"];
   const routes = new Set(EVOLUTION_NAV.map((item) => item.href));
   for (const item of NAV_ITEMS) {
     if (!separateLinks.includes(item.key)) {

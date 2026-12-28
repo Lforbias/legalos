@@ -2,6 +2,7 @@ import net from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { SMTPServer } from "smtp-server";
 import { getMailer, sendMailSafe, smtpConfigFromEnv } from "@/lib/mail/mailer";
+import { db } from "@/lib/db/client";
 import { createInvitation } from "@/server/services/invitation.service";
 import { makeOrgWithOwner, roleByKey } from "./helpers";
 
@@ -94,10 +95,14 @@ describe("e-mail por SMTP", () => {
     const a = await createInvitation(ctx, { email: `conv-a-${Date.now()}@exemplo.test`, roleId: role.id });
     expect(a.emailDelivered).toBe(true);
     expect(received).toHaveLength(1);
-    expect(qp(received[0]!.raw)).toContain(new URL(a.link).searchParams.get("token") ?? "sem-token");
+    // entregue: o link não volta para quem convidou e o aceite segue valendo como prova do e-mail
+    expect(a.link).toBe("");
+    expect(qp(received[0]!.raw)).toContain("/accept-invite?token=");
+    expect((await db.invitation.findUniqueOrThrow({ where: { id: a.id } })).linkRevealedAt).toBeNull();
     useSmtp(await freePort());
     const b = await createInvitation(ctx, { email: `conv-b-${Date.now()}@exemplo.test`, roleId: role.id });
     expect(b.emailDelivered).toBe(false);
     expect(b.link).toContain("token=");
+    expect((await db.invitation.findUniqueOrThrow({ where: { id: b.id } })).linkRevealedAt).not.toBeNull();
   });
 });

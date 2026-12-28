@@ -137,7 +137,7 @@ export async function contractPlan(ctx: TenantContext, planKey: string) {
     return { created: false };
   }
 
-  if (!cfg.sandbox) throw new ConflictError("Novas contratações estão liberadas somente no sandbox até a homologação do ciclo real de cobrança.");
+  if (!cfg.sandbox) throw new ConflictError("Ainda não dá para assinar pelo site. Avisamos quando o pagamento abrir.");
 
   // Reserva atômica: dois cliques simultâneos não criam duas assinaturas no provedor.
   const claim = `${PENDING_PREFIX}${randomUUID()}`;

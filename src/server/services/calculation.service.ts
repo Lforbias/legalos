@@ -8,11 +8,15 @@ import { calcPrazo } from "@/lib/calc/prazos";
 import { CalcError, fx, memorial, type CalcResult, type RateMap } from "@/lib/calc/num";
 import { REAJUSTE_INSS, REAJUSTE_SOURCE, TJSP_FACTORS, TJSP_SOURCE } from "@/lib/calc/bundled-tables";
 import { toCsv, toXlsx } from "@/lib/calc/export";
+import { formatDate } from "@/lib/dates/format";
+import { renderLetterPdf, type PdfBlock } from "@/lib/reports/letter-pdf";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
-import { CALC_KINDS, CALC_KIND_LABEL, SCHEMAS, indexInputSchema, type CalcKind } from "@/modules/calculos/schemas";
+import { PARTY_ROLE_LABEL } from "@/modules/cases/schemas";
+import { CALC_KINDS, CALC_KIND_LABEL, SCHEMAS, calcKindEnabled, indexInputSchema, type CalcKind } from "@/modules/calculos/schemas";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
-import { assertCaseVisible } from "./case.service";
+import { assertCaseVisible, hiddenCaseIds } from "./case.service";
+import { resolveLetterhead } from "./letterhead.service";
 
 export const CALC_SERIES = ["IPCAE", "TR", "TJSP", "REAJUSTE_INSS", "SALMIN"] as const;
 export const SERIES_LABEL: Record<string, string> = {
@@ -44,6 +48,7 @@ const parsedCache = <T,>(kind: CalcKind, raw: unknown): T => {
 export async function runCalculation(ctx: TenantContext, kind: CalcKind, raw: unknown): Promise<{ input: unknown; result: CalcResult }> {
   assertCan(ctx, "cases:read");
   if (!(CALC_KINDS as readonly string[]).includes(kind)) throw new ValidationError("Tipo de cálculo inválido.");
+  if (!calcKindEnabled(kind)) throw new ConflictError("Esta calculadora está temporariamente indisponível enquanto passa por revisão técnica.");
   const org = ctx.organizationId;
   const nowYm = todayYmd(ctx.timezone).slice(0, 7);
   const input = parsedCache<Record<string, unknown>>(kind, raw);
@@ -84,8 +89,10 @@ export async function saveCalculation(ctx: TenantContext, kind: CalcKind, raw: u
 export async function listCalculations(ctx: TenantContext, opts: { caseId?: string; limit?: number } = {}) {
   assertCan(ctx, "cases:read");
   if (opts.caseId) await assertCaseVisible(ctx, opts.caseId);
+  // sigilo: cálculos ligados a processos que o usuário não pode ver não aparecem na lista (nem título, nem valor)
+  const hidden = opts.caseId ? [] : await hiddenCaseIds(ctx);
   const rows = await db.calculation.findMany({
-    where: { organizationId: ctx.organizationId, ...(opts.caseId ? { caseId: opts.caseId } : {}) },
+    where: { organizationId: ctx.organizationId, ...(opts.caseId ? { caseId: opts.caseId } : {}), ...(hidden.length ? { OR: [{ caseId: null }, { caseId: { notIn: hidden } }] } : {}) },
     orderBy: { createdAt: "desc" }, take: Math.min(opts.limit ?? 100, 200),
     select: { id: true, kind: true, title: true, total: true, caseId: true, createdAt: true, createdById: true },
   });
@@ -107,10 +114,33 @@ export async function deleteCalculation(ctx: TenantContext, id: string) {
   await audit({ action: "calculation.delete", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "calculation", resourceId: id, meta: ctx.meta });
 }
 
-export async function exportCalculation(ctx: TenantContext, id: string, format: "csv" | "xlsx" | "txt") {
+/** Memória de cálculo em PDF para juntar ao processo: timbrado, processo, partes, critérios, tabelas e assinatura. */
+async function memorialPdf(ctx: TenantContext, c: Awaited<ReturnType<typeof getCalculation>>): Promise<Uint8Array> {
+  const [org, letterhead, kase] = await Promise.all([
+    db.organization.findUniqueOrThrow({ where: { id: ctx.organizationId }, select: { name: true } }),
+    resolveLetterhead(ctx),
+    c.caseId ? db.case.findFirst({ where: { id: c.caseId, organizationId: ctx.organizationId }, select: { title: true, number: true, parties: { select: { name: true, role: true }, orderBy: { createdAt: "asc" } } } }) : null,
+  ]);
+  const r = c.result;
+  const blocks: PdfBlock[] = [];
+  if (kase) {
+    blocks.push({ text: `Processo: ${kase.number ? `${kase.number} — ` : ""}${kase.title}` });
+    for (const p of kase.parties) blocks.push({ text: `${PARTY_ROLE_LABEL[p.role]}: ${p.name}` });
+  }
+  blocks.push({ text: `Emitido em ${formatDate(new Date(), ctx.timezone)} · cálculo salvo em ${formatDate(c.createdAt, ctx.timezone)}` });
+  if (r.criteria.length) blocks.push({ heading: "Critérios" }, ...r.criteria.map((t) => ({ text: `- ${t}`, size: 9 })));
+  for (const s of r.sections) blocks.push({ heading: s.title }, { columns: s.columns, rows: s.rows });
+  blocks.push({ heading: "Resumo" }, { columns: ["Item", "Valor"], rows: r.summary });
+  if (r.warnings.length) blocks.push({ heading: "Avisos" }, ...r.warnings.map((t) => ({ text: `- ${t}`, size: 9 })));
+  blocks.push({ text: "Ferramenta de apoio. Confira o resultado com o critério da decisão e, quando exigido, com o cálculo oficial do juízo.", size: 8 }, { signature: "Assinatura do responsável" });
+  return renderLetterPdf({ title: r.title, officeName: org.name, letterhead, blocks });
+}
+
+export async function exportCalculation(ctx: TenantContext, id: string, format: "csv" | "xlsx" | "txt" | "pdf") {
   const c = await getCalculation(ctx, id);
   await audit({ action: "calculation.export", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "calculation", resourceId: id, metadata: { format }, meta: ctx.meta });
   const base = c.title.normalize("NFD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "calculo";
+  if (format === "pdf") return { body: Buffer.from(await memorialPdf(ctx, c)), type: "application/pdf", name: `${base}-memoria.pdf` };
   if (format === "csv") return { body: Buffer.from(toCsv(c.result), "utf8"), type: "text/csv; charset=utf-8", name: `${base}.csv` };
   if (format === "txt") return { body: Buffer.from(memorial(c.result), "utf8"), type: "text/plain; charset=utf-8", name: `${base}-memoria.txt` };
   return { body: await toXlsx(c.result), type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: `${base}.xlsx` };

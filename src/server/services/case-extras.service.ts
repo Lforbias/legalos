@@ -1,14 +1,18 @@
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { fromCents, toCents } from "@/lib/finance/money";
 import type { IndexSeries } from "@/lib/finance/correction";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { parseMoneyBR } from "@/lib/validation/money";
-import { appealSchema, feeSchema, linkSchema, valuationSchema, APPEAL_STATUS_LABEL, DEGREE_LABEL, FEE_KIND_LABEL, LINK_KIND_LABEL } from "@/modules/cases/case-extras-schemas";
+import { appealSchema, feeSchema, linkSchema, valuationSchema, APPEAL_STATUS_LABEL, DEGREE_LABEL, LINK_KIND_LABEL } from "@/modules/cases/case-extras-schemas";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
-import { assertCaseVisible, caseVisibility, logCaseEvent } from "./case.service";
+import { coworkAvailability } from "./cowork-access.service";
+import { assertCaseVisible, caseVisibility, logCaseEvent, NON_TIMELINE_KINDS } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
+import { emailForCase } from "./email-links.service";
+import { whatsappForCase, type WhatsappMark } from "./history-whatsapp.service";
 import { correctValue } from "./monetary-index.service";
 import { entryTotalsFor } from "./finance.service";
 
@@ -41,7 +45,6 @@ export async function addCaseFee(ctx: TenantContext, caseId: string, raw: unknow
   const percent = v.percent ? v.percent.replace(",", ".") : null;
   return db.$transaction(async (tx) => {
     const r = await tx.caseFee.create({ data: { organizationId: ctx.organizationId, caseId, kind: v.kind, description: v.description, amount, percent, notes: nz(v.notes), createdById: ctx.userId }, select: { id: true } });
-    await logCaseEvent(tx, ctx, caseId, { kind: "FEE_ADDED", title: `Honorário registrado: ${FEE_KIND_LABEL[v.kind]} — ${v.description}` });
     await audit({ action: "case.fee_add", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, meta: ctx.meta }, tx);
     return r;
   });
@@ -54,8 +57,51 @@ export async function removeCaseFee(ctx: TenantContext, caseId: string, feeId: s
   await db.$transaction(async (tx) => {
     const res = await tx.caseFee.updateMany({ where: { id: feeId, caseId, organizationId: ctx.organizationId, deletedAt: null }, data: { deletedAt: new Date() } });
     if (res.count === 0) throw new NotFoundError("Honorário não encontrado.");
-    await logCaseEvent(tx, ctx, caseId, { kind: "FEE_REMOVED", title: "Honorário removido do processo" });
+    await audit({ action: "case.fee_remove", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "case", resourceId: caseId, meta: ctx.meta }, tx);
   });
+}
+
+export const FEE_BOARD_PAGE = 30;
+
+/**
+ * Financeiro → Honorários: processos com honorário registrado ou com valor a receber em aberto, com o cliente.
+ * Processo sigiloso só aparece para quem é da equipe dele (ou administra o escritório).
+ */
+export async function listFeeBoard(ctx: TenantContext, f: { q?: string; page?: number } = {}) {
+  assertCan(ctx, "finance:read");
+  const org = ctx.organizationId;
+  const q = f.q?.trim().slice(0, 80);
+  const open = { organizationId: org, kind: "RECEIVABLE" as const, status: { in: ["OPEN" as const, "PARTIAL" as const] } };
+  const withOpen = await db.financeEntry.findMany({ where: { ...open, caseId: { not: null } }, distinct: ["caseId"], select: { caseId: true } });
+  const where = {
+    AND: [
+      { organizationId: org, deletedAt: null },
+      caseVisibility(ctx),
+      { OR: [{ fees: { some: { deletedAt: null } } }, { id: { in: withOpen.map((e) => e.caseId!) } }] },
+      ...(q ? [{ OR: [{ title: { contains: q, mode: "insensitive" as const } }, { number: { contains: q } }, { parties: { some: { isOurClient: true, name: { contains: q, mode: "insensitive" as const } } } }] }] : []),
+    ],
+  };
+  const page = Math.max(1, Math.floor(f.page ?? 1) || 1);
+  const [rows, total] = await Promise.all([
+    db.case.findMany({
+      where, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], skip: (page - 1) * FEE_BOARD_PAGE, take: FEE_BOARD_PAGE,
+      select: { id: true, title: true, number: true, parties: { where: { isOurClient: true }, select: { name: true } }, fees: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
+    }),
+    db.case.count({ where }),
+  ]);
+  const receivables = rows.length ? await db.financeEntry.findMany({ where: { ...open, caseId: { in: rows.map((r) => r.id) } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }] }) : [];
+  return {
+    total,
+    page,
+    pageSize: FEE_BOARD_PAGE,
+    receivables,
+    cases: rows.map((c) => ({
+      id: c.id, title: c.title, number: c.number,
+      clients: c.parties.map((p) => p.name),
+      fees: c.fees.map((r) => ({ id: r.id, kind: r.kind, description: r.description, amount: money2(r.amount), percent: r.percent ? r.percent.toString() : null, notes: r.notes })),
+      receivables: receivables.filter((e) => e.caseId === c.id),
+    })),
+  };
 }
 
 // ======================= apensos / processos relacionados =======================
@@ -181,41 +227,68 @@ export async function getValuation(ctx: TenantContext, caseId: string) {
 
 // ======================= histórico consolidado =======================
 
-export type HistoryItem = { at: string; source: string; title: string; detail?: string; href?: string };
+export type HistoryOrigin = "cliente" | "escritorio" | "troca" | "tribunal";
+
+// De onde veio cada fonte; o que não está aqui é trabalho do escritório.
+const HISTORY_ORIGIN: Record<string, HistoryOrigin> = {
+  Atendimento: "cliente",
+  WhatsApp: "cliente",
+  "E-mail": "cliente",
+  "Ligação": "cliente",
+  "Audiência": "troca",
+  "Intimação": "troca",
+  "Petição": "troca",
+  Andamento: "tribunal",
+  Recurso: "tribunal",
+};
+
+const MEETING_STATUS_LABEL = { SCHEDULED: "Marcada", IN_PROGRESS: "Em andamento", ENDED: "Encerrada", CANCELED: "Cancelada" } as const;
+const AGENDA_KIND_LABEL = { HEARING: "Audiência", MEETING: "Reunião", DILIGENCE: "Diligência", OTHER: "Compromisso" } as const;
+
+export type HistoryItem = { origin?: HistoryOrigin; upcoming?: boolean; at: string; source: string; title: string; detail?: string; href?: string; documentId?: string; documentMimeType?: string; documentSizeBytes?: number; by?: string; mark?: WhatsappMark; caseTitle?: string };
 
 /**
  * Tudo que aconteceu no processo, numa linha só: andamentos e registros, tarefas, prazos, intimações, petições, recursos,
  * anotações, documentos e lançamentos financeiros. Cada fonte só entra se o usuário tem permissão para vê-la.
+ *
+ * Com `complete` (painel "Linha completa") entram também agenda, reuniões, atendimentos, WhatsApp, ligações e e-mail; o que ainda vai acontecer vem
+ * marcado (`upcoming`) e não gasta o limite do passado. A aba do histórico não usa `complete`.
  */
-export async function consolidatedHistory(ctx: TenantContext, caseId: string, limit = 200): Promise<HistoryItem[]> {
+export async function consolidatedHistory(ctx: TenantContext, caseId: string, limit = 200, { complete = false, conversations = true }: { complete?: boolean; conversations?: boolean } = {}): Promise<HistoryItem[]> {
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
   const org = ctx.organizationId;
   const take = Math.min(Math.max(limit, 1), 500);
-  const items: HistoryItem[] = [];
+  // `userId`: quem fez, só quando o registro nasceu de uma ação no sistema (o importador não conta como autor)
+  const items: (HistoryItem & { userId?: string | null })[] = [];
   const iso = (d: Date) => d.toISOString();
   const jobs: Promise<void>[] = [];
   jobs.push(
-    db.caseEvent.findMany({ where: { caseId, organizationId: org }, orderBy: { occurredAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.occurredAt), source: r.source === "IMPORTED" ? "Andamento" : "Registro", title: r.title, detail: r.description ?? undefined });
+    db.caseEvent.findMany({ where: { caseId, organizationId: org, kind: { notIn: NON_TIMELINE_KINDS } }, orderBy: { occurredAt: "desc" }, take }).then((rows) => {
+      for (const r of rows) items.push({ at: iso(r.occurredAt), source: r.source === "IMPORTED" ? "Andamento" : "Registro", title: r.title, detail: r.description ?? undefined, userId: r.source === "IMPORTED" || r.kind === "IMPORT" ? null : r.createdById });
     }),
     db.caseNote.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Anotação", title: r.title ?? "Anotação", detail: r.body.slice(0, 200) });
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Anotação", title: r.title ?? "Anotação", detail: r.body, userId: r.authorId });
     }),
     db.caseAppeal.findMany({ where: { caseId, organizationId: org, deletedAt: null }, take }).then((rows) => {
       for (const r of rows) items.push({ at: iso(r.filedOn ?? r.createdAt), source: "Recurso", title: `${r.appealType} (${DEGREE_LABEL[r.degree as keyof typeof DEGREE_LABEL] ?? r.degree})`, detail: APPEAL_STATUS_LABEL[r.status as keyof typeof APPEAL_STATUS_LABEL] ?? r.status });
     }),
   );
   if (can(ctx, "tasks:read"))
-    jobs.push(db.task.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
+    jobs.push(db.task.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { createdAt: "desc" }, take }).then(async (rows) => {
+      // tarefa importada não tem evento de criação: fica sem autor em vez de levar o nome de quem importou
+      const events = await db.taskEvent.findMany({ where: { organizationId: org, taskId: { in: rows.map((r) => r.id) }, kind: { in: ["created", "status"] } }, orderBy: { createdAt: "asc" }, select: { taskId: true, kind: true, userId: true } });
+      const by = new Map(events.map((e) => [`${e.taskId}:${e.kind}`, e.userId]));
       for (const r of rows) {
-        items.push({ at: iso(r.createdAt), source: "Tarefa", title: r.title, href: `/tarefas/${r.id}` });
-        if (r.completedAt) items.push({ at: iso(r.completedAt), source: "Tarefa", title: `Concluída: ${r.title}`, href: `/tarefas/${r.id}` });
+        items.push({ at: iso(r.createdAt), source: "Tarefa", title: r.title, href: `/tarefas/${r.id}`, userId: by.get(`${r.id}:created`) });
+        if (r.completedAt) items.push({ at: iso(r.completedAt), source: "Tarefa", title: `Concluída: ${r.title}`, href: `/tarefas/${r.id}`, userId: by.get(`${r.id}:status`) });
       }
     }));
   if (can(ctx, "deadlines:read"))
-    jobs.push(db.deadline.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Prazo", title: `${r.title} — vence ${r.dueDate.toISOString().slice(0, 10)}`, href: `/prazos/${r.id}` });
+    jobs.push(db.deadline.findMany({ where: { caseId, organizationId: org }, orderBy: { createdAt: "desc" }, take }).then(async (rows) => {
+      const logs = await db.auditLog.findMany({ where: { organizationId: org, resourceType: "deadline", action: "deadline.create", resourceId: { in: rows.map((r) => r.id) } }, select: { resourceId: true, userId: true } });
+      const by = new Map(logs.map((l) => [l.resourceId, l.userId]));
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Prazo", title: `${r.title} — vence ${r.dueDate.toISOString().slice(0, 10).split("-").reverse().join("/")}`, detail: r.notes ?? undefined, href: `/prazos/${r.id}`, userId: by.get(r.id) });
     }));
   if (can(ctx, "inbox:read"))
     jobs.push(db.courtNotice.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { receivedAt: "desc" }, take }).then((rows) => {
@@ -227,12 +300,54 @@ export async function consolidatedHistory(ctx: TenantContext, caseId: string, li
     }));
   if (can(ctx, "documents:read"))
     jobs.push(db.document.findMany({ where: { caseId, organizationId: org, deletedAt: null }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Documento", title: r.name });
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Documento", title: r.name, documentId: r.id, documentMimeType: r.mimeType, documentSizeBytes: r.sizeBytes });
     }));
   if (can(ctx, "finance:read"))
-    jobs.push(db.financeEntry.findMany({ where: { caseId, organizationId: org, status: { not: "CANCELED" } }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
-      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Financeiro", title: `${r.kind === "RECEIVABLE" ? "A receber" : "A pagar"}: ${r.description}`, href: `/financeiro/lancamentos/${r.id}` });
+    // cobranças (a receber, inclusive as geradas no Asaas) ficam só no Financeiro
+    jobs.push(db.financeEntry.findMany({ where: { caseId, organizationId: org, kind: "PAYABLE", status: { not: "CANCELED" } }, orderBy: { createdAt: "desc" }, take }).then((rows) => {
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Financeiro", title: `A pagar: ${r.description}`, href: `/financeiro/lancamentos/${r.id}` });
     }));
+  const now = new Date();
+  // Reunião do Cowork: só para quem participa dela ou é do canal (a mesma regra da tela da reunião). A reunião também
+  // cria um compromisso na agenda: quem vê a reunião vê uma entrada só.
+  const meetings = complete && (await coworkAvailability(ctx)).ok
+    ? await db.coworkMeeting.findMany({
+        where: { caseId, organizationId: org, OR: [{ participants: { some: { userId: ctx.userId } } }, { channel: { members: { some: { userId: ctx.userId } } } }] },
+        orderBy: { startsAt: "desc" },
+        take,
+      })
+    : [];
+  for (const m of meetings)
+    items.push({ at: iso(m.startsAt), source: "Reunião", title: m.title, detail: [MEETING_STATUS_LABEL[m.status], m.minutes ? `Ata: ${m.minutes}` : null, m.decisions ? `Decisões: ${m.decisions}` : null].filter(Boolean).join("\n"), href: `/cowork/reunioes/${m.id}`, upcoming: m.startsAt > now && m.status === "SCHEDULED", userId: m.createdById });
+
+  if (complete && (can(ctx, "deadlines:read") || can(ctx, "tasks:read"))) {
+    const inMeetings = meetings.map((m) => m.agendaEventId).filter((id): id is string => Boolean(id));
+    const where = { caseId, organizationId: org, deletedAt: null, id: { notIn: inMeetings } };
+    // consultas separadas para que o passado, o concluído e o cancelado não ocupem o lugar do que ainda vai acontecer
+    const ahead: Prisma.AgendaEventWhereInput = { startsAt: { gt: now }, status: { notIn: ["DONE", "CANCELED"] } };
+    const [future, past] = await Promise.all([
+      db.agendaEvent.findMany({ where: { ...where, ...ahead }, orderBy: { startsAt: "asc" }, take }),
+      db.agendaEvent.findMany({ where: { ...where, NOT: ahead }, orderBy: { startsAt: "desc" }, take }),
+    ]);
+    for (const r of [...future, ...past])
+      items.push({ at: iso(r.startsAt), source: AGENDA_KIND_LABEL[r.kind], title: r.title, detail: [r.status === "CANCELED" ? "Cancelado" : null, r.location, r.description, r.outcomeNote].filter(Boolean).join("\n") || undefined, href: `/agenda/${r.id}`, upcoming: r.startsAt > now && r.status !== "DONE" && r.status !== "CANCELED", userId: r.createdById });
+  }
+
+  // Atendimento transcrito (Copiloto): só de quem o criou (o dono vê todos), como na tela do Copiloto.
+  if (complete && can(ctx, "ai:use"))
+    jobs.push(db.serviceSession.findMany({ where: { caseId, organizationId: org, ...(ctx.isOwner ? {} : { createdById: ctx.userId }) }, orderBy: { createdAt: "desc" }, take, select: { id: true, title: true, summary: true, createdAt: true, createdById: true } }).then((rows) => {
+      for (const r of rows) items.push({ at: iso(r.createdAt), source: "Atendimento", title: r.title, detail: r.summary ?? undefined, href: `/copiloto/${r.id}`, userId: r.createdById });
+    }));
+
+  // a linha do cliente busca as conversas uma vez só, para não repetir a mesma conversa em cada processo
+  if (complete && conversations) jobs.push(Promise.all([whatsappForCase(ctx, caseId), emailForCase(ctx, caseId)]).then((rows) => void items.push(...rows.flat())));
+
   await Promise.all(jobs);
-  return items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, take);
+  const sorted = items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const top = [...sorted.filter((i) => i.upcoming), ...sorted.filter((i) => !i.upcoming).slice(0, take)];
+  // inclui quem já saiu do escritório: o que a pessoa fez continua no nome dela
+  const ids = [...new Set(top.map((i) => i.userId).filter((id): id is string => Boolean(id)))];
+  const people = ids.length ? await db.user.findMany({ where: { id: { in: ids }, memberships: { some: { organizationId: org } } }, select: { id: true, name: true } }) : [];
+  const names = new Map(people.map((p) => [p.id, p.name]));
+  return top.map(({ userId, ...item }) => ({ ...item, origin: HISTORY_ORIGIN[item.source] ?? "escritorio", by: (userId && names.get(userId)) || undefined }));
 }

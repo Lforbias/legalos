@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { useRouter } from "next/navigation";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
 import { Alert } from "@/components/ui/alert";
@@ -27,11 +28,11 @@ export function ProposalForm({ leadId, proposalId, initial }: { leadId: string; 
       <Card>
         <CardBody className="grid gap-4 md:grid-cols-2">
           <div className="md:col-span-2">
-            <Field label="Título" htmlFor="prop-title" error={err("title")}>
+            <Field label="Título" htmlFor="prop-title" required error={err("title")}>
               <Input id="prop-title" aria-invalid={Boolean(err("title"))} {...form.register("title")} />
             </Field>
           </div>
-          <Field label="Valor (R$)" htmlFor="prop-amount" error={err("amount")}>
+          <Field label="Valor (R$)" htmlFor="prop-amount" required error={err("amount")}>
             <Input id="prop-amount" inputMode="decimal" placeholder="0,00" aria-invalid={Boolean(err("amount"))} {...form.register("amount")} />
           </Field>
           <Field label="Válida até" htmlFor="prop-valid" error={err("validUntil")}>
@@ -46,7 +47,7 @@ export function ProposalForm({ leadId, proposalId, initial }: { leadId: string; 
       </Card>
       <div className="flex gap-2">
         <Button type="submit" loading={pending}>{proposalId ? "Salvar proposta" : "Criar proposta"}</Button>
-        <Button variant="ghost" onClick={() => router.back()} disabled={pending}>Cancelar</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => router.back())} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

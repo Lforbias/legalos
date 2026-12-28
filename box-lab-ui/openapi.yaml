@@ -1,0 +1,291 @@
+openapi: 3.1.0
+info:
+  title: LegalOS Box Lab API
+  version: 1.0.0
+  description: Recebe pedidos padronizados e os mantém em fila local criptografada. Os adaptadores eproc usam sessões de navegador locais. TRF2/PDPJ e TRF3/PDPJ usam sessões locais experimentais do Portal Jus.br. Todas as consultas são somente de leitura.
+servers:
+  - url: http://127.0.0.1:4174
+paths:
+  /health:
+    get:
+      summary: Verifica se a API local está ativa
+      responses:
+        '200':
+          description: Serviço ativo com persistência local criptografada
+  /api/v1/tjsp-eproc/session:
+    get:
+      summary: Verifica o estado da sessão de navegador local do eproc
+      responses:
+        '200':
+          description: Estado da sessão (disabled, closed, login_required ou authenticated)
+  /api/v1/tjsp-eproc/session/open:
+    post:
+      summary: Abre uma janela local para login manual no eproc
+      description: O usuário realiza autenticação na janela; credenciais não passam pelo Box Lab API.
+      responses:
+        '200':
+          description: Janela aberta ou sessão existente verificada
+        '409':
+          description: Adaptador eproc desabilitado
+  /api/v1/tjsp-eproc/session/close:
+    post:
+      summary: Fecha a janela local do eproc
+      responses:
+        '200':
+          description: Janela fechada
+  /api/v1/tjmg-eproc/session:
+    get:
+      summary: Verifica o estado da sessão local do TJMG/eproc
+      responses:
+        '200':
+          description: Estado da sessão local
+  /api/v1/tjmg-eproc/session/open:
+    post:
+      summary: Abre a janela local para login manual no TJMG/eproc
+      responses:
+        '200':
+          description: Janela aberta ou sessão existente verificada
+        '409':
+          description: Adaptador eproc desabilitado
+  /api/v1/tjmg-eproc/session/close:
+    post:
+      summary: Fecha a janela local do TJMG/eproc
+      responses:
+        '200':
+          description: Janela fechada
+  /api/v1/trf2-eproc/session:
+    get:
+      summary: Verifica o estado da sessão local do TRF2/eproc
+      responses:
+        '200':
+          description: Estado da sessão local
+  /api/v1/trf2-eproc/session/open:
+    post:
+      summary: Abre a janela local para login manual no TRF2/eproc
+      responses:
+        '200':
+          description: Janela aberta ou sessão existente verificada
+        '409':
+          description: Adaptador eproc desabilitado
+  /api/v1/trf2-eproc/session/close:
+    post:
+      summary: Fecha a janela local do TRF2/eproc
+      responses:
+        '200':
+          description: Janela fechada
+  /api/v1/trf2-pdpj/session:
+    get:
+      summary: Verifica a sessão local do Portal Jus.br para TRF2/PDPJ
+      responses:
+        '200':
+          description: Estado da sessão (disabled, closed, login_required ou authenticated)
+  /api/v1/trf2-pdpj/session/open:
+    post:
+      summary: Abre uma janela local para autenticação manual no Portal Jus.br
+      responses:
+        '200':
+          description: Janela aberta ou sessão verificada
+        '409':
+          description: Adaptador TRF2/PDPJ desabilitado
+  /api/v1/trf2-pdpj/session/close:
+    post:
+      summary: Fecha a sessão local do Portal Jus.br
+      responses:
+        '200':
+          description: Janela fechada
+  /api/v1/trf3-pdpj/session:
+    get:
+      summary: Verifica a sessão local do Portal Jus.br para TRF3/PDPJ
+      responses:
+        '200':
+          description: Estado da sessão
+  /api/v1/trf3-pdpj/session/open:
+    post:
+      summary: Abre uma janela para autenticação manual no Portal Jus.br para TRF3/PDPJ
+      responses:
+        '200':
+          description: Janela aberta ou sessão verificada
+        '409':
+          description: Adaptador TRF3/PDPJ desabilitado
+  /api/v1/trf3-pdpj/session/close:
+    post:
+      summary: Fecha a sessão local do Portal Jus.br para TRF3/PDPJ
+      responses:
+        '200':
+          description: Janela fechada
+  /api/v1/box/requests:
+    get:
+      summary: Lista os pedidos recebidos nesta sessão local
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Lista mais recente de pedidos recebidos
+    post:
+      summary: Registra um pedido padronizado para consulta processual
+      description: Aceita TJSP/PJe/SIMULACAO, TJSP/eproc/LIVE_READ_ONLY, TJMG/eproc/LIVE_READ_ONLY, TRF2/eproc/LIVE_READ_ONLY, TRF2/PDPJ/LIVE_READ_ONLY ou TRF3/PDPJ/LIVE_READ_ONLY para process.lookup. Os conectores PDPJ usam o Portal Jus.br em modo experimental e não garantem histórico completo nem download de documentos. Nenhum peticionamento é permitido.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BoxRequest'
+            example:
+              schemaVersion: '1.0'
+              idempotencyKey: 7e45f9b8-7f91-4ed2-bf46-b0fe005baf16
+              requestedAt: '2026-11-22T14:31:59.000Z'
+              actor:
+                type: human
+                id: local-user
+              target:
+                tribunal: TJSP
+              system: EPROC
+                environment: LIVE_READ_ONLY
+              operation: process.lookup
+              input:
+                processNumber: '10000011220258260001'
+              options:
+                mode: read_only
+      responses:
+        '202':
+          description: Pedido validado e enfileirado localmente; ainda não executado no tribunal
+        '409':
+          description: A mesma chave de idempotência foi reutilizada com conteúdo diferente
+        '415':
+          description: Tipo de conteúdo não suportado
+        '422':
+          description: Falha de validação do contrato
+  /api/v1/box/requests/{requestId}:
+    get:
+      summary: Consulta o estado atual do pedido nesta instância local
+      parameters:
+        - in: path
+          name: requestId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Estado atual, progresso, número de tentativas e horário da próxima retentativa quando houver
+        '404':
+          description: Pedido não encontrado
+  /api/v1/box/requests/{requestId}/retry:
+    post:
+      summary: Reenfileira um pedido falho, interrompido ou aguardando adaptador
+      description: Reinicia o ciclo de tentativas do pedido somente de leitura; pedidos de sincronização de carteira são retentados pelo job da carteira.
+      parameters:
+        - in: path
+          name: requestId
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Pedido persistido novamente na fila
+        '404':
+          description: Pedido não encontrado
+        '409':
+          description: Estado atual não permite retentativa
+        '503':
+          description: Estado da retentativa não pôde ser persistido
+  /api/v1/box/events:
+    get:
+      summary: Lista eventos recentes de recebimento
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Eventos de validação, enfileiramento e espera por adaptador
+  /api/v1/box/queue:
+    get:
+      summary: Mostra os totais atuais da fila local
+      responses:
+        '200':
+          description: Contagem por estado, retentativas aguardando e próxima retentativa da fila local persistida
+  /api/v1/box/documents/{sha256}:
+    get:
+      summary: Baixa um anexo de evento salvo localmente
+      description: Retorna como anexo o documento descriptografado em memória. A cópia persistida permanece criptografada localmente; links do tribunal não são expostos.
+      parameters:
+        - in: path
+          name: sha256
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-f0-9]{64}$'
+      responses:
+        '200':
+          description: Documento do evento enviado como anexo
+        '404':
+          description: Documento não encontrado localmente
+        '500':
+          description: Documento local não pôde ser descriptografado
+components:
+  schemas:
+    BoxRequest:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, idempotencyKey, target, operation, input]
+      properties:
+        schemaVersion:
+          const: '1.0'
+        idempotencyKey:
+          type: string
+          minLength: 8
+          maxLength: 128
+        requestedAt:
+          type: string
+          format: date-time
+        actor:
+          type: object
+          properties:
+            type:
+              const: human
+            id:
+              type: string
+              maxLength: 100
+        target:
+          type: object
+          additionalProperties: false
+          required: [tribunal, system, environment]
+          properties:
+            tribunal:
+              enum: [TJSP, TJMG, TRF2, TRF3]
+            system:
+              enum: [PJE, EPROC, PDPJ]
+            environment:
+              enum: [SIMULACAO, LIVE_READ_ONLY]
+        operation:
+          const: process.lookup
+        input:
+          type: object
+          additionalProperties: false
+          required: [processNumber]
+          properties:
+            processNumber:
+              type: string
+              description: Número CNJ com ou sem pontuação, exatamente 20 dígitos.
+        options:
+          type: object
+          additionalProperties: false
+          properties:
+            mode:
+              const: read_only

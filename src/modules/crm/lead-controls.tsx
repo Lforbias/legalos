@@ -9,7 +9,9 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
-import { addLeadActivityAction, changeLeadStageAction, convertLeadAction, deleteLeadAction, markLeadLostAction, reopenLeadAction } from "./actions";
+import { safeAction } from "@/lib/safe-action";
+import { addLeadActivityAction, changeLeadStageAction, convertLeadAction, deleteLeadAction, markLeadLostAction, openPreCaseForLeadAction, reopenLeadAction } from "./actions";
+import { CASE_AREAS, preCaseSchema, type PreCaseInput } from "@/modules/cases/schemas";
 import { ACTIVITY_KINDS, ACTIVITY_LABEL, activitySchema, convertSchema, LEAD_STAGE_LABEL, lostSchema, OPEN_STAGES, type ActivityInput, type ConvertInput, type LostInput } from "./schemas";
 
 export function StageSelect({ leadId, stage, compact }: { leadId: string; stage: string; compact?: boolean }) {
@@ -18,7 +20,7 @@ export function StageSelect({ leadId, stage, compact }: { leadId: string; stage:
   const [error, setError] = React.useState<string | null>(null);
   return (
     <div>
-      <label className="sr-only" htmlFor={`stage-${leadId}`}>Etapa do lead</label>
+      <label className="sr-only" htmlFor={`stage-${leadId}`}>Etapa da oportunidade</label>
       <Select
         id={`stage-${leadId}`}
         value={stage}
@@ -28,9 +30,10 @@ export function StageSelect({ leadId, stage, compact }: { leadId: string; stage:
           const next = e.target.value;
           setError(null);
           start(async () => {
-            const res = await changeLeadStageAction(leadId, next);
-            if (!res.ok) setError(res.message ?? "Não foi possível mover o lead.");
-            router.refresh();
+            const res = await safeAction(() => changeLeadStageAction(leadId, next));
+            // o seletor volta sozinho para a etapa gravada
+            if (!res.ok) setError(res.offline ? "Não salvou. Verifique a internet e tente de novo." : (res.message ?? "Não foi possível mover a oportunidade."));
+            if (!res.offline) router.refresh();
           });
         }}
       >
@@ -86,7 +89,7 @@ export function LostForm({ leadId }: { leadId: string }) {
   return (
     <form onSubmit={submit} noValidate className="space-y-2">
       {message ? <Alert tone="error">{message}</Alert> : null}
-      <Field label="Marcar como perdido" htmlFor="lost-reason" error={err}>
+      <Field label="Marcar como perdido" htmlFor="lost-reason" required error={err}>
         <Input id="lost-reason" placeholder="Motivo da perda" aria-invalid={Boolean(err)} {...form.register("reason")} />
       </Field>
       <Button type="submit" size="sm" variant="secondary" loading={pending}>Marcar como perdido</Button>
@@ -94,43 +97,98 @@ export function LostForm({ leadId }: { leadId: string }) {
   );
 }
 
-export function ConvertForm({ leadId, type, canReadClients = false }: { leadId: string; type: "PERSON" | "COMPANY"; canReadClients?: boolean }) {
+function AreaSelect({ id, value, onChange, disabled }: { id: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <Select id={id} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      <option value="">Sem área definida</option>
+      {CASE_AREAS.map((a) => <option key={a} value={a}>{a}</option>)}
+    </Select>
+  );
+}
+
+export function ConvertForm({ leadId, type, canReadClients = false, canWriteCases = false, defaultCaseTitle = "" }: { leadId: string; type: "PERSON" | "COMPANY"; canReadClients?: boolean; canWriteCases?: boolean; defaultCaseTitle?: string }) {
   const [existing, setExisting] = React.useState(false);
   const [clientLabel, setClientLabel] = React.useState("");
   const router = useRouter();
-  const { form, submit, pending, message } = useServerForm<ConvertInput, { clientId: string }>({
+  const { form, submit, pending, message } = useServerForm<ConvertInput, { clientId: string; caseId: string | null }>({
     schema: convertSchema,
-    defaultValues: { document: "", existingClientId: "" },
+    defaultValues: { document: "", existingClientId: "", openCase: false, caseTitle: defaultCaseTitle, caseArea: "" },
     action: (v) => convertLeadAction(leadId, v),
     onSuccess: (d) => {
-      if (d) router.push(`/clientes/${d.clientId}`);
+      if (d?.caseId) router.push(`/processos/${d.caseId}`);
+      else if (d) router.push(`/clientes/${d.clientId}`);
       router.refresh();
     },
   });
   const err = fieldError(form, "document");
+  const openCase = Boolean(form.watch("openCase"));
+  const titleErr = fieldError(form, "caseTitle");
   return (
     <form onSubmit={submit} noValidate className="space-y-2">
       {message ? <Alert tone="error">{message}</Alert> : null}
       {canReadClients && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={existing} disabled={pending} onChange={e => { setExisting(e.target.checked); form.setValue("document", ""); form.setValue("existingClientId", ""); }} />Vincular a cliente já cadastrado</label>}
-      {existing ? <Field label="Cliente existente" htmlFor="conversion-client"><ClientPicker id="conversion-client" value={form.watch("existingClientId") ?? ""} label={clientLabel} disabled={pending} onChange={(id, label) => { form.setValue("existingClientId", id); setClientLabel(label); }} /></Field> : <Field label={`Converter em cliente — ${type === "PERSON" ? "CPF" : "CNPJ"} (opcional)`} htmlFor="conv-doc" error={err} hint="Cria o cliente ativo com os dados do lead e marca o lead como ganho.">
+      {existing ? <Field label="Cliente existente" htmlFor="conversion-client"><ClientPicker id="conversion-client" value={form.watch("existingClientId") ?? ""} label={clientLabel} disabled={pending} onChange={(id, label) => { form.setValue("existingClientId", id); setClientLabel(label); }} /></Field> : <Field label={`Converter em cliente — ${type === "PERSON" ? "CPF" : "CNPJ"} (opcional)`} htmlFor="conv-doc" error={err} hint="Cria o cliente ativo com os dados da oportunidade e marca a oportunidade como ganha.">
         <Input id="conv-doc" aria-invalid={Boolean(err)} {...form.register("document")} />
       </Field>}
-      <Button type="submit" size="sm" loading={pending} disabled={existing && !form.watch("existingClientId")}>Converter em cliente</Button>
+      {canWriteCases ? (
+        <div className="space-y-2 rounded-md border border-border p-3">
+          <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" disabled={pending} {...form.register("openCase")} />Abrir caso pré-processual</label>
+          {openCase ? (
+            <>
+              <Field label="Título do caso" htmlFor="conv-case-title" required error={titleErr}>
+                <Input id="conv-case-title" aria-invalid={Boolean(titleErr)} {...form.register("caseTitle")} />
+              </Field>
+              <Field label="Área jurídica" htmlFor="conv-case-area">
+                <AreaSelect id="conv-case-area" value={form.watch("caseArea") ?? ""} disabled={pending} onChange={(v) => form.setValue("caseArea", v)} />
+              </Field>
+              <p className="text-xs text-muted">O caso começa em “Análise inicial”, já com o cliente como parte e ligado a esta oportunidade.</p>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      <Button type="submit" size="sm" loading={pending} disabled={existing && !form.watch("existingClientId")}>{openCase ? "Converter e abrir caso" : "Converter em cliente"}</Button>
+    </form>
+  );
+}
+
+/** Para leads já ganhos: abre um caso pré-processual ligado ao cliente e ao lead. */
+export function OpenPreCaseForm({ leadId, defaultTitle }: { leadId: string; defaultTitle: string }) {
+  const router = useRouter();
+  const { form, submit, pending, message } = useServerForm<PreCaseInput, { caseId: string }>({
+    schema: preCaseSchema,
+    defaultValues: { title: defaultTitle, area: "", subject: "" },
+    action: (v) => openPreCaseForLeadAction(leadId, v),
+    onSuccess: (d) => {
+      if (d) router.push(`/processos/${d.caseId}`);
+      router.refresh();
+    },
+  });
+  const titleErr = fieldError(form, "title");
+  return (
+    <form onSubmit={submit} noValidate className="space-y-2">
+      {message ? <Alert tone="error">{message}</Alert> : null}
+      <Field label="Título do caso" htmlFor="pre-case-title" required error={titleErr}>
+        <Input id="pre-case-title" aria-invalid={Boolean(titleErr)} {...form.register("title")} />
+      </Field>
+      <Field label="Área jurídica" htmlFor="pre-case-area">
+        <AreaSelect id="pre-case-area" value={form.watch("area")} disabled={pending} onChange={(v) => form.setValue("area", v)} />
+      </Field>
+      <Button type="submit" size="sm" loading={pending}>Abrir caso pré-processual</Button>
     </form>
   );
 }
 
 export function ReopenButton({ leadId }: { leadId: string }) {
-  return <ActionButton label="Reabrir lead" variant="secondary" size="sm" action={() => reopenLeadAction(leadId)} />;
+  return <ActionButton label="Reabrir oportunidade" variant="secondary" size="sm" action={() => reopenLeadAction(leadId)} />;
 }
 
 export function DeleteLeadButton({ leadId }: { leadId: string }) {
   const router = useRouter();
   return (
     <ConfirmAction
-      label="Excluir lead"
-      confirmLabel="Excluir lead"
-      description="O lead deixa de aparecer no funil."
+      label="Excluir oportunidade"
+      confirmLabel="Excluir oportunidade"
+      description="A oportunidade deixa de aparecer no funil."
       action={() => deleteLeadAction(leadId)}
       onDone={() => router.push("/crm")}
     />

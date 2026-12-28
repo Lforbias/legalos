@@ -4,23 +4,14 @@ import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { decryptSecret, encryptSecret, mfaKey } from "@/lib/security/totp";
+import { isValidSubscription } from "@/lib/webhooks/events";
 import { assertWebhookUrl, postWebhook, signPayload, WebhookUrlError } from "@/lib/webhooks/transport";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
+import { invalidateWebhookSubscriptions } from "./webhook-dispatch.service";
 
-export const WEBHOOK_EVENTS = {
-  "chat.message.received": "Mensagem recebida no Chat",
-  "chat.message.sent": "Mensagem enviada no Chat",
-  "chat.message.status": "Recibo de mensagem do Chat",
-  "chat.conversation.updated": "Atendimento atualizado",
-  "notice.created": "Intimação registrada",
-  "case.created": "Processo cadastrado",
-  "deadline.created": "Prazo cadastrado",
-  "petition.submitted": "Petição protocolada",
-  "petition.failed": "Falha no protocolo de petição",
-} as const;
-export type WebhookEvent = keyof typeof WEBHOOK_EVENTS;
-export const WEBHOOK_EVENT_LIST = Object.keys(WEBHOOK_EVENTS) as WebhookEvent[];
+export { WEBHOOK_EVENTS, WEBHOOK_EVENT_LIST, type WebhookEvent } from "@/lib/webhooks/events";
+export { emitDomainEvent, emitWebhookEvent, flushWebhookEmits } from "./webhook-dispatch.service";
 
 const MAX_ENDPOINTS = 10;
 const MAX_ATTEMPTS = 6;
@@ -53,9 +44,10 @@ export async function createWebhook(ctx: TenantContext, input: WebhookInput) {
   } catch (e) {
     throw new ValidationError("Endereço inválido.", { url: [e instanceof WebhookUrlError ? e.message : "Endereço inválido."] });
   }
-  const events = [...new Set(input.events)];
+  const events = [...new Set(input.events.map((e) => e.trim()))];
+  if (events.length > 200) throw new ValidationError("Eventos demais.", { events: ["Use curingas (ex.: notice.*) em vez de listar tantos eventos."] });
   if (!BOX_AVAILABLE && events.some(isBoxEvent)) throw new ConflictError("Eventos do Box estão indisponíveis.");
-  if (events.length === 0 || events.some((e) => !(e in WEBHOOK_EVENTS))) throw new ValidationError("Escolha ao menos um evento válido.", { events: ["Escolha ao menos um evento."] });
+  if (events.length === 0 || events.some((e) => !isValidSubscription(e))) throw new ValidationError("Escolha ao menos um evento válido.", { events: ["Escolha ao menos um evento."] });
   const count = await db.webhookEndpoint.count({ where: { organizationId: ctx.organizationId, deletedAt: null } });
   if (count >= MAX_ENDPOINTS) throw new ConflictError(`Limite de ${MAX_ENDPOINTS} webhooks. Remova algum antes de criar outro.`);
   const secret = `whsec_${randomBytes(32).toString("base64url")}`;
@@ -67,6 +59,7 @@ export async function createWebhook(ctx: TenantContext, input: WebhookInput) {
     await audit({ action: "webhook.create", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "webhook", resourceId: w.id, metadata: { events }, meta: ctx.meta }, tx);
     return w;
   });
+  invalidateWebhookSubscriptions(ctx.organizationId);
   return { id: row.id, secret };
 }
 
@@ -96,6 +89,7 @@ export async function setWebhookEnabled(ctx: TenantContext, id: string, enabled:
     data: enabled ? { enabled: true, disabledReason: null, consecutiveFailures: 0 } : { enabled: false, disabledReason: "Desligado manualmente." },
   });
   if (res.count !== 1) throw new NotFoundError("Webhook não encontrado.");
+  invalidateWebhookSubscriptions(ctx.organizationId);
   await audit({ action: enabled ? "webhook.enable" : "webhook.disable", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "webhook", resourceId: id, meta: ctx.meta });
 }
 
@@ -108,6 +102,7 @@ export async function deleteWebhook(ctx: TenantContext, id: string) {
     await tx.webhookDelivery.updateMany({ where: { endpointId: id, organizationId: ctx.organizationId, status: "PENDING" }, data: { status: "FAILED", lastError: "Webhook removido." } });
     await audit({ action: "webhook.delete", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "webhook", resourceId: id, meta: ctx.meta }, tx);
   });
+  invalidateWebhookSubscriptions(ctx.organizationId);
 }
 
 /** Reenvio manual de uma entrega que esgotou as tentativas. */
@@ -121,25 +116,6 @@ export async function retryDelivery(ctx: TenantContext, id: string) {
 }
 
 type Envelope = { id: string; type: string; createdAt: string; data: Record<string, unknown> };
-
-/** Enfileira o evento para cada webhook ativo que o assinou. Nunca derruba a operação de origem. Carga mínima: só identificadores. */
-export async function emitWebhookEvent(organizationId: string, type: WebhookEvent, data: Record<string, unknown>): Promise<number> {
-  if (!BOX_AVAILABLE && isBoxEvent(type)) return 0;
-  try {
-    const endpoints = await db.webhookEndpoint.findMany({ where: { organizationId, deletedAt: null, enabled: true, events: { has: type } }, select: { id: true } });
-    if (!endpoints.length) return 0;
-    const eventId = randomUUID();
-    const payload: Envelope = { id: eventId, type, createdAt: new Date().toISOString(), data };
-    const r = await db.webhookDelivery.createMany({
-      data: endpoints.map((e) => ({ organizationId, endpointId: e.id, eventId, eventType: type, payload: payload as object })),
-      skipDuplicates: true,
-    });
-    return r.count;
-  } catch (err) {
-    logger.error("webhook.emit_failed", { type, error: err instanceof Error ? err.message : String(err) });
-    return 0;
-  }
-}
 
 type DeliveryRow = { id: string; organizationId: string; endpointId: string; payload: unknown; attempts: number; eventType: string; eventId: string };
 

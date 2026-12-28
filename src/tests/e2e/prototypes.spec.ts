@@ -13,7 +13,7 @@ test("protótipos: índice e todas as telas abrem com a faixa de aviso", async (
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca proto ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/prototipos");
   await expect(page.getByRole("heading", { name: "Protótipos das próximas versões" })).toBeVisible();

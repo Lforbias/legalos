@@ -12,6 +12,7 @@ import { latestBoxCursor } from "@/server/judicial/live";
 import { getBoxOverview, type SetupStep } from "@/server/judicial/overview.service";
 import { LiveRefresh } from "./live-refresh";
 import { originName, SeverityBadge } from "./present";
+import { plural } from "@/lib/format/plural";
 
 const SETUP_TEXT: Record<Exclude<SetupStep, "DONE">, { title: string; body: string; cta: string }> = {
   PROFESSIONAL: { title: "Cadastre o advogado e a OAB", body: "É o primeiro passo para as publicações do DJEN chegarem sozinhas. Leva cerca de dois minutos e não exige certificado.", cta: "Começar" },
@@ -99,7 +100,7 @@ export async function BoxOverviewV2({ ctx }: { ctx: TenantContext }) {
               ))}
             </ul>
           )}
-          {o.health.jobsLate ? <p className="border-t border-border px-5 py-3 text-xs text-warning">{o.health.jobsLate} rotina(s) automática(s) fora do horário. Veja em Operação e Saúde.</p> : null}
+          {o.health.jobsLate ? <p className="border-t border-border px-5 py-3 text-xs text-warning">{o.health.jobsLate} {plural(o.health.jobsLate, "rotina automática", "rotinas automáticas")} fora do horário. Veja em Operação e Saúde.</p> : null}
         </Card>
 
         <Card>

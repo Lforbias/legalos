@@ -4,12 +4,12 @@ import { decryptSecret, encryptSecret } from "./totp";
 
 export type KeyPair = { old: Buffer; next: Buffer };
 export type RotateInput = { mfa?: KeyPair; cert?: KeyPair };
-export type RotateReport = { mfa: { userMfa: number; webhooks: number; datajud: number } | null; cert: { certificates: number; connections: number; whatsapp: number; courtCredentials: number; clientCredentials: number } | null; applied: boolean };
+export type RotateReport = { mfa: { userMfa: number; webhooks: number; datajud: number } | null; cert: { certificates: number; connections: number; whatsapp: number; courtCredentials: number; clientCredentials: number; pixItau: number } | null; applied: boolean };
 
 /**
  * Troca as chaves de cifra em repouso SEM perder dados: abre cada segredo com a chave antiga e regrava com a nova.
- * MFA_ENCRYPTION_KEY protege: segredos do 2FA, segredos de webhooks e chaves DataJud por escritório. CERT_ENCRYPTION_KEY protege: certificados
- * (arquivo e senha), as credenciais das conexões PJe/MNI, as credenciais dos tribunais por usuário, o cofre de senhas de clientes e o token do WhatsApp. Tudo ou nada: numa única transação; se QUALQUER segredo não
+ * MFA_ENCRYPTION_KEY protege: segredos do 2FA, segredos de webhooks, chaves DataJud por escritório e links de convite do portal. CERT_ENCRYPTION_KEY protege: certificados
+ * (arquivo e senha), as credenciais das conexões PJe/MNI, as credenciais dos tribunais por usuário, o cofre de senhas de clientes, o token do WhatsApp e as credenciais/certificado da API Pix do Itaú. Tudo ou nada: numa única transação; se QUALQUER segredo não
  * abrir com a chave antiga, nada é gravado (evita meia-troca). Com `apply: false` só confere e conta.
  */
 export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { apply: boolean }): Promise<RotateReport> {
@@ -40,6 +40,17 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
     for (const org of datajud) {
       const v = re("DataJud do escritório", org.id, org.datajudApiKeyEnc!);
       if (v) work.push(tx => tx.organization.update({ where: { id: org.id }, data: { datajudApiKeyEnc: v } }));
+    }
+    // Cópia descartável do link de convite do portal: se não abrir, apaga (dá para convidar de novo) em vez de travar a troca.
+    const invites = await db.invitation.findMany({ where: { tokenEnc: { not: null } }, select: { id: true, tokenEnc: true } });
+    for (const i of invites) {
+      let v: string | null = null;
+      try {
+        v = encryptSecret(decryptSecret(i.tokenEnc!, old), next);
+      } catch {
+        v = null;
+      }
+      work.push((tx) => tx.invitation.updateMany({ where: { id: i.id, tokenEnc: i.tokenEnc }, data: { tokenEnc: v } }));
     }
     report.mfa = { userMfa: mfas.length, webhooks: hooks.length, datajud: datajud.length };
   }
@@ -85,6 +96,24 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
         failures.push(`WhatsApp QR ${q.accountId}/${q.key}: não abre com a chave de cofre antiga`);
       }
     }
+    const queued = await db.whatsappHistoryQueue.findMany({ select: { accountId: true, waMessageId: true, payloadEnc: true } });
+    for (const q of queued) {
+      try {
+        const v = sealBytes(openBytes(q.payloadEnc, old), next);
+        work.push((tx) => tx.whatsappHistoryQueue.updateMany({ where: { accountId: q.accountId, waMessageId: q.waMessageId }, data: { payloadEnc: v } }));
+      } catch {
+        failures.push(`Fila de histórico do WhatsApp ${q.accountId}: não abre com a chave de cofre antiga`);
+      }
+    }
+    const refs = await db.whatsappMessage.findMany({ where: { mediaRef: { not: null } }, select: { id: true, mediaRef: true } });
+    for (const r of refs) {
+      try {
+        const v = sealBytes(openBytes(r.mediaRef!, old), next);
+        work.push((tx) => tx.whatsappMessage.updateMany({ where: { id: r.id }, data: { mediaRef: v } }));
+      } catch {
+        failures.push(`Arquivo pendente do WhatsApp ${r.id}: não abre com a chave de cofre antiga`);
+      }
+    }
     const [courtCreds, clientCreds] = await Promise.all([db.courtCredential.findMany({ select: { id: true, secretEnc: true } }), db.clientCredential.findMany({ select: { id: true, secretEnc: true } })]);
     for (const c of courtCreds) {
       try {
@@ -102,7 +131,17 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
         failures.push(`cofre de cliente ${c.id}: não abre com a chave de cofre antiga`);
       }
     }
-    report.cert = { certificates: nCerts, connections: conns.length, whatsapp: wa.filter((w) => w.tokenEnc).length + qr.length, courtCredentials: courtCreds.length, clientCredentials: clientCreds.length };
+    const pixCfgs = await db.feeItauPixConfig.findMany({ select: { id: true, clientIdEnc: true, clientSecretEnc: true, certEnc: true, keyEnc: true } });
+    for (const c of pixCfgs) {
+      try {
+        const r = (v: string) => encryptSecret(decryptSecret(v, old), next);
+        const data = { clientIdEnc: r(c.clientIdEnc), clientSecretEnc: r(c.clientSecretEnc), certEnc: c.certEnc ? r(c.certEnc) : null, keyEnc: c.keyEnc ? r(c.keyEnc) : null };
+        work.push((tx) => tx.feeItauPixConfig.update({ where: { id: c.id }, data }));
+      } catch {
+        failures.push(`Pix Itaú ${c.id}: não abre com a chave de cofre antiga`);
+      }
+    }
+    report.cert = { pixItau: pixCfgs.length, certificates: nCerts, connections: conns.length, whatsapp: wa.filter((w) => w.tokenEnc).length + qr.length, courtCredentials: courtCreds.length, clientCredentials: clientCreds.length };
   }
 
   if (failures.length) throw new Error(`Nada foi alterado. Segredos que não abrem com a chave antiga:\n- ${failures.join("\n- ")}`);

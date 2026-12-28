@@ -13,7 +13,7 @@ async function register(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
@@ -35,7 +35,7 @@ test("3.0-F2: tipo com pontuação, etiqueta, anexo, menção e histórico numa 
 
   // tarefa
   await page.goto("/tarefas/nova");
-  await page.getByLabel("Título").fill(`Preparar audiência ${id}`);
+  await page.getByLabel("Título", { exact: true }).fill(`Preparar audiência ${id}`);
   await page.getByRole("button", { name: /Criar tarefa|Salvar/ }).first().click();
   await expect(page.getByRole("heading", { name: `Preparar audiência ${id}` })).toBeVisible();
 
@@ -63,8 +63,7 @@ test("3.0-F2: tipo com pontuação, etiqueta, anexo, menção e histórico numa 
   await expect(h).toContainText(`Tipo: sem tipo → Audiência ${id}`);
   await expect(h).toContainText("Anexo adicionado: pauta.pdf");
 
-  // lista: etiqueta, tipo e pontos
-  await page.goto("/tarefas");
-  await expect(page.getByText(`Audiência ${id} · 5 pt`)).toBeVisible();
-  await expect(page.getByRole("link", { name: `Preparar audiência ${id}` })).toBeVisible();
+  // a tarefa aparece na Agenda (lista de tarefas a concluir; tipo, pontos e etiquetas ficam na ficha da tarefa)
+  await page.goto("/agenda?visao=lista&tipos=TASK&periodo=todos");
+  await expect(page.getByText(`Preparar audiência ${id}`).first()).toBeVisible();
 });

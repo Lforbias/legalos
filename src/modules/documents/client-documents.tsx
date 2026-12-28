@@ -7,6 +7,7 @@ import { listLinkedDocuments } from "@/server/services/linked-document.service";
 import { formatDateTime } from "@/lib/dates/format";
 import { LinkedDocumentsCard } from "./linked-ui";
 import { DocumentsPanel } from "./documents-panel";
+import { SignaturesPanel } from "@/modules/signatures/signatures-panel";
 
 export async function ClientDocuments({ ctx, clientId, revalidate }: {
   ctx: TenantContext;
@@ -40,7 +41,7 @@ export async function ClientDocuments({ ctx, clientId, revalidate }: {
         revalidate={revalidate}
         title="Documentos do cliente"
         searchable
-        documents={documents.map((document) => ({ id: document.id, name: document.name, sizeBytes: document.sizeBytes, createdAt: document.createdAt.toISOString(), currentVersion: document.currentVersion }))}
+        documents={documents.map((document) => ({ id: document.id, name: document.name, mimeType: document.mimeType, sizeBytes: document.sizeBytes, createdAt: document.createdAt.toISOString(), currentVersion: document.currentVersion }))}
       />
       {cases.map((process) => (
         <DocumentsPanel
@@ -52,7 +53,7 @@ export async function ClientDocuments({ ctx, clientId, revalidate }: {
           title={`Documentos · ${process.number || process.title}`}
           description="Pasta deste processo dentro dos documentos do cliente."
           searchable
-          documents={(documentsByCase.get(process.id) ?? []).map((document) => ({ id: document.id, name: document.name, sizeBytes: document.sizeBytes, createdAt: document.createdAt.toISOString(), currentVersion: document.currentVersion }))}
+          documents={(documentsByCase.get(process.id) ?? []).map((document) => ({ id: document.id, name: document.name, mimeType: document.mimeType, sizeBytes: document.sizeBytes, createdAt: document.createdAt.toISOString(), currentVersion: document.currentVersion }))}
         />
       ))}
       <LinkedDocumentsCard
@@ -68,6 +69,7 @@ export async function ClientDocuments({ ctx, clientId, revalidate }: {
           when: formatDateTime(document.originalAt ?? document.createdAt, ctx.timezone),
         }))}
       />
+      <SignaturesPanel ctx={ctx} clientId={clientId} />
       {hasDrive ? <ClientDriveFolder clientId={clientId} folder={folder && href ? { name: folder.name, href: href.toString() } : null} canManage={can(ctx, "integrations:manage") && can(ctx, "documents:write")} /> : null}
     </>
   );

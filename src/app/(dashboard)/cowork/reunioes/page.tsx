@@ -13,6 +13,7 @@ import { requireTenant } from "@/server/session";
 import { coworkAvailability } from "@/server/services/cowork-access.service";
 import { listMeetings } from "@/server/services/cowork-meeting.service";
 import { MEETING_STATUS_LABEL, RSVP_LABEL } from "@/modules/cowork/constants";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Reuniões — Cowork" };
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
                 <Link href={`/cowork/reunioes/${m.id}`} className="flex flex-wrap items-center gap-3 px-5 py-3.5 hover:bg-surface-2" data-testid="meeting-row">
                   <span className="w-28 shrink-0 text-sm tabular-nums">{formatYmd(m.date)} {m.startTime}</span>
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{m.title}</span>
-                  <span className="text-xs text-muted">{m.participantCount} participante(s) · anfitrião: {m.hostName}</span>
+                  <span className="text-xs text-muted">{m.participantCount} {plural(m.participantCount, "participante", "participantes")} · anfitrião: {m.hostName}</span>
                   <span className="text-xs text-muted">{MEETING_STATUS_LABEL[m.status]}{m.myRsvp ? ` · ${RSVP_LABEL[m.myRsvp]}` : ""}{m.hasMinutes ? " · com ata" : ""}</span>
                 </Link>
               </li>
