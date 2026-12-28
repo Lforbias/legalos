@@ -94,10 +94,10 @@ async function fromImage(buffer: Buffer, ext: string): Promise<ExtractResult> {
   });
 }
 
-async function fromPdf(buffer: Buffer): Promise<ExtractResult> {
+async function fromPdf(buffer: Buffer, maxPages = maxOcrPages()): Promise<ExtractResult> {
   const t = await ocrTools();
   if (!t.pdf) return { status: "UNAVAILABLE", method: null, text: "", pages: null, error: `Leitura de PDF indisponível neste servidor. ${INSTALL_HINT}` };
-  const limit = maxOcrPages();
+  const limit = Math.min(maxPages, maxOcrPages());
   return withTmp(async (dir) => {
     const file = path.join(dir, "doc.pdf");
     await writeFile(file, buffer);
@@ -155,7 +155,7 @@ async function fromZipXml(buffer: Buffer, entry: string): Promise<ExtractResult>
 }
 
 /** Extrai texto de um arquivo já validado pelo upload. Nunca executa o conteúdo; ferramentas externas rodam sem shell e com tempo limite. */
-export async function extractText(buffer: Buffer, ext: string): Promise<ExtractResult> {
+export async function extractText(buffer: Buffer, ext: string, opts: { maxPages?: number } = {}): Promise<ExtractResult> {
   try {
     let r: ExtractResult;
     switch (ext.toLowerCase()) {
@@ -172,7 +172,7 @@ export async function extractText(buffer: Buffer, ext: string): Promise<ExtractR
         r = await fromZipXml(buffer, "content.xml");
         break;
       case "pdf":
-        r = await fromPdf(buffer);
+        r = await fromPdf(buffer, opts.maxPages);
         break;
       case "png":
       case "jpg":

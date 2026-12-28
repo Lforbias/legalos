@@ -4,6 +4,7 @@ import { uuidSchema } from "@/lib/validation/common";
 import { errorResponse, isSameOrigin } from "@/server/http";
 import { getTenant } from "@/server/session";
 import { sendFile } from "@/server/services/whatsapp.service";
+import { DocumentHeldError } from "@/server/services/outgoing-document.service";
 
 export const dynamic = "force-dynamic";
 const limiter = new RateLimiter(20, 60_000);
@@ -24,9 +25,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!(file instanceof File)) return NextResponse.json({ error: "Selecione um arquivo." }, { status: 422 });
     if (file.size > MAX) return NextResponse.json({ error: "O tamanho máximo é 16 MB." }, { status: 413 });
     const caption = form.get("caption");
-    const r = await sendFile(tenant.ctx, id.data, { name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }, typeof caption === "string" ? caption : null, { voice: form.get("voice") === "1" });
+    const override = form.get("override");
+    const r = await sendFile(tenant.ctx, id.data, { name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }, typeof caption === "string" ? caption : null, { voice: form.get("voice") === "1", override: typeof override === "string" ? override : null });
     return NextResponse.json(r, { status: 201 });
   } catch (err) {
+    if (err instanceof DocumentHeldError) return NextResponse.json({ error: err.message, held: true }, { status: 409 });
     return errorResponse(err);
   }
 }

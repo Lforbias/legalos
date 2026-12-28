@@ -28,6 +28,7 @@ export function HearingOutcome({
   cases,
   client,
   userId,
+  canSettle = false,
 }: {
   event: { id: string; title: string; startTime: string; location: string; caseId: string; assigneeId: string };
   saved: HearingOutcomeInput | null;
@@ -38,6 +39,7 @@ export function HearingOutcome({
   cases: { id: string; title: string; number: string | null }[];
   client: { id: string; name: string } | null;
   userId: string;
+  canSettle?: boolean;
 }) {
   const router = useRouter();
   const [outcome, setOutcome] = React.useState<HearingOutcomeInput["outcome"] | "">(saved?.outcome ?? "");
@@ -106,6 +108,11 @@ export function HearingOutcome({
           <h2 className="text-base font-semibold">E agora?</h2>
           <p className="text-sm text-muted">Nada é criado sem você salvar, e nada é enviado ao cliente por esta tela.</p>
           {created.map((text, i) => <Alert key={i} tone="success">{text}</Alert>)}
+          {outcome === "SETTLED" ? (
+            event.caseId ? (
+              canSettle ? <Link href={`/processos/${event.caseId}?aba=valores#acordo`} className={buttonVariants({})}>Cadastrar as parcelas do acordo</Link> : null
+            ) : <p className="text-sm">Para vigiar as parcelas, vincule esta audiência a um processo.</p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             {allowed.map((n) => <Button key={n} variant={next === n || (!next && outcome === "POSTPONED" && n === "hearing") ? "primary" : "secondary"} aria-pressed={next === n} onClick={() => setNext(n)}>{NEXT_LABEL[n]}</Button>)}
             <Link href="/agenda" className={buttonVariants({ variant: "ghost" })}>{created.length ? "Concluir" : "Nada por enquanto"}</Link>

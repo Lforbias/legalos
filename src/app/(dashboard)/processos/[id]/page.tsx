@@ -56,6 +56,7 @@ import { listPortalUpdatesForCase } from "@/server/services/portal-plus.service"
 import { listCalculations } from "@/server/services/calculation.service";
 import { CALC_KIND_LABEL, enabledCalcKinds } from "@/modules/calculos/schemas";
 import { requireTenant } from "@/server/session";
+import { SettlementPanel } from "@/modules/settlements/panel";
 import { listTaskLabels } from "@/server/services/task-extras.service";
 import { CaseNewActivity, CasePendingCard } from "@/modules/cases/case-activities";
 import { getClient } from "@/server/services/client.service";
@@ -217,6 +218,7 @@ export default async function CaseDetailPage({
       {tab === "resumo" ? (
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="order-first lg:col-span-3"><CaseStandingCard ctx={ctx} caseId={c.id} orgName={organization.name} /></div>
+          <div className="order-first empty:hidden lg:col-span-3"><SettlementPanel ctx={ctx} caseId={c.id} orgName={organization.name} onlyIfRelevant /></div>
           <div className="space-y-4 lg:col-span-2">
           {clientCards.map((person) => (
             <Card key={person.id} data-testid="case-client">
@@ -494,6 +496,7 @@ export default async function CaseDetailPage({
 
       {tab === "valores" && valuation ? (
         <div className="space-y-4">
+          <SettlementPanel ctx={ctx} caseId={c.id} orgName={organization.name} />
           {!can(ctx, "finance:read") ? <p className="text-sm text-muted">Honorários visíveis só para o Financeiro.</p> : null}
           {caseFees ? (
             <Card data-testid="case-fees-summary">

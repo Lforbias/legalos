@@ -9,6 +9,8 @@ import { ScrollToCurrentTab } from "./finance-nav-scroll";
 /** As telas do dia a dia ficam à mostra; o resto entra em "Mais". */
 const MORE = [
   { key: "lancamentos", label: "Todos os lançamentos", href: "/financeiro/lancamentos" },
+  { key: "parado", label: "Dinheiro parado", href: "/financeiro/parado" },
+  { key: "acerto", label: "Acerto de alvará", href: "/financeiro/acerto" },
   { key: "honorarios", label: "Honorários", href: "/financeiro/honorarios" },
   { key: "faturas", label: "Faturas", href: "/financeiro/faturas" },
   { key: "exito", label: "Contratos de êxito", href: "/financeiro/exito" },

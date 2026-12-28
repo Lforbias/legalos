@@ -331,6 +331,9 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
   const alive = React.useRef(true);
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [msg, setMsg] = React.useState<{ tone: "error" | "success"; text: string } | null>(null);
+  // arquivo segurado pela trava do CPF: só sai de novo com o motivo escrito (e na mesma conversa)
+  const [held, setHeld] = React.useState<{ chatId: string; file: File; caption: string; message: string } | null>(null);
+  const [heldReason, setHeldReason] = React.useState("");
   const [pending, start] = React.useTransition();
   const historyRef = React.useRef<HTMLDivElement>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
@@ -503,7 +506,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
     }
   }
 
-  async function upload(file: File, recorded = false, voice = false, again?: string) {
+  async function upload(file: File, recorded = false, voice = false, again?: string, override?: string) {
     if (file.size > WHATSAPP_FILE_MAX_BYTES) {
       setMsg({ tone: "error", text: WHATSAPP_FILE_TOO_BIG });
       if (fileRef.current) fileRef.current.value = "";
@@ -512,6 +515,8 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
     const fd = new FormData();
     fd.set("file", file);
     if (voice) fd.set("voice", "1");
+    if (override) fd.set("override", override);
+    setHeld(null);
     // Áudio não leva legenda no WhatsApp: o texto digitado fica na caixa.
     const audio = /\.(mp3|m4a|ogg|aac|amr)$/i.test(file.name);
     const caption = again ?? (recorded || audio ? "" : text.trim());
@@ -522,13 +527,19 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
     }
     const restore = () => { if (caption) restoreText(caption); };
     const label = voice || recorded ? "Áudio" : file.name;
-    const id = addOut(caption ? `${label}\n${caption}` : label, () => void upload(file, recorded, voice, caption), restore);
+    const id = addOut(caption ? `${label}\n${caption}` : label, () => void upload(file, recorded, voice, caption, override), restore);
     const failed = () => { if (alive.current) failOut(id); else { dropOut(id); restore(); } };
     start(async () => {
       try {
         const res = await fetch(`/api/whatsapp/conversations/${chat.id}/file`, { method: "POST", body: fd });
-        const j = (await res.json().catch(() => ({}))) as { error?: string; status?: string; fieldErrors?: Record<string, string[]> };
-        if (!res.ok) {
+        const j = (await res.json().catch(() => ({}))) as { error?: string; status?: string; held?: boolean; warning?: string | null; fieldErrors?: Record<string, string[]> };
+        if (j.held) {
+          dropOut(id);
+          restore();
+          setMsg(null);
+          setHeldReason("");
+          setHeld({ chatId: chat.id, file, caption, message: j.error ?? "Envio segurado." });
+        } else if (!res.ok) {
           failed();
           setMsg({ tone: "error", text: j.fieldErrors?.file?.[0] ?? j.error ?? "Não foi possível enviar o arquivo." });
         } else if (j.status === "FAILED") {
@@ -537,7 +548,7 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
           setMsg({ tone: "error", text: `${carrier} não aceitou o arquivo: ${j.error ?? "sem detalhe"}` });
         } else {
           React.startTransition(() => dropOut(id));
-          setMsg(keptText ? { tone: "success", text: "Áudio enviado sem legenda (o WhatsApp não aceita). O texto continua na caixa." } : null);
+          setMsg(keptText ? { tone: "success", text: "Áudio enviado sem legenda (o WhatsApp não aceita). O texto continua na caixa." } : j.warning ? { tone: "success", text: j.warning } : null);
         }
         router.refresh();
       } catch {
@@ -814,6 +825,16 @@ export function ChatPane({ chat, messages, team, queues = [], meta, quick, templ
         </MediaViewerProvider>
 
         {msg ? <div className="border-t border-border bg-surface px-4 py-4"><Alert tone={msg.tone}>{msg.text}</Alert></div> : null}
+        {held && held.chatId === chat.id ? (
+          <div className="space-y-2 border-t border-border bg-surface px-4 py-4" data-testid="document-held">
+            <Alert tone="error">{held.message} Nada foi enviado.</Alert>
+            <Input aria-label="Motivo para enviar mesmo assim" placeholder="Motivo para enviar mesmo assim (fica registrado)" maxLength={500} value={heldReason} onChange={(e) => setHeldReason(e.target.value)} />
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setHeld(null)}>Não enviar</Button>
+              <Button size="sm" variant="ghost" disabled={heldReason.trim().length < 5} onClick={() => void upload(held.file, false, false, held.caption, heldReason.trim())}>Enviar mesmo assim</Button>
+            </div>
+          </div>
+        ) : null}
 
         {chat.canWrite ? (
           <div className={`space-y-2 bg-[var(--wa-bar)] px-3 py-2.5 sm:px-4 ${embedded && !chat.windowOpen ? "max-h-[55%] overflow-y-auto" : ""}`}>

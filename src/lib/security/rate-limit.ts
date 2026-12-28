@@ -46,6 +46,8 @@ export const limiters = {
   register: new RateLimiter(5 * mult, 60 * 60_000),
   passwordReset: new RateLimiter(5 * mult, 60 * 60_000),
   mfa: new RateLimiter(20 * mult, 15 * 60_000),
+  /** Consulta ao Diário por uma OAB digitada (por escritório e por pessoa). */
+  oabPreview: new RateLimiter(6 * mult, 60 * 60_000),
   invitation: new RateLimiter(30 * mult, 60 * 60_000),
   giftCode: new RateLimiter(10 * mult, 15 * 60_000),
   apiKey: new RateLimiter(120 * mult, 60_000),

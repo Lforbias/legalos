@@ -143,6 +143,7 @@ model LegalMailPilot {
 }
 
 model Organization {
+  settlements               Settlement[]
   ledgerAccounts            LedgerAccount[]
   journalEntries            JournalEntry[]
   accountingPeriods         AccountingPeriod[]
@@ -286,6 +287,7 @@ model Organization {
   feePixReceipts          FeePixReceipt[]
   feeContracts            FeeContract[]
   feeMoneyResolutions     FeeMoneyResolution[]
+  feeSettlements          FeeSettlement[]
   noticeTriages           NoticeTriage[]
   serviceSessions         ServiceSession[]
   workGoals               WorkGoal[]
@@ -303,13 +305,16 @@ model Organization {
   coworkMeetings          CoworkMeeting[]
   itauStatementConfig     ItauStatementConfig?
   careHandoffs            CareHandoff[]
-  datajudStates CaseDatajudState[]
+  datajudStates           CaseDatajudState[]
 
   whatsappHistoryMarks WhatsappHistoryMark[]
-  dossierFiles DossierFile[]
-  dossierFailures DossierFailure[]
-  officeFolders OfficeFolder[]
-  clientMemos ClientMemo[]
+  dossierFiles         DossierFile[]
+  dossierFailures      DossierFailure[]
+  officeFolders        OfficeFolder[]
+  clientMemos          ClientMemo[]
+  antiFraudSettings    AntiFraudSettings?
+  antiFraudChecks      AntiFraudCheck[]
+
   @@map("organizations")
 }
 
@@ -650,6 +655,7 @@ model CaseDepartment {
 }
 
 model Case {
+  settlements       Settlement[]
   signatureRequests SignatureRequest[]
   pjeDiscoveries    PjeDiscovery[]
   id                String             @id @default(uuid()) @db.Uuid
@@ -723,7 +729,8 @@ model Case {
   driveFolder               CaseDriveFolder?
   datajudState              CaseDatajudState?
 
-  whatsappHistoryMarks      WhatsappHistoryMark[]
+  whatsappHistoryMarks WhatsappHistoryMark[]
+
   @@index([organizationId, departmentId, nature])
   @@index([organizationId, archivedAt])
   @@map("cases")
@@ -2387,7 +2394,8 @@ model WhatsappConversation {
   scheduled      WhatsappScheduledMessage[]
   surveys        WhatsappSurvey[]
 
-  historyMarks   WhatsappHistoryMark[]
+  historyMarks WhatsappHistoryMark[]
+
   @@unique([accountId, waId])
   @@index([clientId])
   @@index([caseId])
@@ -3155,12 +3163,13 @@ model GoogleIntegration {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  dossierLoadById String?   @map("dossier_load_by_id") @db.Uuid
+  dossierLoadById  String?   @map("dossier_load_by_id") @db.Uuid
   dossierLoadUntil DateTime? @map("dossier_load_until") @db.Timestamptz(3)
   sourceFolderId   String?   @map("source_folder_id")
   readGranted      Boolean   @default(false) @map("read_granted")
   importById       String?   @map("import_by_id") @db.Uuid
   importUntil      DateTime? @map("import_until") @db.Timestamptz(3)
+
   @@map("google_integrations")
 }
 
@@ -6069,4 +6078,117 @@ model OfficeFolder {
 
   @@id([organizationId, folderId])
   @@map("office_folders")
+}
+
+/// Acordo de um processo, com as parcelas copiadas da ata. Vigiado até a última baixa.
+model Settlement {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  caseId         String    @map("case_id") @db.Uuid
+  clientId       String?   @map("client_id") @db.Uuid
+  responsibleId  String    @map("responsible_id") @db.Uuid
+  /// multa por atraso em pontos-base (5000 = 50%); nulo = a ata não prevê
+  penaltyBp      Int?      @map("penalty_bp")
+  /// PARCELA (sobre a parcela atrasada) | SALDO (sobre o que falta pagar)
+  penaltyBase    String    @default("PARCELA") @map("penalty_base")
+  /// prazo, em dias corridos após o vencimento, para avisar o juízo do atraso
+  reportDays     Int?      @map("report_days")
+  notes          String?
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  canceledAt     DateTime? @map("canceled_at") @db.Timestamptz(3)
+  canceledById   String?   @map("canceled_by_id") @db.Uuid
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  case         Case                    @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  installments SettlementInstallment[]
+
+  @@index([organizationId, caseId])
+  @@map("settlements")
+}
+
+model SettlementInstallment {
+  id              String    @id @default(uuid()) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  settlementId    String    @map("settlement_id") @db.Uuid
+  number          Int
+  dueDate         DateTime  @map("due_date") @db.Date
+  amountCents     BigInt    @map("amount_cents")
+  paidOn          DateTime? @map("paid_on") @db.Date
+  paidById        String?   @map("paid_by_id") @db.Uuid
+  taskId          String?   @map("task_id") @db.Uuid
+  overdueAlertAt  DateTime? @map("overdue_alert_at") @db.Timestamptz(3)
+  deadlineAlertAt DateTime? @map("deadline_alert_at") @db.Timestamptz(3)
+
+  settlement Settlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+
+  @@unique([settlementId, number])
+  @@index([organizationId, paidOn, dueDate])
+  @@map("settlement_installments")
+}
+
+/// Selo contra o golpe do falso advogado: canais oficiais declarados e o que o sistema faz. Tudo nasce desligado.
+model AntiFraudSettings {
+  organizationId String   @id @map("organization_id") @db.Uuid
+  verifyEnabled  Boolean  @default(false) @map("verify_enabled")
+  autoReply      Boolean  @default(false) @map("auto_reply")
+  warnOnCharges  Boolean  @default(false) @map("warn_on_charges")
+  warningText    String?  @map("warning_text")
+  pixKeys        String[] @default([]) @map("pix_keys")
+  phones         String[] @default([])
+  updatedById    String?  @map("updated_by_id") @db.Uuid
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("anti_fraud_settings")
+}
+
+/// Cada conferência feita numa mensagem recebida (dados mascarados).
+model AntiFraudCheck {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  messageId      String   @unique @map("message_id") @db.Uuid
+  known          Boolean
+  items          String[] @default([])
+  replied        Boolean  @default(false)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([conversationId, createdAt])
+  @@map("anti_fraud_checks")
+}
+
+/// Acerto de contas do alvará: a conta conferida e os movimentos de terceiros que ela gerou.
+model FeeSettlement {
+  id                String    @id @default(uuid()) @db.Uuid
+  organizationId    String    @map("organization_id") @db.Uuid
+  requestKey        String    @map("request_key")
+  clientId          String    @map("client_id") @db.Uuid
+  caseId            String?   @map("case_id") @db.Uuid
+  contractId        String?   @map("contract_id") @db.Uuid
+  contractNote      String?   @map("contract_note")
+  gross             Decimal   @db.Decimal(14, 2)
+  fee               Decimal   @db.Decimal(14, 2)
+  expensesTotal     Decimal   @map("expenses_total") @db.Decimal(14, 2)
+  expenses          Json
+  net               Decimal   @db.Decimal(14, 2)
+  receivedOn        DateTime  @map("received_on") @db.Date
+  receiveJournalId  String?   @map("receive_journal_id") @db.Uuid
+  feeJournalId      String?   @map("fee_journal_id") @db.Uuid
+  feeEntryId        String?   @map("fee_entry_id") @db.Uuid
+  expenseJournalId  String?   @map("expense_journal_id") @db.Uuid
+  transferJournalId String?   @map("transfer_journal_id") @db.Uuid
+  transferredOn     DateTime? @map("transferred_on") @db.Date
+  createdById       String    @map("created_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, requestKey])
+  @@index([organizationId, caseId])
+  @@map("fee_settlements")
 }

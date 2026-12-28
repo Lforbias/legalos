@@ -11,6 +11,7 @@ import { notify } from "./notification.service";
 import { assertStorageAvailable } from "./plan.service";
 import { LABEL_COLORS, saveLabel } from "./chat-meta.service";
 import { sendFile, sendMessage } from "./whatsapp.service";
+import { DocumentHeldError } from "./outgoing-document.service";
 import { sendMessage as postCowork } from "./cowork-message.service";
 import { formatYmd } from "@/lib/dates/ymd";
 import { utcToZoned } from "@/lib/dates/zoned";
@@ -89,7 +90,7 @@ export async function notifyMentions(ctx: TenantContext, conversationId: string,
 // ======================= F1: encaminhar a vários chats =======================
 
 export const MAX_FORWARD = 10;
-export type ForwardResult = { conversationId: string; ok: boolean; error: string | null };
+export type ForwardResult = { conversationId: string; ok: boolean; error: string | null; held?: boolean };
 
 async function readAll(key: string): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -98,7 +99,7 @@ async function readAll(key: string): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-export async function forwardMessage(ctx: TenantContext, messageId: string, targetIds: string[]): Promise<ForwardResult[]> {
+export async function forwardMessage(ctx: TenantContext, messageId: string, targetIds: string[], opts: { override?: string | null } = {}): Promise<ForwardResult[]> {
   assertCan(ctx, "whatsapp:write");
   const ids = [...new Set(targetIds)];
   if (ids.length === 0) throw new ValidationError("Escolha ao menos uma conversa.", { targets: ["Escolha ao menos uma conversa."] });
@@ -115,10 +116,10 @@ export async function forwardMessage(ctx: TenantContext, messageId: string, targ
   for (const id of ids) {
     if (!ok.has(id) || id === m.conversationId) { out.push({ conversationId: id, ok: false, error: id === m.conversationId ? "É a própria conversa." : "Conversa não encontrada." }); continue; }
     try {
-      const r = buf ? await sendFile(ctx, id, { name: m.mediaName ?? "arquivo", buffer: buf }, text, { keepUnread: true }) : await sendMessage(ctx, id, text!, { keepUnread: true });
+      const r = buf ? await sendFile(ctx, id, { name: m.mediaName ?? "arquivo", buffer: buf }, text, { keepUnread: true, override: opts.override }) : await sendMessage(ctx, id, text!, { keepUnread: true });
       out.push({ conversationId: id, ok: r.status === "SENT", error: r.status === "SENT" ? null : r.error ?? "O WhatsApp recusou o envio." });
     } catch (e) {
-      out.push({ conversationId: id, ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Falha ao enviar." });
+      out.push({ conversationId: id, ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Falha ao enviar.", ...(e instanceof DocumentHeldError ? { held: true } : {}) });
     }
   }
   await audit({ action: "whatsapp.forward", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_message", resourceId: messageId, metadata: { targets: ids.length, sent: out.filter((o) => o.ok).length }, meta: ctx.meta });

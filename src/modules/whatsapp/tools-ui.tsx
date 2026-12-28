@@ -379,6 +379,19 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
   const [fm, setFm] = React.useState("");
   const [targets, setTargets] = React.useState<Set<string>>(new Set());
   const [fwdMsg, setFwdMsg] = React.useState<string | null>(null);
+  const [fwdHeld, setFwdHeld] = React.useState<{ messageId: string; ids: string[]; message: string } | null>(null);
+  const [fwdReason, setFwdReason] = React.useState("");
+  const forward = (messageId: string, ids: string[], reason?: string) =>
+    run(() => forwardMessageAction(messageId, ids, reason), undefined, (r) => {
+      const results = r?.results ?? [];
+      const ok = results.filter((x) => x.ok).length;
+      const held = results.filter((x) => x.held);
+      const bad = results.length - ok - held.length;
+      setFwdMsg(`Encaminhada para ${ok} ${plural(ok, "chat", "chats")}${bad ? `; ${bad} falharam (janela de 24 h fechada ou outro motivo).` : "."}`);
+      setFwdHeld(held.length ? { messageId, ids: held.map((x) => x.conversationId), message: [...new Set(held.map((x) => x.error))].join(" ") } : null);
+      setFwdReason("");
+      setTargets(new Set());
+    });
   const toggle = (id: string) => setTargets((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else if (n.size < 10) n.add(id); return n; });
   return (
     <div className="space-y-3 border-t border-border p-3 text-xs" data-testid="conv-tools">
@@ -411,8 +424,15 @@ export function ConversationTools({ d }: { d: ConvToolsData }) {
           <summary className="cursor-pointer font-semibold uppercase tracking-wide text-primary-text">Encaminhar mensagem a outros chats</summary>
           <Select aria-label="Mensagem a encaminhar" value={fm} onChange={(e) => setFm(e.target.value)}><option value="">Escolha a mensagem…</option>{d.forwardable.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</Select>
           <div className="max-h-32 space-y-1 overflow-y-auto rounded border border-border p-1.5">{d.others.map((o) => <label key={o.id} className="flex items-center gap-2"><input type="checkbox" checked={targets.has(o.id)} onChange={() => toggle(o.id)} />{o.name}</label>)}</div>
-          <Button size="sm" loading={pending} disabled={!fm || targets.size === 0} onClick={() => run(() => forwardMessageAction(fm, [...targets]), undefined, (r) => { const ok = r?.results.filter((x) => x.ok).length ?? 0; const bad = (r?.results.length ?? 0) - ok; setFwdMsg(`Encaminhada para ${ok} ${plural(ok, "chat", "chats")}${bad ? `; ${bad} falharam (janela de 24 h fechada ou outro motivo).` : "."}`); setTargets(new Set()); })}>Encaminhar ({targets.size})</Button>
+          <Button size="sm" loading={pending} disabled={!fm || targets.size === 0} onClick={() => forward(fm, [...targets])}>Encaminhar ({targets.size})</Button>
           {fwdMsg ? <p role="status">{fwdMsg}</p> : null}
+          {fwdHeld ? (
+            <div className="space-y-1" data-testid="forward-held">
+              <Alert tone="error">{fwdHeld.message}</Alert>
+              <Input aria-label="Motivo para encaminhar mesmo assim" placeholder="Motivo (fica registrado)" maxLength={500} value={fwdReason} onChange={(e) => setFwdReason(e.target.value)} />
+              <Button size="sm" variant="ghost" loading={pending} disabled={fwdReason.trim().length < 5} onClick={() => forward(fwdHeld.messageId, fwdHeld.ids, fwdReason.trim())}>Enviar mesmo assim</Button>
+            </div>
+          ) : null}
           <p className="text-muted">Até 10 chats por vez. Respeita a janela de 24 h de cada conversa.</p>
         </details>
       ) : null}

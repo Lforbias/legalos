@@ -22,7 +22,7 @@ export function FeeForecastPanel({ data, timezone }: { data: Data; timezone: str
         {data.alerts.length ? (
           <Alert tone="warning">
             <strong>Alvará expedido e honorário ainda não cobrado:</strong>{" "}
-            {data.alerts.map((a, i) => <span key={a.contractId}>{i ? "; " : ""}<Link className="underline" href={`/processos/${a.caseId}`}>{a.caseLabel}</Link> ({a.client}, {formatDateTime(a.at, timezone).slice(0, 10)}{a.fee ? `, ${money(a.fee)}` : ""})</span>)}. Use “Lançar” no contrato para gerar a cobrança.
+            {data.alerts.map((a, i) => <span key={a.contractId}>{i ? "; " : ""}<Link className="underline" href={`/processos/${a.caseId}`}>{a.caseLabel}</Link> ({a.client}, {formatDateTime(a.at, timezone).slice(0, 10)}{a.fee ? `, ${money(a.fee)}` : ""})</span>)}. <Link className="underline" href="/financeiro/parado">Ver o dinheiro parado</Link> e fazer o acerto.
           </Alert>
         ) : null}
         {data.rows.length ? (

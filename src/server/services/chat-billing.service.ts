@@ -7,6 +7,7 @@ import { formatMoneyBR } from "@/lib/validation/money";
 import { fromCents, toCents } from "@/lib/finance/money";
 import { billingSchema, BILLING_KIND_LABEL, renderBilling, STOP_WORDS, type BillingKind, type BillingVars } from "@/modules/whatsapp/billing-schema";
 import { assertCan, type TenantContext } from "@/server/context";
+import { chargeWarning } from "./antifraud.service";
 import { audit } from "./audit.service";
 import { systemSendTemplate, systemSendText, windowAllowsText } from "./whatsapp.service";
 
@@ -130,8 +131,9 @@ async function deliverOne(organizationId: string, e: EntryRow, c: ClientRow | nu
     const charge=charges.find(p=>toCents(p.value.toString())===toCents(remainingOf(e)));
     const url=charge?.invoiceUrl??charge?.boletoUrl;
     const paymentLink=url&&/^https:\/\//i.test(url)&&url.length<=500?`\n\nPagar cobrança: ${url}`:"";
+    const warning = await chargeWarning(organizationId);
     const r = (await windowAllowsText(organizationId, conv.id))
-      ? await systemSendText(organizationId, conv.id, textFor(s, kind, vars)+paymentLink)
+      ? await systemSendText(organizationId, conv.id, textFor(s, kind, vars)+paymentLink+(warning?`\n\n${warning}`:""))
       : s.templateId
         ? await systemSendTemplate(organizationId, conv.id, s.templateId, [vars.nome, vars.valor, vars.vencimento, vars.parcela, vars.descricao])
         : null;

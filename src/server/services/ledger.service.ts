@@ -378,13 +378,13 @@ async function assertTrustCase(tx: Tx, ctx: TenantContext, caseId: string | null
 export type ThirdPartyInput = { clientId: string; caseId?: string; amount: string; date: string; description: string };
 
 /** Entrada de dinheiro que NÃO é do escritório (alvará, depósito judicial, valor do cliente): vai para a conta de terceiros. */
-export async function thirdPartyReceive(ctx: TenantContext, input: ThirdPartyInput) {
+export async function thirdPartyReceive(ctx: TenantContext, input: ThirdPartyInput, outer?: Tx) {
   assertCan(ctx, "finance:write");
   const amt = money(input.amount);
   assertPastOrToday(ctx, input.date);
   const desc = input.description.trim();
   if (desc.length < 3) throw new ValidationError("Descreva a origem do valor.", { description: ["Descreva a origem do valor."] });
-  const id = await db.$transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     const chart = await ensureChart(tx, ctx.organizationId);
     await assertClient(tx, ctx.organizationId, input.clientId);
     const caseId = input.caseId || null;
@@ -395,17 +395,17 @@ export async function thirdPartyReceive(ctx: TenantContext, input: ThirdPartyInp
     });
     await audit({ action: "ledger.third_party_receive", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "journal_entry", resourceId: je.id, metadata: { clientId: input.clientId, amount: fromCents(amt) }, meta: ctx.meta }, tx);
     return je.id;
-  });
-  return { id };
+  };
+  return { id: outer ? await run(outer) : await db.$transaction(run) };
 }
 
 /** Repasse ao cliente: nunca passa do que o escritório guarda para ele. */
-export async function thirdPartyTransfer(ctx: TenantContext, input: ThirdPartyInput) {
+export async function thirdPartyTransfer(ctx: TenantContext, input: ThirdPartyInput, outer?: Tx) {
   assertCan(ctx, "finance:write");
   const amt = money(input.amount);
   assertPastOrToday(ctx, input.date);
   const desc = input.description.trim() || "Repasse ao cliente";
-  const id = await db.$transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`third:${ctx.organizationId}:${input.clientId}`}))`;
     const chart = await ensureChart(tx, ctx.organizationId);
     await assertClient(tx, ctx.organizationId, input.clientId);
@@ -419,23 +419,27 @@ export async function thirdPartyTransfer(ctx: TenantContext, input: ThirdPartyIn
     });
     await audit({ action: "ledger.third_party_transfer", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "journal_entry", resourceId: je.id, metadata: { clientId: input.clientId, amount: fromCents(amt) }, meta: ctx.meta }, tx);
     return je.id;
-  });
-  return { id };
+  };
+  return { id: outer ? await run(outer) : await db.$transaction(run) };
 }
 
 /**
  * Honorários retidos do dinheiro do cliente: sai da conta de terceiros (razão) e entra como recebimento de honorários na conta
  * do escritório (gerencial: cria o lançamento e a baixa, que o razão contabiliza como receita).
+ *
+ * `opts.entryId`: o título já existe (êxito acionado) e o dinheiro retido só dá baixa nele, sem criar outro.
+ * `opts.expense`: a retenção é reembolso de despesas, não honorário.
  */
-export async function thirdPartyRetainFee(ctx: TenantContext, input: ThirdPartyInput & { accountId: string }) {
+export async function thirdPartyRetainFee(ctx: TenantContext, input: ThirdPartyInput & { accountId: string }, outer?: Tx, opts: { entryId?: string; expense?: boolean } = {}) {
   assertCan(ctx, "finance:write");
   const amt = money(input.amount);
   assertPastOrToday(ctx, input.date);
   const { createEntry, registerPayment } = await import("./finance.service");
-  const desc = input.description.trim() || "Honorários retidos";
+  const label = opts.expense ? "Despesas" : "Honorários";
+  const desc = input.description.trim() || `${label} retidos`;
   const brl = fromCents(amt).replace(".", ",");
   // tudo ou nada: se a receita ou a baixa falhar, o dinheiro continua na conta de terceiros
-  return db.$transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`third:${ctx.organizationId}:${input.clientId}`}))`;
     const chart = await ensureChart(tx, ctx.organizationId);
     await assertClient(tx, ctx.organizationId, input.clientId);
@@ -443,15 +447,17 @@ export async function thirdPartyRetainFee(ctx: TenantContext, input: ThirdPartyI
     const liability = chart.byCode.get(CODE.THIRD_PARTY_LIABILITY)!;
     const balance = await clientCustody(tx, ctx.organizationId, input.clientId, liability);
     if (amt > balance) throw new ValidationError(`Saldo insuficiente: o escritório guarda R$ ${fromCents(balance).replace(".", ",")} deste cliente.`, { amount: ["Maior que o saldo guardado para o cliente."] });
-    const entry = await createEntry(ctx, { kind: "RECEIVABLE", type: "FEE", description: `Honorários retidos — ${desc}`.slice(0, 200), amount: brl, issueDate: input.date, dueDate: input.date, accountId: "", categoryId: "", costCenterId: "", clientId: input.clientId, caseId: input.caseId ?? "", counterparty: "", notes: "Retido do dinheiro de terceiros do cliente.", installments: "1" }, tx);
-    await registerPayment(ctx, entry.id, { amount: brl, paidOn: input.date, accountId: input.accountId, method: "Retenção", note: "Retido do dinheiro de terceiros" }, tx);
+    if (opts.entryId && !(await tx.financeEntry.findFirst({ where: { id: opts.entryId, organizationId: ctx.organizationId, clientId: input.clientId, kind: "RECEIVABLE" }, select: { id: true } }))) throw new NotFoundError("Lançamento não encontrado.");
+    const entry = opts.entryId ? { id: opts.entryId } : await createEntry(ctx, { kind: "RECEIVABLE", type: opts.expense ? "EXPENSE" : "FEE", description: `${label} retid${opts.expense ? "as" : "os"} — ${desc}`.slice(0, 200), amount: brl, issueDate: input.date, dueDate: input.date, accountId: "", categoryId: "", costCenterId: "", clientId: input.clientId, caseId: input.caseId ?? "", counterparty: "", notes: "Retido do dinheiro de terceiros do cliente.", installments: "1" }, tx);
+    const paid = await registerPayment(ctx, entry.id, { amount: brl, paidOn: input.date, accountId: input.accountId, method: "Retenção", note: "Retido do dinheiro de terceiros" }, tx);
     const je = await postJournal(tx, ctx, {
-      date: input.date, description: `Honorários retidos do valor de terceiros: ${desc}`, source: "THIRD_PARTY", sourceId: entry.id,
+      date: input.date, description: `${label} retid${opts.expense ? "as" : "os"} do valor de terceiros: ${desc}`, source: "THIRD_PARTY", sourceId: opts.entryId ? undefined : entry.id,
       lines: [{ accountId: liability, debit: amt, credit: 0n, clientId: input.clientId, caseId: input.caseId || null }, { accountId: chart.byCode.get(CODE.THIRD_PARTY_BANK)!, debit: 0n, credit: amt, clientId: input.clientId, caseId: input.caseId || null }],
     });
-    await audit({ action: "ledger.third_party_retain_fee", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "journal_entry", resourceId: je.id, metadata: { clientId: input.clientId, amount: fromCents(amt), entryId: entry.id }, meta: ctx.meta }, tx);
+    await audit({ action: "ledger.third_party_retain_fee", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "journal_entry", resourceId: je.id, metadata: { clientId: input.clientId, amount: fromCents(amt), entryId: entry.id, ...(opts.entryId ? { keepEntry: true, paymentId: paid.id } : {}) }, meta: ctx.meta }, tx);
     return { id: je.id, entryId: entry.id };
-  });
+  };
+  return outer ? run(outer) : db.$transaction(run);
 }
 
 /**
@@ -486,8 +492,13 @@ export async function thirdPartyReverse(ctx: TenantContext, journalId: string, r
 
       // retenção de honorários: desfaz também o recebimento no gerencial
       const retained = await tx.auditLog.findFirst({ where: { organizationId: org, action: "ledger.third_party_retain_fee", resourceId: orig.id }, select: { metadata: true } });
-      const feeEntryId = orig.sourceId ?? (retained?.metadata as { entryId?: string } | null)?.entryId ?? null;
-      if (feeEntryId) {
+      const meta = retained?.metadata as { entryId?: string; keepEntry?: boolean; paymentId?: string } | null;
+      const feeEntryId = orig.sourceId ?? meta?.entryId ?? null;
+      if (meta?.keepEntry && meta.paymentId) {
+        // o título já existia antes da retenção: desfaz só a baixa, o que o cliente deve continua lançado
+        const p = await tx.financePayment.findFirst({ where: { id: meta.paymentId, organizationId: org, reversedAt: null }, select: { id: true } });
+        if (p) await reversePayment(ctx, p.id, reason, tx);
+      } else if (feeEntryId) {
         const entry = await tx.financeEntry.findFirst({ where: { id: feeEntryId, organizationId: org }, select: { status: true, payments: { where: { reversedAt: null }, select: { id: true } } } });
         if (entry) {
           for (const p of entry.payments) await reversePayment(ctx, p.id, reason, tx);

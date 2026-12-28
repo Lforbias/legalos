@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { withJobRun } from "@/server/job-runs";
 import { runPushDue } from "@/server/services/push.service";
+import { runSettlementAlerts } from "@/server/services/settlement.service";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -19,6 +20,10 @@ function authorized(req: Request): boolean {
 export async function POST(req: Request) {
   if (!process.env.CRON_SECRET) return NextResponse.json({ error: "Agendamento não configurado." }, { status: 503 });
   if (!authorized(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
-  const r = await withJobRun("push-due", "CRON", () => runPushDue());
+  // parcelas de acordo sem baixa entram antes, para o aviso já sair no celular nesta mesma passada
+  const r = await withJobRun("push-due", "CRON", async () => {
+    const { alerts } = await runSettlementAlerts();
+    return { ...(await runPushDue()), settlementAlerts: alerts };
+  });
   return NextResponse.json(r);
 }
