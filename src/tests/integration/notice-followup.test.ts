@@ -57,7 +57,7 @@ describe("intimação sem destino: cobrança das paradas e fechamento do dia", (
     expect(closing).toHaveLength(1);
     expect(closing[0]!.body).toContain("Recebidas hoje: 1 · tratadas hoje: 2 · faltam: 3");
     expect(await db.deadline.count({ where: { organizationId: A.org.id } })).toBe(0);
-  });
+  }, 90_000); // roda a rotina em todos os escritórios deixados pela suíte
 
   it("limite: só administrador altera, 0 desliga e as outras preferências ficam", async () => {
     await db.organization.update({ where: { id: A.org.id }, data: { settings: { outra: 1 } } });

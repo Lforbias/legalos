@@ -52,7 +52,7 @@ const read = async (page: Page) => {
   return readEprocNotices(page, target);
 };
 
-describe("eproc: lista de citações/intimações", () => {
+describe.skipIf(!browser)("eproc: lista de citações/intimações", () => {
   it("volta ao painel e lê todas as páginas", async () => {
     const two = `${table(HEAD, [row(1)], "Intimações (2 registros)")}<a href="#" title="Próxima Página" onclick="document.querySelector('td').textContent='${CNJ(2)}';this.remove();return false">›</a>`;
     await fixture(site(() => two), async (page) => {
@@ -137,7 +137,7 @@ describe("eproc: consulta do processo", () => {
   const processPage = `<fieldset id="fldCapa">${number}</fieldset><table id="tblEventos"><tr><td>3</td><td>01/12/2026</td><td>Sentença</td></tr></table>`;
   const home = `<input id="txtNumProcessoPesquisaRapida" onkeydown="if(event.key==='Enter')setTimeout(()=>location.href='controlador.php?acao=processo',300)"><div>Nenhum processo encontrado</div>`;
 
-  it("aviso já presente antes da pesquisa não vira 'não encontrado'; histórico incompleto é gravado sem avançar o ponto", async () => {
+  it.skipIf(!browser)("aviso já presente antes da pesquisa não vira 'não encontrado'; histórico incompleto é gravado sem avançar o ponto", async () => {
     await fixture((url) => (url.searchParams.get("acao") === "processo" ? processPage : home), async (page) => {
       await page.goto(`${ORIGIN}/eproc/`);
       const states = new Map<string, { lastSeenEventNumber?: number; events?: object }>();
