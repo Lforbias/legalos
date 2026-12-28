@@ -77,7 +77,7 @@ export default async function PublicacoesPage({ searchParams }: { searchParams: 
         color={dept.color}
         title="Publicações"
         description="Publicações dos diários (DJEN por OAB) e intimações lidas nos painéis do PJe e do eproc, num só lugar. A consulta ao DJEN roda sozinha a cada 30 minutos."
-        actions={can(ctx, "integrations:manage") && !noOab ? <Link href="/integracoes" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface-2"><Settings2 className="h-4 w-4" aria-hidden />Configurar fontes</Link> : undefined}
+        actions={<>{canWrite ? <Link href={`${BASE}/minha-oab`} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface-2"><Search className="h-4 w-4" aria-hidden />Buscar pela OAB</Link> : null}{can(ctx, "integrations:manage") && !noOab ? <Link href="/integracoes" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface-2"><Settings2 className="h-4 w-4" aria-hidden />Configurar fontes</Link> : null}</>}
       />
 
       {djenDown.length ? (

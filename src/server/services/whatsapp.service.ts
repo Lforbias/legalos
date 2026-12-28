@@ -18,6 +18,7 @@ import { markAsRead, sendTemplate as apiSendTemplate, WhatsappApiError, type Out
 import { isWindowOpen, MAX_TEXT, TYPE_LABEL, windowClosesAt } from "@/lib/whatsapp/constants";
 import { normalizeWaId, phoneCandidates } from "@/lib/whatsapp/phone";
 import { assertCan, can, type TenantContext } from "@/server/context";
+import { checkOutgoingDocument } from "./outgoing-document.service";
 import { audit } from "./audit.service";
 import { isUniqueViolation } from "./db-errors";
 import { loadAuth } from "./whatsapp-auth";
@@ -479,7 +480,7 @@ function sniffOk(mime: string, b: Buffer): boolean {
 
 /** Envia um arquivo. O tipo é decidido pela EXTENSÃO e conferido pelo conteúdo; só formatos aceitos pelo WhatsApp. */
 /** `voice`: áudio gravado na plataforma (Ogg/Opus) — chega ao cliente como mensagem de voz, não como arquivo. */
-export async function sendFile(ctx: TenantContext, conversationId: string, file: { name: string; buffer: Buffer }, caption?: string | null, opts: { voice?: boolean; keepUnread?: boolean } = {}) {
+export async function sendFile(ctx: TenantContext, conversationId: string, file: { name: string; buffer: Buffer }, caption?: string | null, opts: { voice?: boolean; keepUnread?: boolean; generated?: boolean; override?: string | null } = {}) {
   assertCan(ctx, "whatsapp:write");
   const c = await loadConversation(ctx, conversationId);
   await assertChatContactAllowed(ctx.organizationId,c.accountId,c.waId);
@@ -496,6 +497,17 @@ export async function sendFile(ctx: TenantContext, conversationId: string, file:
   if (file.buffer.length > max) throw new ValidationError("Arquivo grande demais para este tipo no WhatsApp.", { file: [`Limite de ${Math.round(max / 1024 / 1024)} MB para este tipo.`] });
   const voice = !!opts.voice && mime === "audio/ogg";
   const cap = caption?.trim() && kind !== "audio" ? cleanText(caption) : null;
+  // arquivo gerado pelo próprio sistema (QR do Pix) não passa pela conferência
+  const check = opts.generated ? { held: null, warning: null } : await checkOutgoingDocument(ctx, c.client?.id ?? null, ext, file.buffer);
+  const reason = opts.override?.trim().slice(0, 500) ?? "";
+  if (check.held) {
+    if (reason.length < 5) {
+      await audit({ action: "whatsapp.document_held", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { otherClientIds: check.held.otherClientIds }, meta: ctx.meta });
+      throw check.held;
+    }
+    // registrado antes de sair: não existe envio liberado sem o motivo
+    await audit({ action: "whatsapp.document_override", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { otherClientIds: check.held.otherClientIds, reason }, meta: ctx.meta });
+  }
   await assertStorageAvailable(ctx.organizationId, file.buffer.length);
   const tr = await getTransport(ctx.organizationId, c.accountId);
   const key = `${ctx.organizationId}/${randomUUID()}`;
@@ -507,7 +519,7 @@ export async function sendFile(ctx: TenantContext, conversationId: string, file:
     await touch(conversationId, cap, voice ? "Mensagem de voz" : name, m.createdAt, d.status);
     if (d.status === "SENT" && !opts.keepUnread) await markAnswered(ctx.organizationId, conversationId, startedAt);
   if(d.status==="SENT")await humanReplyLifecycle(ctx.organizationId,conversationId);
-    return { id: m.id, status: d.status, error: d.error };
+    return { id: m.id, status: d.status, error: d.error, warning: d.status === "SENT" ? check.warning : null };
   } catch (e) {
     await deleteObject(key);
     throw e;

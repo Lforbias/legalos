@@ -4,6 +4,7 @@ import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError } from "@/lib/permissions/check";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { assertCan, type TenantContext } from "@/server/context";
+import { chargeWarning } from "./antifraud.service";
 import { audit } from "./audit.service";
 import { createPixCharge } from "./fee-pix-itau.service";
 import { sendFile, sendMessage } from "./whatsapp.service";
@@ -47,9 +48,10 @@ export async function sendPixToConversation(ctx: TenantContext, conversationId: 
     `Pix de ${formatMoneyBR(charge.value.toString())} — ${entry.description}`,
     charge.expiresAt ? `Válido até ${fmtDate(charge.expiresAt, ctx.timezone)}.` : null,
     "Aponte a câmera do app do seu banco para o QR Code ou use o Pix Copia e Cola da próxima mensagem.",
+    await chargeWarning(ctx.organizationId),
   ].filter(Boolean).join("\n");
 
-  const img = await sendFile(ctx, conversationId, { name: "pix.png", buffer: png }, caption);
+  const img = await sendFile(ctx, conversationId, { name: "pix.png", buffer: png }, caption, { generated: true });
   const txt = await sendMessage(ctx, conversationId, emv, { sign: false });
   await audit({ action: "whatsapp.send_pix", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_entry", resourceId: entryId, metadata: { conversationId, chargeId: charge.id, created, imageStatus: img.status, textStatus: txt.status }, meta: ctx.meta });
   const failed = [img, txt].find((m) => m.status === "FAILED");

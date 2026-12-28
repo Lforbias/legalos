@@ -15,6 +15,7 @@ import { cashLeft } from "@/lib/finance/money";
 import { incomeStatement } from "@/server/services/ledger.service";
 import { getWelcomeActivationState } from "@/server/services/welcome-onboarding.service";
 import { ActivationChecklist } from "@/modules/welcome/activation-checklist";
+import { shouldOfferOab } from "@/server/services/oab-preview.service";
 import { PendingHearings } from "@/modules/agenda/pending-hearings";
 import { AwaitingReplyCard } from "@/modules/whatsapp/awaiting-reply-card";
 import { can } from "@/server/context";
@@ -39,6 +40,7 @@ const EVENT_LABELS = { HEARING: "Audiência", MEETING: "Reunião", DILIGENCE: "D
 export default async function OverviewPage() {
   const { ctx, session, organization } = await requireTenant();
   const [d, activation] = await Promise.all([getOfficeOverview(ctx), getWelcomeActivationState(session.user.id, ctx.organizationId)]);
+  const offerOab = await shouldOfferOab(ctx);
   const activeCases = d.portfolio?.statuses.find(s => s.status === "ACTIVE")?.count ?? 0;
   const taskBars = d.tasks ? [{ name: "A fazer", count: d.tasks.todo }, { name: "Em andamento", count: d.tasks.inProgress }, { name: "Aguardando", count: d.tasks.waiting }] : [];
   const finance = d.finance;
@@ -50,6 +52,10 @@ export default async function OverviewPage() {
     <PageHeader title={`${greetingFor(hour)}, ${firstName(session.user.name)}`} description={`${organization.name} · ${formatYmd(d.today)}. Aqui está o que merece atenção hoje e como está o escritório.`} />
 
     {activation.available && !activation.dismissed ? <ActivationChecklist completed={activation.completed} dismissed={activation.dismissed} showTeam={activation.showTeam} /> : null}
+
+    {offerOab ? <Card data-testid="oab-offer">
+      <CardHeader title="Digite a OAB e veja seus processos" description="Busca no Diário os processos com publicação nos últimos 30 dias, para você escolher quais cadastrar." action={<Link href="/escritorio/juridico/publicacoes/minha-oab" className={buttonVariants({ size: "sm" })}>Buscar pela OAB</Link>} />
+    </Card> : null}
 
     {d.todayAgenda ? <Card data-testid="overview-today">
       <CardHeader title="Hoje" description="Quem vem e o que está marcado para hoje." action={can(ctx, "tasks:write") || can(ctx, "deadlines:write") ? <Link href="/agenda/novo?tipo=evento" className={buttonVariants({ size: "sm" })}>Marcar reunião</Link> : undefined} />

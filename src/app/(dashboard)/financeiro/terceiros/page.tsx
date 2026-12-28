@@ -25,7 +25,7 @@ export default async function ThirdPartyPage() {
   ]);
   return (
     <div className="mx-auto max-w-7xl space-y-4">
-      <PageHeader title="Dinheiro de terceiros" description="Alvarás, depósitos e valores que pertencem ao cliente ficam separados do resultado do escritório, com o saldo de cada cliente sempre à vista." actions={<ScreenExport params={{ tela: "terceiros" }} />} />
+      <PageHeader title="Dinheiro de terceiros" description="Alvarás, depósitos e valores que pertencem ao cliente ficam separados do resultado do escritório, com o saldo de cada cliente sempre à vista." actions={<div className="flex flex-wrap items-center gap-3">{can(ctx, "finance:write") ? <a className="text-sm text-primary-text underline" href="/financeiro/acerto">Caiu um alvará? Fazer o acerto</a> : null}<ScreenExport params={{ tela: "terceiros" }} /></div>} />
       <FinanceNav current="terceiros" />
       <div className="grid gap-3 sm:grid-cols-3">
         <Card><CardBody><p className="text-xs text-muted">Devido aos clientes</p><p className="mt-1 text-xl font-semibold tabular-nums">{formatMoneyBR(ov.total)}</p></CardBody></Card>

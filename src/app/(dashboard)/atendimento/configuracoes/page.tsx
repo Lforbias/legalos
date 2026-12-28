@@ -35,6 +35,8 @@ import { listCampaigns } from "@/server/services/chat-campaigns.service";
 import { listDialogRuns, listDialogs, listIntents } from "@/server/services/chat-dialogs.service";
 import { listChatStatuses, listChecklists, listLibrary } from "@/server/services/chat-tools.service";
 import { db } from "@/lib/db/client";
+import { AntiFraudPanel } from "@/modules/whatsapp/antifraud-ui";
+import { defaultWarning, getAntiFraud, REPLY_UNKNOWN, replyKnown } from "@/server/services/antifraud.service";
 import { HistoryCsvImport } from "@/modules/whatsapp/history-import-ui";
 import { hasModule } from "@/server/services/org-security.service";
 import { AccountActions, AwayForm, ConnectForm, FieldsPanel, LabelsPanel, QrConnect, QrPanel, QueuesPanel, QuickReplies, SyncTemplates } from "@/modules/whatsapp/settings-ui";
@@ -58,6 +60,7 @@ export default async function AtendimentoConfigPage() {
   const tools = account ? await Promise.all([listChatStatuses(ctx), listChecklists(ctx), listLibrary(ctx), listDialogs(ctx), listDialogRuns(ctx, 15), listIntents(ctx)]) : null;
   const campaignsOn = account ? await hasModule(ctx.organizationId, "campanhas") : false;
   const [campaigns, campClients] = account && campaignsOn ? await Promise.all([listCampaigns(ctx), can(ctx,"clients:read")?db.client.findMany({ where: { organizationId: ctx.organizationId, deletedAt: null, phone: { not: null } }, orderBy: { name: "asc" }, select: { id: true, name: true }, take: 100 }):Promise.resolve([])]) : [[], []];
+  const antiFraud = account ? await getAntiFraud(ctx) : null;
   const keyOk = whatsappKeyAvailable();
   const hookOk = webhookConfigured();
   const webhookUrl = process.env.APP_URL ? `${process.env.APP_URL.replace(/\/$/, "")}/api/whatsapp/webhook` : null;
@@ -74,6 +77,7 @@ export default async function AtendimentoConfigPage() {
             { id: "chat-rotina", title: "Rotina de atendimento", description: "Situações, expediente e satisfação" },
             { id: "chat-equipe", title: "Equipe e distribuição", description: "Filas, responsáveis e tempo de resposta" },
             { id: "chat-automacoes", title: "Automações", description: "Triagem, regras e diálogos" },
+            { id: "chat-antigolpe", title: "Selo antigolpe", description: "Falso advogado: conferir Pix e telefone" },
             { id: "chat-conteudo", title: "Conteúdo e cadastro", description: "Formulários, etiquetas e respostas" },
             ...(extras && tools ? [{ id: "chat-campanhas", title: "Campanhas", description: "Prepare e acompanhe os envios" }] : []),
           ] : []),
@@ -178,6 +182,12 @@ export default async function AtendimentoConfigPage() {
                   optouts={optouts.map((o) => ({ ...o, createdAt: o.createdAt.toISOString() }))}
                 />
               </CardBody>
+            </Card>
+          ) : null}
+          {antiFraud ? (
+            <Card id="chat-antigolpe" className="scroll-mt-5">
+              <CardHeader title="Selo contra o golpe do falso advogado" description="Confere chave Pix, Copia e Cola e telefone que o cliente receber. Tudo nasce desligado." />
+              <CardBody><AntiFraudPanel view={{ ...antiFraud, checks: antiFraud.checks.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })), replies: { unknown: REPLY_UNKNOWN, known: replyKnown(["os dados enviados (tipo e final)"]), warning: defaultWarning(antiFraud.verifyEnabled && antiFraud.autoReply) } }} /></CardBody>
             </Card>
           ) : null}
           {sla ? (

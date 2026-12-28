@@ -43,8 +43,8 @@ export async function deleteLibraryFileAction(id: string): Promise<ActionState> 
 export async function sendLibraryFileAction(conversationId: string, fileId: string): Promise<ActionState<{ status: string }>> {
   return runAction(async () => { const { ctx } = await requireTenant(); const r = await sendLibraryFile(ctx, parse(uuidSchema, conversationId), parse(uuidSchema, fileId)); revalidatePath("/atendimento"); return { status: String((r as { status?: string }).status ?? "SENT") }; });
 }
-export async function forwardMessageAction(messageId: string, targetIds: string[]): Promise<ActionState<{ results: ForwardResult[] }>> {
-  return runAction(async () => { const { ctx } = await requireTenant(); const results = await forwardMessage(ctx, parse(uuidSchema, messageId), parse(ids, targetIds)); revalidatePath("/atendimento"); return { results }; });
+export async function forwardMessageAction(messageId: string, targetIds: string[], override?: string): Promise<ActionState<{ results: ForwardResult[] }>> {
+  return runAction(async () => { const { ctx } = await requireTenant(); const results = await forwardMessage(ctx, parse(uuidSchema, messageId), parse(ids, targetIds), { override: typeof override === "string" ? override : null }); revalidatePath("/atendimento"); return { results }; });
 }
 export async function forwardToCoworkAction(input: { conversationId: string; messageId: string | null; channelId: string; comment: string }): Promise<ActionState<{ channelId: string; messageId: string; attached: boolean }>> {
   return runAction(async () => {

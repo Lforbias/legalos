@@ -51,6 +51,7 @@ export default async function HearingOutcomePage({ params }: { params: Promise<{
           cases={cases}
           client={client}
           userId={ctx.userId}
+          canSettle={can(ctx, "tasks:write") && can(ctx, "cases:read")}
         />
       )}
     </div>

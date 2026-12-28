@@ -19,6 +19,7 @@ import { runInboundDialogs } from "./chat-dialogs.service";
 import { runBot } from "./chat-bot.service";
 import { handleBillingReply } from "./chat-billing.service";
 import { autoAssign } from "./chat-queue.service";
+import { handleAntiFraud } from "./antifraud.service";
 import { isUniqueViolation } from "./db-errors";
 import { getTransport } from "./whatsapp-transport";
 
@@ -400,6 +401,8 @@ async function applyIngestEffects(account: IngestAccount, m: IngestMessage, conv
   // LegalOS Chat: conversa nova, reaberta ou sem responsável entra na fila e é distribuída.
   const distributing = (await db.whatsappAccount.findUnique({ where: { id: account.id }, select: { autoAssignEnabled: true } }))?.autoAssignEnabled ?? true;
   if (distributing && (created || state.reassign || !conv.assignedToId)) await autoAssign(account.organizationId, conv.id).catch((e) => logger.warn("whatsapp.auto_assign_failed", { error: e instanceof Error ? e.message : String(e) }));
+  // Selo antigolpe: se o sistema respondeu à conferência, robô, diálogos e ausência não falam por cima.
+  if (!m.noAutoReply && (await handleAntiFraud(account.organizationId, conv.id, messageId, m.text))) return;
   const now = new Date();
   if (!m.noAutoReply) await runInboundAutomations(account, conv.id, { created, text: m.text, messageKey: m.waMessageId, now });
   // Sem texto, os diálogos só entregam a conversa ao responsável (não respondem ao cliente).

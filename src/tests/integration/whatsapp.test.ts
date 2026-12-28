@@ -186,6 +186,23 @@ describe("atendimento por WhatsApp (Meta simulada)", () => {
     expect(m.error).toContain("undeliverable");
   });
 
+  it("trava o arquivo com CPF de outro cliente e só libera com motivo", async () => {
+    const make = (name: string, document: string) => db.client.create({ data: { organizationId: A.org.id, type: "PERSON", name, document } });
+    const dona = await make("Dona da conversa", "52998224725");
+    await make("Carlos Menezes", "11144477735");
+    const before = (await db.whatsappConversation.findUniqueOrThrow({ where: { id: convId } })).clientId;
+    await db.whatsappConversation.update({ where: { id: convId }, data: { clientId: dona.id } });
+    const file = { name: "termo.txt", buffer: Buffer.from("Termo de Carlos, CPF 111.444.777-35") };
+    const sent = out().length;
+    await expect(sendFile(A.ctx, convId, file)).rejects.toThrow("CPF de Carlos Menezes");
+    await expect(sendFile(A.ctx, convId, file, null, { override: "ok" })).rejects.toThrow("Envio segurado");
+    expect(out().length).toBe(sent);
+    expect((await sendFile(A.ctx, convId, file, null, { override: "Autorizado pelo Carlos" })).status).toBe("SENT");
+    const log = await db.auditLog.findFirstOrThrow({ where: { organizationId: A.org.id, action: "whatsapp.document_override" } });
+    expect(log.metadata).toMatchObject({ reason: "Autorizado pelo Carlos" });
+    await db.whatsappConversation.update({ where: { id: convId }, data: { clientId: before } });
+  });
+
   it("envia arquivo (upload + mensagem) e recusa tipo ou conteúdo inválido", async () => {
     const pdf = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(100, 65)]);
     const r = await sendFile(A.ctx, convId, { name: "procuracao.pdf", buffer: pdf }, "Segue a procuração");
