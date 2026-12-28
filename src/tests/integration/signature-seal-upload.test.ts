@@ -38,8 +38,8 @@ describe("Selo ICP: envio do certificado A1 pela tela de Assinaturas (com a pol�
     await confirmEnrollment(u.id, totpCode(s.secret, totpStep()), META);
   };
 
-  it("o filtro geral nega certificates:*, mas o titular administra o selo; perfil sem a permissão não", () => {
-    expect(can(A.ctx, "certificates:manage")).toBe(false); // política real do Box retirado
+  it("com o cofre religado, o titular administra o selo; perfil sem a permissão não", () => {
+    expect(can(A.ctx, "certificates:manage")).toBe(true); // cofre de certificados religado
     expect(canAdminSeal(A.ctx)).toBe(true);
     expect(canAdminSeal(lawyer.ctx)).toBe(false);
   });

@@ -15,10 +15,10 @@ import { runAutosQueue } from "@/server/services/autos-queue.service";
 describe("remoção do módulo judicial", () => {
   it("bloqueia páginas, ações antigas e API da extensão antes da autenticação ou execução", () => {
     expect(BOX_AVAILABLE).toBe(false);
-    for (const path of ["/box", "/box/conexoes", "/caixa-de-entrada/id", "/peticoes/nova", "/certificados", "/integracoes/pje", "/configuracoes/credenciais", "/processos/id/autos", "/downloads/legalos-pje.zip"]) {
+    for (const path of ["/box", "/box/conexoes", "/caixa-de-entrada/id", "/peticoes/nova", "/integracoes/pje", "/configuracoes/credenciais", "/processos/id/autos", "/downloads/legalos-pje.zip"]) {
       expect(proxy(new NextRequest(`https://example.test${path}`, { method: "POST" })).status).toBe(404);
     }
-    for (const path of ["/api/v1/pje/discoveries", "/api/v1/notices", "/api/certificates", "/api/box/events", "/api/webhooks/legalmail", "/api/cron/mni", "/api/cron/robots", "/api/cron/petition-queue"]) {
+    for (const path of ["/api/v1/pje/discoveries", "/api/v1/notices", "/api/box/events", "/api/webhooks/legalmail", "/api/cron/mni", "/api/cron/robots", "/api/cron/petition-queue"]) {
       expect(proxy(new NextRequest(`https://example.test${path}`, { method: "POST" })).status).toBe(410);
     }
     expect(isBoxPath("/box-v3/entrada")).toBe(true);
@@ -26,7 +26,7 @@ describe("remoção do módulo judicial", () => {
   it("mantém caminhos compartilhados e permissões de Func, Chat, API e documentos", () => {
     for (const path of ["/dashboard", "/atendimento", "/integracoes", "/api/v1/tools", "/api/ready", "/documentos", "/processos/id"]) expect(isBoxPath(path)).toBe(false);
     const ctx: TenantContext = { userId: "test", organizationId: "test", membershipId: "test", roleId: "test", roleKey: "OWNER", isOwner: true, timezone: "America/Sao_Paulo", meta: {}, permissions: new Set(["inbox:read", "petitions:write", "certificates:manage", "cases:read", "whatsapp:write", "integrations:manage", "documents:write"]) };
-    expect(can(ctx, "inbox:read")).toBe(false); expect(can(ctx, "petitions:write")).toBe(false); expect(can(ctx, "certificates:manage")).toBe(false);
+    expect(can(ctx, "inbox:read")).toBe(false); expect(can(ctx, "petitions:write")).toBe(false); expect(can(ctx, "certificates:manage")).toBe(true);
     expect(can(ctx, "cases:read")).toBe(true); expect(can(ctx, "whatsapp:write")).toBe(true); expect(can(ctx, "integrations:manage")).toBe(true); expect(can(ctx, "documents:write")).toBe(true);
   });
   it("para capturas, protocolo e robô antes de qualquer leitura da fila ou abertura de navegador", async () => {

@@ -20,7 +20,7 @@ describe("retirada real do Box: sem mock de disponibilidade", () => {
   it("nega acesso mesmo ao titular e não deixa flags antigas reativarem a política", () => {
     expect(BOX_AVAILABLE).toBe(false);
     expect(can(office.ctx, "inbox:read")).toBe(false);
-    expect(can(office.ctx, "certificates:manage")).toBe(false);
+    expect(can(office.ctx, "certificates:manage")).toBe(true);
     expect(can(office.ctx, "cases:read")).toBe(true);
     expect(can(office.ctx, "whatsapp:read")).toBe(true);
   });

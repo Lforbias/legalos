@@ -20,6 +20,7 @@ import {
   Briefcase,
   BarChart3,
   UserSquare2,
+  KeyRound,
   Plug,
   Zap,
   Globe,
@@ -132,6 +133,7 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   // quem não vê a produtividade também registra as próprias horas (o layout esconde este item de quem já tem "Equipe e horas")
   { key: "evo-admin-horas", department: "administracao", label: "Minhas horas", href: "/equipe", icon: UserSquare2, permission: "tasks:write" },
   { key: "evo-juridico-fontes", department: "administracao", label: "Fontes e conexões", href: "/escritorio/juridico/fontes", icon: Globe, permission: "integrations:manage" },
+  { key: "evo-admin-certificados", department: "administracao", label: "Certificados digitais", href: "/certificados", icon: KeyRound, permission: "certificates:manage" },
   { key: "evo-admin-integracoes", department: "administracao", label: "Integrações", href: "/integracoes", icon: Plug, permission: "integrations:manage" },
   { key: "evo-admin-automacoes", department: "administracao", label: "Automações", href: "/automacoes", icon: Zap, permission: "workflows:manage" },
   { key: "evo-admin-config", department: "administracao", label: "Configurações", href: "/configuracoes", icon: Settings },
