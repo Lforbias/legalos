@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { billingPreviewAction, setSwitchAction, stopAllMessagingAction } from "./actions";
 import type { SwitchesView } from "@/server/services/chat-switches.service";
+import { plural } from "@/lib/format/plural";
 
 type Msg = { tone: "error" | "success"; text: string } | null;
 type Key = "billing" | "bot" | "away" | "autoAssign" | "automations";
@@ -26,7 +27,7 @@ export function SwitchesPanel({ sw }: { sw: SwitchesView }) {
       warn: "Ao ligar, toda conversa nova ou reaberta receberá o menu automaticamente." },
     { key: "away", title: "Mensagem de ausência", desc: "Responde fora do expediente.", on: sw.away.enabled, status: sw.away.enabled ? "Ligada" : "Desligada", sends: true, canTurnOn: sw.away.configured, hint: sw.away.configured ? undefined : "Escreva a mensagem antes de ligar.",
       warn: "Ao ligar, quem escrever fora do expediente receberá a mensagem de ausência." },
-    { key: "automations", title: "Automações do Chat", desc: `${sw.automations.active} de ${sw.automations.total} ligadas. Cada automação também tem o seu botão mais abaixo.`, on: sw.automations.active > 0, status: sw.automations.total === 0 ? "Nenhuma criada" : sw.automations.active > 0 ? `${sw.automations.active} ligada(s)` : "Todas desligadas", sends: true, canTurnOn: sw.automations.total > 0,
+    { key: "automations", title: "Automações do WhatsApp", desc: `${sw.automations.active} de ${sw.automations.total} ligadas. Cada automação também tem o seu botão mais abaixo.`, on: sw.automations.active > 0, status: sw.automations.total === 0 ? "Nenhuma criada" : sw.automations.active > 0 ? `${sw.automations.active} ${plural(sw.automations.active, "ligada", "ligadas")}` : "Todas desligadas", sends: true, canTurnOn: sw.automations.total > 0,
       warn: "Ao ligar, todas as automações criadas voltam a funcionar (algumas respondem ao cliente)." },
     { key: "autoAssign", title: "Distribuição automática de conversas", desc: "Escolhe o atendente de cada conversa nova pelas regras da fila. Desligada, as conversas ficam sem responsável até alguém assumir.", on: sw.autoAssign.enabled, status: sw.autoAssign.enabled ? "Ligada" : "Desligada", sends: false, canTurnOn: true, warn: null },
   ];
@@ -44,7 +45,7 @@ export function SwitchesPanel({ sw }: { sw: SwitchesView }) {
     setPreview(null);
     if (r.key === "billing") start(async () => {
       const p = await billingPreviewAction();
-      setPreview(!p.ok || !p.data ? null : !p.data.windowOpenNow ? "Fora do horário/dia de envio configurado: nada seria enviado nesta hora. Os lembretes começam no próximo horário de envio." : `Se ligar agora, a próxima rodada enviaria ${p.data.wouldSend} mensagem(ns) para ${p.data.clients} cliente(s).`);
+      setPreview(!p.ok || !p.data ? null : !p.data.windowOpenNow ? "Fora do horário/dia de envio configurado: nada seria enviado nesta hora. Os lembretes começam no próximo horário de envio." : `Se ligar agora, a próxima rodada enviaria ${p.data.wouldSend} ${plural(p.data.wouldSend, "mensagem", "mensagens")} para ${p.data.clients} ${plural(p.data.clients, "cliente", "clientes")}.`);
     });
   };
 

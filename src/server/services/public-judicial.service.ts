@@ -94,6 +94,13 @@ export async function listPublicDjenNoticesForCase(ctx: TenantContext, caseId: s
   return rows.map((row) => ({ ...row, content: row.content.slice(0, 8000), contentTruncated: row.content.length > 8000 }));
 }
 
+/** Publicações do processo ainda não tratadas (nem processadas, nem descartadas). */
+export async function countPendingPublicNoticesForCase(ctx: TenantContext, caseId: string) {
+  assertCan(ctx, "cases:read");
+  await assertCaseVisible(ctx, caseId);
+  return db.courtNotice.count({ where: { organizationId: ctx.organizationId, caseId, deletedAt: null, status: { in: ["NEW", "DISTRIBUTED"] }, ...PUBLIC_DJEN_NOTICE } });
+}
+
 /** Revisão manual para publicações públicas cujo número não encontrou processo automaticamente. */
 export async function linkPublicDjenNoticeToCase(ctx: TenantContext, noticeId: string, caseId: string) {
   assertCan(ctx, "cases:write");

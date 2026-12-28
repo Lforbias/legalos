@@ -5,6 +5,7 @@ import { viewer } from "@/server/audience/auth";
 import { publicUrl } from "@/lib/audience/policy";
 import "./audience.css";
 import { pricingIsPublic } from "@/lib/public-pricing";
+import { canSignUp } from "../(public)/produto/site-shell";
 export const metadata: Metadata = {
   title: {
     default: "LegalOS — conteúdo e ferramentas",
@@ -45,12 +46,13 @@ export default async function Layout({
             ))}
           </nav>
           <div className="aud-access">
-            <Link href={m ? "/minha-conta" : "/acesso"}>
-              {m ? "Minha conta" : "Conta da comunidade"}
-            </Link>
-            <Link className="aud-btn primary" href="/login">
-              Entrar no sistema
-            </Link>
+            {m ? <Link href="/minha-conta">Minha conta</Link> : null}
+            <Link href="/login">Entrar</Link>
+            {canSignUp() ? (
+              <Link className="aud-btn primary" href="/register">
+                Criar conta
+              </Link>
+            ) : null}
           </div>
         </div>
       </header>
@@ -62,7 +64,7 @@ export default async function Layout({
               <Brand />
             </Link>
             <p>
-              Func, Box e Chat conectados à rotina do escritório. Desktop para
+              Jurídico e WhatsApp conectados à rotina do escritório. Desktop para
               reunir o contexto de cada cliente e RUTE para apoiar a equipe.
             </p>
           </div>
@@ -77,7 +79,7 @@ export default async function Layout({
           <div>
             <b>Acesso</b>
             <Link href="/acesso">Acesso à comunidade</Link>
-            <Link href="/login">Entrar no sistema</Link>
+            <Link href="/login">Entrar</Link>
             <Link href="/produto/contato">Pedir demonstração</Link>
           </div>
           <div>

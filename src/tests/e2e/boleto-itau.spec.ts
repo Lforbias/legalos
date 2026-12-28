@@ -35,6 +35,7 @@ test("Boleto Itaú com Pix: configuração, lançamento com linha digitável e b
 
   // configuração
   await page.goto("/financeiro/cobranca");
+  await page.getByText("Configurar banco (peça ao seu contador ou suporte)").click();
   await expect(page.getByText("Boleto Itaú com Pix (bolecode)")).toBeVisible();
   await expect(page.locator("#boleto-itau").getByLabel("Agência")).toHaveValue("1500");
   await expect(page.getByText("Boleto Itaú ligado")).toBeVisible();
@@ -47,6 +48,7 @@ test("Boleto Itaú com Pix: configuração, lançamento com linha digitável e b
   await page.getByRole("button", { name: "Salvar prazo" }).click();
   await expect(page.getByText("Prazo salvo. Vale para os próximos Pix gerados.")).toBeVisible();
   await page.reload();
+  await page.getByText("Configurar banco (peça ao seu contador ou suporte)").click();
   await expect(page.getByLabel("Prazo para o cliente pagar o Pix")).toHaveValue("2");
   await expect(page.getByLabel("Unidade do prazo")).toHaveValue("horas");
   await page.locator("#boleto-itau").screenshot({ path: "test-results/boleto-itau-config.png" });

@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
+import { plural } from "@/lib/format/plural";
 
 /** Números de página a mostrar: primeira, última e a vizinhança da atual; `null` vira reticências. */
 export function pageWindow(page: number, pages: number): (number | null)[] {
@@ -24,7 +25,7 @@ const BTN = "flex h-8 min-w-8 items-center justify-center gap-1 rounded-md borde
  * "ir para a página" e, se `pageSize` e `pageSizes` vierem, o tamanho da página (`?tamanho=N`).
  * Os filtros em `params` são mantidos em todos os links e formulários.
  */
-export function Pagination({ basePath, params, page, pages, total, pageSize, pageSizes, param = "pagina", label = "Paginação" }: { basePath: string; params: Record<string, string | undefined>; page: number; pages: number; total: number; pageSize?: number; pageSizes?: readonly number[]; param?: string; label?: string }) {
+export function Pagination({ basePath, params, page, pages, total, pageSize, pageSizes, param = "pagina", label = "Paginação", noun = ["resultado", "resultados"], countShownAbove }: { basePath: string; params: Record<string, string | undefined>; page: number; pages: number; total: number; pageSize?: number; pageSizes?: readonly number[]; param?: string; label?: string; noun?: [string, string]; countShownAbove?: boolean }) {
   const kept = Object.entries(params).filter((e): e is [string, string] => Boolean(e[1]) && e[0] !== param);
   const href = (p: number) => {
     const sp = new URLSearchParams(kept);
@@ -34,10 +35,14 @@ export function Pagination({ basePath, params, page, pages, total, pageSize, pag
   };
   const from = total === 0 ? 0 : pageSize ? (page - 1) * pageSize + 1 : undefined;
   const to = pageSize ? Math.min(total, page * pageSize) : undefined;
+  // Uma página só: basta a contagem (e nada, se a tela já a mostra no topo). O tamanho da página continua acessível.
+  const single = pages <= 1;
+  if (single && countShownAbove) return null;
+  const word = plural(total, noun[0], noun[1]);
   return (
     <nav aria-label={label} className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted" data-testid="pagination">
       <span data-testid="pagination-summary">
-        {from !== undefined && to !== undefined && total > 0 ? `${from}–${to} de ${total} resultado(s)` : `${total} resultado(s)`} · página {page} de {pages}
+        {single ? `${total} ${word}` : `${from !== undefined && to !== undefined && total > 0 ? `${from}–${to} de ${total}` : total} ${word} · página ${page} de ${pages}`}
       </span>
       <div className="flex flex-wrap items-center gap-2">
         {pages > 1 ? (

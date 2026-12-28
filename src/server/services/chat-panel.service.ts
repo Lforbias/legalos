@@ -18,7 +18,7 @@ const AUDIT_LABEL: Record<string, string> = {
   "whatsapp.transfer_queue": "Transferida de fila",
   "whatsapp.link_client": "Cliente vinculado ou desvinculado",
   "whatsapp.link_case": "Processo vinculado ou desvinculado",
-  "whatsapp.create_lead": "Lead criado no CRM",
+  "whatsapp.create_lead": "Oportunidade criada no CRM",
   "whatsapp.labels_set": "Etiquetas alteradas",
   "whatsapp.fields_set": "Campos personalizados alterados",
 };

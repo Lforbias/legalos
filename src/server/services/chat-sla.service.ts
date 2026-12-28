@@ -103,7 +103,7 @@ export async function runSlaCheck(now = new Date()): Promise<SlaRunResult> {
         for (const u of users) {
           out.notified += await notify({ organizationId: s.organizationId, userId: u.id, kind: "chat.sla", title: "Cliente sem resposta no WhatsApp", body: `${who} está esperando há ${mins} min.`, link: `/atendimento?c=${c.id}`, dedupeKey: `${key}:${u.id}` });
           if (s.notifyEmail) {
-            const m = await enqueueMail({ organizationId: s.organizationId, kind: "chat_sla", to: u.email, subject: "Cliente sem resposta no WhatsApp", text: `${who} está esperando resposta há ${mins} minutos.\n\nAbra a conversa no LegalOS: /atendimento?c=${c.id}\n\nAviso automático do SLA de resposta do Chat.`, dedupeKey: `${key}:${u.id}` });
+            const m = await enqueueMail({ organizationId: s.organizationId, kind: "chat_sla", to: u.email, subject: "Cliente sem resposta no WhatsApp", text: `${who} está esperando resposta há ${mins} minutos.\n\nAbra a conversa no LegalOS: /atendimento?c=${c.id}\n\nAviso automático do SLA de resposta do WhatsApp.`, dedupeKey: `${key}:${u.id}` });
             if (m.queued) out.emails++;
           }
         }

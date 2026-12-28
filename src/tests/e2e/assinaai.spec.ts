@@ -37,11 +37,11 @@ test("Assina AI: conectar, enviar o PDF, receber o aviso de assinatura e abrir o
     await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
     await page.getByRole("button", { name: "Criar conta", exact: true }).click();
     await completeWelcomeOnboarding(page, `Escritório AA ${id}`);
-    await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
     await page.goto("/clientes/novo");
     await page.getByLabel("Nome completo").fill(`Maria AA ${id}`);
-    await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+    await page.getByRole("button", { name: "Salvar cliente" }).click();
     await expect(page.getByRole("heading", { name: `Maria AA ${id}` })).toBeVisible();
     const clientUrl = page.url();
 
@@ -105,7 +105,8 @@ test("Assina AI: conectar, enviar o PDF, receber o aviso de assinatura e abrir o
     await page.goto(`${clientUrl}?aba=documentos`);
     await expect(panel.getByTestId("signed-saved")).toBeVisible();
     await expect(panel.getByTestId("save-signed")).toHaveCount(0);
-    await expect(page.getByText(`Procuração AA ${id} — assinado.pdf`)).toHaveCount(1);
+    // pelo link do documento: o mesmo nome também aparece como opção na lista "PDF para assinar"
+    await expect(page.getByRole("link", { name: `Procuração AA ${id} — assinado.pdf`, exact: true })).toHaveCount(1);
   } finally {
     await new Promise((r) => fake.close(r));
   }

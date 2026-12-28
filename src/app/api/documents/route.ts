@@ -1,4 +1,6 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
+import { extractInBackground } from "@/server/services/document-text.service";
+import type { TenantContext } from "@/server/context";
 import { uuidSchema } from "@/lib/validation/common";
 import { RateLimiter } from "@/lib/security/rate-limit";
 import { MAX_DOCUMENT_BYTES, uploadDocument } from "@/server/services/document.service";
@@ -8,7 +10,16 @@ import { getTenant } from "@/server/session";
 export const dynamic = "force-dynamic";
 const limiter = new RateLimiter(30, 60_000);
 
-/** Upload de documento (multipart): campos `file` e `caseId` OU `clientId`. */
+/** O texto do arquivo é lido depois da resposta, para a busca por conteúdo. */
+function readTextLater(ctx: TenantContext, documentId: string) {
+  try {
+    after(() => extractInBackground(ctx, documentId));
+  } catch {
+    // fora de uma requisição (testes): o texto pode ser lido depois pela tela de Documentos
+  }
+}
+
+/** Upload de documento (multipart): campos `file` e `caseId` OU `clientId`; `semDono=1` guarda para vincular depois. */
 export async function POST(req: NextRequest) {
   try {
     if (!isSameOrigin(req)) return NextResponse.json({ error: "Origem não permitida." }, { status: 403 });
@@ -32,7 +43,8 @@ export async function POST(req: NextRequest) {
       clientId: typeof clientId === "string" && clientId ? uuidSchema.parse(clientId) : null,
     };
     const category = form.get("category");
-    const doc = await uploadDocument(ctx, owner, { name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }, { category: typeof category === "string" ? category : null });
+    const doc = await uploadDocument(ctx, owner, { name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }, { category: typeof category === "string" ? category : null }, { allowUnfiled: form.get("semDono") === "1" });
+    readTextLater(ctx, doc.id);
     return NextResponse.json({ id: doc.id, name: doc.name }, { status: 201 });
   } catch (err) {
     if (err instanceof Error && err.name === "ZodError") return NextResponse.json({ error: "Dados inválidos." }, { status: 422 });

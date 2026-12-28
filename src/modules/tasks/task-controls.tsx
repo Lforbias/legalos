@@ -10,28 +10,41 @@ import { addTaskCommentAction, changeTaskStatusAction } from "./actions";
 import { selectStageAction } from "./stage-actions";
 import { MentionPicker } from "./extras-ui";
 import { commentSchema, TASK_STATUSES, TASK_STATUS_LABEL, type CommentInput } from "./schemas";
+import { safeAction } from "@/lib/safe-action";
 
 /** Troca a situação da tarefa (alternativa acessível ao arrastar cartões). */
 export function TaskStatusSelect({ taskId, status, disabled, compact, stages = [], stageId }: { taskId: string; status: string; disabled?: boolean; compact?: boolean; stages?: { id: string; name: string; active: boolean }[]; stageId?: string | null }) {
   const router = useRouter();
   const [pending, start] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
+  const [saved, setSaved] = React.useState<{ label: string; previous: string } | null>(null);
+  const [asking, setAsking] = React.useState(false);
+  const current = stageId && stages.some(s => s.id === stageId) ? `stage:${stageId}` : status;
+  const labelOf = (v: string) => (v.startsWith("stage:") ? stages.find(s => s.id === v.slice(6))?.name ?? "" : TASK_STATUS_LABEL[v as keyof typeof TASK_STATUS_LABEL]);
+  // `previous` vazio: é o próprio "Desfazer", que não oferece desfazer de novo
+  const apply = (next: string, previous: string) => {
+    setError(null);
+    setSaved(null);
+    setAsking(false);
+    start(async () => {
+      const res = await safeAction(() => (next.startsWith("stage:") ? selectStageAction(taskId, next.slice(6)) : changeTaskStatusAction(taskId, next)));
+      if (!res.ok) setError(res.message ?? "Não foi possível alterar a situação.");
+      else setSaved({ label: labelOf(next), previous });
+      if (!res.offline) router.refresh();
+    });
+  };
   return (
     <div>
       <label className="sr-only" htmlFor={`st-${taskId}`}>Situação da tarefa</label>
       <Select
         id={`st-${taskId}`}
-        value={stageId && stages.some(s => s.id === stageId) ? `stage:${stageId}` : status}
+        value={asking ? "CANCELED" : current}
         disabled={disabled || pending}
         className={compact ? "h-8 text-xs" : undefined}
         onChange={(e) => {
           const next = e.target.value;
-          setError(null);
-          start(async () => {
-            const res = next.startsWith("stage:") ? await selectStageAction(taskId, next.slice(6)) : await changeTaskStatusAction(taskId, next);
-            if (!res.ok) setError(res.message ?? "Não foi possível alterar a situação.");
-            router.refresh();
-          });
+          if (next === "CANCELED") { setSaved(null); setAsking(true); return; }
+          apply(next, current);
         }}
       >
         {stages.filter(s => s.active || s.id === stageId).map(s => <option key={s.id} value={`stage:${s.id}`}>{s.name}{!s.active ? " (desativada)" : ""}</option>)}
@@ -39,6 +52,19 @@ export function TaskStatusSelect({ taskId, status, disabled, compact, stages = [
           <option key={s} value={s}>{TASK_STATUS_LABEL[s]}</option>
         ))}
       </Select>
+      {asking ? (
+        <div role="group" aria-label="Confirmar cancelamento da tarefa" className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+          <span>Cancelar esta tarefa?</span>
+          <Button size="sm" variant="danger" onClick={() => apply("CANCELED", current)}>Sim, cancelar</Button>
+          <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>Voltar</Button>
+        </div>
+      ) : null}
+      {saved ? (
+        <p role="status" className="mt-1 text-xs text-muted">
+          Salvo como {saved.label}
+          {saved.previous ? <> · <button type="button" className="cursor-pointer font-medium text-primary-text underline underline-offset-4" onClick={() => apply(saved.previous, "")}>Desfazer</button></> : null}
+        </p>
+      ) : null}
       {error ? <p role="alert" className="mt-1 text-xs text-danger">{error}</p> : null}
     </div>
   );

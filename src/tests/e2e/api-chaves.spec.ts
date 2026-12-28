@@ -13,7 +13,7 @@ test("Chaves de API: criar na tela (exige 2FA), usar a API sem cookie, token só
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca api ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   // sem 2FA, criar chave é recusado com explicação
   await page.goto("/integracoes");
@@ -54,8 +54,8 @@ test("Chaves de API: criar na tela (exige 2FA), usar a API sem cookie, token só
   await expect(page.getByTestId("new-api-key")).toHaveCount(0);
   await expect(page.getByText(`lgos_${token.split("_")[1]}_…`)).toBeVisible();
 
-  page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Revogar" }).click();
+  await page.getByTestId("confirm-dialog").getByRole("button", { name: "Revogar chave" }).click();
   await expect(page.getByText("Revogada")).toBeVisible();
   expect((await anon.get("/api/v1/me", { headers: { authorization: `Bearer ${token}` }, maxRedirects: 0 })).status()).toBe(401);
   await anon.dispose();

@@ -53,12 +53,12 @@ export function SendToClient({ target, source, caseId, compact = false, ai, labe
     else setMsg({ tone: "error", text: r.ok && r.data?.error ? `Não foi entregue: ${r.data.error}` : (r.fieldErrors ? Object.values(r.fieldErrors).flat().filter(Boolean).join(" ") : "") || r.message || "Não foi possível enviar." });
   });
   return (
-    <div className={compact ? (open ? "block w-full basis-full" : "inline-block") : "space-y-2"} data-testid="send-client">
+    <div className={compact ? (open ? "block w-full basis-full" : "inline-block max-w-full") : "min-w-0 max-w-full space-y-2"} data-testid="send-client">
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
       {target.blockedReason ? (
-        <p className="text-xs text-muted" data-testid="send-client-blocked">{target.name}: {target.blockedReason}</p>
+        <p className="text-xs text-muted [overflow-wrap:anywhere]" data-testid="send-client-blocked">{target.name}: {target.blockedReason}</p>
       ) : !open ? (
-        <Button size="sm" variant="secondary" onClick={openComposer} data-testid="send-client-open">{label ?? "Enviar por WhatsApp"}{compact ? "" : ` para ${target.name}`}</Button>
+        <Button size="sm" variant="secondary" className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left [overflow-wrap:anywhere]" onClick={openComposer} data-testid="send-client-open">{label ?? "Enviar por WhatsApp"}{compact ? "" : ` para ${target.name}`}</Button>
       ) : (
         <div className="space-y-2 rounded-md border border-border p-3">
           <p className="text-xs text-muted">Revise a mensagem para <strong>{target.name}</strong>. Ela só é enviada quando você clicar em Enviar.</p>

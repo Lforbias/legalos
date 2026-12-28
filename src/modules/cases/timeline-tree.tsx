@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/dates/format";
 import { formatBytes } from "@/lib/format/phone";
 import { explainMovement } from "@/lib/judicial/movement-explain";
+import { movementMessage } from "./movement-message";
 import { EVENT_KIND_LABEL } from "@/modules/cases/schemas";
 import { SendToClient, type SendTarget } from "@/modules/whatsapp/send-to-client";
 import { EventTags } from "./event-tags";
@@ -115,7 +116,7 @@ export function TimelineTree({ events, timezone, caseId, canWrite = false, clien
                       {event.source === "IMPORTED" ? <MovementAi eventId={event.id} result={event.interpretation ?? null} canAsk={canInterpret} /> : null}
                       {event.source === "IMPORTED" && sendable.length ? (
                         <div className="mt-2 flex flex-wrap gap-2">
-                          {sendable.map((t) => <SendToClient key={t.clientId} ai={canInterpret ? { kind: "movement", id: event.id } : undefined} compact source="case" caseId={caseId} target={{ ...t, suggested: event.interpretation?.textoCliente ? event.interpretation.textoCliente : explained ? `Olá, ${t.name.split(" ")[0]}! Novidade no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${explained.client}. Qualquer dúvida, estamos à disposição.` : `Olá, ${t.name.split(" ")[0]}! Houve uma movimentação no seu processo em ${formatDateTime(new Date(event.occurredAt), timezone).slice(0, 10)}: ${event.title}. Qualquer dúvida, estamos à disposição.` }} />)}
+                          {sendable.map((t) => <SendToClient key={t.clientId} ai={canInterpret ? { kind: "movement", id: event.id } : undefined} compact source="case" caseId={caseId} target={{ ...t, suggested: event.interpretation?.textoCliente || movementMessage(t.name, event, timezone, explained?.client) }} />)}
                         </div>
                       ) : null}
                       {event.documents.length > 0 ? (

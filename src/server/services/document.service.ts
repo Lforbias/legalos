@@ -118,17 +118,20 @@ export async function listDocuments(ctx: TenantContext, owner: Owner) {
       ...(owner.clientId ? { clientId: owner.clientId } : {}),
     },
     orderBy: { createdAt: "desc" },
-    take: 200,
+    // a tela mostra de 200 em 200 ("Ver mais") e busca por nome em tudo o que veio
+    take: 2000,
     select: LIST_SELECT,
   });
 }
 
 /** Documentos dos processos visíveis de um cliente, carregados em lote para a pasta compartilhada. */
-export async function listDocumentsForClientCases(ctx: TenantContext, clientId: string) {
+export async function listDocumentsForClientCases(ctx: TenantContext, clientId: string, opts: { onlyOurClient?: boolean } = {}) {
   assertCan(ctx, "documents:read");
   assertCan(ctx, "cases:read");
+  // para envio: só processos em que ele é cliente nosso, nunca os em que aparece como outra parte
+  const party = { clientId, ...(opts.onlyOurClient ? { isOurClient: true } : {}) };
   const cases = await db.case.findMany({
-    where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, parties: { some: { clientId } } }, caseVisibility(ctx)] },
+    where: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, parties: { some: party } }, caseVisibility(ctx)] },
     select: { id: true },
     take: 100,
   });
@@ -138,7 +141,7 @@ export async function listDocumentsForClientCases(ctx: TenantContext, clientId: 
       organizationId: ctx.organizationId,
       deletedAt: null,
       caseId: { in: cases.map((item) => item.id) },
-      case: { is: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, parties: { some: { clientId } } }, caseVisibility(ctx)] } },
+      case: { is: { AND: [{ organizationId: ctx.organizationId, deletedAt: null, parties: { some: party } }, caseVisibility(ctx)] } },
     },
     orderBy: { createdAt: "desc" },
     take: 5000,
@@ -153,6 +156,8 @@ export function documentVisibilityWhere(ctx: TenantContext, scope?: "case" | "cl
   const owners: Prisma.DocumentWhereInput[] = [];
   if (can(ctx, "cases:read") && scope !== "client") owners.push({ caseId: { not: null }, case: { is: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } } });
   if (can(ctx, "clients:read") && scope !== "case") owners.push({ clientId: { not: null }, client: { is: { deletedAt: null } } });
+  // enviado sem cliente nem processo ("deixar para depois"): só quem enviou enxerga, até vincular
+  if (!scope) owners.push({ caseId: null, clientId: null, uploadedById: ctx.userId });
   if (owners.length === 0) return null;
   return { organizationId: ctx.organizationId, deletedAt: null, OR: owners };
 }
@@ -180,10 +185,10 @@ export async function listRepository(ctx: TenantContext, f: RepositoryFilters = 
 }
 
 /** `opts.externalKey`: identifica a origem (ex.: a mensagem do WhatsApp) e impede guardar o mesmo arquivo duas vezes. */
-export async function uploadDocument(ctx: TenantContext, owner: Owner, file: { name: string; buffer: Buffer }, meta?: DocMeta, opts: { externalKey?: string; maxBytes?: number } = {}) {
+export async function uploadDocument(ctx: TenantContext, owner: Owner, file: { name: string; buffer: Buffer }, meta?: DocMeta, opts: { externalKey?: string; maxBytes?: number; allowUnfiled?: boolean } = {}) {
   assertCan(ctx, "documents:write");
   if (owner.caseId && owner.clientId) throw new ValidationError("Vincule o documento a um processo OU a um cliente.");
-  await assertOwnerReadable(ctx, owner);
+  if (!(opts.allowUnfiled && !owner.caseId && !owner.clientId)) await assertOwnerReadable(ctx, owner);
   const { name, mime } = classifyFile(file.name, file.buffer, opts.maxBytes);
   const { category, description } = cleanMeta(meta);
   const doc = await storeNewDocument(ctx, owner, { name, mime, buffer: file.buffer }, { category, description, source: "UPLOAD", templateId: null, externalKey: opts.externalKey ?? null });
@@ -247,7 +252,8 @@ export async function storeNewDocument(
       );
       return doc;
     });
-    syncToDriveSoon(created.id);
+    // sem cliente nem processo ainda é particular de quem enviou: não vai para o Drive do escritório
+    if (owner.caseId || owner.clientId) syncToDriveSoon(created.id);
     return created;
   } catch (err) {
     await deleteObject(key);
@@ -258,8 +264,31 @@ export async function storeNewDocument(
 export async function loadDocumentChecked(ctx: TenantContext, id: string) {
   const doc = await db.document.findFirst({ where: { id, organizationId: ctx.organizationId, deletedAt: null } });
   if (!doc) throw new NotFoundError("Documento não encontrado.");
+  if (!doc.caseId && !doc.clientId) {
+    if (doc.uploadedById !== ctx.userId) throw new NotFoundError("Documento não encontrado.");
+    return doc;
+  }
   await assertOwnerReadable(ctx, { caseId: doc.caseId, clientId: doc.clientId });
   return doc;
+}
+
+/** Vincula ao cliente ou processo um documento que ficou "para depois". */
+export async function fileDocument(ctx: TenantContext, id: string, owner: Owner) {
+  assertCan(ctx, "documents:write");
+  if (owner.caseId && owner.clientId) throw new ValidationError("Vincule o documento a um processo OU a um cliente.");
+  const doc = await loadDocumentChecked(ctx, id);
+  if (doc.caseId || doc.clientId) throw new ConflictError("Este documento já está vinculado.");
+  await assertOwnerReadable(ctx, owner);
+  await db.$transaction(async (tx) => {
+    const res = await tx.document.updateMany({
+      where: { id, organizationId: ctx.organizationId, deletedAt: null, caseId: null, clientId: null },
+      data: { caseId: owner.caseId ?? null, clientId: owner.clientId ?? null },
+    });
+    if (res.count === 0) throw new ConflictError("O documento mudou. Recarregue a página.");
+    if (owner.caseId) await logCaseEvent(tx, ctx, owner.caseId, { kind: "DOCUMENT_ADDED", title: `Documento anexado: ${doc.name}` });
+    await audit({ action: "document.update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "document", resourceId: id, metadata: { caseId: owner.caseId ?? null, clientId: owner.clientId ?? null }, meta: ctx.meta }, tx);
+  });
+  syncToDriveSoon(id);
 }
 
 /** Documento + histórico de versões (para a página de detalhe). */
@@ -270,7 +299,9 @@ export async function getDocument(ctx: TenantContext, id: string) {
     db.documentVersion.findMany({ where: { documentId: doc.id, organizationId: ctx.organizationId }, orderBy: { version: "desc" }, select: { id: true, version: true, fileName: true, mimeType: true, sizeBytes: true, sha256: true, source: true, note: true, uploadedById: true, createdAt: true } }),
     doc.caseId
       ? db.case.findFirst({ where: { id: doc.caseId, organizationId: ctx.organizationId }, select: { id: true, title: true, number: true } }).then((c) => ({ case: c, client: null }))
-      : db.client.findFirst({ where: { id: doc.clientId!, organizationId: ctx.organizationId }, select: { id: true, name: true } }).then((c) => ({ case: null, client: c })),
+      : doc.clientId
+        ? db.client.findFirst({ where: { id: doc.clientId, organizationId: ctx.organizationId }, select: { id: true, name: true } }).then((c) => ({ case: null, client: c }))
+        : Promise.resolve({ case: null, client: null }),
     can(ctx, "petitions:read")
       ? db.petitionFiling.findMany({ where: { documentId: id, organizationId: ctx.organizationId, deletedAt: null }, orderBy: { createdAt: "desc" }, select: { id: true, title: true, status: true, documentVersion: true } })
       : Promise.resolve([]),

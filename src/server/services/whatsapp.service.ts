@@ -57,7 +57,7 @@ export async function listConversations(ctx: TenantContext, filter: Conversation
   // Sigilo de processo (vale para os dois caminhos abaixo).
   where.AND = [...(Array.isArray(where.AND) ? where.AND : []), conversationVisibility(ctx)];
   if (filter === "waiting") {
-    const waiting = await listConversationsAwaitingReply(ctx, { search: q, queueId, labelId, accountId, serviceStatus, limit: 200 });
+    const waiting = await listConversationsAwaitingReply(ctx, { search: q, queueId, labelId, accountId, serviceStatus, limit: Math.min(Math.max(limit, 1), 2000) });
     if (!waiting.length) return [];
     const items = await db.whatsappConversation.findMany({
       where: {
@@ -270,7 +270,7 @@ async function linkContactWhatsapp(ctx: TenantContext, accountId: string, waId: 
 }
 
 export async function listConversationsAwaitingReply(ctx: TenantContext, options: {
-  search?: string; queueId?: string; labelId?: string; accountId?: string; serviceStatus?: string; limit?: 10 | 200;
+  search?: string; queueId?: string; labelId?: string; accountId?: string; serviceStatus?: string; limit?: number;
 } = {}) {
   assertCan(ctx, "whatsapp:read");
   const scope = ctx.isOwner || ctx.roleKey === "ADMIN"

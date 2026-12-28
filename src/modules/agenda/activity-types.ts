@@ -8,6 +8,7 @@ export function activityTypes(ctx: TenantContext): ActivityFormType[] {
   return [
     ...(can(ctx, "tasks:write") ? (["tarefa"] as const) : []),
     ...(can(ctx, "deadlines:write") && can(ctx, "cases:read") ? (["prazo"] as const) : []),
-    ...(canEvent ? (["audiencia", "evento"] as const) : []),
+    ...(can(ctx, "deadlines:write") ? (["audiencia"] as const) : []),
+    ...(canEvent ? (["evento"] as const) : []),
   ];
 }

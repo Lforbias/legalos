@@ -25,7 +25,7 @@ import { createLegalosSchema, publicSignSchema } from "@/modules/signatures/lega
 import { audit } from "./audit.service";
 import { appUrl } from "./auth.service";
 import { assertCaseVisible } from "./case.service";
-import { classifyFile, loadDocumentChecked, sanitizeFileName, storeNewDocument, uploadDocument } from "./document.service";
+import { classifyFile, loadDocumentChecked, MAX_DOCUMENT_BYTES, sanitizeFileName, storeNewDocument, uploadDocument } from "./document.service";
 import { resolveTenantContext } from "./tenant.service";
 import { sendSignatureWhatsapp, whatsappSetup, type WhatsappSetup } from "./signature-whatsapp.service";
 import { getTransport } from "./whatsapp-transport";
@@ -126,8 +126,8 @@ function parseCreate(raw: unknown) {
   const data = parsed.data;
   if (data.requireIdentity) {
     const noCpf = data.signers.find((s) => !s.cpf);
-    if (noCpf) throw new ValidationError(`Para exigir documento, informe o CPF de ${noCpf.name || "cada signatário"}: o OCR compara com ele.`, { signers: ["Informe o CPF de todos os signatários."] });
-    if (!certKey()) throw new ValidationError("Para exigir documento é preciso configurar a chave do cofre (CERT_ENCRYPTION_KEY) no servidor: as imagens ficam cifradas com ela.");
+    if (noCpf) throw new ValidationError(`Para exigir documento, informe o CPF de ${noCpf.name || "cada signatário"}: conferimos o CPF com o documento.`, { signers: ["Informe o CPF de todos os signatários."] });
+    if (!certKey()) throw new ValidationError("A conferência de documento com foto ainda não está liberada. Desmarque essa opção ou fale com o suporte.");
   }
   return data;
 }
@@ -347,6 +347,8 @@ export type PublicView = {
   identity?: { required: true; submitted: boolean; notice: string; noticeVersion: string; retentionDays: number };
   /** Assinou, mas o escritório ainda não conferiu a identidade. */
   awaitingReview?: boolean;
+  /** Este signatário já pode baixar a cópia assinada por este link. */
+  copyReady?: boolean;
 };
 
 export function findByToken(token: string) {
@@ -385,6 +387,7 @@ export async function openPublicLink(token: string, meta: RequestMeta, now = new
   const office = await orgName(f.organizationId);
   const base: PublicView = { state, title: f.request.title, office, signerName: f.name, verifyId: state === "completed" || state === "signed" ? f.request.id : undefined };
   if (state === "signed" && f.request.requireIdentity) base.awaitingReview = (await db.signatureIdentityCheck.count({ where: { signerId: f.id, decision: "APPROVED" } })) === 0;
+  if (state === "completed") base.copyReady = Boolean(await findSignedCopy(f, now));
   if (state !== "ready" && state !== "waiting_turn") return base;
   if (state === "ready" && (!f.lastOpenedAt || now.getTime() - f.lastOpenedAt.getTime() > DAY)) {
     await db.$transaction(async (tx) => {
@@ -415,6 +418,70 @@ export async function publicDocumentBytes(token: string, meta: RequestMeta, now 
   const ver = await db.documentVersion.findFirst({ where: { documentId: f.request.documentId, organizationId: f.organizationId, sha256: f.request.documentSha256 }, select: { storageKey: true } });
   if (!ver) return null;
   return readAll(await getObjectStream(ver.storageKey), MAX_PDF_BYTES);
+}
+
+/** Por quanto tempo, depois de concluído, o link pessoal ainda baixa a cópia assinada. */
+export const SIGNED_COPY_DAYS = 30;
+
+/** PDF selado que este signatário pode baixar: só quem assinou, só o documento do próprio pedido e exatamente a versão selada. */
+async function findSignedCopy(f: Found, now: Date): Promise<{ storageKey: string; title: string } | null> {
+  const r = f.request;
+  if (f.status !== "SIGNED" || r.status !== "SIGNED" || r.deletedAt || r.provider !== LEGALOS_PROVIDER) return null;
+  if (!r.resolvedAt || now.getTime() - r.resolvedAt.getTime() > SIGNED_COPY_DAYS * DAY) return null;
+  const req = await db.signatureRequest.findFirst({ where: { id: r.id, organizationId: f.organizationId }, select: { finalDocumentId: true, finalSha256: true } });
+  if (!req?.finalDocumentId || !req.finalSha256) return null;
+  const doc = await db.document.findFirst({ where: { id: req.finalDocumentId, organizationId: f.organizationId, deletedAt: null }, select: { id: true } });
+  if (!doc) return null;
+  const ver = await db.documentVersion.findFirst({ where: { documentId: doc.id, organizationId: f.organizationId, sha256: req.finalSha256 }, select: { storageKey: true } });
+  return ver ? { storageKey: ver.storageKey, title: r.title } : null;
+}
+
+export async function publicSignedCopy(token: string, meta: RequestMeta, now = new Date()): Promise<{ bytes: Buffer; fileName: string } | null> {
+  if (!limiters.signaturePublic.check(`ip:${meta.ipAddress ?? "?"}`)) return null;
+  const f = await findByToken(token);
+  if (!f) return null;
+  const copy = await findSignedCopy(f, now);
+  if (!copy) return null;
+  return { bytes: await readAll(await getObjectStream(copy.storageKey), MAX_DOCUMENT_BYTES), fileName: sanitizeFileName(`${copy.title} — assinado.pdf`) };
+}
+
+/**
+ * Depois de selado, manda o PDF assinado a cada signatário pelo canal cadastrado (e-mail com anexo, ou arquivo no WhatsApp).
+ * Uma vez por signatário: o evento COPY_SENT é reservado antes do envio. Nunca derruba a selagem.
+ * Desligado por padrão (decisão do escritório): sem LEGALOS_SIGNED_COPY_AUTO="1" ninguém recebe nada; cada um baixa a cópia pelo próprio link.
+ */
+async function sendSignerCopies(requestId: string, organizationId: string, title: string, pdf: Buffer): Promise<void> {
+  if (process.env.LEGALOS_SIGNED_COPY_AUTO !== "1") return;
+  try {
+    const signers = await db.signatureSigner.findMany({ where: { requestId, organizationId, status: "SIGNED" }, orderBy: { position: "asc" } });
+    const office = await orgName(organizationId);
+    const name = sanitizeFileName(`${title} — assinado.pdf`);
+    for (const s of signers) {
+      const claimed = await db.$transaction(async (tx) => {
+        await lockRequest(tx, requestId);
+        if (await tx.signatureEvent.findFirst({ where: { requestId, signerId: s.id, type: "COPY_SENT" }, select: { id: true } })) return false;
+        await appendEvent(tx, { organizationId, requestId, signerId: s.id, type: "COPY_SENT", data: { channel: s.channel } });
+        return true;
+      });
+      if (!claimed) continue;
+      const text = `Olá, ${s.name}.\n\nO documento "${title}" (${office}) foi assinado por todos. Sua cópia em PDF vai junto desta mensagem. O certificado, no fim do arquivo, mostra como conferir a autenticidade.`;
+      const byMail = async () => Boolean(s.email) && (await sendMailSafe({ to: s.email!, subject: `Sua cópia assinada: ${title}`.slice(0, 200), text, sensitive: true, attachments: [{ filename: name, content: pdf, contentType: "application/pdf" }] })).delivered;
+      let delivered = false;
+      const waId = s.channel === "WHATSAPP" && s.phone ? normalizeWaId(s.phone) : null;
+      if (waId) {
+        try {
+          await (await getTransport(organizationId, undefined, { offChat: true })).sendFile(waId, { kind: "document", buffer: pdf, mime: "application/pdf", name, caption: text });
+          delivered = true;
+        } catch (e) {
+          logger.warn("signature.legalos.copy_failed", { requestId, organizationId, err: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+        }
+      }
+      if (!delivered) delivered = await byMail();
+      await audit({ action: "signature.copy_sent", organizationId, userId: null, resourceType: "signature_request", resourceId: requestId, result: delivered ? "SUCCESS" : "FAILURE", metadata: { signerId: s.id, delivered } });
+    }
+  } catch (e) {
+    logger.warn("signature.legalos.copy_failed", { requestId, organizationId, err: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+  }
 }
 
 /** Envia o código de 6 dígitos ao canal cadastrado do signatário. Limites: intervalo mínimo, nº de envios por link e rate limit por IP e por link. */
@@ -653,6 +720,8 @@ export async function sealRequest(requestId: string, organizationId: string, opt
     await audit({ action: "signature.signed_saved", organizationId, userId: opts.actor?.userId ?? null, resourceType: "signature_request", resourceId: r.id, metadata: { documentId: docId, sha256: sha, size: sealed.length }, meta: opts.actor?.meta }, tx);
   });
   await shareSealedWithClient(r.id, organizationId, docId);
+  // só em conclusões recentes: selar à mão um pedido antigo não dispara mensagens fora de hora
+  if (Date.now() - completedAt.getTime() < 14 * DAY) await sendSignerCopies(r.id, organizationId, r.title, sealed);
   return { status: "sealed", documentId: docId, sha256: sha };
 }
 
@@ -747,7 +816,7 @@ export async function getPublicVerification(id: string, meta: RequestMeta): Prom
     id: r.id, title: r.title, office: await orgName(r.organizationId), status: r.expiredAt ? "EXPIRED" : r.status, originalSha256: r.documentSha256, finalSha256: r.finalSha256, sealed: Boolean(r.finalSha256), icp: r.icpSubject ? { subject: r.icpSubject, issuer: r.icpIssuer, serial: r.icpSerial ?? "", timestampedAt: r.timestampedAt, tsaHost: r.tsaHost } : null, chainOk: verifyChain(r.events),
     createdAt: r.createdAt, resolvedAt: r.resolvedAt,
     signers: r.signers.map((s) => ({ position: s.position, name: s.name, status: s.status, cpf: maskCpf(s.cpf), contact: s.channel === "WHATSAPP" ? `WhatsApp ${maskPhone(s.phone) ?? ""}`.trim() : `e-mail ${maskEmail(s.email) ?? ""}`.trim(), signedAt: s.signedAt })),
-    events: r.events.filter((e) => !["OPENED", "CODE_SENT", "CODE_FAILED", "IDENTITY_SUBMITTED", "IDENTITY_REJECTED", "IDENTITY_PURGED"].includes(e.type)).map((e) => ({ type: e.type, label: EVENT_LABEL[e.type as SignatureEventType] ?? e.type, at: e.at })),
+    events: r.events.filter((e) => !["OPENED", "COPY_SENT", "CODE_SENT", "CODE_FAILED", "IDENTITY_SUBMITTED", "IDENTITY_REJECTED", "IDENTITY_PURGED"].includes(e.type)).map((e) => ({ type: e.type, label: EVENT_LABEL[e.type as SignatureEventType] ?? e.type, at: e.at })),
   };
 }
 

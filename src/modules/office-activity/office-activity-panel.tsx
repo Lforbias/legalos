@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Activity, ChevronRight, X } from "lucide-react";
 import * as React from "react";
 import type { OfficeActivityItem } from "@/server/services/office-activity.service";
 
 const STORAGE_KEY = "legalos:atividades-escritorio";
+/** O botão fica no topo (ao lado do sino) e avisa a coluna por este evento. */
+export const OFFICE_ACTIVITY_TOGGLE = "legalos:alternar-atividades";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -52,27 +55,37 @@ export function OfficeActivityPanel() {
     if (open && !loaded) void load();
   }, [open, loaded, load]);
 
+  React.useEffect(() => {
+    const onToggle = () =>
+      setOpen((v) => {
+        window.localStorage.setItem(STORAGE_KEY, v ? "closed" : "open");
+        return !v;
+      });
+    window.addEventListener(OFFICE_ACTIVITY_TOGGLE, onToggle);
+    return () => window.removeEventListener(OFFICE_ACTIVITY_TOGGLE, onToggle);
+  }, []);
+
   const toggle = (value: boolean) => {
     setOpen(value);
     window.localStorage.setItem(STORAGE_KEY, value ? "open" : "closed");
   };
 
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => toggle(true)}
-        aria-label="Abrir atividades do escritório"
-        data-testid="office-activity-toggle"
-        className="fixed right-0 top-1/2 z-30 hidden -translate-y-1/2 cursor-pointer items-center gap-1 rounded-l-lg border border-r-0 border-border bg-surface px-2 py-3 text-xs text-muted shadow-sm hover:bg-surface-2 lg:flex"
-      >
-        <Activity className="h-4 w-4" aria-hidden /> Atividades
-      </button>
-    );
-  }
+  // Em telas menores a coluna fica por cima do conteúdo e se recolhe ao trocar de tela.
+  const pathname = usePathname();
+  const lastPath = React.useRef(pathname);
+  React.useEffect(() => {
+    if (lastPath.current === pathname) return;
+    lastPath.current = pathname;
+    if (window.innerWidth >= 1440) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setOpen(false);
+    window.localStorage.setItem(STORAGE_KEY, "closed");
+  }, [pathname]);
+
+  if (!open) return null;
 
   return (
-    <aside aria-label="Atividades do escritório" data-testid="office-activity-panel" className="hidden w-72 shrink-0 flex-col border-l border-border/80 bg-surface lg:flex">
+    <aside aria-label="Atividades do escritório" data-testid="office-activity-panel" className="hidden w-72 shrink-0 flex-col border-l border-border/80 bg-surface max-[1439px]:absolute max-[1439px]:inset-y-0 max-[1439px]:right-0 max-[1439px]:z-30 max-[1439px]:shadow-2xl lg:flex">
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-border/80 px-4">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           <Activity className="h-4 w-4 text-primary-text" aria-hidden /> Atividades do escritório

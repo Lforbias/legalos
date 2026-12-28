@@ -40,7 +40,7 @@ export async function transcribeMessage(ctx: TenantContext, messageId: string): 
   if (!MIME_OK.includes(mime)) throw new ValidationError("Formato de áudio não suportado para transcrição.");
   if ((m.mediaSize ?? 0) > MAX_AUDIO_BYTES) throw new ValidationError("Áudio grande demais para transcrever (limite de 10 MB).");
   const sw = await db.whatsappExtrasSettings.findUnique({ where: { organizationId: ctx.organizationId }, select: { transcribeEnabled: true } });
-  if (!sw?.transcribeEnabled) throw new ConflictError("A transcrição de áudio está desligada. Quem administra o Chat liga em Configurações.");
+  if (!sw?.transcribeEnabled) throw new ConflictError("A transcrição de áudio está desligada. Quem administra o WhatsApp liga em Configurações.");
   await assertModule(ctx.organizationId, "ia");
   const org = await db.organization.findUnique({ where: { id: ctx.organizationId }, select: { aiEnabled: true } });
   if (!org?.aiEnabled) throw new ConflictError("A IA está desligada neste escritório. Peça a quem administra as integrações para ligá-la (o áudio é enviado ao Google).");

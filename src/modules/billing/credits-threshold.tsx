@@ -33,7 +33,7 @@ export function LowThresholdForm({ initial }: { initial: number }) {
       >
         Salvar
       </Button>
-      {error ? <p className="text-xs text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { Alert } from "@/components/ui/alert";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { requirePlatform } from "@/server/platform";
 import { platformOverview } from "@/server/services/platform.service";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Administração — visão geral" };
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ export default async function AdminHome() {
       <PageHeader title="Visão geral da plataforma" description="Números reais de todos os escritórios, somente contagens. O painel nunca mostra processos, clientes, documentos nem o teor de intimações." />
       {o.users.locked > 0 || o.security.failedLogins24 >= 20 ? (
         <div className="mb-4">
-          <Alert tone="warning">{o.users.locked} conta(s) bloqueada(s) por tentativas e {o.security.failedLogins24} login(s) com falha nas últimas 24 h. Veja a aba Auditoria.</Alert>
+          <Alert tone="warning">{o.users.locked} {plural(o.users.locked, "conta bloqueada", "contas bloqueadas")} por tentativas e {o.security.failedLogins24} {plural(o.security.failedLogins24, "login", "logins")} com falha nas últimas 24 h. Veja a aba Auditoria.</Alert>
         </div>
       ) : null}
       <section aria-label="Escritórios" className="mb-6">
@@ -42,7 +43,7 @@ export default async function AdminHome() {
       <section aria-label="Usuários e segurança" className="mb-6">
         <h2 className="mb-2 text-sm font-medium">Usuários e segurança</h2>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <Kpi label="Usuários ativos" value={o.users.active} hint={`${o.users.disabled} desativado(s)`} />
+          <Kpi label="Usuários ativos" value={o.users.active} hint={`${o.users.disabled} ${plural(o.users.disabled, "desativado", "desativados")}`} />
           <Kpi label="Com 2FA" value={`${o.users.mfaPct}%`} hint={`${o.users.withMfa} de ${o.users.active}`} />
           <Kpi label="Bloqueados agora" value={o.users.locked} />
           <Kpi label="Logins (7 dias)" value={o.security.logins7} />

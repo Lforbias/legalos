@@ -32,7 +32,7 @@ function ContactForm({ clientId, contact, onDone, onCancel }: { clientId: string
     <form onSubmit={submit} noValidate className="space-y-3 rounded-md border border-border bg-surface-2/50 p-3">
       {message ? <Alert tone="error">{message}</Alert> : null}
       <div className="grid gap-3 md:grid-cols-2">
-        <Field label="Nome" htmlFor="contact-name" error={err("name")}>
+        <Field label="Nome" htmlFor="contact-name" required error={err("name")}>
           <Input id="contact-name" {...form.register("name")} />
         </Field>
         <Field label="Cargo / relação" htmlFor="contact-role" error={err("role")}>

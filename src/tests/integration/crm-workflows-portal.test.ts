@@ -3,7 +3,7 @@ import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { createCase } from "@/server/services/case.service";
-import { acceptProposal, addLeadActivity, changeLeadStage, convertLead, createLead, createProposal, deleteLead, getLead, listLeads, markLeadLost, reopenLead, sendProposal, updateProposal } from "@/server/services/crm.service";
+import { acceptProposal, addLeadActivity, changeLeadStage, convertLead, createLead, createProposal, deleteLead, getLead, listLeads, listProposals, markLeadLost, reopenLead, sendProposal, updateProposal } from "@/server/services/crm.service";
 import { uploadDocument } from "@/server/services/document.service";
 import { acceptInvitation, createInvitation } from "@/server/services/invitation.service";
 import { getPortalCase, getPortalDocumentForDownload, hasPortalAccess, inviteClientToPortal, listPortalCases, listPortalDocuments, revokePortalAccess, setCaseSharing, setDocumentSharing } from "@/server/services/portal.service";
@@ -56,6 +56,16 @@ describe("CRM, automações e portal (Fase 6)", () => {
       await expect(convertLead(A.ctx, l.id, "", client.id)).rejects.toThrow("cliente ativo deste escritório");
       expect((await getLead(A.ctx, l.id)).lead.stage).toBe("NEW");
       expect((await getLead(A.ctx, l.id)).lead.clientId).toBeNull();
+    });
+
+    it("conta as propostas de verdade, não os leads na etapa Proposta", async () => {
+      const before = await listProposals(A.ctx);
+      const l = await createLead(A.ctx, lead("Lead com rascunho"));
+      await createProposal(A.ctx, l.id, { title: "Honorários iniciais", amount: "1.500,00", description: "", validUntil: "" });
+      const after = await listProposals(A.ctx);
+      expect(after.total).toBe(before.total + 1);
+      expect(after.byStatus.find((s) => s.status === "DRAFT")?.count).toBeGreaterThan(0);
+      expect((await listProposals(B.ctx)).items.some((p) => p.leadId === l.id)).toBe(false);
     });
 
     it("ciclo do lead: etapas manuais, perdido com motivo, reabrir", async () => {

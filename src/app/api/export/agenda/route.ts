@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { formatDateTime } from "@/lib/dates/format";
 import { formatYmd, isYmd } from "@/lib/dates/ymd";
+import { db } from "@/lib/db/client";
 import { ForbiddenError } from "@/lib/permissions/check";
 import { toPdfTable } from "@/lib/reports/pdf-table";
 import { toXlsx, XLSX_MIME } from "@/lib/reports/xlsx";
@@ -32,7 +34,7 @@ export async function GET(req: NextRequest) {
     const data = await listActivities(ctx, {
       from: ymd("de"), to: ymd("ate"), types: types.length ? types : undefined, status,
       assigneeId: sp.get("responsavel") || undefined, openEnded: sp.get("atrasados") === "1",
-    }, { take: MAX });
+    }, { take: MAX, search: sp.get("q") ?? undefined });
     const headers = ["Data", "Hora", "Tipo", "Título", "Processo", "Responsável", "Situação"];
     const rows = data.items.map((i) => [
       i.date ? formatYmd(i.date) : "Sem data", i.time ?? "", i.hearing ? "Audiência" : KIND[i.kind], i.title,
@@ -43,7 +45,21 @@ export async function GET(req: NextRequest) {
     const base = `agenda-${new Date().toISOString().slice(0, 10)}`;
     const common = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
     if (sp.get("formato") === "pdf") {
-      const pdf = await toPdfTable("Agenda", headers, rows, [58, 34, 52, 220, 200, 110, 90]);
+      // no papel, quem lê precisa saber de quem é, de quando e o que foi filtrado
+      const assigneeId = sp.get("responsavel");
+      const [org, member] = await Promise.all([
+        db.organization.findUniqueOrThrow({ where: { id: ctx.organizationId }, select: { name: true } }),
+        assigneeId && /^[0-9a-f-]{36}$/i.test(assigneeId) ? db.membership.findFirst({ where: { organizationId: ctx.organizationId, userId: assigneeId }, select: { user: { select: { name: true } } } }) : null,
+      ]);
+      const [de, ate] = [ymd("de"), ymd("ate")];
+      const period = de && ate ? (de === ate ? `Agenda de ${formatYmd(de)}` : `Agenda de ${formatYmd(de)} a ${formatYmd(ate)}`) : de ? `Agenda a partir de ${formatYmd(de)}` : ate ? `Agenda até ${formatYmd(ate)}` : "Agenda (todas as datas)";
+      const subtitle = [
+        org.name, period,
+        member ? `Responsável: ${member.user.name}` : "Todos os responsáveis",
+        sp.get("q") ? `Busca: ${sp.get("q")}` : null,
+        `emitido em ${formatDateTime(new Date(), ctx.timezone)}`,
+      ].filter(Boolean).join(" · ");
+      const pdf = await toPdfTable("Agenda", headers, rows, [58, 34, 52, 220, 200, 110, 90], subtitle);
       return new NextResponse(new Uint8Array(pdf), { status: 200, headers: { ...common, "content-type": "application/pdf", "content-disposition": `attachment; filename="${base}.pdf"` } });
     }
     const buf = await toXlsx("Agenda", headers, rows);

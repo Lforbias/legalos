@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
@@ -12,28 +13,25 @@ import { BoardAdmin, KanbanBoardView, NewBoardForm } from "@/modules/kanban/kanb
 import { can } from "@/server/context";
 import { getBoard, listBoards } from "@/server/services/kanban.service";
 import { listActiveMembers } from "@/server/services/members";
-import { ActivityBoard } from "@/modules/activities/activity-board";
-import { listActivities, activityFilterSchema } from "@/server/services/activity.service";
 import { requireTenant } from "@/server/session";
 
-export const metadata: Metadata = { title: "Gestão" };
+export const metadata: Metadata = { title: "Quadros livres" };
 
 export default async function ManagementPage({ searchParams }: { searchParams: Promise<{ b?: string; month?: string; a?: string; q?: string; closed?: string; visao?: string; from?: string; to?: string; kind?: string }> }) {
   const { ctx, organization } = await requireTenant();
   if (!can(ctx, "tasks:read") && !can(ctx, "deadlines:read")) return <AccessDenied />;
   const sp = await searchParams;
+  // "Gestão de atividades" virou a visão Quadro da Agenda: links antigos (com filtros) caem lá. Os quadros livres continuam aqui.
   if (!sp.b && sp.visao !== "livres") {
-    const parsed = activityFilterSchema.safeParse({ from: sp.from || undefined, to: sp.to || undefined, kind: sp.kind || undefined, assigneeId: sp.a || undefined, q: sp.q || undefined, includeClosed: sp.closed === "1" });
-    const result = await listActivities(ctx, parsed.success ? parsed.data : {});
-    const people = await listActiveMembers(ctx);
-    return <div className="mx-auto max-w-7xl space-y-4">
-      <PageHeader title="Gestão de atividades" description="Tarefas, prazos e compromissos nos mesmos registros da agenda e dos processos. Alterações aparecem em todos os caminhos." actions={<Link href="/gestao?visao=livres" className="text-sm text-primary-text underline">Quadros livres</Link>} />
-      <nav className="flex gap-4 text-sm"><Link href="/agenda" className="text-primary-text underline">Ver na agenda</Link><Link href="/tarefas" className="text-primary-text underline">Lista de tarefas</Link></nav>
-      {!parsed.success ? <Alert tone="error">Revise os filtros. Use datas válidas em um intervalo de até 366 dias.</Alert> : null}
-      <form className="flex flex-wrap items-end gap-3" aria-label="Filtrar atividades"><Field label="De" htmlFor="af"><Input id="af" name="from" type="date" defaultValue={sp.from} /></Field><Field label="Até" htmlFor="at"><Input id="at" name="to" type="date" defaultValue={sp.to} /></Field><Field label="Tipo" htmlFor="ak"><Select id="ak" name="kind" defaultValue={sp.kind ?? ""}><option value="">Todos</option><option value="TASK">Tarefas</option><option value="EVENT">Compromissos</option><option value="DEADLINE">Prazos</option></Select></Field><Field label="Responsável" htmlFor="aa"><Select id="aa" name="a" defaultValue={sp.a ?? ""}><option value="">Todos</option>{people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field><Field label="Buscar" htmlFor="aq"><Input id="aq" name="q" defaultValue={sp.q} /></Field><label className="flex gap-2 pb-2 text-sm"><input name="closed" value="1" type="checkbox" defaultChecked={sp.closed === "1"} />Incluir concluídos e cancelados</label><Button type="submit" variant="secondary">Filtrar</Button></form>
-      <p className="text-xs text-muted">{result.total} atividades encontradas. {result.truncated ? "Exibindo as primeiras 300. Refine os filtros." : ""} Prazos em rascunho precisam ser validados na ficha antes do cumprimento.</p>
-      <ActivityBoard items={result.items} />
-    </div>;
+    const q = new URLSearchParams({ visao: "quadro" });
+    if (sp.from) q.set("data", sp.from);
+    if (sp.to) q.set("ate", sp.to);
+    if (sp.from || sp.to) q.set("filtro", "1");
+    if (sp.kind) q.set("tipos", sp.kind === "EVENT" ? "EVENT,HEARING" : sp.kind);
+    if (sp.a) q.set("responsavel", sp.a);
+    if (sp.q) q.set("q", sp.q);
+    if (sp.closed === "1") q.set("status", "all");
+    redirect(`/agenda?${q}`);
   }
   if (!can(ctx, "tasks:read")) return <AccessDenied />;
   const boards = await listBoards(ctx);
@@ -46,7 +44,7 @@ export default async function ManagementPage({ searchParams }: { searchParams: P
   const today = todayYmd(tz);
   return (
     <div className="mx-auto max-w-7xl space-y-4">
-      <PageHeader actions={<Link href="/gestao" className="text-sm text-primary-text underline">Atividades do escritório</Link>} title="Quadros livres" description="Quadros do escritório para acompanhar contratos, encerramentos e o que mais precisar. Para rotinas prontas, use os pacotes de tarefas." />
+      <PageHeader actions={<Link href="/agenda?visao=quadro" className="text-sm text-primary-text underline">Atividades do escritório</Link>} title="Quadros livres" description="Quadros do escritório para acompanhar contratos, encerramentos e o que mais precisar. Para rotinas prontas, use os pacotes de tarefas." />
       {boards.length === 0 ? <Alert tone="info">Ainda não há quadros. {canAdmin ? "Crie o primeiro abaixo." : "Peça a quem administra o escritório para criar um quadro."}</Alert> : null}
       {boards.length > 0 ? (
         <nav aria-label="Quadros" className="flex flex-wrap gap-2">

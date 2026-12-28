@@ -25,8 +25,7 @@ export default async function OnboardingPage() {
       <div>
         <h1 className="text-lg font-semibold">{orgs.length ? "Novo escritório" : "Crie seu escritório"}</h1>
         <p className="mt-1 text-xs text-muted">
-          Cada escritório é uma organização independente: clientes, processos, documentos e finanças nunca são compartilhados entre escritórios. Você será o
-          Proprietário e terá 14 dias de avaliação gratuita, sem cobrança automática.
+          Um escritório separado, com dados próprios. 14 dias grátis, sem cobrança automática.
         </p>
       </div>
       <CreateOrganizationForm />

@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { suggestNoticeAction } from "./flow-actions";
+import { plural } from "@/lib/format/plural";
 
 type S = { resumo: string; providencia: "PRAZO" | "TAREFA" | "NENHUMA" | "REVISAR"; titulo: string; prazoDias: number | null; contagem: "UTEIS" | "CORRIDOS" | null; motivo: string; tokens: number };
 const LABEL = { PRAZO: "Cadastrar prazo", TAREFA: "Criar tarefa", NENHUMA: "Sem providência (ciência)", REVISAR: "Revisar com atenção" } as const;
@@ -49,7 +50,7 @@ export function SuggestPanel({ noticeId, query, canTask, canDeadline, hasCase, d
           </div>
           <p>{s.resumo}</p>
           {s.titulo ? <p><span className="text-xs text-muted">Título sugerido</span><br />{s.titulo}</p> : null}
-          {s.prazoDias ? <p><span className="text-xs text-muted">Prazo mencionado no texto</span><br />{s.prazoDias} dia(s){s.contagem ? ` (${s.contagem === "UTEIS" ? "úteis" : "corridos"})` : ""}</p> : null}
+          {s.prazoDias ? <p><span className="text-xs text-muted">Prazo mencionado no texto</span><br />{s.prazoDias} {plural(s.prazoDias, "dia", "dias")}{s.contagem ? ` (${s.contagem === "UTEIS" ? "úteis" : "corridos"})` : ""}</p> : null}
           {s.motivo ? <p className="text-xs text-muted">{s.motivo}</p> : null}
           <p className="text-xs text-warning">Sugestão automática: nada foi criado. Confira o texto da publicação; só vale depois que você revisar e salvar.</p>
           <div className="flex flex-wrap gap-2">

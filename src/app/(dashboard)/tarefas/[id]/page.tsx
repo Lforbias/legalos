@@ -1,5 +1,4 @@
 import { ActivityDetailsSection } from "@/modules/activities/details-section";
-import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Pencil } from "lucide-react";
@@ -28,8 +27,11 @@ import { listActiveMembers } from "@/server/services/members";
 import { AttachmentsCard, ClassificationCard, LabelBadge } from "@/modules/tasks/extras-ui";
 import { QuickComplete, QuickCompleteProvider } from "@/modules/agenda/quick-complete";
 import { requireTenant } from "@/server/session";
+import { recordMetadata } from "@/server/record-metadata";
 
-export const metadata: Metadata = { title: "Tarefa" };
+export function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  return recordMetadata("Tarefa", params, async (ctx, id) => (await getTask(ctx, id)).title);
+}
 
 export default async function TaskDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ aba?: string }> }) {
   const { ctx, organization } = await requireTenant();

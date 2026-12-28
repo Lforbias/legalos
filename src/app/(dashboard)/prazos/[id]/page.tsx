@@ -1,10 +1,10 @@
 import { noticeParagraphs } from "@/lib/notices/format-text";
 import { ActivityDetailsSection } from "@/modules/activities/details-section";
-import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
+import { RecordBackLink } from "@/components/layout/record-back-link";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -19,10 +19,13 @@ import { deadlineDue, DUE_BADGE, dueText, STATUS_TONE } from "@/modules/deadline
 import { can } from "@/server/context";
 import { getCase } from "@/server/services/case.service";
 import { listActiveMembers } from "@/server/services/members";
-import { getDeadline } from "@/server/services/deadline.service";
+import { deadlineValidators, getDeadline } from "@/server/services/deadline.service";
 import { requireTenant } from "@/server/session";
+import { recordMetadata } from "@/server/record-metadata";
 
-export const metadata: Metadata = { title: "Prazo" };
+export function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  return recordMetadata("Prazo", params, async (ctx, id) => (await getDeadline(ctx, id)).title);
+}
 
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -47,9 +50,11 @@ export default async function DeadlineDetailPage({ params }: { params: Promise<{
   const editable = canWrite && (d.status === "DRAFT" || d.status === "VALIDATED");
   const [members, kase] = editable && can(ctx, "cases:read") ? await Promise.all([listActiveMembers(ctx), getCase(ctx, d.caseId)]) : [[], null];
   const ymd = (x: Date | null) => (x ? dateToYmd(x) : "");
+  const validators = d.status === "DRAFT" && !can(ctx, "deadlines:validate") ? await deadlineValidators(ctx, d.id) : [];
 
   return (
     <div className="mx-auto max-w-4xl">
+      <RecordBackLink href="/prazos">Prazos</RecordBackLink>
       <PageHeader
         title={d.title}
         description={d.kind ?? undefined}
@@ -73,7 +78,7 @@ export default async function DeadlineDetailPage({ params }: { params: Promise<{
       />
       {d.status === "DRAFT" ? (
         <div className="mb-4">
-          <Alert tone="warning">Este prazo ainda <strong>não foi validado</strong>. Confira a data fatal, a contagem e as regras aplicáveis antes de validar.</Alert>
+          <Alert tone="warning">Este prazo ainda <strong>não foi validado</strong>. Confira a data fatal (<strong>{formatYmd(due)}</strong>), a contagem e as regras aplicáveis antes de validar.</Alert>
         </div>
       ) : null}
       <div className="grid gap-4 lg:grid-cols-3">
@@ -99,11 +104,12 @@ export default async function DeadlineDetailPage({ params }: { params: Promise<{
             ) : null}
           </CardBody>
         </Card>
-        <div className="space-y-4">
-          <Card>
+        {/* prazo a validar: no celular as ações vêm logo abaixo do aviso, antes dos dados */}
+        <div className={d.status === "DRAFT" ? "space-y-4 max-lg:contents" : "space-y-4"}>
+          <Card className={d.status === "DRAFT" ? "max-lg:order-first" : undefined}>
             <CardHeader title="Ações" />
             <CardBody>
-              <DeadlineControls id={d.id} status={d.status} canWrite={canWrite} canValidate={can(ctx, "deadlines:validate")} />
+              <DeadlineControls validators={validators.map((v) => ({ name: v.name, responsible: v.responsible }))} id={d.id} status={d.status} canWrite={canWrite} canValidate={can(ctx, "deadlines:validate")} dueDate={due} caseTitle={d.case.title} counting={d.days && d.countType ? `${d.days} ${COUNT_TYPE_LABEL[d.countType].toLowerCase()}${d.startDate ? ` a partir de ${formatYmd(dateToYmd(d.startDate))}` : ""}` : null} />
             </CardBody>
           </Card>
           <Card>

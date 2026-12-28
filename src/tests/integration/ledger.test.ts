@@ -1,11 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
-import { ConflictError, ForbiddenError, ValidationError } from "@/lib/permissions/check";
+import { ConflictError, ForbiddenError, ValidationError, NotFoundError } from "@/lib/permissions/check";
 import { addDays, todayYmd } from "@/lib/dates/ymd";
 import { addMonthsClamped } from "@/lib/finance/money";
 import { createClient } from "@/server/services/client.service";
-import { cancelEntry, createAccount, createCategory, createEntry, registerPayment, reversePayment, updateEntry } from "@/server/services/finance.service";
-import { accountantPackage, balanceSheet, closePeriod, createLedgerAccount, incomeStatement, listLedgerAccounts, periodChecklist, profitability, reopenPeriod, setCategoryLedgerAccount, syncLedger, thirdPartyOverview, thirdPartyReceive, thirdPartyRetainFee, thirdPartyTransfer, trialBalance } from "@/server/services/ledger.service";
+import { cancelEntry, createAccount, createCategory, createEntry, registerPayment, reversePayment, updateEntry, updateAccount } from "@/server/services/finance.service";
+import { accountantPackage, balanceSheet, closePeriod, createLedgerAccount, incomeCashCheck, incomeStatement, listLedgerAccounts, periodChecklist, profitability, reopenPeriod, setCategoryLedgerAccount, syncLedger, thirdPartyOverview, thirdPartyReceive, thirdPartyRetainFee, thirdPartyTransfer, trialBalance } from "@/server/services/ledger.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 
 const TODAY = todayYmd("America/Sao_Paulo");
@@ -125,6 +125,21 @@ describe("Contabilidade — razão de partida dobrada derivado do gerencial", ()
     expect(Number(dre.totalRevenue) - Number(dreAntes.totalRevenue)).toBe(2000); // só os honorários retidos são receita
     expect((await trialBalance(A.ctx, { from, to })).balanced).toBe(true);
     await expect(thirdPartyReceive(A.ctx, { clientId: client.id, amount: "1,00", date: addDays(TODAY, 3), description: "futuro" })).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("DRE informa o que entrou de verdade; fechamento sem extrato avisa; corrigir o saldo inicial refaz o razão", async () => {
+    const before = await incomeCashCheck(A.ctx, { from: `${THIS_MONTH}-01`, to: TODAY });
+    const later = await createEntry(A.ctx, entry({ clientId: client.id, description: "Parcela futura", amount: "700,00", issueDate: TODAY, dueDate: addDays(TODAY, 90) }));
+    const after = await incomeCashCheck(A.ctx, { from: `${THIS_MONTH}-01`, to: TODAY });
+    expect(after.received).toBe(before.received);
+    expect(Number(after.dueLater) - Number(before.dueLater)).toBe(700);
+    const bank = (await periodChecklist(A.ctx, PREV_MONTH)).checks.find((c) => c.key === "bank")!;
+    expect(bank).toMatchObject({ ok: false, blocker: false, label: "Nenhum extrato importado" });
+    await updateAccount(A.ctx, acc.id, { name: "Itaú PJ", kind: "CHECKING", initialBalance: "5.100,00", openingDate: PREV });
+    expect(sumNet((await trialBalance(A.ctx, { from, to })).rows, "1.1.1.01")).toBeGreaterThan(0);
+    await expect(updateAccount(B.ctx, acc.id, { name: "Invasão", kind: "CASH", initialBalance: "", openingDate: "" })).rejects.toBeInstanceOf(NotFoundError);
+    await updateAccount(A.ctx, acc.id, { name: "Itaú", kind: "CHECKING", initialBalance: "5.000,00", openingDate: PREV });
+    await cancelEntry(A.ctx, later.id, "Só para o teste");
   });
 
   it("fechamento: confere pendências, trava o mês (inclusive no banco), estorna em mês corrente e reabre só do mais recente", async () => {

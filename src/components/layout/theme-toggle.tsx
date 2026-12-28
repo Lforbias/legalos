@@ -13,8 +13,9 @@ function apply(theme: Theme) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "light" ? "#F5F7FA" : "#0A0C13");
 }
 
-export function ThemeToggle() {
-  const [stored, setStored] = useLocalStorageValue("lo-theme", "light");
+/** Aplica o tema guardado e acompanha o do aparelho quando a escolha é "Sistema". */
+export function useApplyTheme() {
+  const [stored] = useLocalStorageValue("lo-theme", "light");
   const theme = (["dark", "light", "system"].includes(stored) ? stored : "dark") as Theme;
   React.useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: light)");
@@ -25,11 +26,13 @@ export function ThemeToggle() {
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, [theme]);
-  const choose = (t: Theme, close: () => void) => {
-    setStored(t);
-    apply(t);
-    close();
-  };
+}
+
+/** Botão próprio de tema, para as telas sem menu da foto (Pastas dos clientes). */
+export function ThemeToggle() {
+  useApplyTheme();
+  const [stored] = useLocalStorageValue("lo-theme", "light");
+  const theme = (["dark", "light", "system"].includes(stored) ? stored : "dark") as Theme;
   const Icon = theme === "light" ? Sun : theme === "system" ? Monitor : Moon;
   return (
     <Menu
@@ -41,19 +44,31 @@ export function ThemeToggle() {
         </span>
       }
     >
-      {(close) => (
-        <>
-          <MenuItem onClick={() => choose("dark", close)}>
-            <Moon className="h-4 w-4" aria-hidden /> Escuro {theme === "dark" ? "✓" : ""}
-          </MenuItem>
-          <MenuItem onClick={() => choose("light", close)}>
-            <Sun className="h-4 w-4" aria-hidden /> Claro {theme === "light" ? "✓" : ""}
-          </MenuItem>
-          <MenuItem onClick={() => choose("system", close)}>
-            <Monitor className="h-4 w-4" aria-hidden /> Sistema {theme === "system" ? "✓" : ""}
-          </MenuItem>
-        </>
-      )}
+      {(close) => <ThemeMenuItems close={close} />}
     </Menu>
+  );
+}
+
+/** Opções de tema (menu da foto e botão próprio). */
+export function ThemeMenuItems({ close }: { close: () => void }) {
+  const [stored, setStored] = useLocalStorageValue("lo-theme", "light");
+  const theme = (["dark", "light", "system"].includes(stored) ? stored : "dark") as Theme;
+  const choose = (t: Theme) => {
+    setStored(t);
+    apply(t);
+    close();
+  };
+  return (
+    <>
+      <MenuItem onClick={() => choose("dark")}>
+        <Moon className="h-4 w-4" aria-hidden /> Escuro {theme === "dark" ? "✓" : ""}
+      </MenuItem>
+      <MenuItem onClick={() => choose("light")}>
+        <Sun className="h-4 w-4" aria-hidden /> Claro {theme === "light" ? "✓" : ""}
+      </MenuItem>
+      <MenuItem onClick={() => choose("system")}>
+        <Monitor className="h-4 w-4" aria-hidden /> Sistema {theme === "system" ? "✓" : ""}
+      </MenuItem>
+    </>
   );
 }

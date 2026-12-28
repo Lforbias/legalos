@@ -3,7 +3,7 @@ import {makeOrgWithOwner,addMember} from "./helpers";
 import {db} from "@/lib/db/client";
 import {listActivities,setActivityStatus} from "@/server/services/activity.service";
 import {activityDetails,createActivityChecklist,setChecklistItem,addActivityCollaborator} from "@/server/services/activity-details.service";
-import {validateDeadline} from "@/server/services/deadline.service";
+import {listDeadlines,validateDeadline} from "@/server/services/deadline.service";
 describe("Atividades canônicas e colaboração",()=>{
  it("quadro e agenda usam o registro original e preservam validação humana dos prazos",async()=>{
   const a=await makeOrgWithOwner("activities"),b=await makeOrgWithOwner("foreign");
@@ -126,5 +126,23 @@ describe("Séries e etapas de workflow",()=>{
   await setActivityStatus(a.ctx,"TASK",dep.taskId,"IN_PROGRESS");
   await expect(setActivityStatus(a.ctx,"TASK",dep.predecessorId,"TODO")).rejects.toThrow(/dependente/);
   expect((await db.task.findUniqueOrThrow({where:{id:dep.predecessorId}})).status).toBe("DONE");
+ });
+});
+
+describe("busca de prazos e agenda por processo ou cliente",()=>{
+ it("respeita escritório, sigilo e a permissão de clientes",async()=>{
+  const a=await makeOrgWithOwner("busca-prazos"),b=await makeOrgWithOwner("busca-outro");
+  const client=await db.client.create({data:{organizationId:a.org.id,type:"PERSON",name:"Zulmira Busca"}});
+  const mk=(title:string,confidential=false)=>db.case.create({data:{organizationId:a.org.id,title,confidential,parties:{create:{organizationId:a.org.id,clientId:client.id,name:client.name,role:"PLAINTIFF",isOurClient:true}}}});
+  const open=await mk("Processo aberto"),secret=await mk("Processo sigiloso",true);
+  for(const c of [open,secret])await db.deadline.create({data:{organizationId:a.org.id,caseId:c.id,title:`Prazo de ${c.title}`,dueDate:new Date("2026-12-10T00:00:00Z")}});
+  const limited={...a.ctx,isOwner:false,permissions:new Set(["deadlines:read","clients:read"] as const)};
+  expect((await listDeadlines(limited,{q:"zulmira"})).items.map(d=>d.caseId)).toEqual([open.id]);
+  expect((await listActivities(limited,{},{search:"zulmira"})).items.map(x=>x.caseId)).toEqual([open.id]);
+  const noClients={...limited,permissions:new Set(["deadlines:read"] as const)};
+  expect((await listDeadlines(noClients,{q:"zulmira"})).total).toBe(0);
+  expect((await listActivities(noClients,{},{search:"zulmira"})).total).toBe(0);
+  expect((await listDeadlines(noClients,{q:"Processo aberto"})).total).toBe(1);
+  expect((await listDeadlines(b.ctx,{q:"zulmira"})).total).toBe(0);
  });
 });

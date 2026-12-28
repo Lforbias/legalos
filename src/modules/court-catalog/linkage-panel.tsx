@@ -11,6 +11,7 @@ import type { LinkAccessRow, LinkCaseRow, LinkageOverview, LinkCourtRow } from "
 import { deleteConnectionAction, enablePjeTargetAction, syncAllEprocCasesAction, syncEprocPortfolioAction, syncPjePortfolioAction, testConnectionAction, toggleConnectionAction } from "./connect-adapter-actions";
 import { RecommendedPje } from "./connection-panel";
 import { courtStatus, GROUP_LABEL, plainText, surfaceOf, syncModeOf, type CourtAction, type CourtEnv, type CourtGroup, type SyncMode } from "./court-status";
+import { plural } from "@/lib/format/plural";
 
 const ACCESS_STATUS: Record<string, string> = { CONNECTED: "acesso funcionando", CONNECTING: "testando o acesso", PENDING: "aguardando o teste", SYNCING: "buscando processos", NEEDS_ACTION: "precisa de correção", ERROR: "erro", DISCONNECTED: "desconectado" };
 const JOB: Record<string, string> = { LOGIN_TEST: "teste de acesso", SYNC_PORTFOLIO: "importação dos processos", SYNC_CASE: "busca de processo", CHECK_UPDATES: "checagem de novidades", SYNC_NOTICES: "leitura de intimações" };
@@ -86,7 +87,7 @@ function ProblemCases({ items, timezone }: { items: LinkCaseRow[]; timezone: str
   );
 }
 
-function CourtCard({ row, env, timezone }: { row: LinkCourtRow; env: CourtEnv; timezone: string }) {
+function CourtCard({ row, env, timezone, hideOab }: { row: LinkCourtRow; env: CourtEnv; timezone: string; hideOab: boolean }) {
   const router = useRouter();
   const status = courtStatus(row, env);
   const [open, setOpen] = useState(false);
@@ -107,14 +108,16 @@ function CourtCard({ row, env, timezone }: { row: LinkCourtRow; env: CourtEnv; t
         <Badge tone={status.tone}>{status.badge}</Badge>
       </div>
       <p className="text-xs text-muted">
-        {row.cases} processo(s)
-        {row.connectors.length
-          ? ` · ${[...new Set(row.connectors.map((c) => (c.system === "pje" ? "PJe" : "eproc")))].join(" + ")} · ${row.synced} sincronizado(s) · ${row.failed} falha(s) · ${row.never} nunca buscado(s)`
+        {row.cases} {plural(row.cases, "processo", "processos")}
+        {!env.enabled
+          ? " · busca direta ainda não disponível"
+          : row.connectors.length
+          ? ` · ${[...new Set(row.connectors.map((c) => (c.system === "pje" ? "PJe" : "eproc")))].join(" + ")} · ${row.synced} ${plural(row.synced, "sincronizado", "sincronizados")} · ${row.failed} ${plural(row.failed, "falha", "falhas")} · ${row.never} nunca buscado(s)`
           : " · sem ligação direta"}
       </p>
       <p className="break-words text-sm">{status.text}</p>
       {error ? <Alert tone="error">{error}</Alert> : null}
-      {status.action ? <div><MainButton action={status.action} pending={pending} run={run} onSee={() => setOpen(true)} /></div> : null}
+      {status.action && !(hideOab && status.action.label === "Cadastrar OAB") ? <div><MainButton action={status.action} pending={pending} run={run} onSee={() => setOpen(true)} /></div> : null}
       <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-court-details>
         <summary className="cursor-pointer py-1 text-xs font-medium text-primary-text">Detalhes</summary>
         <div className="space-y-3 pt-2">
@@ -145,6 +148,8 @@ export function LinkagePanel({ data, env, timezone }: { data: LinkageOverview; e
   const router = useRouter();
   const rows = data.courts.map((row) => ({ row, group: courtStatus(row, env).group }));
   const inProgress = rows.some((r) => r.group === "progress");
+  // a OAB é uma só e vale para todos: com vários tribunais pedindo, um botão só no topo
+  const needOab = data.courts.filter((row) => courtStatus(row, env).action?.label === "Cadastrar OAB").length;
   const t = data.totals;
 
   useEffect(() => {
@@ -171,18 +176,25 @@ export function LinkagePanel({ data, env, timezone }: { data: LinkageOverview; e
   return (
     <div className="space-y-5 text-sm" data-testid="linkage-panel">
       {data.workerStalled ? <Alert tone="error">A busca automática está parada: há trabalho na fila há mais de 15 minutos. Avise o suporte.</Alert> : null}
-      <p className="text-xs text-muted" data-testid="linkage-summary">
-        {t.cases} processo(s) ativo(s), {t.covered} em tribunal com ligação direta: <span className="text-success">{t.synced} sincronizado(s)</span>
-        {t.failed ? <>, <span className="text-danger">{t.failed} com falha</span></> : null}
-        {t.never ? <>, <span className="text-warning">{t.never} nunca buscado(s)</span></> : null}
-        {t.withoutConnector ? `; ${t.withoutConnector} em tribunal sem ligação direta${env.hasDjen && !data.courts.some((c) => !c.connectors.length && env.uncovered[c.court]) ? " (só pelo Diário)" : ""}` : ""}.
-      </p>
+      {env.enabled ? (
+        <p className="text-xs text-muted" data-testid="linkage-summary">
+          {t.cases} {plural(t.cases, "processo ativo", "processos ativos")}, {t.covered} em tribunal com ligação direta: <span className="text-success">{t.synced} {plural(t.synced, "sincronizado", "sincronizados")}</span>
+          {t.failed ? <>, <span className="text-danger">{t.failed} com falha</span></> : null}
+          {t.never ? <>, <span className="text-warning">{t.never} nunca buscado(s)</span></> : null}
+          {t.withoutConnector ? `; ${t.withoutConnector} em tribunal sem ligação direta${env.hasDjen && !data.courts.some((c) => !c.connectors.length && env.uncovered[c.court]) ? " (só pelo Diário)" : ""}` : ""}.
+        </p>
+      ) : (
+        <p className="text-xs text-muted" data-testid="linkage-summary">
+          {t.cases} {plural(t.cases, "processo ativo", "processos ativos")}. Busca direta ainda não disponível. Hoje os avisos chegam pelo Diário{env.hasDjen ? "" : " (cadastre a OAB)"}.
+        </p>
+      )}
+      {needOab > 1 ? <div className="flex flex-wrap items-center gap-3"><Link href="/integracoes" className={LINK_BUTTON}>Cadastrar OAB</Link><p className="text-xs text-muted">Um cadastro só resolve os {needOab} tribunais abaixo.</p></div> : null}
       {env.enabled && env.hasPjeIdentity ? <RecommendedPje onDone={() => router.refresh()} /> : null}
       {!rows.length ? <p className="text-muted">Nenhum processo com número CNJ e nenhum tribunal ligado. Cadastre um processo para começar.</p> : null}
       {GROUPS.map((group) => {
         const list = rows.filter((r) => r.group === group);
         if (!list.length) return null;
-        const cards = <div className="grid gap-3 md:grid-cols-2">{list.map(({ row }) => <CourtCard key={row.court} row={row} env={env} timezone={timezone} />)}</div>;
+        const cards = <div className="grid gap-3 md:grid-cols-2">{list.map(({ row }) => <CourtCard key={row.court} row={row} env={env} timezone={timezone} hideOab={needOab > 1} />)}</div>;
         const title = <>{GROUP_LABEL[group]} <span className="font-normal text-muted">({list.length})</span></>;
         // recolhido só quando há outro grupo para mostrar; sozinho, a aba pareceria vazia
         return group === "djen" && list.length < rows.length

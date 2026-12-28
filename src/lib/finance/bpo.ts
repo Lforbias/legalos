@@ -80,6 +80,27 @@ export function projectCash(start: bigint, events: CashEvent[]): CashProjection 
   return { minBalance: min, minDate, firstNegative, endBalance: bal };
 }
 
+/** Título em aberto (saldo restante em centavos) para projetar o caixa. */
+export type OpenTitle = { payable: boolean; due: string; cents: bigint };
+
+/** Eventos da projeção e o que compõe o número: vencido a pagar sai hoje; vencido a receber fica de fora (e é informado). */
+export function openCashEvents(titles: OpenTitle[], today: string) {
+  const events: CashEvent[] = [];
+  let toReceive = 0n;
+  let toPay = 0n;
+  let overdueLeftOut = 0n;
+  for (const t of titles) {
+    if (t.payable) {
+      toPay += t.cents;
+      events.push({ date: t.due < today ? today : t.due, cents: -t.cents });
+    } else if (t.due >= today) {
+      toReceive += t.cents;
+      events.push({ date: t.due, cents: t.cents });
+    } else overdueLeftOut += t.cents;
+  }
+  return { events, toReceive, toPay, overdueLeftOut };
+}
+
 // ---------- duplicidade ----------
 
 export type DupCandidate = { id: string; counterparty: string; description: string; cents: bigint; date: string };

@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatMoneyBR } from "@/lib/validation/money";
-import { formatYmd } from "@/lib/dates/ymd";
+import { formatDate } from "@/lib/dates/format";
 import { CALC_KINDS, CALC_KIND_LABEL, enabledCalcKinds } from "@/modules/calculos/schemas";
 import { can } from "@/server/context";
 import { listCalculations } from "@/server/services/calculation.service";
@@ -26,7 +26,7 @@ export default async function CalculosPage() {
   if (!can(ctx, "cases:read")) return <AccessDenied />;
   const rows = await listCalculations(ctx);
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto max-w-7xl">
       <PageHeader title="Cálculos" description="Calculadoras do escritório. Ferramenta de apoio: confira o resultado com a decisão e, quando exigido, com o cálculo oficial do juízo." actions={<Link href="/calculos/indices" className={buttonVariants({ variant: "secondary" })}>Índices</Link>} />
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {enabledCalcKinds().map((k) => (
@@ -44,7 +44,7 @@ export default async function CalculosPage() {
               {rows.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                   <Link href={`/calculos/${r.id}`} className="font-medium hover:underline">{r.title}</Link>
-                  <span className="text-xs text-muted">{r.kindLabel} · {formatYmd(r.createdAt.toISOString().slice(0, 10))}{r.kind !== "PRAZO" ? ` · ${formatMoneyBR(r.total)}` : ""}</span>
+                  <span className="text-xs text-muted">{r.kindLabel} · {formatDate(r.createdAt, ctx.timezone)}{r.kind !== "PRAZO" ? ` · ${formatMoneyBR(r.total)}` : ""}</span>
                 </li>
               ))}
             </ul>

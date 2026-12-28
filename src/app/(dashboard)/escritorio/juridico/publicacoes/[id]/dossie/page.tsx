@@ -7,6 +7,7 @@ import { PrintButton } from "@/modules/judicial/central-list";
 import { can } from "@/server/context";
 import { noticeDossier } from "@/server/services/notice-dossier.service";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export const metadata = { title: "Dossiê de diligência" };
 
@@ -56,7 +57,7 @@ export default async function DossiePage({ params }: { params: Promise<{ id: str
       </section>
 
       <footer className="border-t border-border pt-3 text-xs text-muted">
-        Gerado pelo LegalOS em {formatDateTime(d.generatedAt, ctx.timezone)}{d.generatedBy ? ` por ${d.generatedBy}` : ""}. Os hashes permitem conferir que o texto não foi alterado depois da captura. {d.auditCount} registro(s) de auditoria ligados a esta publicação e aos prazos dela. &quot;Lida no LegalOS&quot; é leitura interna e não se confunde com ciência no tribunal.
+        Gerado pelo LegalOS em {formatDateTime(d.generatedAt, ctx.timezone)}{d.generatedBy ? ` por ${d.generatedBy}` : ""}. Os hashes permitem conferir que o texto não foi alterado depois da captura. {d.auditCount} {plural(d.auditCount, "registro", "registros")} de auditoria {plural(d.auditCount, "ligado", "ligados")} a esta publicação e aos prazos dela. &quot;Lida no LegalOS&quot; é leitura interna e não se confunde com ciência no tribunal.
       </footer>
     </div>
   );

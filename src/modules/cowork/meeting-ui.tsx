@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
@@ -54,7 +55,7 @@ export function MeetingForm({ people, meId, channels, defaultChannelId, canAgend
         <label className="block"><span className={labelCls}>Início</span><input type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className={inputCls} /></label>
         <label className="block"><span className={labelCls}>Término</span><input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className={inputCls} /></label>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block">
           <span className={labelCls}>Conversa vinculada (opcional)</span>
           <select value={channelId} onChange={(e) => setChannelId(e.target.value)} className={inputCls}>
@@ -89,6 +90,7 @@ export function MeetingForm({ people, meId, channels, defaultChannelId, canAgend
 type Participant = { userId: string; name: string; isHost: boolean; rsvp: keyof typeof RSVP_LABEL; attendance: keyof typeof ATTENDANCE_LABEL };
 
 export function MeetingControls({ id, status, isParticipant, myRsvp, canAdmin }: { id: string; status: string; isParticipant: boolean; myRsvp: string | null; canAdmin: boolean }) {
+  const confirm = useConfirm();
   const router = useRouter();
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
@@ -104,8 +106,9 @@ export function MeetingControls({ id, status, isParticipant, myRsvp, canAdmin }:
       ) : null}
       {canAdmin && status === "SCHEDULED" ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => meetingStatusAction(id, "start"))} data-testid="meeting-start">Iniciar</Button> : null}
       {canAdmin && open ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => meetingStatusAction(id, "end"))} data-testid="meeting-end">Encerrar</Button> : null}
-      {canAdmin && status === "SCHEDULED" ? <Button size="sm" variant="danger" loading={pending} onClick={() => { if (window.confirm("Cancelar a reunião? Os participantes serão avisados.")) run(() => meetingStatusAction(id, "cancel")); }}>Cancelar reunião</Button> : null}
+      {canAdmin && status === "SCHEDULED" ? <Button size="sm" variant="danger" loading={pending} onClick={async () => { if (await confirm.ask("Cancelar a reunião?", "Cancelar reunião", "Os participantes serão avisados.")) run(() => meetingStatusAction(id, "cancel")); }}>Cancelar reunião</Button> : null}
       {error ? <span className="text-sm text-danger" role="alert">{error}</span> : null}
+      {confirm.dialog}
     </div>
   );
 }

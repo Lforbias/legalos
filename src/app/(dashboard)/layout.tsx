@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FlashHost } from "@/components/ui/flash";
 import { redirect } from "next/navigation";
 import { needsPilotTerms } from "@/server/services/pilot-terms.service";
 import { legalMailArchivePreviewEnabled } from "@/lib/legalmail-archive-preview";
@@ -9,10 +10,11 @@ import { can } from "@/server/context";
 import { prototypesEnabled } from "@/modules/prototypes/registry";
 import { ResendVerificationButton } from "@/modules/auth/components";
 import { LoginIntro } from "@/modules/auth/login-intro-overlay";
-import { listNotifications, syncDueNotifications, unreadCount } from "@/server/services/notification.service";
+import { syncDueNotifications, unreadCount } from "@/server/services/notification.service";
 import { listUserOrganizations } from "@/server/services/organization.service";
 import { getEntitlements } from "@/server/services/plan.service";
 import { requireTenant } from "@/server/session";
+import { officeAdminNames } from "@/server/services/members";
 import { unreadTotal } from "@/server/services/whatsapp.service";
 import { coworkUnreadTotal } from "@/server/services/cowork-channel.service";
 
@@ -30,10 +32,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
   // MVP: termos do piloto com aceite registrado (LEGALOS_PILOT_TERMS=1)
   if (await needsPilotTerms(ctx.userId)) redirect("/termos-do-piloto");
   // consultas independentes em paralelo (antes eram 6 em sequência a cada navegação)
-  const [organizations, [unread, latest], chatBadge, coworkBadge, ent] = await Promise.all([
+  const [organizations, unread, chatBadge, coworkBadge, ent] = await Promise.all([
     listUserOrganizations(session.user.id),
     // avisos de vencimento são gerados sob demanda (no máximo 1x/min por usuário); falha aqui nunca derruba a página
-    syncDueNotifications(ctx).catch(() => 0).then(() => Promise.all([unreadCount(ctx), listNotifications(ctx, { take: 8 })])),
+    syncDueNotifications(ctx).catch(() => 0).then(() => unreadCount(ctx)),
     can(ctx, "whatsapp:read") ? unreadTotal(ctx).catch(() => 0) : Promise.resolve(0),
     can(ctx, "cowork:read") ? coworkUnreadTotal(ctx).catch(() => 0) : Promise.resolve(0),
     getEntitlements(ctx.organizationId).catch(() => null),
@@ -45,6 +47,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }).map((n) => n.key);
 
   const evolutionKeys = EVOLUTION_NAV.filter((item) =>
+    !(item.key === "evo-admin-horas" && can(ctx, "productivity:read")) &&
     (!(item.key === "evo-juridico-acervo" || item.key === "evo-juridico-entrada-legalmail") || legalMailArchivePreviewEnabled()) &&
     (item.permissionAny ? item.permissionAny.some((permission) => can(ctx, permission)) : !item.permission || can(ctx, item.permission)),
   ).map((item) => item.key);
@@ -58,12 +61,18 @@ export default async function DashboardLayout({ children }: { children: React.Re
       chatBadge={chatBadge}
       coworkBadge={coworkBadge}
       evolutionKeys={evolutionKeys}
-      canInvite={can(ctx, "members:invite")}
-      canCreateClient={can(ctx, "clients:write")}
-      canCreateCase={can(ctx, "cases:write")}
-      canCreateTask={can(ctx, "tasks:write")}
+      officeAdmins={await officeAdminNames(ctx).catch(() => [])}
+      create={{
+        canCreateTask: can(ctx, "tasks:write"),
+        canCreateDeadline: can(ctx, "deadlines:write") && can(ctx, "cases:read"),
+        canCreateClient: can(ctx, "clients:write"),
+        canCreateCase: can(ctx, "cases:write"),
+        canCreateEntry: can(ctx, "finance:write"),
+        canCreateDocument: can(ctx, "documents:write"),
+        canCreateLead: can(ctx, "crm:write"),
+      }}
       canSeeActivity={(["tasks:read", "deadlines:read", "cases:read", "documents:read"] as const).some((p) => can(ctx, p))}
-      notifications={{ unread, items: latest.map((n) => ({ id: n.id, title: n.title, body: n.body, link: n.link, read: n.readAt !== null })) }}
+      notifications={{ unread }}
       banner={
         planNotice ? (
           <div className="flex flex-wrap items-center justify-center gap-2 border-b border-warning/30 bg-warning-bg px-4 py-1.5 text-xs text-warning" data-testid="plan-banner">
@@ -77,6 +86,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       }
     >
       <LoginIntro name={session.user.name} />
+      <FlashHost />
       {children}
     </AppShell>
   );

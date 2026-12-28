@@ -24,6 +24,7 @@ import {
   removePartyAction,
 } from "./actions";
 import { CASE_STATUSES, CASE_STATUS_LABEL, PARTY_ROLES, PARTY_ROLE_LABEL, noteSchema, partySchema, type NoteInput, type PartyInput } from "./schemas";
+import { safeAction } from "@/lib/safe-action";
 
 // ---------- situação ----------
 
@@ -31,6 +32,19 @@ export function StatusControl({ caseId, status, canWrite }: { caseId: string; st
   const router = useRouter();
   const [pending, startTransition] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
+  // nada é gravado só por escolher na lista: um deslize encerraria ou arquivaria o processo
+  const [next, setNext] = React.useState<string | null>(null);
+  const [seen, setSeen] = React.useState(status);
+  if (seen !== status) {
+    setSeen(status);
+    setNext(null);
+  }
+  const confirm = (value: string) =>
+    startTransition(async () => {
+      const res = await safeAction(() => changeCaseStatusAction(caseId, value));
+      if (!res.ok) setError(res.message ?? "Não foi possível alterar a situação.");
+      if (!res.offline) router.refresh();
+    });
   return (
     <div>
       <label htmlFor={`status-${caseId}`} className="sr-only">
@@ -38,17 +52,12 @@ export function StatusControl({ caseId, status, canWrite }: { caseId: string; st
       </label>
       <Select
         id={`status-${caseId}`}
-        value={status}
+        value={next ?? status}
         disabled={!canWrite || pending}
         className="h-8 w-auto text-xs"
         onChange={(e) => {
           setError(null);
-          const next = e.target.value;
-          startTransition(async () => {
-            const res = await changeCaseStatusAction(caseId, next);
-            if (!res.ok) setError(res.message ?? "Não foi possível alterar a situação.");
-            router.refresh();
-          });
+          setNext(e.target.value === status ? null : e.target.value);
         }}
       >
         {CASE_STATUSES.map((s) => (
@@ -57,6 +66,13 @@ export function StatusControl({ caseId, status, canWrite }: { caseId: string; st
           </option>
         ))}
       </Select>
+      {next && next !== status ? (
+        <div role="group" aria-label="Confirmar mudança de situação" className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+          <span role="status">Mudar para {CASE_STATUS_LABEL[next as keyof typeof CASE_STATUS_LABEL]}?</span>
+          <Button size="sm" loading={pending} onClick={() => confirm(next)}>Confirmar</Button>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setNext(null)}>Voltar</Button>
+        </div>
+      ) : null}
       {error ? <p role="alert" className="mt-1 text-xs text-danger">{error}</p> : null}
     </div>
   );
@@ -136,7 +152,7 @@ function PartyForm({ caseId, onDone, onCancel }: { caseId: string; onDone: () =>
             </div>
             {!registryId ? (
               <>
-                <Field label="Nome da parte" htmlFor="party-name" error={err("name")}>
+                <Field label="Nome da parte" htmlFor="party-name" required error={err("name")}>
                   <Input id="party-name" {...form.register("name")} />
                 </Field>
                 <Field label="CPF/CNPJ (opcional)" htmlFor="party-document" error={err("document")}>
@@ -244,7 +260,7 @@ export function MembersPanel({
   const add = () => {
     setError(null);
     startTransition(async () => {
-      const res = await addMemberAction(caseId, userId, role);
+      const res = await safeAction(() => addMemberAction(caseId, userId, role));
       if (!res.ok) {
         setError(res.message ?? "Não foi possível adicionar.");
         return;
@@ -337,7 +353,7 @@ export function NoteForm({ caseId, taskAssigneeId }: { caseId: string; /** Com e
           <Input id="note-date" type="date" {...form.register("occurredAt")} />
         </Field>
       </div>
-      <Field label="Anotação" htmlFor="note-text" error={err("description")}>
+      <Field label="Anotação" htmlFor="note-text" required error={err("description")}>
         <Textarea id="note-text" rows={3} {...form.register("description")} />
       </Field>
       {taskAssigneeId ? (

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
-import { getClientWorkspace, listWorkspaceFolders } from "@/server/services/workspace.service";
+import { getClientWorkspace, listRecentFolders, listWorkspaceFolders } from "@/server/services/workspace.service";
 import { makeOrgWithOwner } from "./helpers";
 
 describe("Client workspace", () => {
@@ -61,6 +61,12 @@ describe("Client workspace", () => {
     const clientsOnly = { ...limited, permissions: new Set(["clients:read"] as const) };
     expect((await listWorkspaceFolders(clientsOnly, { q: "First case" })).total).toBe(0);
     expect((await listWorkspaceFolders(clientsOnly, { q: "Desktop" })).items[0]?.cases).toEqual([]);
+  });
+  it("recent folders only return this office's clients and require clients:read", async () => {
+    const other = await db.client.create({ data: { organizationId: b.org.id, name: "Recent other office", type: "PERSON" } });
+    const gone = await db.client.create({ data: { organizationId: a.org.id, name: "Recent deleted", type: "PERSON", deletedAt: new Date() } });
+    expect(await listRecentFolders(a.ctx, [other.id, "x", gone.id, clientId])).toEqual([{ id: clientId, name: "Desktop Client" }]);
+    await expect(listRecentFolders({ ...a.ctx, isOwner: false, permissions: new Set() }, [clientId])).rejects.toThrow();
   });
   it("omits sections without permission and does not expose counts", async () => {
     const limited = { ...a.ctx, isOwner: false, permissions: new Set(["clients:read"] as const) };

@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: "Resultado da audiência" };
 
 export default async function HearingOutcomePage({ params }: { params: Promise<{ id: string }> }) {
   const { ctx } = await requireTenant();
-  const canEvent = can(ctx, "deadlines:write") || can(ctx, "tasks:write");
+  const canEvent = can(ctx, "deadlines:write");
   if (!canEvent) return <AccessDenied />;
   const parsed = uuidSchema.safeParse((await params).id);
   if (!parsed.success) notFound();

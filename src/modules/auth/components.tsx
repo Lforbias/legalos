@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
+import { PasswordInput } from "@/components/ui/password-input";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
 import {
   acceptInviteAction,
@@ -47,6 +48,7 @@ export function LoginForm({ next, inviteToken }: { next?: string; inviteToken?: 
   };
   const [challenge, setChallenge] = React.useState<string | null>(null);
   const { form, submit, pending, message } = useServerForm<LoginInput, LoginResult>({
+    guard: false,
     schema: loginSchema,
     defaultValues: { email: "", password: "", next, inviteToken },
     action: loginAction,
@@ -66,7 +68,7 @@ export function LoginForm({ next, inviteToken }: { next?: string; inviteToken?: 
         <Input id="email" type="email" autoComplete="email" aria-invalid={!!form.formState.errors.email} {...form.register("email")} />
       </Field>
       <Field label="Senha" htmlFor="password" error={fieldError(form, "password")}>
-        <Input id="password" type="password" autoComplete="current-password" aria-invalid={!!form.formState.errors.password} {...form.register("password")} />
+        <PasswordInput id="password" autoComplete="current-password" aria-invalid={!!form.formState.errors.password} {...form.register("password")} />
       </Field>
       <Button type="submit" className="w-full" loading={pending}>
         Entrar
@@ -124,6 +126,7 @@ function MfaStep({ challenge, onDone, onCancel }: { challenge: string; onDone: (
 export function RegisterForm({ inviteToken, inviteEmail, needsCode = false }: { inviteToken?: string; inviteEmail?: string; needsCode?: boolean }) {
   const go = useGo();
   const { form, submit, pending, message } = useServerForm<RegisterInput, { redirectTo: string }>({
+    guard: false,
     schema: registerSchema,
     defaultValues: { name: "", email: inviteEmail ?? "", password: "", inviteToken, accessCode: "" },
     action: registerAction,
@@ -132,6 +135,13 @@ export function RegisterForm({ inviteToken, inviteEmail, needsCode = false }: { 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
       <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Criar conta</h1>
+      {inviteToken ? null : <p className="!mt-2 text-sm text-muted">14 dias grátis, sem cartão. Depois você configura o escritório.</p>}
+      {needsCode ? (
+        <Alert tone="info">
+          O cadastro é feito com um código de acesso. Ainda não tem?{" "}
+          <Link href="/produto#interesse" className="font-medium underline">Peça pela lista de interesse</Link>.
+        </Alert>
+      ) : null}
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Field label="Nome completo" htmlFor="name" error={fieldError(form, "name")}>
         <Input id="name" autoComplete="name" aria-invalid={!!form.formState.errors.name} {...form.register("name")} />
@@ -147,7 +157,7 @@ export function RegisterForm({ inviteToken, inviteEmail, needsCode = false }: { 
         />
       </Field>
       <Field label="Senha" htmlFor="password" error={fieldError(form, "password")} hint="Mínimo de 10 caracteres, com letras e números.">
-        <Input id="password" type="password" autoComplete="new-password" aria-invalid={!!form.formState.errors.password} {...form.register("password")} />
+        <PasswordInput id="password" autoComplete="new-password" aria-invalid={!!form.formState.errors.password} {...form.register("password")} />
       </Field>
       {needsCode ? (
         <Field label="Código de acesso" htmlFor="accessCode" error={fieldError(form, "accessCode")} hint="Fornecido pela administração do LegalOS.">
@@ -170,6 +180,7 @@ export function RegisterForm({ inviteToken, inviteEmail, needsCode = false }: { 
 export function ForgotPasswordForm() {
   const [sent, setSent] = React.useState(false);
   const { form, submit, pending, message } = useServerForm<ForgotPasswordInput, undefined>({
+    guard: false,
     schema: forgotPasswordSchema,
     defaultValues: { email: "" },
     action: forgotPasswordAction,
@@ -212,6 +223,7 @@ export function ForgotPasswordForm() {
 export function ResetPasswordForm({ token }: { token: string }) {
   const [done, setDone] = React.useState(false);
   const { form, submit, pending, message } = useServerForm<ResetPasswordInput, undefined>({
+    guard: false,
     schema: resetPasswordSchema,
     defaultValues: { token, password: "" },
     action: resetPasswordAction,
@@ -232,7 +244,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
       <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Nova senha</h1>
       {message ? <Alert tone="error">{message}</Alert> : null}
       <Field label="Nova senha" htmlFor="password" error={fieldError(form, "password")} hint="Mínimo de 10 caracteres, com letras e números.">
-        <Input id="password" type="password" autoComplete="new-password" aria-invalid={!!form.formState.errors.password} {...form.register("password")} />
+        <PasswordInput id="password" autoComplete="new-password" aria-invalid={!!form.formState.errors.password} {...form.register("password")} />
       </Field>
       <Button type="submit" className="w-full" loading={pending}>
         Redefinir senha
@@ -249,8 +261,13 @@ export function VerifyEmailPanel({ token }: { token: string }) {
     <div className="space-y-4">
       <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Confirmar e-mail</h1>
       {state === "ok" ? <Alert tone="success">E-mail confirmado com sucesso.</Alert> : null}
-      {state === "error" ? <Alert tone="error">{msg}</Alert> : null}
-      {state !== "ok" ? (
+      {state === "error" ? (
+        <>
+          <Alert tone="error">{msg}</Alert>
+          <ResendHelp />
+        </>
+      ) : null}
+      {state === "idle" ? (
         <Button
           className="w-full"
           loading={pending}
@@ -271,6 +288,26 @@ export function VerifyEmailPanel({ token }: { token: string }) {
       <Link href="/dashboard" className="block text-center text-xs text-primary-text hover:underline">
         Ir para o sistema
       </Link>
+    </div>
+  );
+}
+
+/** Saída para link de confirmação que não vale mais: o reenvio fica no aviso do topo, já com a conta aberta. */
+function ResendHelp() {
+  return (
+    <>
+      <p className="text-sm text-muted">O link pode ter vencido, já ter sido usado ou ter chegado cortado no e-mail. Entre na sua conta e use “Reenviar confirmação”, no aviso do topo da tela.</p>
+      <Link href="/login" className={buttonVariants({ className: "w-full" })}>Entrar e reenviar o e-mail</Link>
+    </>
+  );
+}
+
+export function VerifyEmailInvalid() {
+  return (
+    <div className="space-y-4">
+      <h1 className="text-[28px] font-medium leading-tight tracking-[-0.04em]">Confirmar e-mail</h1>
+      <Alert tone="error">Link de verificação inválido.</Alert>
+      <ResendHelp />
     </div>
   );
 }

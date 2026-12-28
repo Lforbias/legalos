@@ -10,15 +10,20 @@ import { can } from "@/server/context";
 import { getIndicators } from "@/server/services/insights.service";
 import { listCases } from "@/server/services/case.service";
 import { DataError } from "@/components/evolution/data-error";
-import { addDays, formatYmd } from "@/lib/dates/ymd";
+import { addDays, formatYmd, todayYmd } from "@/lib/dates/ymd";
+import { listFirstThings } from "@/server/services/first-things.service";
+import { FirstThingsList } from "@/modules/first-things/list";
 import { cn } from "@/lib/utils";
 import { alertCounts, availableAlertTabs } from "@/server/services/insights.service";
+import type { Metadata } from "next";
 
 type CaseListResult = Awaited<ReturnType<typeof listCases>>;
 
 /** Link para a lista exata que compõe o número de um cartão (Agenda filtrada ou lista de processos). */
 const agendaHref = (p: Record<string, string | undefined>) => `/agenda?${new URLSearchParams(Object.entries({ visao: "lista", status: "open", ...p }).filter((e): e is [string, string] => Boolean(e[1])))}`;
 const casesHref = (p: Record<string, string | undefined>) => `/processos?${new URLSearchParams(Object.entries({ status: "ACTIVE", acervo: "todos", ...p }).filter((e): e is [string, string] => Boolean(e[1])))}`;
+
+export const metadata: Metadata = { title: "Jurídico" };
 
 export default async function JuridicoPage({ searchParams }: { searchParams: Promise<{ escopo?: string }> }) {
   const { ctx } = await requireTenant();
@@ -45,6 +50,10 @@ export default async function JuridicoPage({ searchParams }: { searchParams: Pro
     );
   }
 
+  // o mesmo total do topo da Central de alertas (aniversários não são alerta)
+  const alertTotal = attentionTabs.reduce((sum, { key }) => sum + (alerts?.[key] ?? 0), 0);
+  const firstThings = await listFirstThings(ctx, { mine: scope === "meus" }).then((items) => ({ items, error: false })).catch(() => ({ items: null, error: true }));
+
   const nums = scope === "meus" ? ind?.mine : ind?.office;
   const today = ind?.today ?? "";
   const yesterday = today ? addDays(today, -1) : undefined;
@@ -66,7 +75,7 @@ export default async function JuridicoPage({ searchParams }: { searchParams: Pro
           ))}
         </nav>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-testid="juridico-cards">
+      <div className="flex flex-wrap gap-4 *:min-w-0 *:flex-[1_1_17rem]" data-testid="juridico-cards">
         {nums?.tasksOpen != null && <StatCard icon={CheckSquare} label="Tarefas pendentes" value={nums.tasksOpen} color="#6366f1"
           href={agendaHref({ periodo: "todos", tipos: "TASK", responsavel: who })}
           detail={nums.tasksOverdue ? `${nums.tasksOverdue} em atraso` : undefined}
@@ -75,7 +84,7 @@ export default async function JuridicoPage({ searchParams }: { searchParams: Pro
           href={agendaHref({ periodo: "todos", tipos: "DEADLINE", responsavel: who })}
           detail={`${nums.deadlinesNext7 ?? 0} nos próximos 7 dias (${formatYmd(today)} a ${formatYmd(in7)})`}
           detailHref={agendaHref({ data: today, ate: in7, tipos: "DEADLINE", responsavel: who })} />}
-        {nums?.deadlinesOverdue != null && <StatCard icon={AlertTriangle} label="Prazos vencidos" value={nums.deadlinesOverdue} color="#ef4444"
+        {nums?.deadlinesOverdue != null && <StatCard icon={AlertTriangle} label="Prazos vencidos" alert={nums.deadlinesOverdue > 0} value={nums.deadlinesOverdue} color="#ef4444"
           href={agendaHref({ periodo: "todos", ate: yesterday, tipos: "DEADLINE", responsavel: who })}
           detail={`vencidos até ${formatYmd(yesterday ?? today)}`} />}
         {hasCases && nums?.cases != null && <StatCard icon={FolderOpen} label="Processos ativos" value={casesErr ? "—" : nums.cases} color={dept.color}
@@ -85,15 +94,14 @@ export default async function JuridicoPage({ searchParams }: { searchParams: Pro
         {nums?.notices != null && <StatCard icon={Newspaper} label="Publicações distribuídas" value={nums.notices} color="#8b5cf6" href={`/escritorio/juridico/publicacoes?status=distribuida${scope === "meus" ? "&atribuida=eu" : ""}`} />}
       </div>
 
-      {attentionTabs.length > 0 && <section className="mt-8" aria-label="Pendências jurídicas e operacionais">
-        <div className="mb-3"><h2 className="text-base font-semibold">Pendências jurídicas e operacionais</h2><p className="mt-1 text-sm text-muted">Alertas, prazos e tarefas reunidos na mesma área.</p></div>
-        {alertsErr && <DataError message="Não foi possível carregar os alertas" />}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {attentionTabs.filter((tab) => tab.key !== "prazos").map((tab) => <Link key={tab.key} href={`/alertas?aba=${tab.key}`} className="group flex items-center justify-between gap-4 rounded-xl border border-border bg-surface p-4 hover:bg-surface-2"><span className="flex items-center gap-2 text-sm font-medium group-hover:text-primary"><Bell className="h-4 w-4" aria-hidden />{tab.label}</span><span className="text-xl font-semibold tabular-nums">{alertsErr ? "—" : alerts?.[tab.key] ?? 0}</span></Link>)}
-          <Link href="/alertas" className="rounded-xl border border-border bg-surface p-4 text-sm font-medium text-primary hover:bg-surface-2">Abrir central de alertas</Link>
+      {(firstThings.items || firstThings.error || attentionTabs.length > 0) && <section className="mt-8 rounded-xl border border-border bg-surface p-4" aria-labelledby="juridico-first">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="juridico-first" className="text-base font-semibold">O que fazer primeiro</h2>
+          {attentionTabs.length > 0 && <Link href="/alertas" className="text-sm text-primary-text hover:underline">{alertsErr ? "Ver todos os alertas" : `Ver todos os alertas (${alertTotal})`}</Link>}
         </div>
+        {firstThings.error ? <DataError message="Não foi possível carregar o que fazer primeiro" /> : null}
+        {firstThings.items ? <FirstThingsList items={firstThings.items} today={todayYmd(ctx.timezone)} empty={scope === "meus" ? "Nada seu vencido ou para os próximos dias." : "Nenhum prazo do escritório ou tarefa sua vencida ou para os próximos dias."} /> : null}
       </section>}
-
 
       {hasCases && <section className="mt-8">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-3">

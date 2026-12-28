@@ -10,7 +10,8 @@ import { ChatPane } from "./chat-pane";
 import { ConversationsCard } from "./conversations-card";
 import { StartClientWhatsapp } from "./start-client-whatsapp";
 
-export async function ClientWhatsappCard({ ctx, client, leadId }: {
+export async function ClientWhatsappCard({ ctx, client, leadId, offerDocument }: {
+  offerDocument?: { id: string; name: string };
   ctx: TenantContext;
   leadId?: string;
   client: { id: string | null; name: string; phone: string | null };
@@ -48,11 +49,13 @@ export async function ClientWhatsappCard({ ctx, client, leadId }: {
             {canWrite && contact && needsLink ? (
               <CardBody><StartClientWhatsapp contact={contact} label="Vincular conversa ao cadastro" /></CardBody>
             ) : null}
+            {offerDocument && canWrite && !opened.conversation.windowOpen ? <p className="border-b border-border px-5 py-2 text-sm text-warning">Para enviar “{offerDocument.name}”, espere o cliente responder: passaram mais de 24 horas da última mensagem dele.</p> : null}
             <div className="h-[32rem]">
               <ChatPane
                 key={opened.conversation.id}
                 historyCursor={opened.historyCursor}
                 embedded
+                offerDocument={offerDocument}
                 timeZone={ctx.timezone}
                 chat={{
                   id: opened.conversation.id,

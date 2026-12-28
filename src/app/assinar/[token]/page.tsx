@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Brand } from "@/components/layout/brand";
+import { buttonVariants } from "@/components/ui/button";
 import { SignPanel } from "@/modules/signatures/public-sign-ui";
 import { openPublicLink } from "@/server/services/signature-legalos.service";
 import { getRequestMeta } from "@/server/session";
@@ -31,7 +32,10 @@ export default async function SignPage({ params }: { params: Promise<{ token: st
           <h1 className="text-xl font-semibold">{view.state === "completed" ? "Documento assinado por todos" : "Sua assinatura foi registrada"}</h1>
           <p className="mt-2 text-sm text-muted">{view.title} — {view.office}</p>
           {view.awaitingReview ? <p className="mt-3 rounded border border-border p-2 text-sm" data-testid="assinar-awaiting-review">O escritório ainda vai conferir seu documento e sua selfie. A assinatura só vale depois dessa conferência; se for preciso enviar de novo, você receberá um novo link.</p> : null}
-          <p className="mt-3 text-sm">{view.state === "completed" ? "Todas as assinaturas foram coletadas. O escritório guarda o PDF com o certificado de conclusão." : "Quando todos assinarem, o escritório guarda o PDF com o certificado de conclusão."}</p>
+          <p className="mt-3 text-sm">{view.state === "completed" ? "Todas as assinaturas foram coletadas. O escritório guarda o PDF com o certificado de conclusão." : "Quando todos assinarem, o escritório guarda o PDF com o certificado de conclusão. Volte a este mesmo link para baixar sua cópia (disponível por 30 dias)."}</p>
+          {view.copyReady ? (
+            <p className="mt-4"><a className={buttonVariants({})} href={`/assinar/${token}/copia`} data-testid="assinar-download">Baixar minha cópia</a></p>
+          ) : view.state === "completed" ? <p className="mt-3 text-sm text-muted">Sua cópia ainda não está disponível por este link. Tente de novo em alguns minutos ou peça ao escritório.</p> : null}
           {view.verifyId ? <p className="mt-4 text-sm"><a className="text-primary-text underline" href={`/verificar/${view.verifyId}`}>Verificar autenticidade deste documento</a></p> : null}
         </section>
       ) : (

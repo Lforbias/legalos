@@ -59,7 +59,7 @@ test("Cowork: conversa em tempo real, sigilo, tarefa, reunião, painel e isolame
   await bia.getByLabel("Nome completo").fill("Bia Cowork");
   await bia.getByLabel("Senha", { exact: true }).fill(password);
   await bia.getByRole("button", { name: "Criar conta" }).click();
-  await expect(bia).toHaveURL(/\/dashboard(?:\?|$)/);
+  await expect(bia).toHaveURL(/\/escritorio\?visao=escritorio/);
 
   // Dados fictícios: processo sigiloso do escritório A (Bia não integra a equipe do processo).
   const [org] = await sql<{ id: string }>("SELECT o.id FROM organizations o JOIN memberships m ON m.organization_id = o.id JOIN users u ON u.id = m.user_id WHERE u.email = $1", [ownerEmail]);
@@ -164,7 +164,7 @@ test("Cowork: conversa em tempo real, sigilo, tarefa, reunião, painel e isolame
   await expect(owner.getByTestId("insights-table")).not.toContainText("DM-7781");
   expect(await owner.content()).not.toContain("DM-7781");
   await bia.goto("/cowork/painel");
-  await expect(bia.getByText("Acesso negado")).toBeVisible();
+  await expect(bia.getByText("Você não tem acesso a esta área")).toBeVisible();
 
   // 8. Resiliência: reenvio com o mesmo identificador não duplica.
   const [general] = await sql<{ id: string }>("SELECT id FROM cowork_channels WHERE organization_id = $1 AND slug = 'geral'", [org!.id]);

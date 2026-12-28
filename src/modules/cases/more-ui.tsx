@@ -49,7 +49,7 @@ export function RemoveButton({ label, action }: { label: string; action: () => P
   return (
     <span className="inline-flex items-center gap-2">
       <Button type="button" variant="ghost" size="sm" loading={pending} onClick={() => run(action)}>{label}</Button>
-      {error ? <span className="text-xs text-danger">{error}</span> : null}
+      {error ? <span role="alert" className="text-xs text-danger">{error}</span> : null}
     </span>
   );
 }
@@ -57,13 +57,14 @@ export const RemoveFee = ({ caseId, id }: { caseId: string; id: string }) => <Re
 export const RemoveLink = ({ caseId, id }: { caseId: string; id: string }) => <RemoveButton label="Desvincular" action={() => unlinkCasesAction(caseId, id)} />;
 export const RemoveAppeal = ({ caseId, id }: { caseId: string; id: string }) => <RemoveButton label="Remover" action={() => removeAppealAction(caseId, id)} />;
 
-export function LinkForm({ caseId, options }: { caseId: string; options: { id: string; label: string }[] }) {
+export function LinkForm({ caseId }: { caseId: string }) {
   const [v, setV] = React.useState({ relatedCaseId: "", kind: "APENSO", notes: "" });
+  const [relatedLabel, setRelatedLabel] = React.useState("");
   const { run, pending, error, done } = useRun();
   return (
     <form className="grid gap-3 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); run(() => linkCasesAction(caseId, v), "Processos vinculados.", () => setV({ ...v, relatedCaseId: "", notes: "" })); }}>
       <div className="sm:col-span-3"><Msg error={error} done={done} /></div>
-      <Field label="Processo a vincular" htmlFor="link-case"><Select id="link-case" value={v.relatedCaseId} onChange={(e) => setV({ ...v, relatedCaseId: e.target.value })}><option value="">Escolha…</option>{options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</Select></Field>
+      <Field label="Processo a vincular" htmlFor="link-case"><CasePicker id="link-case" value={v.relatedCaseId} label={v.relatedCaseId ? relatedLabel : ""} onChange={(id, label) => { setRelatedLabel(label); setV({ ...v, relatedCaseId: id }); }} /></Field>
       <Field label="Tipo de vínculo" htmlFor="link-kind"><Select id="link-kind" value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value })}>{LINK_KINDS.map((k) => <option key={k} value={k}>{LINK_KIND_LABEL[k]}</option>)}</Select></Field>
       <Field label="Observação" htmlFor="link-notes"><Input id="link-notes" value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} maxLength={500} /></Field>
       <div className="sm:col-span-3"><Button type="submit" size="sm" loading={pending}>Vincular</Button></div>

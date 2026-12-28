@@ -18,7 +18,7 @@ export default async function NewCasePage({ searchParams }: { searchParams: Prom
   const client = parsedClient.success && can(ctx, "clients:read") ? await getClient(ctx, parsedClient.data).catch(() => null) : null;
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="Novo caso ou processo" description="Comece como caso, escolha a área e o departamento. Quando houver judicialização, altere a natureza e informe o número CNJ no mesmo cadastro." />
+      <PageHeader title="Novo caso ou processo" description="Informe o cliente e um título. Se já houver ação, o número CNJ completa o resto." />
       <CaseForm initial={{ ...EMPTY_CASE, clientId: client?.id ?? "" }} initialClientLabel={client?.name ?? ""} members={members} departments={departments} />
     </div>
   );

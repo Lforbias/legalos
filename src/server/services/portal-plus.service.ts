@@ -1,9 +1,11 @@
 import { db } from "@/lib/db/client";
+import { RateLimiter } from "@/lib/security/rate-limit";
 import { suggestPlain } from "@/lib/portal/plain-language";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { assertCaseVisible, logCaseEvent } from "./case.service";
+import { classifyFile, MAX_DOCUMENT_BYTES, storeNewDocument } from "./document.service";
 import { notify } from "./notification.service";
 
 /** 5.0-F2 — andamento em linguagem simples, pendências do cliente e mensagens do portal. */
@@ -157,10 +159,60 @@ export async function markMyPendingDone(ctx: TenantContext, id: string, note?: s
   if (p.createdById) await notify({ organizationId: ctx.organizationId, userId: p.createdById, kind: "portal", title: `O cliente marcou como feita: ${p.title}`, link: `/clientes/${p.clientId}`, dedupeKey: `pending:${id}` });
 }
 
+/** Envio de arquivo pelo cliente na pendência: só foto ou PDF, com o total abaixo do limite de corpo do proxy. */
+export const PENDING_UPLOAD_EXTENSIONS = ["pdf", "jpg", "jpeg", "png"];
+export const PENDING_UPLOAD_MAX_FILES = 5;
+const uploadLimiter = new RateLimiter(10, 10 * 60_000);
+
+/** O cliente anexa arquivo(s) a uma pendência aberta dele. Os arquivos entram nos documentos do próprio cliente, sem compartilhamento automático. */
+export async function submitMyPendingFiles(ctx: TenantContext, id: string, files: { name: string; buffer: Buffer }[], note?: string) {
+  const ids = await myClientIds(ctx);
+  if (!uploadLimiter.check(`u:${ctx.userId}`)) throw new ConflictError("Muitos envios em pouco tempo. Aguarde alguns minutos.");
+  const p = ids.length ? await db.clientPending.findFirst({ where: { id, organizationId: ctx.organizationId, clientId: { in: ids }, status: "OPEN" }, select: { title: true, clientId: true, createdById: true } }) : null;
+  if (!p || !(await db.client.findFirst({ where: { id: p.clientId, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true } }))) throw new NotFoundError("Pendência não encontrada.");
+  if (!files.length) throw new ValidationError("Escolha um arquivo.");
+  if (files.length > PENDING_UPLOAD_MAX_FILES) throw new ValidationError(`Envie até ${PENDING_UPLOAD_MAX_FILES} arquivos por vez.`);
+  if (files.reduce((n, f) => n + f.buffer.length, 0) > MAX_DOCUMENT_BYTES) throw new ValidationError("Os arquivos precisam somar até 8 MB.");
+  // confere todos antes de gravar qualquer um (extensão permitida e conteúdo compatível com ela)
+  const checked = files.map((f) => {
+    if (!PENDING_UPLOAD_EXTENSIONS.includes(f.name.split(".").pop()!.toLowerCase())) throw new ValidationError("Envie uma foto (JPG ou PNG) ou um PDF.");
+    return { ...classifyFile(f.name, f.buffer), buffer: f.buffer };
+  });
+  // reserva a pendência: dois envios ao mesmo tempo não duplicam
+  const claim = await db.clientPending.updateMany({ where: { id, organizationId: ctx.organizationId, status: "OPEN" }, data: { status: "CLIENT_DONE", clientNote: clean(note, 500) || null, doneAt: new Date() } });
+  if (claim.count === 0) throw new ConflictError("Esta pendência já foi respondida.");
+  try {
+    for (const file of checked) await storeNewDocument(ctx, { clientId: p.clientId }, file, { category: "OUTROS", description: `Enviado pelo cliente no portal. Pendência: ${p.title}`, source: "UPLOAD", templateId: null });
+  } catch (e) {
+    await db.clientPending.updateMany({ where: { id, organizationId: ctx.organizationId }, data: { status: "OPEN", doneAt: null } });
+    throw e;
+  }
+  await audit({ action: "portal.pending_client_upload", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "client_pending", resourceId: id, metadata: { files: checked.length }, meta: ctx.meta });
+  if (p.createdById) await notify({ organizationId: ctx.organizationId, userId: p.createdById, kind: "portal", title: `O cliente enviou arquivo: ${p.title}`, link: `/clientes/${p.clientId}`, dedupeKey: `pending-file:${id}` });
+}
+
 export async function listMyMessages(ctx: TenantContext) {
   const ids = await myClientIds(ctx);
   if (!ids.length) return [];
   return queryClientMessages(ctx, ids);
+}
+
+/** Foto ou PDF mandado pela conversa: entra nos documentos do próprio cliente e vira uma mensagem com os nomes dos arquivos. */
+export async function sendMyMessageFiles(ctx: TenantContext, body: string, files: { name: string; buffer: Buffer }[]) {
+  const ids = await myClientIds(ctx);
+  if (!ids.length) throw new ForbiddenError();
+  if (!uploadLimiter.check(`u:${ctx.userId}`)) throw new ConflictError("Muitos envios em pouco tempo. Aguarde alguns minutos.");
+  if (!files.length) throw new ValidationError("Escolha um arquivo.");
+  if (files.length > PENDING_UPLOAD_MAX_FILES) throw new ValidationError(`Envie até ${PENDING_UPLOAD_MAX_FILES} arquivos por vez.`);
+  if (files.reduce((n, f) => n + f.buffer.length, 0) > MAX_DOCUMENT_BYTES) throw new ValidationError("Os arquivos precisam somar até 8 MB.");
+  if (!(await db.client.findFirst({ where: { id: ids[0]!, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true } }))) throw new NotFoundError("Cadastro não encontrado.");
+  const checked = files.map((f) => {
+    if (!PENDING_UPLOAD_EXTENSIONS.includes(f.name.split(".").pop()!.toLowerCase())) throw new ValidationError("Envie uma foto (JPG ou PNG) ou um PDF.");
+    return { ...classifyFile(f.name, f.buffer), buffer: f.buffer };
+  });
+  for (const file of checked) await storeNewDocument(ctx, { clientId: ids[0]! }, file, { category: "OUTROS", description: "Enviado pelo cliente na conversa do portal.", source: "UPLOAD", templateId: null });
+  await sendMyMessage(ctx, [body.trim(), `Arquivos enviados: ${files.map((f) => f.name).join(", ")}`].filter(Boolean).join("\n\n").slice(0, 2000));
+  await audit({ action: "portal.message_client_upload", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "client", resourceId: ids[0]!, metadata: { files: checked.length }, meta: ctx.meta });
 }
 
 export async function sendMyMessage(ctx: TenantContext, body: string) {

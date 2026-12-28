@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
-import { SYSTEM_ROLES } from "@/lib/permissions/roles";
+import { SYSTEM_ROLES, roleLabel } from "@/lib/permissions/roles";
 import { ConflictError, ValidationError } from "@/lib/permissions/check";
 import { slugify } from "@/lib/validation/slug";
 import { assertCan, type RequestMeta, type TenantContext } from "@/server/context";
@@ -157,7 +157,7 @@ export async function listUserOrganizations(userId: string) {
     orderBy: { createdAt: "asc" },
     select: { organization: { select: { id: true, name: true, slug: true } }, role: { select: { name: true, key: true } } },
   });
-  return rows.map((r) => ({ ...r.organization, roleName: r.role.name, roleKey: r.role.key }));
+  return rows.map((r) => ({ ...r.organization, roleName: roleLabel(r.role), roleKey: r.role.key }));
 }
 
 export async function getOrganization(ctx: TenantContext) {

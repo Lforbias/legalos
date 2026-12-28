@@ -1,3 +1,4 @@
+import { onePerDueItem } from "@/lib/notifications/due";
 import { db, type Tx } from "@/lib/db/client";
 import { BOX_AVAILABLE, isBoxPath } from "@/lib/box-retirement";
 import { dateToYmd, diffDays, formatYmd, todayYmd } from "@/lib/dates/ymd";
@@ -37,11 +38,13 @@ export async function notify(items: NotifyInput | NotifyInput[], client: Tx | ty
 }
 
 export async function listNotifications(ctx: TenantContext, opts: { unreadOnly?: boolean; take?: number } = {}) {
-  return db.notification.findMany({
+  const take = Math.min(opts.take ?? 50, 2000);
+  const rows = await db.notification.findMany({
     where: { userId: ctx.userId, organizationId: ctx.organizationId, ...activeNotificationLinks(), ...(opts.unreadOnly ? { readAt: null } : {}) },
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-    take: Math.min(opts.take ?? 50, 200),
+    take: take * 2, // folga para os repetidos que saem abaixo
   });
+  return onePerDueItem(rows).slice(0, take);
 }
 
 export async function unreadCount(ctx: TenantContext): Promise<number> {
@@ -142,5 +145,13 @@ export async function syncDueNotifications(ctx: TenantContext, now = new Date(),
       });
     }
   }
-  return notify(out);
+  const created = await notify(out);
+  // O aviso de estágio anterior do mesmo prazo/tarefa deixa de contar como não lido.
+  for (const n of out) {
+    await db.notification.updateMany({
+      where: { ...base, link: n.link, readAt: null, kind: { in: ["soon", "today", "overdue"].map((stage) => `${n.kind.split(".")[0]}.${stage}`) }, NOT: { dedupeKey: n.dedupeKey } },
+      data: { readAt: now },
+    });
+  }
+  return created;
 }

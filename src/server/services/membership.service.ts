@@ -1,6 +1,6 @@
 import { db, type Tx } from "@/lib/db/client";
-import { ConflictError, ForbiddenError, NotFoundError, isSubset } from "@/lib/permissions/check";
-import { OWNER_ROLE_KEY } from "@/lib/permissions/roles";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isSubset } from "@/lib/permissions/check";
+import { OWNER_ROLE_KEY, roleLabel } from "@/lib/permissions/roles";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { countPending } from "./handoff.service";
@@ -18,7 +18,7 @@ export async function listMembers(ctx: TenantContext) {
       role: { select: { id: true, key: true, name: true } },
     },
   });
-  return rows;
+  return rows.map((r) => ({ ...r, role: { ...r.role, name: roleLabel(r.role) } }));
 }
 
 type Target = {
@@ -51,7 +51,7 @@ async function assertNotLastOwner(ctx: TenantContext, target: Target, tx: Tx) {
   const owners = await tx.membership.count({
     where: { organizationId: ctx.organizationId, status: "ACTIVE", role: { key: OWNER_ROLE_KEY } },
   });
-  if (owners <= 1) throw new ConflictError("O escritório precisa de ao menos um Proprietário ativo.");
+  if (owners <= 1) throw new ConflictError("O escritório precisa de ao menos um Sócio (dono) ativo.");
 }
 
 export async function changeMemberRole(ctx: TenantContext, membershipId: string, roleId: string) {
@@ -65,6 +65,7 @@ export async function changeMemberRole(ctx: TenantContext, membershipId: string,
       throw new ForbiddenError("Você não pode atribuir um perfil com permissões que você não possui.");
     }
     if (role.id === target.role.id) return;
+    if (role.key === "CLIENT") throw new ValidationError("Para dar acesso a um cliente, abra a ficha dele.");
     if (role.key !== OWNER_ROLE_KEY) await assertNotLastOwner(ctx, target, tx);
     await tx.membership.update({ where: { id: target.id }, data: { roleId: role.id } });
     await audit(

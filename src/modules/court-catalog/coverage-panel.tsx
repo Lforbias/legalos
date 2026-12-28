@@ -4,6 +4,7 @@ import { Alert } from "@/components/ui/alert";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/dates/format";
 import type { CaseCoverage, CoverageOverview } from "@/server/services/court-linkage.service";
+import { plural } from "@/lib/format/plural";
 
 function CaseList({ items, timezone }: { items: CaseCoverage[]; timezone: string }) {
   return (
@@ -37,18 +38,18 @@ export function CoveragePanel({ data, timezone }: { data: CoverageOverview; time
             <div className="text-2xl font-semibold">{data.covered} de {data.total}</div>
             <div className="text-xs text-muted">processos monitorados com fonte ativa</div>
           </div>
-          <div className="ml-auto text-xs text-muted">Diário (DJEN): {data.djenMonitors ? (data.djenStalled.length ? "monitoramento sem rodar há mais de 36 h" : data.djenPending.length ? "aguardando primeira busca" : `${data.djenMonitors} monitoramento(s) rodando`) : "nenhum monitoramento cadastrado"}</div>
+          <div className="ml-auto text-xs text-muted">Diário (DJEN): {data.djenMonitors ? (data.djenStalled.length ? "monitoramento sem rodar há mais de 36 h" : data.djenPending.length ? "aguardando primeira busca" : `${data.djenMonitors} ${plural(data.djenMonitors, "monitoramento", "monitoramentos")} rodando`) : "nenhum monitoramento cadastrado"}</div>
         </div>
         {!data.djenMonitors ? <Alert tone="warning">Cadastre a OAB de cada advogado em <Link className="underline" href="/integracoes">DJEN — monitoramento de publicações</Link>: é a rede de segurança que cobre todos os tribunais, mesmo os sem robô.</Alert> : null}
         {data.uncovered.length ? (
           <details open>
-            <summary className="cursor-pointer font-medium text-danger">{data.total - data.covered} processo(s) descoberto(s)</summary>
+            <summary className="cursor-pointer font-medium text-danger">{data.total - data.covered} {plural(data.total - data.covered, "processo descoberto", "processos descobertos")}</summary>
             <div className="mt-2"><CaseList items={data.uncovered} timezone={timezone} /></div>
           </details>
         ) : null}
         {data.stale.length ? (
           <details>
-            <summary className="cursor-pointer font-medium text-warning">{data.stale.length} processo(s) sem notícia há mais de 90 dias</summary>
+            <summary className="cursor-pointer font-medium text-warning">{data.stale.length} {plural(data.stale.length, "processo", "processos")} sem notícia há mais de 90 dias</summary>
             <div className="mt-2"><CaseList items={data.stale} timezone={timezone} /></div>
           </details>
         ) : null}

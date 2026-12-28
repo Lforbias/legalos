@@ -9,7 +9,7 @@ test("RUTE permanece desativada na interface e nas rotas autenticadas", async ({
   await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Escritório ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Abrir RUTE" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "RUTE (IA)" })).toHaveCount(0);
   await page.goto("/rute");

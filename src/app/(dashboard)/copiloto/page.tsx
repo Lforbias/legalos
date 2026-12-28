@@ -7,8 +7,6 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/dates/format";
 import { NewSessionForm } from "@/modules/copiloto/copiloto-ui";
 import { can } from "@/server/context";
-import { listCaseOptions } from "@/server/services/case.service";
-import { listClients } from "@/server/services/client.service";
 import { listSessions } from "@/server/services/service-session.service";
 import { requireTenant } from "@/server/session";
 
@@ -18,17 +16,13 @@ const LABEL = { DRAFT: "Sem análise", ANALYZED: "Para revisar", REVIEWED: "Revi
 export default async function CopilotoPage() {
   const { ctx, organization } = await requireTenant();
   if (!can(ctx, "ai:use")) return <AccessDenied />;
-  const [rows, cases, clients] = await Promise.all([
-    listSessions(ctx),
-    can(ctx, "cases:read") ? listCaseOptions(ctx) : [],
-    can(ctx, "clients:read") ? listClients(ctx, {}).then((r) => (Array.isArray(r) ? r : ((r as { items?: { id: string; name: string }[] }).items ?? []))) : [],
-  ]);
+  const rows = await listSessions(ctx);
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <PageHeader title="Copiloto de atendimento" description="Depois do atendimento: cole a transcrição e receba resumo, ações que podem caber, tarefas e documentos. Tudo em rascunho, revisado por uma pessoa." />
       <Card>
         <CardHeader title="Novo atendimento" />
-        <CardBody><NewSessionForm cases={cases.map((c) => ({ id: c.id, label: `${c.title}${c.number ? ` (${c.number})` : ""}` }))} clients={(clients as { id: string; name: string }[]).slice(0, 200).map((c) => ({ id: c.id, label: c.name }))} /></CardBody>
+        <CardBody><NewSessionForm canPickClient={can(ctx, "clients:read")} /></CardBody>
       </Card>
       <Card>
         <CardHeader title="Meus atendimentos" />

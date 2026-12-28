@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
 import { applyDistributionAction, deleteGoalAction, setGoalAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 export function GoalForm({ month, members, metrics }: { month: string; members: { id: string; name: string }[]; metrics: { key: string; label: string }[] }) {
   const { run, pending, error } = useRun();
@@ -52,7 +53,7 @@ export function DistributionPanel({ suggestions, members, canApply }: { suggesti
         ))}
       </ul>
       {error ? <Alert tone="error">{error}</Alert> : null}
-      {canApply ? <Button loading={pending} disabled={!chosen.length} onClick={() => run(() => applyDistributionAction(chosen.map((r) => ({ taskId: r.taskId, userId: r.userId }))))}>Confirmar {chosen.length} atribuição(ões)</Button> : <p className="text-xs text-muted">Você pode ver a sugestão, mas não tem permissão para atribuir tarefas.</p>}
+      {canApply ? <Button loading={pending} disabled={!chosen.length} onClick={() => run(() => applyDistributionAction(chosen.map((r) => ({ taskId: r.taskId, userId: r.userId }))))}>Confirmar {chosen.length} {plural(chosen.length, "atribuição", "atribuições")}</Button> : <p className="text-xs text-muted">Você pode ver a sugestão, mas não tem permissão para atribuir tarefas.</p>}
     </div>
   );
 }

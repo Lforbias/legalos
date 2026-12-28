@@ -29,7 +29,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca zap ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   // Sem conexão: aviso honesto.
   await page.goto("/atendimento");
@@ -59,7 +59,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(page.getByText(/Conectado: \+55 71 99999-0000/)).toBeVisible();
 
   // Resposta rápida.
-  await page.getByLabel("Atalho").fill("boas-vindas");
+  await page.getByLabel("Atalho", { exact: true }).fill("boas-vindas");
   await page.locator("#qr-ti").fill("Boas-vindas");
   await page.getByLabel("Texto", { exact: true }).fill("Olá! Como podemos ajudar?");
   await page.getByRole("button", { name: "Adicionar resposta rápida" }).click();
@@ -101,15 +101,16 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
 
   await openInfo();
   // Interligação: tarefa e lead nascem da conversa e aparecem nos outros módulos.
+  await page.getByTestId("side-actions").locator("summary").first().click();
   await page.getByTestId("wa-links").getByRole("button", { name: "Criar tarefa", exact: true }).first().click();
   await page.getByLabel("Título da tarefa").fill("Ligar para a Maria sobre o processo");
   await page.getByTestId("wa-panel-task").getByRole("button", { name: "Criar tarefa", exact: true }).click();
   await expect(page.getByTestId("wa-msg-note").getByText(/Tarefa criada: “Ligar para a Maria sobre o processo”/)).toBeVisible({ timeout: 10_000 });
-  await page.getByTestId("wa-links").getByRole("button", { name: "Criar lead no CRM" }).click();
+  await page.getByTestId("wa-links").getByRole("button", { name: "Criar oportunidade no CRM" }).click();
   await page.getByLabel("Interesse").fill("Revisão de benefício");
-  await page.getByTestId("wa-panel-lead").getByRole("button", { name: "Criar lead", exact: true }).click();
-  await expect(page.getByTestId("wa-msg-note").getByText(/Lead criado no CRM: Maria Teste/)).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId("wa-links").getByText("Lead:")).toBeVisible();
+  await page.getByTestId("wa-panel-lead").getByRole("button", { name: "Criar oportunidade", exact: true }).click();
+  await expect(page.getByTestId("wa-msg-note").getByText(/Oportunidade criada no CRM: Maria Teste/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("wa-links").getByText("Oportunidade:")).toBeVisible();
   // Painel lateral: contato, lead criado, tarefa na agenda e histórico.
   const side = page.getByTestId("wa-side");
   await expect(side.getByTestId("side-name")).toHaveText("Maria Teste");
@@ -118,7 +119,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await side.getByTestId("side-tab-agenda").click();
   await expect(side.getByText("Vincule a conversa a um cliente ou processo")).toBeVisible();
   await side.getByTestId("side-tab-historico").click();
-  await expect(side.getByTestId("side-history")).toContainText("Lead criado no CRM");
+  await expect(side.getByTestId("side-history")).toContainText("Oportunidade criada no CRM");
   // Financeiro: com o Pix Itaú ligado, cada honorário do cliente ganha "Enviar Pix", que pede confirmação antes de mandar.
   {
     const database = new Client({ connectionString: process.env.TEST_DATABASE_URL ?? "postgresql://legalos:legalos_dev@localhost:5432/legalos_test" });
@@ -190,7 +191,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await qp.getByRole("button", { name: "Criar fila" }).click();
   await expect(qp.getByText("Previdenciário").first()).toBeVisible({ timeout: 10_000 });
   await qp.getByRole("button", { name: "Distribuir as que estão esperando" }).click();
-  await expect(qp.getByText(/1 conversa\(s\) distribuída\(s\)/)).toBeVisible({ timeout: 10_000 });
+  await expect(qp.getByText("1 conversa distribuída.", { exact: true })).toBeVisible({ timeout: 10_000 });
   await page.goto("/atendimento");
   await page.locator("summary", { hasText: "Filtros" }).click();
   if (!(await page.getByTestId("wa-queue-filter").isVisible())) await page.locator("summary", { hasText: "Filtros" }).click();
@@ -340,6 +341,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(page.getByTestId("wa-list").getByText("Maria Teste")).toHaveCount(0);
 
   // Encerrar.
+  await page.getByTestId("wa-more-filters").locator("summary").click();
   await page.getByRole("link", { name: "Abertas" }).click();
   await page.getByTestId("wa-list").getByText("Maria Teste").click();
   await openInfo();
@@ -358,7 +360,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await page.goto("/clientes/novo");
   await page.getByLabel("Nome completo").fill("Cliente da ficha");
   await page.getByLabel("Telefone / WhatsApp").fill("(71) 98888-0011");
-  await page.getByRole("button", { name: "Cadastrar cliente" }).click();
+  await page.getByRole("button", { name: "Salvar cliente" }).click();
   await expect(page.getByRole("heading", { name: "Cliente da ficha" })).toBeVisible();
 
   const fiche = page.getByTestId("client-whatsapp");
@@ -390,18 +392,18 @@ test("WhatsApp: o menu mostra a aba WhatsApp e quem não tem permissão não ent
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca menu ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "Navegação Evolution" });
   await nav.getByRole("button", { name: "WhatsApp", exact: true }).click();
   await nav.getByRole("link", { name: "Conversas", exact: true }).click();
   await expect(page).toHaveURL(/\/atendimento$/);
   await expect(page.locator("[data-space]").first()).toHaveAttribute("data-space", "evolution");
   await expect(nav.getByRole("link", { name: "Conversas", exact: true })).toHaveAttribute("aria-current", "page");
-  await nav.getByRole("link", { name: "Configurar o Chat" }).click();
+  await nav.getByRole("link", { name: "Configurar o WhatsApp" }).click();
   await expect(page.getByTestId("wa-config")).toBeVisible();
   await expect(nav).toBeVisible();
-  await nav.getByRole("link", { name: "Resumo do escritório" }).click();
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await nav.getByRole("link", { name: "Início", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 });
 
 test("WhatsApp por QR-Code: exige 2FA e aceite do risco, mostra o QR, conecta e atende sem janela de 24h", async ({ page }) => {
@@ -412,7 +414,7 @@ test("WhatsApp por QR-Code: exige 2FA e aceite do risco, mostra o QR, conecta e 
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca qr ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/atendimento/configuracoes");
   await expect(page.getByText(/contraria os Termos de Uso do WhatsApp/)).toBeVisible();
@@ -443,19 +445,19 @@ test("WhatsApp por QR-Code: exige 2FA e aceite do risco, mostra o QR, conecta e 
   await expect(page.getByText(/ainda não foi conectado/)).toHaveCount(0);
 
   await page.goto("/atendimento/configuracoes");
-  page.once("dialog",d=>void d.accept());
   await page.getByRole("button",{name:"Trocar aparelho ou número (preservar histórico)",exact:true}).click();
+  await page.getByTestId("confirm-dialog").getByRole("button", { name: "Gerar novo pareamento" }).click();
   await expect(page.getByTestId("qr-state")).toContainText("Conectado",{timeout:20000});
   await page.screenshot({path:"/tmp/legalos-chat-pareamento.png",fullPage:true});
-  page.once("dialog", (d) => void d.accept());
   await page.getByRole("button", { name: "Desconectar o aparelho" }).click();
+  await page.getByTestId("confirm-dialog").getByRole("button", { name: "Desconectar" }).click();
   await expect(page.getByTestId("qr-state")).toContainText("Desconectado");
 });
 
 
 test("Campanha de 2.601 contatos: seleção completa, rascunho e relatório paginado sem disparar",async({page})=>{
  const id=uid(),email=`campanha-${id}@example.test`;
- await page.goto("/register");await page.getByLabel("Nome completo").fill(`Pessoa campanha ${id}`);await page.getByLabel("E-mail").fill(email);await page.getByLabel("Senha",{exact:true}).fill(password);await page.getByRole("button",{name:"Criar conta",exact:true}).click();await completeWelcomeOnboarding(page, `Banca campanhas ${id}`);await expect(page.getByRole("heading",{name: /Bom dia/})).toBeVisible();
+ await page.goto("/register");await page.getByLabel("Nome completo").fill(`Pessoa campanha ${id}`);await page.getByLabel("E-mail").fill(email);await page.getByLabel("Senha",{exact:true}).fill(password);await page.getByRole("button",{name:"Criar conta",exact:true}).click();await completeWelcomeOnboarding(page, `Banca campanhas ${id}`);await expect(page.getByRole("heading",{name: /Bom dia|Boa tarde|Boa noite/})).toBeVisible();
  const url=process.env.TEST_DATABASE_URL??"postgresql://legalos:legalos_dev@localhost:5432/legalos_test";if(!/test/i.test(new URL(url).pathname))throw Error("Fixture exige banco de testes");const database=new Client({connectionString:url});await database.connect();
  try{
  const {rows:[person]}=await database.query('SELECT m.organization_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=$1',[email]);

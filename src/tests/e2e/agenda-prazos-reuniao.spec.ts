@@ -14,7 +14,7 @@ async function signUp(page: Page) {
   await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca R ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
@@ -22,33 +22,35 @@ test("agenda recolhe atrasados, conclui evento em janela, exporta; prazo edita e
   const id = await signUp(page);
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso ${id}`);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso ${id}` })).toBeVisible();
   const caseUrl = page.url().split("?")[0]!;
 
   await page.goto("/tarefas/nova");
   await page.getByLabel("Título", { exact: true }).fill(`Antiga ${id}`);
   await page.getByLabel("Vencimento").fill("2020-01-02");
-  await page.getByRole("button", { name: "Criar tarefa" }).click();
+  await page.getByRole("button", { name: "Salvar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Antiga ${id}` })).toBeVisible();
 
   // evento de hoje, ligado ao processo
   await page.goto(`${caseUrl}?aba=historico`);
   await page.getByRole("button", { name: "Nova atividade" }).click();
   const nova = page.getByRole("dialog", { name: "Nova atividade" });
-  await nova.getByRole("button", { name: "Evento", exact: true }).click();
+  await nova.getByRole("button", { name: "Reunião ou evento", exact: true }).click();
   await nova.getByLabel("Título", { exact: true }).fill(`Reunião ${id}`);
+  // depois das 18h o formulário sugere o próximo dia útil; o teste precisa de um compromisso hoje
+  await nova.getByLabel("Data", { exact: true }).fill(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()));
   await nova.getByRole("button", { name: "Agendar" }).click();
   await expect(nova).toBeHidden();
   await expect(page.getByTestId("case-pending").getByRole("link", { name: `Reunião ${id}` })).toBeVisible();
 
-  // atrasados fechados; abrem no clique
+  // atrasados abertos; recolhem no clique
   await page.goto("/agenda");
   const late = page.getByTestId("agenda-late");
+  await expect(late.getByText(`Antiga ${id}`)).toBeVisible();
+  await late.locator("summary").click();
   await expect(late.getByText(`Antiga ${id}`)).toBeHidden();
   await shot(page, "agenda-recolhida");
-  await late.locator("summary").click();
-  await expect(late.getByText(`Antiga ${id}`)).toBeVisible();
 
   // Hoje: só o dia, sem atrasados
   await page.getByRole("link", { name: "Hoje", exact: true }).click();
@@ -60,7 +62,8 @@ test("agenda recolhe atrasados, conclui evento em janela, exporta; prazo edita e
   const janela = page.getByRole("dialog", { name: "Evento" });
   await janela.getByLabel("Local / link").fill("Sala 2");
   await shot(page, "evento-janela");
-  await janela.getByRole("button", { name: "Salvar e concluir" }).click();
+  await janela.getByRole("button", { name: "Concluir evento" }).click();
+  await janela.getByRole("button", { name: "Sim, concluir" }).click();
   await expect(janela).toBeHidden();
   await expect(page).toHaveURL(/\/agenda/);
   await expect(page.getByTestId("agenda-row").filter({ hasText: `Reunião ${id}` })).toHaveCount(0);
@@ -80,7 +83,7 @@ test("agenda recolhe atrasados, conclui evento em janela, exporta; prazo edita e
   await nova.getByRole("button", { name: "Prazo", exact: true }).click();
   await nova.getByLabel("Título", { exact: true }).fill(`Manifestação ${id}`);
   await nova.getByLabel("Data fatal").fill("2030-05-13");
-  await nova.getByRole("button", { name: "Cadastrar prazo" }).click();
+  await nova.getByRole("button", { name: "Salvar prazo" }).click();
   await expect(nova).toBeHidden();
   await expect(page.getByTestId("case-pending")).toContainText(`Dona R${id}`);
   await shot(page, "processo-atividades");
@@ -93,6 +96,8 @@ test("agenda recolhe atrasados, conclui evento em janela, exporta; prazo edita e
   await editar.getByRole("button", { name: "Salvar alterações" }).click();
   await expect(editar).toBeHidden();
   await page.getByRole("button", { name: "Validar prazo" }).click();
+  await page.getByLabel("Conferi a data e a contagem").check();
+  await page.getByRole("button", { name: "Confirmar validação" }).click();
   await page.getByRole("button", { name: "Marcar como cumprido" }).click();
   await page.getByRole("button", { name: "Reabrir prazo" }).click();
   await page.getByLabel("Motivo da reabertura").fill("Marcado por engano");
@@ -114,7 +119,7 @@ test("publicação: salva e valida num clique, não duplica e o prazo mostra o t
   const id = await signUp(page);
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso ${id}`);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso ${id}` })).toBeVisible();
   const caseId = page.url().split("/processos/")[1]!.split("?")[0]!;
 

@@ -1,5 +1,6 @@
 import { db } from "@/lib/db/client";
 import { assertCan, type TenantContext } from "@/server/context";
+import { caseVisibility } from "./case.service";
 
 /**
  * Dinheiro a receber previsto pelos andamentos: cada contrato de êxito ligado a um processo ganha um "estágio" pelo
@@ -38,7 +39,7 @@ export async function feeForecast(ctx: TenantContext, now: Date = new Date()) {
   if (!contracts.length) return { rows: [], totals: { weighted: 0, thisMonth: 0, pipeline: 0 }, alerts: [] };
   const caseIds = [...new Set(contracts.map((c) => c.caseId!))];
   const [cases, events, clients] = await Promise.all([
-    db.case.findMany({ where: { id: { in: caseIds }, organizationId: ctx.organizationId, deletedAt: null }, select: { id: true, title: true, number: true, claimValue: true, parties: { where: { isOurClient: true }, select: { role: true }, take: 1 } } }),
+    db.case.findMany({ where: { AND: [{ id: { in: caseIds }, organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)] }, select: { id: true, title: true, number: true, claimValue: true, parties: { where: { isOurClient: true }, select: { role: true }, take: 1 } } }),
     db.caseEvent.findMany({ where: { organizationId: ctx.organizationId, caseId: { in: caseIds }, kind: "COURT_MOVEMENT" }, orderBy: { occurredAt: "desc" }, take: 5000, select: { caseId: true, title: true, description: true, occurredAt: true } }),
     db.client.findMany({ where: { id: { in: [...new Set(contracts.map((c) => c.clientId))] }, organizationId: ctx.organizationId }, select: { id: true, name: true } }),
   ]);

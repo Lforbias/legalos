@@ -4,6 +4,7 @@ import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { openPortalSignatureAction } from "./actions";
+import { safeAction } from "@/lib/safe-action";
 
 /** Botão "Assinar": pede o link ao servidor só agora (sem token na lista) e leva o cliente à página de assinatura. */
 export function SignNowButton({ requestId, title, disabled }: { requestId: string; title: string; disabled?: boolean }) {
@@ -21,7 +22,7 @@ export function SignNowButton({ requestId, title, disabled }: { requestId: strin
         onClick={() => {
           setError(null);
           start(async () => {
-            const r = await openPortalSignatureAction(requestId);
+            const r = await safeAction(() => openPortalSignatureAction(requestId));
             if (r.ok && r.data) window.location.assign(r.data.url);
             else setError(r.message ?? "Não foi possível abrir a assinatura.");
           });

@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { ymdRange } from "@/lib/dates/range";
+import { addDays } from "@/lib/dates/ymd";
+import { zonedToUtc } from "@/lib/dates/zoned";
 import { RateLimiter } from "@/lib/security/rate-limit";
 import { errorResponse } from "@/server/http";
 import { exportAllCsv, exportConversationCsv } from "@/server/services/chat-report.service";
@@ -24,7 +26,9 @@ export async function GET(req: NextRequest) {
       if (!UUID.test(c)) return NextResponse.json({ error: "Conversa inválida." }, { status: 422 });
       out = await exportConversationCsv(ctx, c);
     } else {
-      const range = ymdRange(sp.get("from"), sp.get("to"));
+      const days = ymdRange(sp.get("from"), sp.get("to"));
+      // o período pedido são dias do escritório, não dias em UTC
+      const range = days && { from: zonedToUtc(sp.get("from")!, "00:00", ctx.timezone), to: zonedToUtc(addDays(sp.get("to")!, 1), "00:00", ctx.timezone) };
       if (!range) return NextResponse.json({ error: "Informe o período (AAAA-MM-DD)." }, { status: 422 });
       const acc = sp.get("num");
       out = await exportAllCsv(ctx, range, acc && UUID.test(acc) ? acc : null);

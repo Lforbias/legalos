@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
 import { discardTriageAction, saveMinutaAction, triageAction, validateTriageAction } from "./triage-actions";
+import { plural } from "@/lib/format/plural";
 
 export type TriageView = { summary: string; requirement: string; actLabel: string | null; days: number | null; countType: string | null; dueDate: string | null; minuta: string; source: string; status: string };
 
@@ -36,7 +37,7 @@ export function TriagePanel({ noticeId, triage, canWrite, canAi, canDeadline, ha
       </div>
       <p><span className="text-xs text-muted">Resumo</span><br />{triage.summary}</p>
       <p><span className="text-xs text-muted">O que exige</span><br />{triage.requirement}</p>
-      <p><span className="text-xs text-muted">Ato / prazo</span><br />{triage.actLabel ?? "Não identificado"}{triage.days ? ` · ${triage.days} dia(s) ${triage.countType === "CALENDAR" ? "corridos" : "úteis"}` : ""}{dueFmt ? ` · vence em ${dueFmt}` : ""}</p>
+      <p><span className="text-xs text-muted">Ato / prazo</span><br />{triage.actLabel ?? "Não identificado"}{triage.days ? ` · ${triage.days} ${plural(triage.days, "dia", "dias")} ${triage.countType === "CALENDAR" ? "corridos" : "úteis"}` : ""}{dueFmt ? ` · vence em ${dueFmt}` : ""}</p>
       <Alert tone="info">Prazo e ato são leitura automática: confira o dispositivo antes de confiar.</Alert>
       <Textarea aria-label="Minuta" rows={10} value={minuta} disabled={!draft || !canWrite} onChange={(e) => setMinuta(e.target.value)} />
       {error ? <Alert tone="error">{error}</Alert> : null}

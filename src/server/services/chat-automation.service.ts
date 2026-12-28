@@ -54,7 +54,7 @@ export async function validateRefs(ctx: TenantContext, trigger: ChatTrigger, act
     const uid = a.type === "ASSIGN" || a.type === "NOTIFY" ? a.userId : a.type === "CREATE_TASK" ? a.assigneeId : null;
     if (uid) {
       const m = await db.membership.findFirst({ where: { organizationId: org, userId: uid, status: "ACTIVE", user: { disabledAt: null }, ...(a.type === "ASSIGN" ? { role: { permissions: { has: "whatsapp:write" } } } : {}) }, select: { id: true } });
-      if (!m) throw fail(a.type === "ASSIGN" ? "Escolha um atendente ativo com acesso ao Chat." : "Escolha um membro ativo do escritório.");
+      if (!m) throw fail(a.type === "ASSIGN" ? "Escolha um atendente ativo com acesso ao WhatsApp." : "Escolha um membro ativo do escritório.");
     }
   }
 }

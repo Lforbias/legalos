@@ -14,6 +14,7 @@ export async function setEscalationDaysAction(_prev: ActionState, form: FormData
     const { ctx } = await requireTenant();
     await setEscalationDays(ctx, parse(daysSchema, form.get("dias")));
     revalidatePath("/escritorio/juridico/publicacoes");
+    revalidatePath("/integracoes");
     return undefined;
   });
 }

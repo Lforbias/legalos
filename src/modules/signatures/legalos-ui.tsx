@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-action";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import * as React from "react";
@@ -17,6 +18,7 @@ import type { IdentityReview } from "@/server/services/signature-identity.servic
 import type { WhatsappSetup } from "@/server/services/signature-whatsapp.service";
 import { createSignatureTemplatesAction, decideIdentityAction, identityReviewAction, legalosTrailAction, listPdfDocumentsAction, purgeIdentityAction, reissueLegalosAction, sealLegalosAction, syncSignatureTemplatesAction, testLegalosWhatsappAction } from "./actions";
 import { SIGNATURE_KINDS, SIGNATURE_KIND_LABEL } from "./schemas";
+import { plural } from "@/lib/format/plural";
 
 export type LegalosView = {
   requireIdentity: boolean;
@@ -182,14 +184,14 @@ type SignerDraft = { name: string; channel: "EMAIL" | "WHATSAPP"; email: string;
 const emptySigner = (name = ""): SignerDraft => ({ name, channel: "EMAIL", email: "", phone: "", cpf: "" });
 
 /** Pedido de Assinatura LegalOS: escolhe o PDF (de Documentos ou novo), os signatários e as regras. */
-export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defaultSigner, mailDelivers, whatsapp, setup, canManageWhatsapp = false, identityVault = false, ocr = false, retentionDays = 365 }: { clientId?: string; caseId?: string; clientLabel?: string; caseLabel?: string; defaultSigner?: string; mailDelivers: boolean; whatsapp: boolean; setup?: WhatsappSetup; canManageWhatsapp?: boolean; identityVault?: boolean; ocr?: boolean; retentionDays?: number }) {
+export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defaultSigner, defaultDocument, mailDelivers, whatsapp, setup, canManageWhatsapp = false, identityVault = false, ocr = false, retentionDays = 365 }: { clientId?: string; caseId?: string; clientLabel?: string; caseLabel?: string; defaultSigner?: string; defaultDocument?: { id: string; name: string }; mailDelivers: boolean; whatsapp: boolean; setup?: WhatsappSetup; canManageWhatsapp?: boolean; identityVault?: boolean; ocr?: boolean; retentionDays?: number }) {
   const router = useRouter();
   const [pending, start] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
   const [links, setLinks] = React.useState<LinkOut[]>([]);
   const [notes, setNotes] = React.useState<string[]>([]);
-  const [v, setV] = React.useState({ title: "", kind: "PROCURACAO", sequential: false, requireIdentity: false, shareWithPortal: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
+  const [v, setV] = React.useState({ title: defaultDocument?.name.replace(/\.pdf$/i, "") ?? "", kind: "PROCURACAO", sequential: false, requireIdentity: false, shareWithPortal: false, expiresInDays: "15", remindAfterHours: "72", message: "" });
   const [client, setClient] = React.useState({ id: clientId ?? "", label: clientLabel ?? "" });
   const [kase, setKase] = React.useState({ id: caseId ?? "", label: caseLabel ?? "" });
   const [signers, setSigners] = React.useState<SignerDraft[]>([emptySigner(defaultSigner)]);
@@ -199,12 +201,13 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
   const fileRef = React.useRef<HTMLInputElement>(null);
   const fixed = Boolean(clientId || caseId);
 
+  const defaultDocId = defaultDocument?.id;
   React.useEffect(() => {
     if (!client.id && !kase.id) return;
     let alive = true;
-    void listPdfDocumentsAction(kase.id ? { caseId: kase.id } : { clientId: client.id }).then((r) => { if (alive) { setDocs(r.ok && r.data ? r.data : []); setDocId(""); } });
+    void listPdfDocumentsAction(kase.id ? { caseId: kase.id } : { clientId: client.id }).then((r) => { if (alive) { const list = r.ok && r.data ? r.data : []; setDocs(list); setDocId(list.some((d) => d.id === defaultDocId) ? defaultDocId! : ""); } });
     return () => { alive = false; };
-  }, [client.id, kase.id]);
+  }, [client.id, kase.id, defaultDocId]);
 
   const setSigner = (i: number, patch: Partial<SignerDraft>) => setSigners((all) => all.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const submit = (e: React.FormEvent) => {
@@ -227,7 +230,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
         if (!res.ok) return setError(json.error ?? "Não foi possível criar o pedido.");
         setLinks(json.links ?? []);
         setNotes(json.notes ?? []);
-        setDone(`Pedido criado. ${json.sentTo ? `Link enviado a ${json.sentTo} pessoa(s).` : ""}`.trim());
+        setDone(`Pedido criado. ${json.sentTo ? `Link enviado a ${json.sentTo} ${plural(json.sentTo, "pessoa", "pessoas")}.` : ""}`.trim());
         setV((x) => ({ ...x, title: "" }));
         setSigners([emptySigner()]);
         if (fileRef.current) fileRef.current.value = "";
@@ -237,10 +240,10 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
   };
 
   return (
+    <>
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit} data-testid="legalos-form">
       <div className="sm:col-span-2 space-y-2">
-        {!mailDelivers && !whatsapp ? <Alert tone="warning">O servidor não está configurado para enviar e-mail e o WhatsApp do escritório não está conectado: o código de verificação não chegaria ao signatário. Conecte o WhatsApp (passo a passo abaixo) ou configure o e-mail (SMTP, variável MAIL_DRIVER=smtp: veja docs/assinatura-propria-envio.md) antes de usar.</Alert> : null}
-        {setup ? <WhatsappGuide setup={setup} canManageWhatsapp={canManageWhatsapp} /> : null}
+        {!mailDelivers && !whatsapp ? <Alert tone="warning">Falta ligar o WhatsApp para assinaturas (ou o e-mail): sem isso o código não chega a quem assina. {canManageWhatsapp ? <Link className="underline" href={WA_SETTINGS}>Configurar ›</Link> : "Peça a quem administra o escritório."}</Alert> : null}
         {!mailDelivers && whatsapp ? <Alert tone="info">O envio de e-mail não está ativo neste servidor: use WhatsApp como canal dos signatários.</Alert> : null}
         {error ? <Alert tone="error">{error}</Alert> : null}
         {done ? <Alert tone="success">{done}</Alert> : null}
@@ -269,7 +272,8 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
               <option value="">{(client.id || kase.id) && docs.length ? "Escolha o PDF…" : "Escolha cliente/processo com PDFs guardados"}</option>
               {(client.id || kase.id ? docs : []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </Select>
-          </Field></div>
+          </Field>
+            <p className="mt-1 text-xs text-muted">Só aparecem PDFs. Para um Word gerado de modelo, abra o documento e use “Gerar PDF para assinar”.</p></div>
         ) : <div className="mt-2"><Field label="Arquivo PDF (até 8 MB)" htmlFor="lg-file"><input id="lg-file" ref={fileRef} type="file" accept="application/pdf" className="text-sm" /></Field></div>}
       </fieldset>
       <div className="sm:col-span-2 space-y-2">
@@ -285,7 +289,7 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
                   const on = s.channel === ch;
                   return (
                     <button key={ch} type="button" role="radio" aria-checked={on} disabled={off} data-testid={`legalos-channel-${ch.toLowerCase()}`}
-                      title={off ? "O WhatsApp do escritório não está conectado (veja o passo a passo acima)." : undefined}
+                      title={off ? "O WhatsApp do escritório não está conectado (veja “Configuração do WhatsApp” no fim do formulário)." : undefined}
                       className={`rounded-md border px-3 py-1.5 text-sm ${on ? "border-primary bg-primary text-white" : "border-border bg-card"} ${off ? "cursor-not-allowed opacity-50" : ""}`}
                       onClick={() => setSigner(i, { channel: ch })}>{ch === "EMAIL" ? "E-mail" : "WhatsApp"}</button>
                   );
@@ -305,8 +309,8 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
       <div className="sm:col-span-2 text-sm">
         <label className="flex items-center gap-2"><input type="checkbox" checked={v.requireIdentity} disabled={!identityVault} onChange={(e) => setV({ ...v, requireIdentity: e.target.checked })} data-testid="legalos-require-identity" />Exigir documento com foto e selfie (RG/CNH)</label>
         <p className="ml-6 text-xs text-muted">{identityVault
-          ? `O signatário envia as fotos; o sistema lê o CPF e o nome do documento por OCR e compara com o cadastro, mas a assinatura só conta depois de você conferir as imagens e aprovar. Se o signatário usar a selfie ao vivo, o aparelho dele mede prova de vida e semelhança com o rosto do documento, só como indício; o OCR e a máquina não detectam documento falso. As imagens ficam cifradas e são apagadas em até ${retentionDays} dias após a aprovação.${ocr ? "" : " Atenção: o leitor de texto (OCR) não está instalado neste servidor; toda conferência ficará como “precisa de revisão”."}`
-          : "Indisponível: falta configurar a chave do cofre (CERT_ENCRYPTION_KEY) no servidor."}</p>
+          ? `O signatário envia as fotos; o sistema lê o CPF e o nome do documento por leitura automática e compara com o cadastro, mas a assinatura só conta depois de você conferir as imagens e aprovar. Se o signatário usar a selfie ao vivo, o aparelho dele mede prova de vida e semelhança com o rosto do documento, só como indício; a leitura automática não detecta documento falso. As imagens ficam cifradas e são apagadas em até ${retentionDays} dias após a aprovação.${ocr ? "" : " Atenção: a leitura automática não está disponível; toda conferência ficará como “precisa de revisão”."}`
+          : "A conferência de documento com foto ainda não está liberada. Fale com o suporte."}</p>
       </div>
       <label className="flex items-center gap-2 text-sm" title="Exige cliente no pedido. Ao concluir, o PDF selado vai para o portal do cliente e ele é avisado por e-mail (ou WhatsApp)."><input type="checkbox" data-testid="legalos-share-portal" checked={v.shareWithPortal} onChange={(e) => setV({ ...v, shareWithPortal: e.target.checked })} />Compartilhar o PDF selado com o cliente no portal e avisá-lo ao concluir</label>
       <Field label="Link vale por" htmlFor="lg-exp">
@@ -318,14 +322,22 @@ export function LegalosSendForm({ clientId, caseId, clientLabel, caseLabel, defa
       <div className="sm:col-span-2"><Field label="Mensagem junto ao link (opcional)" htmlFor="lg-msg"><Textarea id="lg-msg" rows={2} value={v.message} onChange={(e) => setV({ ...v, message: e.target.value })} maxLength={500} /></Field></div>
       <div className="sm:col-span-2"><Button type="submit" loading={pending} data-testid="legalos-submit">Enviar para assinatura LegalOS</Button></div>
     </form>
+    {setup ? (
+      <details className="mt-4 rounded-lg border border-border p-3 text-sm" data-testid="wa-setup">
+        <summary className="cursor-pointer text-xs font-medium">Configuração do WhatsApp (avisos e teste de envio)</summary>
+        <div className="mt-2"><WhatsappGuide setup={setup} canManageWhatsapp={canManageWhatsapp} /></div>
+      </details>
+    ) : null}
+    </>
   );
 }
 
-export const LEGALOS_NOTE = "Assinatura eletrônica simples (Lei 14.063/2020): link pessoal + código por e-mail/WhatsApp, com trilha de evidências e PDF selado. Não usa certificado ICP-Brasil.";
+export const LEGALOS_NOTE = "O cliente recebe um link e um código por e-mail ou WhatsApp. Guardamos o registro de quando e como assinou e o PDF final protegido contra alteração. Assinatura eletrônica simples (Lei 14.063/2020), sem certificado ICP-Brasil.";
 
 
 /** Revisão do advogado: resultado do OCR (CPF e nome), imagens sob demanda, aprovar ou reprovar. A decisão é sempre de uma pessoa. */
 function IdentityReviewPanel({ requestId, onLinks }: { requestId: string; onLinks: (l: LinkOut[]) => void }) {
+  const confirm = useConfirm();
   const run = useRun();
   const [data, setData] = React.useState<IdentityReview | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
@@ -353,7 +365,7 @@ function IdentityReviewPanel({ requestId, onLinks }: { requestId: string; onLink
   );
   return (
     <div className="mt-1 rounded border border-border p-2 text-xs" data-testid="legalos-identity-panel">
-      <p className="text-muted">O OCR só compara o CPF e o nome do documento com o cadastro. Ele não confirma que o documento é verdadeiro nem que o rosto da selfie é o do documento: quem decide é você, olhando as imagens.</p>
+      <p className="text-muted">A leitura automática só compara o CPF e o nome do documento com o cadastro. Ela não confirma que o documento é verdadeiro nem que o rosto da selfie é o do documento: quem decide é você, olhando as imagens.</p>
       {err ? <Alert tone="error">{err}</Alert> : null}
       {run.error ? <Alert tone="error">{run.error}</Alert> : null}
       {run.done ? <Alert tone="success">{run.done}</Alert> : null}
@@ -398,13 +410,14 @@ function IdentityReviewPanel({ requestId, onLinks }: { requestId: string; onLink
                       </div>
                     </div>
                   ) : null}
-                  <button type="button" className="mt-1 text-primary-text hover:underline" data-testid="identity-purge" onClick={() => { if (window.confirm("Apagar as imagens agora? Isso não pode ser desfeito. O resultado, a decisão e os hashes continuam registrados.")) run.run(() => purgeIdentityAction(c.id), "Imagens apagadas.", () => void load()); }}>Apagar imagens agora</button>
+                  <button type="button" className="mt-1 text-primary-text hover:underline" data-testid="identity-purge" onClick={async () => { if (await confirm.ask("Apagar as imagens agora?", "Apagar imagens", "Isso não pode ser desfeito. O resultado, a decisão e os hashes continuam registrados.")) run.run(() => purgeIdentityAction(c.id), "Imagens apagadas.", () => void load()); }}>Apagar imagens agora</button>
                 </>
               )}
             </div>
           ))}
         </div>
       ))}
+      {confirm.dialog}
     </div>
   );
 }

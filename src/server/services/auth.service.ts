@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from "@/lib/permissions/check";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "@/lib/security/password";
 import { generateToken, hashToken } from "@/lib/security/tokens";
+import { renderMail } from "@/lib/mail/layout";
 import { sendMailSafe } from "@/lib/mail/mailer";
 import { product } from "@/config/product";
 import { normalizeEmail } from "@/lib/validation/email";
@@ -38,6 +39,14 @@ const publicUserSelect = {
   timezone: true,
 } satisfies Prisma.UserSelect;
 
+function verifyEmailMail(name: string, url: string) {
+  return renderMail({
+    title: `Olá, ${name}`,
+    paragraphs: ["Confirme seu e-mail para concluir o cadastro.", "O link vale por 24 horas.", "Se não foi você, ignore este e-mail."],
+    button: { label: "Confirmar e-mail", url },
+  });
+}
+
 async function issueEmailToken(userId: string, type: "VERIFY_EMAIL" | "PASSWORD_RESET", ttlMs: number) {
   const token = generateToken();
   // invalida tokens anteriores ainda não usados do mesmo tipo
@@ -65,7 +74,7 @@ export async function registerUser(input: { name: string; email: string; passwor
   await sendMailSafe({
     to: user.email,
     subject: `Confirme seu e-mail — ${product.name}`,
-    text: `Confirme seu e-mail: ${appUrl(`/verify-email?token=${token}`)}`,
+    ...verifyEmailMail(user.name, appUrl(`/verify-email?token=${token}`)),
   });
   await audit({ action: "auth.register", userId: user.id, resourceType: "user", resourceId: user.id, meta });
   return user;
@@ -237,7 +246,7 @@ export async function setActiveOrganization(userId: string, sessionId: string, o
 }
 
 export async function requestPasswordReset(email: string, meta: RequestMeta) {
-  const user = await db.user.findUnique({ where: { email: normalizeEmail(email) }, select: { id: true, email: true, disabledAt: true } });
+  const user = await db.user.findUnique({ where: { email: normalizeEmail(email) }, select: { id: true, name: true, email: true, disabledAt: true } });
   // Resposta externa é idêntica existindo ou não a conta (anti-enumeração).
   if (!user || user.disabledAt) {
     await audit({ action: "auth.password_reset_requested", result: "FAILURE", metadata: { reason: "unknown_user" }, meta });
@@ -247,7 +256,11 @@ export async function requestPasswordReset(email: string, meta: RequestMeta) {
   await sendMailSafe({
     to: user.email,
     subject: `Redefinição de senha — ${product.name}`,
-    text: `Redefina sua senha (válido por 1 hora): ${appUrl(`/reset-password?token=${token}`)}`,
+    ...renderMail({
+      title: `Olá, ${user.name}`,
+      paragraphs: ["Recebemos um pedido para redefinir sua senha.", "O link vale por 1 hora e só funciona uma vez.", "Se não foi você, ignore este e-mail: sua senha continua a mesma."],
+      button: { label: "Redefinir senha", url: appUrl(`/reset-password?token=${token}`) },
+    }),
   });
   await audit({ action: "auth.password_reset_requested", userId: user.id, meta });
 }
@@ -260,6 +273,11 @@ async function consumeEmailToken(token: string, type: "VERIFY_EMAIL" | "PASSWORD
   if (res.count !== 1) return null;
   const row = await db.emailToken.findUnique({ where: { tokenHash: hashToken(token) }, select: { userId: true } });
   return row?.userId ?? null;
+}
+
+/** Só confere (não consome) o link de nova senha, para avisar antes de a pessoa digitar. */
+export async function isResetTokenValid(token: string): Promise<boolean> {
+  return (await db.emailToken.count({ where: { tokenHash: hashToken(token), type: "PASSWORD_RESET", usedAt: null, expiresAt: { gt: new Date() } } })) === 1;
 }
 
 export async function resetPassword(token: string, newPassword: string, meta: RequestMeta) {
@@ -282,13 +300,13 @@ export async function verifyEmail(token: string, meta: RequestMeta) {
 }
 
 export async function resendVerification(userId: string) {
-  const user = await db.user.findUnique({ where: { id: userId }, select: { id: true, email: true, emailVerifiedAt: true } });
+  const user = await db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, email: true, emailVerifiedAt: true } });
   if (!user || user.emailVerifiedAt) return;
   const token = await issueEmailToken(user.id, "VERIFY_EMAIL", EMAIL_TOKEN_TTL_MS);
   await sendMailSafe({
     to: user.email,
     subject: `Confirme seu e-mail — ${product.name}`,
-    text: `Confirme seu e-mail: ${appUrl(`/verify-email?token=${token}`)}`,
+    ...verifyEmailMail(user.name, appUrl(`/verify-email?token=${token}`)),
   });
 }
 

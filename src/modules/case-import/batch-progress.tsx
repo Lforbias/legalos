@@ -5,6 +5,7 @@ import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { processBatchStepAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 /** Chama o servidor em passos curtos até acabar. Se a página for fechada, o botão "Continuar" retoma de onde parou. */
 export function BatchProgress({ batchId, pending, autoStart }: { batchId: string; pending: number; autoStart: boolean }) {
@@ -44,7 +45,7 @@ export function BatchProgress({ batchId, pending, autoStart }: { batchId: string
   return (
     <div className="space-y-2">
       {error ? <Alert tone="error">{error}</Alert> : null}
-      <p className="text-sm" role="status" data-testid="batch-status">{running ? `Processando… faltam ${left} item(ns).` : `Faltam ${left} item(ns) a consultar.`}</p>
+      <p className="text-sm" role="status" data-testid="batch-status">{running ? `Processando… faltam ${left} ${plural(left, "item", "itens")}.` : `Faltam ${left} ${plural(left, "item", "itens")} a consultar.`}</p>
       {!running ? <Button size="sm" onClick={() => void run()}>Continuar</Button> : null}
     </div>
   );

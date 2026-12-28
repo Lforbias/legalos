@@ -12,14 +12,14 @@ async function register(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
 async function newCase(page: Page, title: string) {
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(title);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   return page.url();
 }
@@ -48,7 +48,7 @@ test("3.0-F1: campos personalizados, notas fixas, acervo, cadastro de partes e n
 
   // ---- acervo ----
   await page.goto(url1);
-  await page.getByRole("button", { name: "Gerenciar" }).click();
+  await page.getByRole("button", { name: "Ações", exact: true }).click();
   await page.getByRole("button", { name: "Mover para o acervo" }).click();
   await expect(page.getByRole("button", { name: "Devolver à carteira ativa" })).toBeVisible();
   await page.goto("/processos");
@@ -56,7 +56,7 @@ test("3.0-F1: campos personalizados, notas fixas, acervo, cadastro de partes e n
   await page.getByTestId("acervo-link").click();
   await expect(page.getByText(`Caso um ${id}`)).toBeVisible();
   await page.goto(url1);
-  await page.getByRole("button", { name: "Gerenciar" }).click();
+  await page.getByRole("button", { name: "Ações", exact: true }).click();
   await page.getByRole("button", { name: "Devolver à carteira ativa" }).click();
   await expect(page.getByRole("button", { name: "Mover para o acervo" })).toBeVisible();
 
@@ -81,8 +81,8 @@ test("3.0-F1: campos personalizados, notas fixas, acervo, cadastro de partes e n
   await page.getByLabel(new RegExp(`Caso um ${id}`)).check();
   await page.getByLabel(new RegExp(`Caso dois ${id}`)).check();
   await page.getByLabel("Nota", { exact: true }).fill("Aviso para toda a carteira");
-  await page.getByRole("button", { name: "Aplicar em 2 processo(s)" }).click();
-  await expect(page.getByText("Nota aplicada em 2 processo(s).")).toBeVisible();
+  await page.getByRole("button", { name: "Aplicar em 2 processos" }).click();
+  await expect(page.getByText("Nota aplicada em 2 processos.")).toBeVisible();
   await page.goto(`${url2}?aba=notas`);
   await expect(page.getByTestId("case-note")).toContainText("Aviso para toda a carteira");
   await expect(page.getByTestId("case-note")).toContainText("Aplicada em lote");

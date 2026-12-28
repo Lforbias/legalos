@@ -30,12 +30,13 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { Brand } from "@/components/layout/brand";
 import { cn } from "@/lib/utils";
-import { TIMEZONE_OPTIONS } from "@/lib/validation/timezone";
+import { TIMEZONE_OPTIONS, timezoneLabel } from "@/lib/validation/timezone";
 import { ResendVerificationButton } from "@/modules/auth/components";
 import { LEGALOS_PLANS, formatBRL } from "@/config/pricing";
 import { completeWelcomeOrganizationAction, previewWelcomeGiftCodeAction, releaseWelcomeGiftCodeAction, reserveWelcomeGiftCodeAction, saveWelcomeProgressAction } from "./actions";
 import type { GiftCodePreview } from "@/server/services/gift-code.service";
 import { BRAZIL_UFS, type WelcomeOfficeDraft, type WelcomeProfile } from "./schemas";
+import { plural } from "@/lib/format/plural";
 
 type IconType = React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
@@ -215,6 +216,8 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
   }
 
   React.useEffect(() => {
+    // Durante a troca de etapa o salvamento é o do próprio botão: um automático atrasado gravaria a etapa anterior por cima.
+    if (pending) return;
     const sequence = ++saveSequence.current;
     const timer = window.setTimeout(() => {
       setSaveStatus("saving");
@@ -223,7 +226,7 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
       });
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [step, data, office, activationPath, selectedPlanKey]);
+  }, [step, data, office, activationPath, selectedPlanKey, pending]);
 
   // Quem confirma o e-mail em outra aba volta para cá: a página se atualiza sozinha e libera a criação.
   React.useEffect(() => {
@@ -412,7 +415,7 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
                       </Field>
                       <Field label="Fuso horário" htmlFor="welcome-timezone">
                         <Select id="welcome-timezone" value={office.timezone} onChange={(event) => setOffice((current) => ({ ...current, timezone: event.target.value }))}>
-                          {TIMEZONE_OPTIONS.map((timezone) => <option key={timezone} value={timezone}>{timezone}</option>)}
+                          {TIMEZONE_OPTIONS.map((timezone) => <option key={timezone} value={timezone}>{timezoneLabel(timezone)}</option>)}
                         </Select>
                       </Field>
                     </div>
@@ -436,7 +439,7 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
                       </ChoiceTile>
                       <ChoiceTile type="radio" name="activation-path" checked={activationPath === "SUBSCRIPTION"} disabled={!checkoutSandboxReady} onChange={() => setActivationPath("SUBSCRIPTION")}>
                         <span className="flex items-center gap-2 text-sm font-semibold"><CreditCard aria-hidden className="h-4 w-4 text-accent-text" />Escolher assinatura</span>
-                        <span className="mt-1 block text-xs leading-5 text-muted">{checkoutSandboxReady ? "Veja o plano e confirme depois no checkout seguro." : "Checkout em sandbox ainda não está disponível nesta instalação."}</span>
+                        <span className="mt-1 block text-xs leading-5 text-muted">{checkoutSandboxReady ? "Veja o plano e confirme depois no checkout seguro." : "Ainda não dá para assinar pelo site."}</span>
                       </ChoiceTile>
                     </div>
                   )}
@@ -445,7 +448,7 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
                       {LEGALOS_PLANS.map((plan) => (
                         <ChoiceTile key={plan.id} type="radio" name="welcome-plan" checked={selectedPlanKey === plan.id} onChange={() => setSelectedPlanKey(plan.id)}>
                           <span className="flex items-baseline justify-between gap-2 pr-6"><span className="text-sm font-semibold">{plan.name}</span><span className="text-sm font-semibold">{formatBRL(plan.price)}/mês</span></span>
-                          <span className="mt-1 block text-xs text-muted">Até {plan.users} usuários · {plan.processes.toLocaleString("pt-BR")} processos{plan.whatsappNumbers ? ` · ${plan.whatsappNumbers} número(s) de WhatsApp` : ""}</span>
+                          <span className="mt-1 block text-xs text-muted">Até {plan.users} usuários · {plan.processes.toLocaleString("pt-BR")} processos{plan.whatsappNumbers ? ` · ${plan.whatsappNumbers} ${plural(plan.whatsappNumbers, "número", "números")} de WhatsApp` : ""}</span>
                         </ChoiceTile>
                       ))}
                     </div>

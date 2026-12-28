@@ -2,26 +2,32 @@ import { NextResponse, type NextRequest } from "next/server";
 import { uuidSchema } from "@/lib/validation/common";
 import { getObjectStream } from "@/lib/storage/local-storage";
 import { getDocumentForDownload } from "@/server/services/document.service";
-import { errorResponse } from "@/server/http";
+import { errorResponse, fileError } from "@/server/http";
+import { ForbiddenError, NotFoundError } from "@/lib/permissions/check";
 import { getTenant } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 
 /** Download autenticado; prévia inline para PDF/imagens e HTML em sandbox. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  let id = "";
   try {
     const tenant = await getTenant();
-    if (!tenant) return NextResponse.json({ error: "Sessão inválida ou expirada." }, { status: 401 });
+    if (!tenant) return fileError(req, 401, "Sessão inválida ou expirada.");
     const parsed = uuidSchema.safeParse((await params).id);
-    if (!parsed.success) return NextResponse.json({ error: "Documento não encontrado." }, { status: 404 });
+    if (!parsed.success) return fileError(req, 404, "Documento não encontrado.");
+    id = parsed.data;
     const vParam = req.nextUrl.searchParams.get("v");
     const version = vParam && /^[0-9]{1,5}$/.test(vParam) ? Number(vParam) : undefined;
     const doc = await getDocumentForDownload(tenant.ctx, parsed.data, version);
     const inline = req.nextUrl.searchParams.get("inline") === "1";
     const baseMime = doc.mimeType.split(";")[0]!.trim().toLowerCase();
-    if (inline && !["application/pdf", "image/png", "image/jpeg", "text/html", "text/plain", "text/csv"].includes(baseMime)) return NextResponse.json({ error: "Este formato só está disponível para download." }, { status: 415 });
+    if (inline && !["application/pdf", "image/png", "image/jpeg", "text/html", "text/plain", "text/csv"].includes(baseMime)) return fileError(req, 415, "Este formato só está disponível para download.", [{ href: `/api/documents/${id}`, label: "Baixar" }]);
     const stream = await getObjectStream(doc.storageKey).catch(() => null);
-    if (!stream) return NextResponse.json({ error: "Arquivo indisponível no armazenamento." }, { status: 410 });
+    if (!stream) return fileError(req, 410, "Não foi possível abrir este arquivo: ele não está no armazenamento.", [
+      { href: `/api/documents/${id}${req.nextUrl.search}`, label: "Tentar de novo" },
+      { href: `/documentos/${id}`, label: "Enviar o arquivo outra vez" },
+    ]);
     const asciiName = doc.name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");
     return new NextResponse(stream, {
       headers: {
@@ -37,6 +43,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       },
     });
   } catch (err) {
+    if (err instanceof NotFoundError || err instanceof ForbiddenError) return fileError(req, err instanceof NotFoundError ? 404 : 403, err.message);
     return errorResponse(err);
   }
 }

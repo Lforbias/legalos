@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
 import { returnCareAction, transferCareAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 type Item = { id: string; title: string; detail: string; confidential: boolean };
 type Group = { type: "case" | "deadline" | "task" | "event" | "notice"; label: string; items: Item[] };
@@ -42,7 +43,7 @@ export function HandoffForm({
     start(async () => {
       const res = await transferCareAction({ membershipId, kind, returnOn: kind === "VACATION" ? returnOn || null : null, grantConfidential: grant, items: chosen });
       if (!res.ok) return setFeedback({ tone: "error", text: res.message ?? "Falha na operação." });
-      setFeedback({ tone: "success", text: `${res.data!.moved} item(ns) repassado(s). Restam ${res.data!.remaining} com a pessoa.` });
+      setFeedback({ tone: "success", text: `${res.data!.moved} ${plural(res.data!.moved, "item repassado", "itens repassados")}. Restam ${res.data!.remaining} com a pessoa.` });
       setTo({});
       router.refresh();
     });
@@ -51,7 +52,7 @@ export function HandoffForm({
     start(async () => {
       const res = await returnCareAction(id);
       if (!res.ok) return setFeedback({ tone: "error", text: res.message ?? "Falha na operação." });
-      setFeedback({ tone: "success", text: `${res.data!.returned} item(ns) devolvido(s). ${res.data!.kept} ficaram como estão (concluídos ou já repassados).` });
+      setFeedback({ tone: "success", text: `${res.data!.returned} ${plural(res.data!.returned, "item devolvido", "itens devolvidos")}. ${res.data!.kept} ficaram como estão (concluídos ou já repassados).` });
       router.refresh();
     });
 
@@ -112,7 +113,7 @@ export function HandoffForm({
             </label>
           ) : null}
           <Button loading={pending} disabled={!chosen.length || (kind === "VACATION" && !returnOn)} onClick={submit}>
-            Repassar {chosen.length} item(ns)
+            Repassar {chosen.length} {plural(chosen.length, "item", "itens")}
           </Button>
         </>
       )}

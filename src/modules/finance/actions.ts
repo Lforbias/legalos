@@ -6,7 +6,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
 import {
-  cancelEntry, createAccount, createCategory, createCostCenter, createEntry, registerPayment, reversePayment, setAccountActive, setCategoryActive, setCostCenterActive, updateEntry,
+  cancelEntry, createAccount, createCategory, createCostCenter, createEntry, quickSettle, registerPayment, reversePayment, setAccountActive, setCategoryActive, setCostCenterActive, updateAccount, updateCategory, updateCostCenter, updateEntry,
 } from "@/server/services/finance.service";
 import { accountSchema, categorySchema, costCenterSchema, entrySchema, paymentSchema, reasonSchema } from "./schemas";
 
@@ -52,6 +52,15 @@ export async function registerPaymentAction(entryId: string, input: unknown): Pr
   });
 }
 
+export async function quickSettleAction(entryId: string, accountId: string | null): Promise<ActionState<{ paymentId: string; amount: string }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await quickSettle(ctx, parse(uuidSchema, entryId), accountId ? parse(uuidSchema, accountId) : null);
+    touch(entryId);
+    return r;
+  });
+}
+
 export async function reversePaymentAction(paymentId: string, entryId: string, reason: string): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();
@@ -63,6 +72,30 @@ export async function reversePaymentAction(paymentId: string, entryId: string, r
 
 const settings = () => revalidatePath("/financeiro/cadastros");
 
+export async function updateAccountAction(id: string, input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await updateAccount(ctx, parse(uuidSchema, id), parse(accountSchema, input));
+    settings();
+    return undefined;
+  });
+}
+export async function updateCategoryAction(id: string, input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await updateCategory(ctx, parse(uuidSchema, id), parse(categorySchema, input));
+    settings();
+    return undefined;
+  });
+}
+export async function updateCostCenterAction(id: string, input: unknown): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await updateCostCenter(ctx, parse(uuidSchema, id), parse(costCenterSchema, input));
+    settings();
+    return undefined;
+  });
+}
 export async function createAccountAction(input: unknown): Promise<ActionState> {
   return runAction(async () => {
     const { ctx } = await requireTenant();

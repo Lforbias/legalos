@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectionMessage, estimateTaxes, findDuplicates, matchesPattern, patternOf, projectCash, suggestFor } from "@/lib/finance/bpo";
+import { collectionMessage, estimateTaxes, findDuplicates, matchesPattern, openCashEvents, patternOf, projectCash, suggestFor } from "@/lib/finance/bpo";
 import { centsOf, expenseCodeForCategory, naturalBalance, revenueCodeFor } from "@/lib/finance/chart";
 
 describe("padrão do extrato", () => {
@@ -110,5 +110,18 @@ describe("plano de contas", () => {
     expect(centsOf("1234.5")).toBe(123450n);
     expect(centsOf("-10.05")).toBe(-1005n);
     expect(centsOf(null)).toBe(0n);
+  });
+});
+
+describe("caixa projetado: o que entra na conta", () => {
+  it("atrasado a receber fica de fora e é informado; atrasado a pagar sai hoje", () => {
+    const r = openCashEvents([
+      { payable: false, due: "2027-01-01", cents: 711_667n },
+      { payable: false, due: "2027-01-20", cents: 100_000n },
+      { payable: true, due: "2027-01-02", cents: 30_000n },
+    ], "2027-01-10");
+    expect(r).toMatchObject({ toReceive: 100_000n, toPay: 30_000n, overdueLeftOut: 711_667n });
+    expect(projectCash(50_000n, r.events).endBalance).toBe(120_000n);
+    expect(r.events).toContainEqual({ date: "2027-01-10", cents: -30_000n });
   });
 });

@@ -19,6 +19,7 @@ import { listTasks } from "@/server/services/task.service";
 import { listTaskLabels, listTaskTypes, pointsReport } from "@/server/services/task-extras.service";
 import { LabelBadge } from "@/modules/tasks/extras-ui";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
 
 export type TaskSearchParams = { etapa?: string; etiqueta?: string; tipo?: string; q?: string; status?: string; responsavel?: string; atrasadas?: string; visao?: string };
 const BOARD_COLUMNS = ["TODO", "IN_PROGRESS", "WAITING", "DONE"] as const;
@@ -153,7 +154,7 @@ export async function TasksWorkspace({ searchParams, basePath = "/tarefas", embe
         <label className="flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium text-muted">
           <input type="checkbox" name="atrasadas" value="1" defaultChecked={overdue} className="h-4 w-4 accent-primary" /> Só atrasadas
         </label>
-        <button type="submit" className={buttonVariants({ variant: "secondary" })}>Aplicar filtros</button>
+        <button type="submit" className={buttonVariants({ variant: "secondary" })}>Filtrar</button>
       </form>
 
       {points.length ? (
@@ -162,7 +163,7 @@ export async function TasksWorkspace({ searchParams, basePath = "/tarefas", embe
           <ul className="mt-2 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
             {points.map((p) => (
               <li key={p.userId ?? "none"} className="flex items-center justify-between rounded bg-surface-2/60 px-2 py-1">
-                <span>{p.name}</span><span className="text-xs text-muted">{p.points} pt · {p.tasks} tarefa(s)</span>
+                <span>{p.name}</span><span className="text-xs text-muted">{p.points} pt · {p.tasks} {plural(p.tasks, "tarefa", "tarefas")}</span>
               </li>
             ))}
           </ul>

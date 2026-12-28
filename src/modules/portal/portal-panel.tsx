@@ -8,6 +8,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Input } from "@/components/ui/form";
 import { inviteToPortalAction, revealPortalInviteLinkAction, revokePortalAccessAction, revokePortalInvitationAction } from "./actions";
+import { safeAction } from "@/lib/safe-action";
 
 export type PortalAccountRow = { id: string; name: string; email: string };
 export type PortalInviteRow = { id: string; email: string; hasLink: boolean };
@@ -34,7 +35,7 @@ function InviteLink({ invitationId }: { invitationId: string }) {
           onClick={() =>
             start(async () => {
               setMessage(null);
-              const res = await revealPortalInviteLinkAction(invitationId);
+              const res = await safeAction(() => revealPortalInviteLinkAction(invitationId));
               if (res.ok && res.data) setLink(res.data.link);
               else setMessage((!res.ok && res.message) || "Não foi possível mostrar o link.");
             })
@@ -105,7 +106,7 @@ export function PortalPanel({ clientId, accounts, invitations, canManage }: { cl
                 start(async () => {
                   setError(null);
                   setSent(null);
-                  const res = await inviteToPortalAction(clientId, email);
+                  const res = await safeAction(() => inviteToPortalAction(clientId, email));
                   if (!res.ok) {
                     setError(res.fieldErrors?.email?.[0] ?? res.message ?? "Não foi possível enviar o convite.");
                     return;

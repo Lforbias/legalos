@@ -8,6 +8,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/form";
 import type { JurimetryResult } from "@/server/services/jurimetry.service";
 import { courtJurimetryAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
 const TONE: Record<string, string> = { procedente: "bg-success", parcial: "bg-info", improcedente: "bg-danger", extinto: "bg-muted", acordo: "bg-warning" };
 const br = (ymd: string | null) => (ymd ? ymd.split("-").reverse().join("/") : "—");
@@ -39,7 +40,7 @@ export function JurimetryCard({ caseId, defaultTheme, unit }: { caseId: string; 
           <div className="space-y-3">
             {total ? (
               <>
-                {r.favorableRate !== null ? <p><span className="text-2xl font-semibold">{Math.round(r.favorableRate * 100)}%</span> <span className="text-muted">favorável ao lado do nosso cliente ({total} sentenças)</span></p> : <p className="text-muted">{total} sentença(s) encontrada(s): poucas para tirar percentual.</p>}
+                {r.favorableRate !== null ? <p><span className="text-2xl font-semibold">{Math.round(r.favorableRate * 100)}%</span> <span className="text-muted">favorável ao lado do nosso cliente ({total} sentenças)</span></p> : <p className="text-muted">{total} {plural(total, "sentença encontrada", "sentenças encontradas")}: poucas para tirar percentual.</p>}
                 <div className="flex h-2 overflow-hidden rounded-full bg-surface-2" aria-hidden>{r.counts.map((c) => <div key={c.outcome} className={TONE[c.outcome]} style={{ width: `${(c.n / total) * 100}%` }} />)}</div>
                 <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">{r.counts.map((c) => <li key={c.outcome} className="flex items-center gap-1"><span className={`inline-block h-2 w-2 rounded-full ${TONE[c.outcome]}`} />{c.label}: {c.n}</li>)}</ul>
                 <details>

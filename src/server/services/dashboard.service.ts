@@ -127,11 +127,13 @@ export async function getDashboard(ctx: TenantContext, days = 14): Promise<Dashb
   };
 }
 
-export async function listAuditLogs(ctx: TenantContext, opts: { page: number; pageSize: number; action?: string }) {
+export async function listAuditLogs(ctx: TenantContext, opts: { page: number; pageSize: number; action?: string; prefixes?: readonly string[]; userId?: string }) {
   assertCan(ctx, "audit:read");
   const where = {
     organizationId: ctx.organizationId,
     ...(opts.action ? { action: { startsWith: opts.action } } : {}),
+    ...(opts.prefixes?.length ? { OR: opts.prefixes.map((p) => ({ action: { startsWith: p } })) } : {}),
+    ...(opts.userId ? { userId: opts.userId } : {}),
   };
   const [total, rows] = await Promise.all([
     db.auditLog.count({ where }),

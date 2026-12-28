@@ -38,7 +38,7 @@ async function setup(browser: Browser, baseURL: string) {
   await guest.getByLabel("Nome completo").fill("Bia Vídeo");
   await guest.getByLabel("Senha", { exact: true }).fill(password);
   await guest.getByRole("button", { name: "Criar conta" }).click();
-  await expect(guest).toHaveURL(/\/dashboard(?:\?|$)/);
+  await expect(guest).toHaveURL(/\/escritorio\?visao=escritorio/);
   await host.goto("/cowork/reunioes/nova");
   await host.getByTestId("meeting-title").fill(`Chamada ${id}`);
   await host.getByTestId("cowork-person-option").filter({ hasText: "Bia Vídeo" }).click();

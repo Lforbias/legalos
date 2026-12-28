@@ -13,7 +13,7 @@ async function signUpWithOffice(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
@@ -22,7 +22,7 @@ test("modelos, geração de .docx e versões com peticionamento retirado", async
 
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso ${id}`);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso ${id}` })).toBeVisible();
 
   // ---- modelo ----
@@ -106,7 +106,7 @@ test("autotextos no modelo e documentos do processo", async ({ page }) => {
   const id = await signUpWithOffice(page, "at");
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso ${id}`);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso ${id}` })).toBeVisible();
 
   // ---- autotexto ----
@@ -126,8 +126,10 @@ test("autotextos no modelo e documentos do processo", async ({ page }) => {
   await page.getByLabel("Texto do modelo").fill("# PEÇA\n\n{{autotexto.nao-existe}}");
   await page.getByRole("button", { name: "Criar modelo" }).click();
   await expect(page.getByText(/Campos desconhecidos: \{\{autotexto\.nao-existe\}\}/)).toBeVisible();
-  await page.getByRole("button", { name: "autotexto.fecho-e2e" }).click();
+  await page.getByRole("button", { name: `Fecho ${id}`, exact: true }).click();
   await expect(page.getByLabel("Texto do modelo")).toHaveValue(/\{\{autotexto\.fecho-e2e\}\}/);
+  // o botão devolve o cursor ao texto no quadro seguinte; digitar antes disso concatena em vez de substituir
+  await expect(page.getByLabel("Texto do modelo")).toBeFocused();
   await page.getByLabel("Texto do modelo").fill("# PEÇA\n\nProcesso {{processo.titulo}}.\n\n{{autotexto.fecho-e2e}}");
   await page.getByRole("button", { name: "Criar modelo" }).click();
   await expect(page.getByRole("link", { name: `Peça ${id}` })).toBeVisible();

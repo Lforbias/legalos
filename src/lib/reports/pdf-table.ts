@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 
 /** Tabela simples em PDF (A4 deitado), com quebra de linha e cabeçalho repetido em cada página. */
-export async function toPdfTable(title: string, headers: string[], rows: (string | number | null | undefined)[][], widths: number[]): Promise<Uint8Array> {
+export async function toPdfTable(title: string, headers: string[], rows: (string | number | null | undefined)[][], widths: number[], subtitle?: string): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -38,6 +38,7 @@ export async function toPdfTable(title: string, headers: string[], rows: (string
   };
   page.drawText(clean(title), { x: margin, y: y - 12, size: 13, font: bold });
   y -= 24;
+  if (subtitle) for (const l of wrap(clean(subtitle), W - margin * 2)) { page.drawText(l, { x: margin, y: y - size, size, font }); y -= line + 2; }
   draw(headers.map(clean), bold);
   for (const r of rows) {
     const cells = headers.map((_, i) => clean(r[i]));
@@ -45,5 +46,10 @@ export async function toPdfTable(title: string, headers: string[], rows: (string
     if (y - need < margin) { page = doc.addPage([W, H]); y = H - margin; draw(headers.map(clean), bold); }
     draw(cells);
   }
+  const pages = doc.getPages();
+  pages.forEach((p, i) => {
+    const n = `Página ${i + 1} de ${pages.length}`;
+    p.drawText(n, { x: W - margin - font.widthOfTextAtSize(n, size), y: 14, size, font });
+  });
   return doc.save();
 }

@@ -137,10 +137,9 @@ export function PlatformCard() {
     <h3>Do conteúdo à rotina do escritório.</h3>
     <p className="aud-muted">O espaço público complementa o LegalOS. Os dados e as operações do seu escritório ficam no ambiente autenticado.</p>
     <dl className="aud-platform">
-      <div><dt>Func</dt><dd>Clientes, processos, tarefas, agenda e financeiro.</dd></div>
-      <div><dt>Box</dt><dd>Intimações e acompanhamento, conforme as integrações configuradas.</dd></div>
-      <div><dt>Chat</dt><dd>Atendimento e conversas vinculadas aos clientes.</dd></div>
-      <div><dt>Desktop</dt><dd>Pastas de clientes com seus processos e informações relacionadas.</dd></div>
+      <div><dt>Jurídico</dt><dd>Clientes, processos, tarefas, agenda e financeiro.</dd></div>
+      <div><dt>WhatsApp</dt><dd>Atendimento e conversas vinculadas aos clientes.</dd></div>
+      <div><dt>Pastas dos clientes</dt><dd>Pastas de clientes com seus processos e informações relacionadas.</dd></div>
       <div><dt>RUTE</dt><dd>Consultas e ações assistidas, respeitando as permissões da equipe.</dd></div>
     </dl>
     <Link className="aud-listlink" href="/produto/recursos">Explorar os recursos →</Link>

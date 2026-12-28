@@ -12,7 +12,7 @@ async function signUpWithOffice(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
@@ -23,7 +23,7 @@ test("lead do CRM vira caso pré-processual, muda de etapa e vira processo judic
 
   await page.goto("/crm/novo");
   await page.getByLabel("Nome", { exact: true }).fill(leadName);
-  await page.getByRole("button", { name: "Cadastrar lead" }).click();
+  await page.getByRole("button", { name: "Salvar oportunidade" }).click();
   await expect(page.getByRole("heading", { name: leadName })).toBeVisible();
 
   // converter já abrindo o caso pré-processual

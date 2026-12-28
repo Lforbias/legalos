@@ -1,3 +1,4 @@
+import { AI_UNAVAILABLE } from "@/lib/ai/unavailable";
 import { randomInt, randomUUID } from "node:crypto";
 import { db } from "@/lib/db/client";
 import { maskSensitive } from "@/lib/ai/mask";
@@ -275,7 +276,7 @@ export async function processAgentMessage(id: string, now = new Date()): Promise
       return void (await finish("DONE"));
     }
     const provider = toolChatOverride() ?? (await officeToolProvider(m.organizationId));
-    if (!provider) { await send("O escritório ainda não configurou a IA do assistente. Peça a quem administra (RUTE → Situação)."); return void (await finish("FAILED", "sem provedor")); }
+    if (!provider) { await send(AI_UNAVAILABLE); return void (await finish("FAILED", "sem provedor")); }
     const answer = await runAgent(ctx, provider, m.kind === "audio" ? `[áudio transcrito] ${text}` : text, now);
     await send(m.kind === "audio" ? `🎤 _"${text.slice(0, 300)}${text.length > 300 ? "…" : ""}"_\n\n${answer}` : answer);
     await finish("DONE");

@@ -10,6 +10,7 @@ import { can } from "@/server/context";
 import { handoffOverview } from "@/server/services/handoff.service";
 import { requireTenant } from "@/server/session";
 import { uuidSchema } from "@/lib/validation/common";
+import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Passagem de carteira" };
 
@@ -45,7 +46,7 @@ export default async function HandoffPage({ params }: { params: Promise<{ member
         ]}
         history={data.history.map((h) => ({
           id: h.id,
-          text: `${formatDate(h.createdAt, organization.timezone)} · ${h.kind === "VACATION" ? "Férias" : "Saída"} · ${h.count} item(ns) para ${h.to.join(", ")} · por ${h.by}`,
+          text: `${formatDate(h.createdAt, organization.timezone)} · ${h.kind === "VACATION" ? "Férias" : "Saída"} · ${h.count} ${plural(h.count, "item", "itens")} para ${h.to.join(", ")} · por ${h.by}`,
           status: h.kind !== "VACATION" ? null : h.returnedAt ? `Devolvida em ${formatDate(h.returnedAt, organization.timezone)}` : `${h.overdue ? "Volta prevista era" : "Volta em"} ${formatYmd(h.returnOn!)}`,
           canReturn: h.kind === "VACATION" && !h.returnedAt,
         }))}

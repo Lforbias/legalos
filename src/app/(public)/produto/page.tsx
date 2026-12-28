@@ -16,7 +16,9 @@ const NOTES = [
   { when: "16:45 · Cowork", text: "Reunião da equipe às 17h, na sala do processo." },
 ];
 
-export default function LaunchLanding() {
+export default async function LaunchLanding({ searchParams }: { searchParams: Promise<{ estande?: string }> }) {
+  // a chamada do estande aparece só para quem chega pelo QR do evento (/produto?estande=1)
+  const fromStand = Boolean((await searchParams).estande);
   const now = new Date().getTime();
   const launched = launchCountdown(new Date(now), LAUNCH_AT).done;
   const signUp = canSignUp();
@@ -26,7 +28,7 @@ export default function LaunchLanding() {
     <div className={s.page}>
       <a href="#interesse" className={s.srOnly}>Ir para o formulário de interesse</a>
       <p className={`${s.bar} ${s.mono}`}>
-        {launched ? <strong>O LegalOS chegou</strong> : <><strong>Lançamento em {LAUNCH_LABEL}</strong> · Conheça o LegalOS no nosso estande</>}
+        {launched ? <strong>O LegalOS chegou</strong> : <><strong>Lançamento em {LAUNCH_LABEL}</strong> · {fromStand ? "Conheça o LegalOS no nosso estande" : <a href="#interesse" style={{ color: "inherit", textDecoration: "underline" }}>Peça uma demonstração</a>}</>}
       </p>
 
       <header className={s.hero}>
@@ -95,10 +97,11 @@ export default function LaunchLanding() {
                 );
               })}
             </ul>
+            <p style={{ marginTop: 28 }}><Link className={`${s.btn} ${s.btnLine}`} href="/produto/recursos">Ver todos os recursos</Link></p>
           </div>
         </section>
 
-        <section className={`${s.section} ${s.dark}`} aria-labelledby="rute-titulo" data-testid="home-rute">
+        <section id="rute" className={`${s.section} ${s.dark}`} aria-labelledby="rute-titulo" data-testid="home-rute">
           <div className={s.wrap}>
             <p className={`${s.kicker} ${s.mono}`}>03 / Inteligência</p>
             <h2 id="rute-titulo" className={s.h2}>A RUTE propõe.<br /><em>Uma pessoa decide.</em></h2>
@@ -127,8 +130,14 @@ export default function LaunchLanding() {
         <nav aria-label="Rodapé">
           <Link href="/login">Entrar</Link>
           {signUp ? <Link href="/register">Criar conta</Link> : null}
+          <Link href="/produto/recursos">Recursos</Link>
+          <Link href="/blog">Blog</Link>
+          <Link href="/ferramentas">Ferramentas</Link>
+          <Link href="/produto/sobre">Sobre</Link>
           <Link href="/produto/seguranca">Segurança</Link>
           <Link href="/produto/contato">Contato</Link>
+          <Link href="/transparencia/privacidade">Privacidade</Link>
+          <Link href="/transparencia/termos">Termos</Link>
         </nav>
         <span>© {new Date().getFullYear()} LegalOS</span>
       </footer>

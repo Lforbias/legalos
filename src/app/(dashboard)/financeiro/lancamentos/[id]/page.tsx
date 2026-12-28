@@ -1,9 +1,9 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Pencil } from "lucide-react";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
+import { RecordBackLink } from "@/components/layout/record-back-link";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants as bv } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { NotFoundError } from "@/lib/permissions/check";
 import { uuidSchema } from "@/lib/validation/common";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { BoletoForm } from "@/modules/finance/invoice-ui";
-import { PaymentForm } from "@/modules/finance/payment-form";
+import { PaymentSection } from "@/modules/finance/payment-form";
 import { CancelEntryButton, ReversePaymentButton } from "@/modules/finance/reason-action";
 import { ENTRY_KIND_LABEL, ENTRY_STATUS_LABEL, ENTRY_TYPE_LABEL } from "@/modules/finance/schemas";
 import { can } from "@/server/context";
@@ -29,9 +29,13 @@ import { isBolecodeEnabled } from "@/server/services/fee-bolecode-itau.service";
 import { PixItauCard } from "@/modules/finance/pix-itau-ui";
 import { db } from "@/lib/db/client";
 import { requireTenant } from "@/server/session";
+import { waLink } from "@/lib/whatsapp/wa-link";
 import { TitleAccount } from "@/modules/finance/title-account";
+import { recordMetadata } from "@/server/record-metadata";
 
-export const metadata: Metadata = { title: "Lançamento" };
+export function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  return recordMetadata("Lançamento", params, async (ctx, id) => (await getEntry(ctx, id)).entry.description);
+}
 
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -72,20 +76,35 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
   const feeCfg = entry.kind === "RECEIVABLE" ? await db.feeAsaasConfig.findUnique({ where: { organizationId: ctx.organizationId }, select: { enabled: true } }) : null;
   const charges = entry.kind === "RECEIVABLE" ? await listFeeCharges(ctx, entry.id) : [];
   const [pixItauOn, pixCharges, boletoItauOn] = entry.kind === "RECEIVABLE" ? await Promise.all([isItauPixEnabled(ctx.organizationId), listPixCharges(ctx, entry.id), isBolecodeEnabled(ctx.organizationId)]) : [false, [], false];
+  // título a receber vencido: cobrar e dar baixa ficam no topo, sem rolar a página
+  const topActions = overdue && entry.kind === "RECEIVABLE" && canWrite;
+  const billNow = showBilling && billAv ? { entryId: entry.id, available: canBill && billAv.ok, reason: !canBill ? "Você não tem permissão para enviar mensagens pelo WhatsApp." : billAv.reason, history: billHist.map((h) => ({ ...h, createdAt: h.createdAt.toISOString() })) } : null;
   const sign = entry.kind === "RECEIVABLE" ? "Recebido" : "Pago";
+  const payerPhone = entry.kind === "RECEIVABLE" && client && livePayments.length && can(ctx, "clients:read") ? (await db.client.findFirst({ where: { id: client.id, organizationId: ctx.organizationId }, select: { phone: true } }))?.phone : null;
   return (
     <div className="mx-auto max-w-4xl">
+      <RecordBackLink href="/financeiro/lancamentos">Lançamentos</RecordBackLink>
       <PageHeader
         title={entry.description}
         description={`${ENTRY_KIND_LABEL[entry.kind]} · ${ENTRY_TYPE_LABEL[entry.type]}${entry.installmentTotal && entry.installmentTotal > 1 ? ` · parcela ${entry.installmentNo}/${entry.installmentTotal}` : ""}`}
         actions={canWrite && entry.status !== "CANCELED" ? <Link href={`/financeiro/lancamentos/${entry.id}/editar`} className={bv({ variant: "secondary" })}><Pencil className="h-4 w-4" aria-hidden /> Editar</Link> : undefined}
       />
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
-        <Link href="/financeiro/lancamentos" className="text-primary-text hover:underline">← Lançamentos</Link>
         <Badge tone={entry.status === "PAID" ? "success" : entry.status === "CANCELED" ? "neutral" : overdue ? "danger" : entry.status === "PARTIAL" ? "warning" : "info"} data-testid="entry-status">
           {overdue ? "Vencido" : ENTRY_STATUS_LABEL[entry.status]}
         </Badge>
       </div>
+      {topActions ? (
+        <Card className="mb-4" data-testid="overdue-actions">
+          <CardBody>
+            {billNow ? (
+              <BillNowButton {...billNow} extra={<a href="#registrar-baixa" className={bv({ variant: "secondary" })}>Registrar recebimento</a>} />
+            ) : (
+              <a href="#registrar-baixa" className={bv({})}>Registrar recebimento</a>
+            )}
+          </CardBody>
+        </Card>
+      ) : null}
       {entry.status === "CANCELED" ? (
         <Alert tone="warning" className="mb-4">
           Cancelado em {entry.canceledAt ? formatDateTime(entry.canceledAt, ctx.timezone) : "—"}{entry.canceledById ? ` por ${names.get(entry.canceledById) ?? "—"}` : ""}. Motivo: {entry.canceledReason}
@@ -116,13 +135,8 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
 
       {entry.kind === "RECEIVABLE" ? <TitleAccount ctx={ctx} entryId={entry.id} canWrite={canWrite} /> : null}
 
-      {open && canWrite ? (
-        <Card className="mt-4">
-          <CardHeader title={entry.kind === "RECEIVABLE" ? "Registrar recebimento" : "Registrar pagamento"} description="A baixa pode ser parcial. O valor não pode passar do saldo em aberto." />
-          <CardBody>
-            <PaymentForm entryId={entry.id} accounts={accounts.map((a) => ({ id: a.id, name: a.name }))} defaultAccountId={entry.accountId ?? ""} remaining={remaining} today={today} />
-          </CardBody>
-        </Card>
+      {canWrite ? (
+        <PaymentSection open={open} receivable={entry.kind === "RECEIVABLE"} entryId={entry.id} accounts={accounts.map((a) => ({ id: a.id, name: a.name }))} defaultAccountId={entry.accountId ?? ""} remaining={remaining} today={today} />
       ) : null}
 
       {entry.kind === "RECEIVABLE" && (((pixItauOn || boletoItauOn) && open) || pixCharges.length > 0) ? (
@@ -148,16 +162,11 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
         </Card>
       ) : null}
 
-      {showBilling && billAv ? (
+      {billNow && !topActions ? (
         <Card className="mt-4">
-          <CardHeader title="Cobrança pelo WhatsApp" description="Envia agora o lembrete ao cliente pelo número conectado do Chat. Os envios automáticos também aparecem aqui." />
+          <CardHeader title="Cobrança pelo WhatsApp" description="Envia agora o lembrete ao cliente pelo número conectado do WhatsApp. Os envios automáticos também aparecem aqui." />
           <CardBody>
-            <BillNowButton
-              entryId={entry.id}
-              available={canBill && billAv.ok}
-              reason={!canBill ? "Você não tem permissão para enviar mensagens pelo WhatsApp." : billAv.reason}
-              history={billHist.map((h) => ({ ...h, createdAt: h.createdAt.toISOString() }))}
-            />
+            <BillNowButton {...billNow} />
           </CardBody>
         </Card>
       ) : null}
@@ -181,6 +190,15 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
                   </p>
                 ) : null}
               </div>
+              {!p.reversedAt && entry.kind === "RECEIVABLE" && (client || entry.counterparty) ? (
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <a className={bv({ size: "sm", variant: "secondary" })} href={`/api/financeiro/recibo?lancamento=${entry.id}&baixa=${p.id}`}>Recibo (PDF)</a>
+                  {(() => {
+                    const href = waLink(payerPhone, `Olá, ${client?.name ?? entry.counterparty}. Recebemos ${formatMoneyBR(p.amount.toString())} em ${formatYmd(p.paidOn.toISOString().slice(0, 10))}, referente a ${entry.description}. Obrigado!`);
+                    return href ? <a className={bv({ size: "sm", variant: "ghost" })} href={href} target="_blank" rel="noreferrer">Enviar por WhatsApp</a> : null;
+                  })()}
+                </div>
+              ) : null}
               {!p.reversedAt && canManage ? (
                 <ReversePaymentButton paymentId={p.id} entryId={entry.id} />
               ) : null}

@@ -1,3 +1,4 @@
+import { AI_UNAVAILABLE } from "@/lib/ai/unavailable";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
@@ -28,7 +29,7 @@ export default async function RutePage() {
 
   const settings = await getRuteSettings(ctx);
   const [open, decided, runs, hasModel] = await Promise.all([listProposals(ctx, { status: "PENDING" }), listProposals(ctx, { status: "DECIDED" }), listRuns(ctx), planAvailable(ctx.organizationId)]);
-  const agentReason = !settings.assistantEnabled ? "O agente interno está desligado neste escritório (interruptor do assistente da RUTE)." : !hasModel ? "O escritório não tem chave de IA configurada para o agente interno." : null;
+  const agentReason = !settings.assistantEnabled ? "O assistente está desligado." : !hasModel ? AI_UNAVAILABLE : null;
   const tz = ctx.timezone;
   const map = (p: (typeof open)[number]) => ({
     id: p.id, kindLabel: p.kindLabel, risk: p.risk, title: p.title, payload: p.payload, via: p.via, connection: p.connection,
@@ -43,7 +44,7 @@ export default async function RutePage() {
       {!settings.proposalsEnabled ? <Alert tone="info">As propostas estão desligadas neste escritório. A IA não consegue criar novas propostas até alguém ligá-las.</Alert> : null}
       <Card>
         <CardHeader title="Pedir ao agente" description="O agente monta um plano, consulta o que precisa e transforma cada escrita em proposta. Depois que você aprova, ele continua sozinho." />
-        <div className="px-4 pb-4"><AgentGoalForm available={!agentReason} reason={agentReason} /></div>
+        <div className="px-4 pb-4"><AgentGoalForm available={!agentReason} reason={agentReason} off={!settings.assistantEnabled} canEnable={can(ctx, "integrations:manage")} /></div>
       </Card>
       <Card>
         <CardHeader title="Execuções" description="As suas 15 execuções mais recentes, do LegalOS e de IAs externas pelo MCP." />

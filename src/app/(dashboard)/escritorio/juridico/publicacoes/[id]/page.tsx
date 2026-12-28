@@ -21,6 +21,8 @@ import { listCases } from "@/server/services/case.service";
 import { centralCaseCard, getCentralNotice } from "@/server/services/central-judicial.service";
 import { listActiveMembers } from "@/server/services/members";
 import { requireTenant } from "@/server/session";
+import { plural } from "@/lib/format/plural";
+import type { Metadata } from "next";
 
 const br = (ymd: string | null) => (ymd ? `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}` : "—");
 const STATUS: Record<string, { label: string; tone: "warning" | "success" | "neutral" }> = { NEW: { label: "Não tratada", tone: "warning" }, DISTRIBUTED: { label: "Não tratada", tone: "warning" }, PROCESSED: { label: "Tratada", tone: "success" }, DISCARDED: { label: "Descartada", tone: "neutral" } };
@@ -33,6 +35,8 @@ function highlight(text: string, terms: string[]) {
   const re = new RegExp(`(${clean.map(escapeRe).join("|")})`, "gi");
   return text.split(re).filter(Boolean).map((part) => ({ text: part, mark: clean.some((t) => t.toLowerCase() === part.toLowerCase()) }));
 }
+
+export const metadata: Metadata = { title: "Publicação" };
 
 export default async function PublicacaoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -105,7 +109,7 @@ export default async function PublicacaoPage({ params }: { params: Promise<{ id:
           ) : null}
 
           <Card>
-            <CardHeader title="Tratamentos" description={treatmentCount ? `${treatmentCount} registrado(s) a partir desta publicação` : "Crie a partir daqui o prazo, a audiência, a tarefa ou o registro no histórico do processo."} />
+            <CardHeader title="Tratamentos" description={treatmentCount ? `${treatmentCount} ${plural(treatmentCount, "registrado", "registrados")} a partir desta publicação` : "Crie a partir daqui o prazo, a audiência, a tarefa ou o registro no histórico do processo."} />
             <CardBody className="space-y-4">
               {treatmentCount ? (
                 <ul className="divide-y divide-border rounded-lg border border-border text-sm">

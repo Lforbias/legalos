@@ -12,23 +12,22 @@ test("IA sem chave configurada: avisa com clareza, não simula resposta e está 
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ia ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso IA ${id}`);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso IA ${id}` })).toBeVisible();
-  await page.getByRole("button", { name: "Mais ações do processo" }).click();
-  await page.getByRole("menuitem", { name: "Perguntar à IA sobre este processo" }).click();
-  await expect(page.getByRole("heading", { name: "Assistente de IA" })).toBeVisible();
-  await expect(page.getByText(/Configure o provedor e a chave/)).toBeVisible();
+  await page.getByRole("button", { name: "Ações", exact: true }).click();
+  await page.getByRole("link", { name: "Perguntar à IA", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Inteligência artificial" })).toBeVisible();
+  await expect(page.getByText(/A IA ainda não está disponível neste escritório/).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Perguntar" })).toHaveCount(0);
   await expect(page.getByTestId("ai-usage")).toContainText("0 de 500.000 tokens");
   await expect(page.getByText(/não ficam gravadas|não fica gravada|A pergunta e a resposta não ficam gravadas/)).toBeVisible();
 
   const nav = page.getByRole("navigation", { name: "Navegação Evolution" });
-  const tools = nav.getByRole("button", { name: "Jurídico", exact: true });
-  if (await tools.getAttribute("aria-expanded") !== "true") await tools.click();
-  await nav.getByRole("link", { name: /Inteligência artificial/ }).click();
-  await expect(page.getByRole("heading", { name: "Assistente de IA" })).toBeVisible();
+  await nav.getByRole("link", { name: "Assistente", exact: true }).click();
+  await page.getByRole("link", { name: "Perguntar sobre um processo" }).click();
+  await expect(page.getByRole("heading", { name: "Inteligência artificial" })).toBeVisible();
 });

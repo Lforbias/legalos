@@ -15,6 +15,7 @@ import { bulkNoticeAction } from "./bulk-actions";
 import { NoticeStateChips } from "@/modules/box/notice-states";
 import { originLabel } from "@/lib/judicial/notice-state";
 import type { listNotices } from "@/server/services/notice.service";
+import { plural } from "@/lib/format/plural";
 
 type Row = Awaited<ReturnType<typeof listNotices>>["items"][number];
 const TONE = { NEW: "warning", DISTRIBUTED: "info", PROCESSED: "success", DISCARDED: "neutral" } as const;
@@ -43,7 +44,7 @@ export function NoticeTable({ rows, members, teams, canWrite, v2 = false }: { ro
   return <div className="space-y-3" data-live-hold={selected.size > 0 || review ? "true" : undefined}>
     {message ? <Alert tone={error ? "error" : "success"}>{message}</Alert> : null}
     {canWrite ? <Card className="space-y-3 p-4">
-      <p className="text-sm">{selected.size} selecionada(s). A seleção vale apenas para esta página, no máximo 100 por lote.</p>
+      <p className="text-sm">{selected.size} {plural(selected.size, "selecionada", "selecionadas")}. A seleção vale apenas para esta página, no máximo 100 por lote.</p>
       <fieldset disabled={pending || review} className="flex flex-wrap items-end gap-3">
         <label className="text-sm">Ação em lote<Select value={action} onChange={e => { setAction(e.target.value as keyof typeof ACTIONS); setTarget(""); }}>{Object.entries(ACTIONS).map(([v, label]) => <option key={v} value={v}>{label}</option>)}</Select></label>
         {action === "ASSIGN_USER" || action === "ASSIGN_TEAM" ? <label className="text-sm">Destino<Select value={target} onChange={e => setTarget(e.target.value)}><option value="">Selecione…</option>{(action === "ASSIGN_USER" ? members : teams).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></label> : null}
@@ -52,7 +53,7 @@ export function NoticeTable({ rows, members, teams, canWrite, v2 = false }: { ro
         <button className={buttonVariants({ variant: "secondary" })} disabled={!chosen.length} onClick={check}>Revisar lote</button>
       </fieldset>
       {review ? <section aria-label="Revisão do lote" className="space-y-2 border-t border-border pt-3">
-        <p className="font-medium">{ACTIONS[action]} — {chosen.length} intimação(ões)</p>
+        <p className="font-medium">{ACTIONS[action]} — {chosen.length} {plural(chosen.length, "intimação", "intimações")}</p>
         {target ? <p className="text-sm">Destino: {(action === "ASSIGN_USER" ? members : teams).find(m => m.id === target)?.name}</p> : null}
         {action === "ADD_TAGS" ? <p className="text-sm">Adicionar: {tags}</p> : null}
         {action === "SNOOZE" ? <p className="text-sm">Até: {formatYmd(until)}</p> : null}
@@ -60,7 +61,7 @@ export function NoticeTable({ rows, members, teams, canWrite, v2 = false }: { ro
         <p className="text-xs text-muted">Todas as selecionadas serão alteradas juntas. Se alguma mudou ou não puder receber a ação, o lote inteiro será recusado.</p>
         <div className="flex gap-2"><button disabled={pending} className={buttonVariants({})} onClick={() => startTransition(async () => {
           const result = await bulkNoticeAction(payload);
-          setError(!result.ok); setMessage(result.ok ? `${result.data?.count ?? 0} intimação(ões) atualizada(s).` : result.message ?? "Não foi possível aplicar o lote.");
+          setError(!result.ok); setMessage(result.ok ? `${result.data?.count ?? 0} ${plural(result.data?.count ?? 0, "intimação atualizada", "intimações atualizadas")}.` : result.message ?? "Não foi possível aplicar o lote.");
           setReview(false);
           if (result.ok) { setSelected(new Set()); router.refresh(); }
         })}>{pending ? "Aplicando…" : "Confirmar ação em lote"}</button><button disabled={pending} className={buttonVariants({ variant: "secondary" })} onClick={() => setReview(false)}>Voltar à seleção</button></div>

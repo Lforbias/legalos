@@ -22,5 +22,7 @@ test("visão geral orienta a gestão do escritório e funciona no celular", asyn
   await page.screenshot({ path: "/tmp/legalos-gestao-mobile.png", fullPage: true });
   await page.getByRole("link", { name: /A receber em aberto/ }).click();
   await expect(page).toHaveURL(/tipo=receber&status=aberto/);
+  // no celular os filtros ficam atrás do botão, que avisa quantos estão ligados
+  await page.getByRole("button", { name: "Filtros (2)", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Tipo", exact: true })).toHaveValue("receber");
 });

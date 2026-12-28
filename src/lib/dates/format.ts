@@ -16,3 +16,12 @@ export function relativeTime(date: Date | string, now = new Date(), locale = "pt
   if (abs < 86400) return rtf.format(Math.round(diffSec / 3600), "hour");
   return rtf.format(Math.round(diffSec / 86400), "day");
 }
+
+/** "hoje 14:05", "ontem 09:10" ou data e hora curtas, sempre no fuso informado. */
+export function formatDayTime(date: Date | string, timeZone = "America/Sao_Paulo", now = new Date()): string {
+  const day = formatDate(date, timeZone);
+  const time = new Intl.DateTimeFormat("pt-BR", { timeStyle: "short", timeZone }).format(new Date(date));
+  if (day === formatDate(now, timeZone)) return `hoje ${time}`;
+  if (day === formatDate(new Date(now.getTime() - 86_400_000), timeZone)) return `ontem ${time}`;
+  return formatDateTime(date, timeZone);
+}

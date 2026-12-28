@@ -1,10 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { calculateDeadline } from "@/lib/deadlines/calculator";
-import { dateToYmd, todayYmd } from "@/lib/dates/ymd";
+import { dateToYmd, formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { calcSchema, deadlineSchema, toDeadlineData, type CalcInput, type DeadlineInput } from "@/modules/deadlines/schemas";
-import { assertCan, type TenantContext } from "@/server/context";
+import { assertCan, can, type TenantContext } from "@/server/context";
 import { emitWebhookEvent } from "./webhook.service";
 import { audit } from "./audit.service";
 import { assertActiveMember, assertCaseVisible, caseVisibility, logCaseEvent } from "./case.service";
@@ -15,7 +15,7 @@ import { notify } from "./notification.service";
 
 type Status = (typeof import("@/modules/deadlines/schemas").DEADLINE_STATUSES)[number];
 
-export type DeadlineFilters = { status?: Status; caseId?: string; responsibleId?: string; overdue?: boolean; from?: string; to?: string; includeClosed?: boolean };
+export type DeadlineFilters = { /** Título do prazo, processo ou (com `clients:read`) cliente. */ q?: string; status?: Status; caseId?: string; responsibleId?: string; overdue?: boolean; from?: string; to?: string; includeClosed?: boolean; page?: number };
 
 /** Cálculo AUXILIAR: nunca define o prazo; o resultado precisa ser conferido e validado por um humano. */
 export function calculateAuxiliary(ctx: TenantContext, raw: CalcInput) {
@@ -24,9 +24,16 @@ export function calculateAuxiliary(ctx: TenantContext, raw: CalcInput) {
   return calculateDeadline({ startDate: i.startDate, days: Number(i.days), countType: i.countType, forensic: true });
 }
 
+const DEADLINES_PAGE = 300;
+
 export async function listDeadlines(ctx: TenantContext, f: DeadlineFilters = {}) {
   assertCan(ctx, "deadlines:read");
   const and: Prisma.DeadlineWhereInput[] = [{ organizationId: ctx.organizationId }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }];
+  const term = f.q?.trim().slice(0, 100);
+  if (term) {
+    const has = { contains: term, mode: "insensitive" as const };
+    and.push({ OR: [{ title: has }, { case: { title: has } }, { case: { number: has } }, ...(can(ctx, "clients:read") ? [{ case: { parties: { some: { organizationId: ctx.organizationId, name: has } } } }] : [])] });
+  }
   if (f.status) and.push({ status: f.status });
   else if (!f.includeClosed) and.push({ status: { in: ["DRAFT", "VALIDATED"] } });
   if (f.caseId) and.push({ caseId: f.caseId });
@@ -35,12 +42,15 @@ export async function listDeadlines(ctx: TenantContext, f: DeadlineFilters = {})
   if (f.from) and.push({ dueDate: { gte: new Date(`${f.from}T00:00:00Z`) } });
   if (f.to) and.push({ dueDate: { lte: new Date(`${f.to}T00:00:00Z`) } });
   const where: Prisma.DeadlineWhereInput = { AND: and };
+  // Encerrados (cumprido/cancelado) vêm do mais recente para o mais antigo; os em aberto, do mais urgente.
+  const dir = f.status === "FULFILLED" || f.status === "CANCELED" ? "desc" : "asc";
+  const page = Math.max(1, Math.trunc(f.page ?? 1) || 1);
   const [total, rows] = await Promise.all([
     db.deadline.count({ where }),
-    db.deadline.findMany({ where, orderBy: [{ dueDate: "asc" }, { id: "asc" }], take: 300, include: { case: { select: { id: true, title: true, number: true } } } }),
+    db.deadline.findMany({ where, orderBy: [{ dueDate: dir }, { id: "asc" }], skip: (page - 1) * DEADLINES_PAGE, take: DEADLINES_PAGE, include: { case: { select: { id: true, title: true, number: true } } } }),
   ]);
   const names = await userNames(ctx, rows.map((r) => r.responsibleId));
-  return { total, truncated: total > rows.length, items: rows.map((r) => ({ ...r, responsibleName: r.responsibleId ? (names.get(r.responsibleId) ?? null) : null })) };
+  return { total, page, pages: Math.max(1, Math.ceil(total / DEADLINES_PAGE)), truncated: total > rows.length, items:rows.map((r) => ({ ...r, responsibleName: r.responsibleId ? (names.get(r.responsibleId) ?? null) : null })) };
 }
 
 export async function getDeadline(ctx: TenantContext, id: string) {
@@ -119,6 +129,49 @@ async function transition(ctx: TenantContext, id: string, from: Status[], to: St
     await audit({ action, organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "deadline", resourceId: id, metadata: { from: cur.status, to, ...(reason ? { reason } : {}) }, meta: ctx.meta }, tx);
   });
   return cur;
+}
+
+/** Quem pode validar este prazo (e, em processo sigiloso, também vê o processo), sem contar quem pergunta. */
+export async function deadlineValidators(ctx: TenantContext, id: string): Promise<{ id: string; name: string; responsible: boolean }[]> {
+  assertCan(ctx, "deadlines:read");
+  const d = await db.deadline.findFirst({
+    where: { id, organizationId: ctx.organizationId, case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } },
+    select: { responsibleId: true, case: { select: { confidential: true, members: { select: { userId: true } } } } },
+  });
+  if (!d) throw new NotFoundError("Prazo não encontrado.");
+  const rows = await db.membership.findMany({
+    where: {
+      organizationId: ctx.organizationId,
+      status: "ACTIVE",
+      userId: { not: ctx.userId },
+      user: { disabledAt: null },
+      role: { permissions: { has: "deadlines:validate" } },
+      ...(d.case.confidential ? { OR: [{ userId: { in: d.case.members.map((m) => m.userId) } }, { role: { permissions: { has: "organization:manage" } } }] } : {}),
+    },
+    select: { user: { select: { id: true, name: true } } },
+    orderBy: { user: { name: "asc" } },
+  });
+  return rows.map((r) => ({ id: r.user.id, name: r.user.name, responsible: r.user.id === d.responsibleId }));
+}
+
+/** "Avisar": notifica o responsável pelo prazo, se ele puder validar; senão, todos que podem. */
+export async function requestDeadlineValidation(ctx: TenantContext, id: string): Promise<{ names: string[] }> {
+  const validators = await deadlineValidators(ctx, id);
+  const d = await getDeadline(ctx, id);
+  if (d.status !== "DRAFT") throw new ConflictError("Este prazo não está aguardando validação.");
+  const responsible = validators.filter((v) => v.responsible);
+  const targets = responsible.length ? responsible : validators;
+  if (!targets.length) throw new ValidationError("Ninguém mais no escritório pode validar este prazo. Fale com quem administra o escritório.");
+  await notify(targets.map((v) => ({
+    organizationId: ctx.organizationId,
+    userId: v.id,
+    kind: "deadline.validation-request",
+    title: `Prazo aguardando validação: ${d.title}`,
+    body: `Data fatal: ${formatYmd(dateToYmd(d.dueDate))}`,
+    link: `/prazos/${id}`,
+    dedupeKey: `deadline-validate:${id}:${v.id}:${todayYmd(ctx.timezone)}`,
+  })));
+  return { names: targets.map((v) => v.name) };
 }
 
 /** Validação humana: transforma o rascunho em prazo definitivo. Exige permissão específica. */

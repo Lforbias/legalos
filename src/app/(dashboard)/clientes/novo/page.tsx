@@ -7,13 +7,14 @@ import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Novo cliente" };
 
-export default async function NewClientPage() {
+export default async function NewClientPage({ searchParams }: { searchParams: Promise<{ nome?: string }> }) {
   const { ctx } = await requireTenant();
   if (!can(ctx, "clients:write")) return <AccessDenied />;
+  const name = String((await searchParams).nome ?? "").trim().slice(0, 200);
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title="Novo cliente" description="CPF e CNPJ são validados pelos dígitos verificadores e não podem se repetir no escritório." />
-      <ClientForm initial={EMPTY_CLIENT} />
+      <ClientForm initial={EMPTY_CLIENT} initialName={name} />
     </div>
   );
 }

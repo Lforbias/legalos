@@ -24,10 +24,10 @@ export function TimeForm({ today, cases }: { today: string; cases: { id: string;
   return (
     <form onSubmit={submit} noValidate className="grid gap-3 md:grid-cols-4">
       {message ? <div className="md:col-span-4"><Alert tone="error">{message}</Alert></div> : null}
-      <Field label="Data" htmlFor="t-date" error={err("date")}>
+      <Field label="Data" htmlFor="t-date" required error={err("date")}>
         <Input id="t-date" type="date" {...form.register("date")} />
       </Field>
-      <Field label="Duração" htmlFor="t-duration" error={err("duration")} hint="Ex.: 1:30, 1,5 ou 45min">
+      <Field label="Duração" htmlFor="t-duration" required error={err("duration")} hint="Ex.: 1:30, 1,5 ou 45min">
         <Input id="t-duration" autoComplete="off" aria-invalid={Boolean(err("duration"))} {...form.register("duration")} />
       </Field>
       <div className="md:col-span-2">
@@ -36,7 +36,7 @@ export function TimeForm({ today, cases }: { today: string; cases: { id: string;
         </Field>
       </div>
       <div className="md:col-span-3">
-        <Field label="Atividade" htmlFor="t-desc" error={err("description")}>
+        <Field label="Atividade" htmlFor="t-desc" required error={err("description")}>
           <Input id="t-desc" aria-invalid={Boolean(err("description"))} {...form.register("description")} />
         </Field>
       </div>

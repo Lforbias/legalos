@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
 import { cancelEntryAction, reversePaymentAction } from "./actions";
+import { safeAction } from "@/lib/safe-action";
 
 /** Ação sensível que exige um motivo escrito (cancelar lançamento, estornar baixa). Sem `window.prompt`. */
 export function ReasonAction({ label, confirmLabel, placeholder = "Motivo", action }: { label: string; confirmLabel: string; placeholder?: string; action: (reason: string) => Promise<ActionState> }) {
@@ -35,7 +36,7 @@ export function ReasonAction({ label, confirmLabel, placeholder = "Motivo", acti
           onClick={() =>
             start(async () => {
               setError(null);
-              const res = await action(reason);
+              const res = await safeAction(() => action(reason));
               if (!res.ok) {
                 setError(res.fieldErrors?.reason?.[0] ?? res.message ?? "Não foi possível concluir.");
                 return;

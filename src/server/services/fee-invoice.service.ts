@@ -15,7 +15,7 @@ export async function listToBill(ctx: TenantContext) {
   const rows = await db.financeEntry.findMany({
     where: { organizationId: ctx.organizationId, kind: "RECEIVABLE", type: "FEE", status: { not: "CANCELED" }, invoiceId: null, clientId: { not: null } },
     orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
-    select: { id: true, description: true, amount: true, dueDate: true, clientId: true, installmentNo: true, installmentTotal: true },
+    select: { id: true, description: true, amount: true, dueDate: true, clientId: true, installmentNo: true, installmentTotal: true, status: true },
   });
   const ids = [...new Set(rows.map((r) => r.clientId!))];
   const clients = ids.length ? await db.client.findMany({ where: { id: { in: ids }, organizationId: ctx.organizationId }, select: { id: true, name: true } }) : [];
@@ -26,7 +26,7 @@ export async function listToBill(ctx: TenantContext) {
       clientId: cid,
       clientName: names.get(cid) ?? "Cliente",
       total: fromCents(items.reduce((a, r) => a + (toCents(r.amount.toString()) ?? 0n), 0n)),
-      items: items.map((r) => ({ id: r.id, description: r.description, amount: m2(r.amount), dueDate: r.dueDate, installment: r.installmentNo ? `${r.installmentNo}/${r.installmentTotal}` : null })),
+      items: items.map((r) => ({ id: r.id, description: r.description, amount: m2(r.amount), dueDate: r.dueDate, status: r.status, installment: r.installmentNo ? `${r.installmentNo}/${r.installmentTotal}` : null })),
     };
   });
   groups.sort((a, b) => a.clientName.localeCompare(b.clientName, "pt-BR"));

@@ -101,7 +101,7 @@ describe("Assinatura LegalOS — verificação de identidade (documento + selfie
   it("criação: exige CPF de todos, chave do cofre e informa as capacidades do servidor", async () => {
     await expect(mk({ signers: [{ name: "Maria da Silva", channel: "EMAIL", email: "m@example.test" }] })).rejects.toThrow(/informe o CPF/i);
     delete process.env.CERT_ENCRYPTION_KEY;
-    await expect(mk()).rejects.toThrow(/CERT_ENCRYPTION_KEY/);
+    await expect(mk()).rejects.toThrow(/ainda não está liberada/);
     expect(await legalosCapabilities(A.ctx)).toMatchObject({ identityVault: false });
     process.env.CERT_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
     expect(await legalosCapabilities(A.ctx)).toMatchObject({ identityVault: true, retentionDays: 365 });
@@ -154,7 +154,7 @@ describe("Assinatura LegalOS — verificação de identidade (documento + selfie
 
     // revisão do advogado: precisa confirmar que viu; aprova; conclui e sela
     const review = await getIdentityReview(A.ctx, created.id);
-    expect(review.signers[0]!.checks[0]).toMatchObject({ ocrLabel: "Conferido pelo OCR", decision: "PENDING", cpfMatch: true });
+    expect(review.signers[0]!.checks[0]).toMatchObject({ ocrLabel: "Conferido pela leitura automática", decision: "PENDING", cpfMatch: true });
     await expect(decideIdentity(A.ctx, check.id, { decision: "APPROVED" })).rejects.toThrow(/Confirme que conferiu/);
     const out = await decideIdentity(A.ctx, check.id, { decision: "APPROVED", confirmedViewing: true, note: "Documento legível" });
     expect(out).toEqual({ decision: "APPROVED", completed: true });
@@ -181,7 +181,7 @@ describe("Assinatura LegalOS — verificação de identidade (documento + selfie
         await writeFile(path.join(dir, "s.pdf"), await readFile(`${process.env.STORAGE_DIR}/${sealed.storageKey}`));
         const text = (await run("pdftotext", ["-layout", path.join(dir, "s.pdf"), "-"])).stdout.replace(/\s+/g, " ");
         for (const f of check.files) expect(text.replace(/ /g, "")).toContain(f.sha256);
-        expect(text).toContain("Conferido pelo OCR");
+        expect(text).toContain("Conferido pela leitura automática");
         expect(text).toMatch(/decisão final foram de pessoa do escritório/);
       } finally { await rm(dir, { recursive: true, force: true }); }
     }

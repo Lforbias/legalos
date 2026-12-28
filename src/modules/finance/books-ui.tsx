@@ -15,10 +15,29 @@ import {
   setCategoryLedgerAccountAction, thirdPartyReceiveAction, thirdPartyRetainFeeAction, thirdPartyReverseAction, thirdPartyTransferAction,
 } from "./books-actions";
 import { LEDGER_TYPE_LABEL, ledgerAccountSchema, reopenSchema, retainFeeSchema, thirdPartySchema, type LedgerAccountInput, type RetainFeeFormInput, type ThirdPartyFormInput } from "./books-schemas";
+import { safeAction } from "@/lib/safe-action";
+import { CasePicker } from "@/modules/cases/case-picker";
+import { ClientPicker } from "@/modules/clients/client-picker";
+import { plural } from "@/lib/format/plural";
 
 type Opt = { id: string; name: string };
 
+/** Cliente por busca num formulário GET: envia o id no campo `name`. */
+export function StatementClientField({ id, name }: { id: string; name: string }) {
+  const [client, setClient] = React.useState({ id: "", label: "" });
+  return (
+    <>
+      <ClientPicker id={id} value={client.id} label={client.label} onChange={(cid, label) => setClient({ id: cid, label })} />
+      <input name={name} value={client.id} onChange={() => {}} required tabIndex={-1} aria-hidden="true" className="sr-only" />
+    </>
+  );
+}
+
 // ------------------------------------------------------------------ rotina
+
+export function CheckNowButton() {
+  return <ActionButton label="Conferir agora" size="sm" action={() => runRoutineAction("DAILY")} />;
+}
 
 export function RoutineButtons({ canWrite }: { canWrite: boolean }) {
   const [last, setLast] = React.useState<string | null>(null);
@@ -32,7 +51,7 @@ export function RoutineButtons({ canWrite }: { canWrite: boolean }) {
       action={() => runRoutineAction(cadence)}
       onDone={(res) => {
         const d = res.data as { createdTotal: number; autoResolved: number } | undefined;
-        setLast(res.ok && d ? `${d.createdTotal} novo(s) apontamento(s); ${d.autoResolved} resolvido(s) sozinho(s).` : null);
+        setLast(res.ok && d ? `${d.createdTotal} ${plural(d.createdTotal, "novo apontamento", "novos apontamentos")}; ${d.autoResolved} ${plural(d.autoResolved, "resolvido sozinho", "resolvidos sozinhos")}.` : null);
       }}
     />
   );
@@ -71,6 +90,7 @@ function ReviewCard({ item, categories, clients, canWrite }: { item: ReviewRow; 
   const s = (item.suggestion ?? {}) as Record<string, string | number | boolean | null | undefined>;
   const [categoryId, setCategoryId] = React.useState<string>((s.categoryId as string) ?? "");
   const [clientId, setClientId] = React.useState<string>((s.clientId as string) ?? "");
+  const [clientLabel, setClientLabel] = React.useState(() => clients.find((c) => c.id === s.clientId)?.name ?? "");
   const [nfse, setNfse] = React.useState("");
   const [pending, start] = React.useTransition();
   const [error, setError] = React.useState<string | null>(null);
@@ -79,9 +99,9 @@ function ReviewCard({ item, categories, clients, canWrite }: { item: ReviewRow; 
   const act = (fn: () => Promise<{ ok: boolean; message?: string }>) =>
     start(async () => {
       setError(null);
-      const r = await fn();
+      const r = await safeAction(fn);
       if (!r.ok) setError(r.message ?? "Não foi possível concluir.");
-      router.refresh();
+      if (!r.offline) router.refresh();
     });
   const approve = (extra: Record<string, string> = {}) => act(() => approveReviewAction(item.id, { categoryId, clientId, ...extra }));
   const dismiss = (label?: string) => act(() => dismissReviewAction(item.id, label));
@@ -123,10 +143,7 @@ function ReviewCard({ item, categories, clients, canWrite }: { item: ReviewRow; 
             </Select>
           ) : null}
           {needsClient ? (
-            <Select aria-label="Cliente" value={clientId} onChange={(e) => setClientId(e.target.value)}>
-              <option value="">Cliente…</option>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </Select>
+            <div><label htmlFor={`rv-client-${item.id}`} className="sr-only">Cliente</label><ClientPicker id={`rv-client-${item.id}`} value={clientId} label={clientLabel} onChange={(id, label) => { setClientId(id); setClientLabel(label); }} /></div>
           ) : null}
           {item.kind === "MISSING_NFSE" ? <Input aria-label="Número da NFS-e" placeholder="Número da NFS-e" value={nfse} onChange={(e) => setNfse(e.target.value)} /> : null}
         </div>
@@ -152,8 +169,8 @@ function ReviewCard({ item, categories, clients, canWrite }: { item: ReviewRow; 
   );
 }
 
-export function ReviewList({ items, categories, clients, canWrite, empty }: { items: ReviewRow[]; categories: Opt[]; clients: Opt[]; canWrite: boolean; empty: string }) {
-  if (!items.length) return <p className="p-6 text-center text-sm text-muted">{empty}</p>;
+export function ReviewList({ items, categories, clients, canWrite, empty }: { items: ReviewRow[]; categories: Opt[]; clients: Opt[]; canWrite: boolean; empty: React.ReactNode }) {
+  if (!items.length) return <div className="p-6 text-center text-sm text-muted">{empty}</div>;
   return (
     <ul className="divide-y divide-border">
       {items.map((i) => <ReviewCard key={i.id} item={i} categories={categories} clients={clients} canWrite={canWrite} />)}
@@ -163,8 +180,9 @@ export function ReviewList({ items, categories, clients, canWrite, empty }: { it
 
 // ------------------------------------------------------------------ fechamento
 
-export function ClosePanel({ month, status, canClose, canManage }: { month: string; status: string; canClose: boolean; canManage: boolean }) {
+export function ClosePanel({ month, status, canClose, canManage, noMovement = false }: { month: string; status: string; canClose: boolean; canManage: boolean; noMovement?: boolean }) {
   const router = useRouter();
+  const [confirmEmpty, setConfirmEmpty] = React.useState(false);
   const [reason, setReason] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
@@ -172,7 +190,7 @@ export function ClosePanel({ month, status, canClose, canManage }: { month: stri
   if (status === "CLOSED") {
     return (
       <div className="space-y-2">
-        <Field label="Motivo da reabertura" htmlFor="reopen-reason" hint="Fica registrado na auditoria. Meses só são reabertos do mais recente para o mais antigo.">
+        <Field label="Motivo da reabertura" htmlFor="reopen-reason" required hint="Fica registrado na auditoria. Meses só são reabertos do mais recente para o mais antigo.">
           <Input id="reopen-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
         <Button
@@ -181,10 +199,10 @@ export function ClosePanel({ month, status, canClose, canManage }: { month: stri
             setError(null);
             const parsed = reopenSchema.safeParse({ month, reason });
             if (!parsed.success) { setError(parsed.error.issues[0]?.message ?? "Dados inválidos."); return; }
-            const r = await reopenPeriodAction(parsed.data);
+            const r = await safeAction(() => reopenPeriodAction(parsed.data));
             if (!r.ok) setError(r.message ?? "Não foi possível reabrir.");
             else setReason("");
-            router.refresh();
+            if (!r.offline) router.refresh();
           })}
         >
           Reabrir {month.slice(5)}/{month.slice(0, 4)}
@@ -195,18 +213,21 @@ export function ClosePanel({ month, status, canClose, canManage }: { month: stri
   }
   return (
     <div className="space-y-2">
+      {noMovement && canClose ? (
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={confirmEmpty} onChange={(e) => setConfirmEmpty(e.target.checked)} />Este mês não tem nenhum movimento. Fechar mesmo assim.</label>
+      ) : null}
       <Button
-        loading={pending} disabled={!canClose}
+        loading={pending} disabled={!canClose || (noMovement && !confirmEmpty)}
         onClick={() => start(async () => {
           setError(null);
-          const r = await closePeriodAction(month);
+          const r = await safeAction(() => closePeriodAction(month));
           if (!r.ok) setError(r.message ?? "Não foi possível fechar.");
-          router.refresh();
+          if (!r.offline) router.refresh();
         })}
       >
         Fechar {month.slice(5)}/{month.slice(0, 4)}
       </Button>
-      {!canClose ? <p className="text-xs text-muted">Resolva os itens que bloqueiam o fechamento.</p> : <p className="text-xs text-muted">Depois de fechado, ninguém altera lançamentos desse mês (nem pelo banco de dados). Correções entram como estorno no mês aberto.</p>}
+      {!canClose ? <p className="text-xs text-muted">Resolva os itens que bloqueiam o fechamento.</p> : <p className="text-xs text-muted">Depois de fechado, o mês não pode mais ser alterado. Correções entram como estorno no mês aberto.</p>}
       {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
     </div>
   );
@@ -214,9 +235,11 @@ export function ClosePanel({ month, status, canClose, canManage }: { month: stri
 
 // ------------------------------------------------------------------ dinheiro de terceiros
 
-const TODAY_EMPTY = (today: string) => ({ clientId: "", amount: "", date: today, description: "" });
+const TODAY_EMPTY = (today: string) => ({ clientId: "", caseId: "", amount: "", date: today, description: "" });
 
-export function ThirdPartyForms({ clients, accounts, today }: { clients: Opt[]; accounts: Opt[]; today: string }) {
+export function ThirdPartyForms({ accounts, today, balances = {}, canCases = false }: { accounts: Opt[]; today: string; balances?: Record<string, string>; canCases?: boolean }) {
+  const [clientLabels, setClientLabels] = React.useState<Record<string, string>>({});
+  const [caseLabels, setCaseLabels] = React.useState<Record<string, string>>({});
   const [mode, setMode] = React.useState<"receive" | "transfer" | "retain">("receive");
   const router = useRouter();
   const base = useServerForm<ThirdPartyFormInput, unknown>({
@@ -233,7 +256,11 @@ export function ThirdPartyForms({ clients, accounts, today }: { clients: Opt[]; 
   });
   const active = mode === "retain" ? retain : base;
   const err = (n: keyof ThirdPartyFormInput) => fieldError(active.form as never, n as never);
-  const reg = (n: keyof ThirdPartyFormInput) => (active.form as unknown as { register: (n: string) => object }).register(n);
+  const reg = (n: keyof ThirdPartyFormInput, options?: { onChange: () => void }) => (active.form as unknown as { register: (n: string, o?: object) => object }).register(n, options);
+  const form = active.form as unknown as { watch: (n: string) => string | undefined; setValue: (n: string, v: string) => void };
+  const clientId = form.watch("clientId") ?? "";
+  const caseId = form.watch("caseId") ?? "";
+  const stored = clientId ? (balances[clientId] ?? "0.00") : null;
   const tabs: [typeof mode, string][] = [["receive", "Recebi dinheiro do cliente"], ["transfer", "Repassar ao cliente"], ["retain", "Reter honorários"]];
   return (
     <form onSubmit={active.submit} noValidate className="space-y-4 p-5" aria-label="Movimento de terceiros">
@@ -244,16 +271,19 @@ export function ThirdPartyForms({ clients, accounts, today }: { clients: Opt[]; 
       </div>
       {active.message ? <Alert tone="error">{active.message}</Alert> : null}
       <div className="grid gap-3 md:grid-cols-4">
-        <Field label="Cliente" htmlFor="tp-client" error={err("clientId")}>
-          <Select id="tp-client" {...reg("clientId")}>
-            <option value="">Escolha…</option>
-            {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </Select>
+        <Field label="Cliente" htmlFor="tp-client" required error={err("clientId")}>
+          <ClientPicker id="tp-client" value={clientId} label={clientLabels[clientId] ?? ""} onChange={(id, label) => { setClientLabels((l) => ({ ...l, [id]: label })); form.setValue("clientId", id); form.setValue("caseId", ""); }} invalid={Boolean(err("clientId"))} />
+          {stored !== null ? (
+            <p className="mt-1 text-xs text-muted" data-testid="tp-stored">
+              Guardado deste cliente: {formatMoneyBR(stored)}
+              {mode !== "receive" && Number(stored) > 0 ? <> · <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => form.setValue("amount", stored.replace(".", ","))}>usar tudo</button></> : null}
+            </p>
+          ) : null}
         </Field>
-        <Field label="Valor (R$)" htmlFor="tp-amount" error={err("amount")}>
+        <Field label="Valor (R$)" htmlFor="tp-amount" required error={err("amount")}>
           <Input id="tp-amount" inputMode="decimal" placeholder="0,00" {...reg("amount")} />
         </Field>
-        <Field label="Data" htmlFor="tp-date" error={err("date")}>
+        <Field label="Data" htmlFor="tp-date" required error={err("date")}>
           <Input id="tp-date" type="date" {...reg("date")} />
         </Field>
         {mode === "retain" ? (
@@ -264,11 +294,18 @@ export function ThirdPartyForms({ clients, accounts, today }: { clients: Opt[]; 
           </Field>
         ) : <div />}
         <div className="md:col-span-3">
-          <Field label={mode === "receive" ? "Origem (alvará, depósito judicial, valor do cliente…)" : mode === "transfer" ? "Descrição do repasse" : "Descrição dos honorários retidos"} htmlFor="tp-desc" error={err("description")}>
+          <Field label={mode === "receive" ? "Origem (alvará, depósito judicial, valor do cliente…)" : mode === "transfer" ? "Descrição do repasse" : "Descrição dos honorários retidos"} htmlFor="tp-desc" required error={err("description")}>
             <Input id="tp-desc" {...reg("description")} />
           </Field>
         </div>
         <div className="flex items-end"><Button type="submit" loading={active.pending}>Registrar</Button></div>
+        {canCases ? (
+          <div className="md:col-span-3">
+            <Field label="Processo (opcional)" htmlFor="tp-case" error={err("caseId")}>
+              <CasePicker id="tp-case" value={caseId} label={caseLabels[caseId] ?? ""} clientId={clientId || null} onChange={(id, label) => { setCaseLabels((l) => ({ ...l, [id]: label })); form.setValue("caseId", id); }} />
+            </Field>
+          </div>
+        ) : null}
       </div>
       <p className="text-xs text-muted">
         {mode === "receive" ? "O valor entra na conta de terceiros e na obrigação com o cliente. Não é receita do escritório." : mode === "transfer" ? "Sai da conta de terceiros para o cliente. Não passa do saldo que o escritório guarda para ele." : "Sai da conta de terceiros, entra na conta do escritório e vira honorário recebido (receita)."}
@@ -294,8 +331,8 @@ export function LedgerAccountForm() {
   return (
     <form onSubmit={submit} noValidate className="grid gap-3 border-t border-border p-4 md:grid-cols-4" aria-label="Nova conta contábil">
       {message ? <div className="md:col-span-4"><Alert tone="error">{message}</Alert></div> : null}
-      <Field label="Código" htmlFor="la-code" error={fieldError(form, "code")} hint="Ex.: 5.1.20 (dentro de 5.1)"><Input id="la-code" {...form.register("code")} /></Field>
-      <Field label="Nome" htmlFor="la-name" error={fieldError(form, "name")}><Input id="la-name" {...form.register("name")} /></Field>
+      <Field label="Código" htmlFor="la-code" required error={fieldError(form, "code")} hint="Ex.: 5.1.20 (dentro de 5.1)"><Input id="la-code" {...form.register("code")} /></Field>
+      <Field label="Nome" htmlFor="la-name" required error={fieldError(form, "name")}><Input id="la-name" {...form.register("name")} /></Field>
       <Field label="Tipo" htmlFor="la-type" error={fieldError(form, "type")}>
         <Select id="la-type" {...form.register("type")}>
           {Object.entries(LEDGER_TYPE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
@@ -320,9 +357,9 @@ export function CategoryMapRow({ categoryId, name, ledgerAccountId, options, can
           setValue(next);
           start(async () => {
             setError(null);
-            const r = await setCategoryLedgerAccountAction(categoryId, next);
+            const r = await safeAction(() => setCategoryLedgerAccountAction(categoryId, next));
             if (!r.ok) { setError(r.message ?? "Não foi possível salvar."); setValue(ledgerAccountId ?? ""); }
-            router.refresh();
+            if (!r.offline) router.refresh();
           });
         }}>
           <option value="">Automático (pelo nome)</option>

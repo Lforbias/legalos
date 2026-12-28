@@ -1,22 +1,22 @@
 import { PDFDocument } from "pdf-lib";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi, onTestFinished } from "vitest";
 import { db } from "@/lib/db/client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { sha256Hex, verifyChain } from "@/lib/signatures/legalos";
 import { uploadDocument } from "@/server/services/document.service";
 import {
-  cancelLegalosRequest, createLegalosRequest, expireDueRequests, getLegalosTrail, getPublicVerification, openPublicLink, publicDocumentBytes, refusePublic, reissueLinks, runLegalosMaintenance,
+  cancelLegalosRequest, createLegalosRequest, expireDueRequests, getLegalosTrail, getPublicVerification, openPublicLink, publicDocumentBytes, publicSignedCopy, refusePublic, reissueLinks, runLegalosMaintenance,
   sealRequest, sealRequestNow, sendPublicCode, signPublic,
 } from "@/server/services/signature-legalos.service";
 import { resolveSignature } from "@/server/services/signature.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 
 // Nunca envia mensagem de verdade: e-mail e WhatsApp são interceptados e guardados aqui.
-type Sent = { channel: "EMAIL" | "WHATSAPP"; to: string; text: string };
+type Sent = { channel: "EMAIL" | "WHATSAPP"; to: string; text: string; attachments?: { filename: string; content: Buffer }[] };
 const sent: Sent[] = [];
 vi.mock("@/lib/mail/mailer", async (load) => ({
   ...(await load<typeof import("@/lib/mail/mailer")>()),
-  sendMailSafe: async (m: { to: string; text: string }) => { sent.push({ channel: "EMAIL", to: m.to, text: m.text }); return { delivered: true }; },
+  sendMailSafe: async (m: { to: string; text: string; attachments?: { filename: string; content: Buffer }[] }) => { sent.push({ channel: "EMAIL", to: m.to, text: m.text, attachments: m.attachments }); return { delivered: true }; },
 }));
 vi.mock("@/server/services/whatsapp-transport", () => ({
   getTransport: async () => ({ sendText: async (to: string, text: string) => { sent.push({ channel: "WHATSAPP", to, text }); return "wa-test"; } }),
@@ -133,6 +133,50 @@ describe("Assinatura LegalOS — fluxo, segurança e idempotência", () => {
     expect(pub!.signers[0]!.cpf).toBe("***.982.***-**");
     expect(await getPublicVerification("não-existe", meta())).toBeNull();
     expect(await getPublicVerification("00000000-0000-4000-8000-000000000000", meta())).toBeNull();
+  });
+
+  it("sem LEGALOS_SIGNED_COPY_AUTO nada é enviado aos signatários; a cópia continua no link pessoal", async () => {
+    vi.stubEnv("LEGALOS_SIGNED_COPY_AUTO", "");
+    try {
+      const created = await mk({ signers: [{ name: "Maria da Silva", channel: "EMAIL", email: "maria.semenvio@example.test" }] });
+      const { token } = await signAs("maria.semenvio@example.test", "Maria da Silva");
+      await sealRequest(created.id, A.org.id);
+      expect(sent.filter((m) => m.to === "maria.semenvio@example.test" && m.attachments?.length)).toEqual([]);
+      expect(await db.signatureEvent.count({ where: { requestId: created.id, type: "COPY_SENT" } })).toBe(0);
+      expect(await publicSignedCopy(token, meta())).not.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("cópia assinada: só quem assinou, pelo próprio link e por tempo limitado; com o envio ligado, cada signatário recebe o PDF uma única vez", async () => {
+    vi.stubEnv("LEGALOS_SIGNED_COPY_AUTO", "1");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const created = await mk({ signers: [
+      { name: "Maria da Silva", channel: "EMAIL", email: "maria.copia@example.test" },
+      { name: "João Pereira", channel: "EMAIL", email: "joao.copia@example.test" },
+    ] });
+    const first = await signAs("maria.copia@example.test", "Maria da Silva");
+    const joaoToken = tokenFrom(lastTo("joao.copia@example.test", "link").text);
+    expect(await publicSignedCopy(first.token, meta())).toBeNull(); // falta o João
+    expect(await publicSignedCopy(joaoToken, meta())).toBeNull(); // ainda não assinou
+    const second = await signAs("joao.copia@example.test", "João Pereira");
+
+    const done = await db.signatureRequest.findUniqueOrThrow({ where: { id: created.id } });
+    for (const token of [first.token, second.token]) {
+      const copy = await publicSignedCopy(token, meta());
+      expect(sha256Hex(copy!.bytes)).toBe(done.finalSha256);
+      expect((await openPublicLink(token, meta())).copyReady).toBe(true);
+    }
+    expect(await publicSignedCopy("a".repeat(43), meta())).toBeNull();
+    expect(await publicSignedCopy(first.token, meta(), new Date(Date.now() + 31 * 86_400_000))).toBeNull();
+
+    const copies = () => sent.filter((m) => m.attachments?.length);
+    expect(copies().map((m) => m.to).sort()).toEqual(["joao.copia@example.test", "maria.copia@example.test"]);
+    expect(sha256Hex(copies()[0]!.attachments![0]!.content)).toBe(done.finalSha256);
+    await sealRequest(created.id, A.org.id);
+    expect(copies()).toHaveLength(2);
+    expect(verifyChain(await db.signatureEvent.findMany({ where: { requestId: created.id }, orderBy: { at: "asc" } }))).toBe(true);
   });
 
   it("o token nunca é guardado: só o hash está no banco, nos eventos e na auditoria", async () => {

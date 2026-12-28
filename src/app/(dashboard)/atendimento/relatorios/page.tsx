@@ -14,9 +14,15 @@ import { chatReport, chatReportExtra, getReportSchedule } from "@/server/service
 import { ReportSchedulePanel } from "@/modules/whatsapp/tools-ui";
 import { npsReport } from "@/server/services/chat-extras.service";
 import { listNumbers } from "@/server/services/whatsapp-numbers.service";
+import { plural } from "@/lib/format/plural";
+import { LEAD_STAGE_LABEL } from "@/modules/crm/schemas";
 
-export const metadata: Metadata = { title: "Relatórios do Chat" };
+export const metadata: Metadata = { title: "Relatórios do WhatsApp" };
 export const dynamic = "force-dynamic";
+
+// recibos de campanha, execuções de automação e sessões da triagem
+const SITUATION: Record<string, string> = { PENDING: "Aguardando envio", SENDING: "Enviando", SENT: "Enviada", DELIVERED: "Entregue", READ: "Lida", RECEIVED: "Recebida", FAILED: "Falhou", DONE: "Concluída", PARTIAL: "Concluída em parte", RUNNING: "Em andamento", SKIPPED: "Ignorada", UNKNOWN: "Envio incerto", SEM_RECIBO_VINCULADO: "Sem recibo vinculado", MENU: "Em andamento (menu)", QUESTION: "Em andamento (perguntas)", HANDOFF: "Passada para a equipe" };
+const situation = (value: string) => SITUATION[value] ?? value;
 
 const min = (m: number | null) => (m === null ? "—" : m < 60 ? `${m} min` : `${(m / 60).toFixed(1).replace(".", ",")} h`);
 
@@ -46,15 +52,7 @@ export default async function ChatReportsPage({ searchParams }: { searchParams: 
   const schedule = await getReportSchedule(ctx);
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4" data-testid="chat-reports">
-      <PageHeader title="Relatórios do Chat" description="Números reais das conversas e mensagens do período." actions={<Link className="text-sm underline" href="/atendimento">Voltar às conversas</Link>} />
-      {workbench&&<section className="rounded-xl border border-border bg-surface p-4">
-        <h2 className="font-semibold">Campanhas, automações e funil</h2>
-        <div className="mt-3 grid gap-4 text-sm md:grid-cols-3">
-          <div><h3 className="font-medium">Recibos de campanhas</h3>{workbench.receipts.map(r=><p key={r.status}>{r.status}: {r.total}</p>)}<p className="mt-2 text-xs text-muted">Campanhas criadas no período. Envios antigos sem vínculo não comprovam entrega nem leitura. Respostas não são atribuídas à campanha.</p></div>
-          <div><h3 className="font-medium">Execuções no período</h3>{workbench.automations.map(r=><p key={r.status}>Automação {r.status}: {r.total}</p>)}{workbench.bot.map(r=><p key={r.state}>Triagem {r.state}: {r.total}</p>)}<p className="mt-2 text-xs text-muted">A triagem mostra a situação atual das sessões iniciadas no período.</p></div>
-          <div><h3 className="font-medium">Oportunidades ligadas ao Chat</h3>{workbench.funnel===null?<p>Exige acesso ao CRM.</p>:workbench.funnel.length?workbench.funnel.map(r=><p key={r.stage}>{r.stage}: {r.total}</p>):<p>Nenhuma oportunidade vinculada.</p>}<p className="mt-2 text-xs text-muted">Etapa atual dos leads com conversa iniciada no período; não é uma taxa histórica de conversão.{workbench.truncated?" Limitado a 10.000 leads.":""}</p></div>
-        </div>
-      </section>}
+      <PageHeader title="Relatórios do WhatsApp" description="Números reais das conversas e mensagens do período." actions={<Link className="text-sm underline" href="/atendimento">Voltar às conversas</Link>} />
       <form className="flex flex-wrap items-end gap-2 text-sm" action="/atendimento/relatorios">
         <label className="space-y-1"><span className="block text-xs text-muted">De</span><input type="date" name="from" defaultValue={from} className="h-9 rounded-md border border-border bg-surface px-2" /></label>
         <label className="space-y-1"><span className="block text-xs text-muted">Até</span><input type="date" name="to" defaultValue={to} className="h-9 rounded-md border border-border bg-surface px-2" /></label>
@@ -71,7 +69,7 @@ export default async function ChatReportsPage({ searchParams }: { searchParams: 
           </div>
           <Card>
             <CardHeader title="Tempo até a primeira resposta" description="Só conta resposta de uma pessoa (não conta robô nem mensagem automática)." />
-            <CardBody className="text-sm">Média {min(rep.firstResponse.avgMinutes)} · Mediana {min(rep.firstResponse.medianMinutes)} · {rep.firstResponse.count} conversa(s) respondida(s)</CardBody>
+            <CardBody className="text-sm">Média {min(rep.firstResponse.avgMinutes)} · Mediana {min(rep.firstResponse.medianMinutes)} · {rep.firstResponse.count} {plural(rep.firstResponse.count, "conversa respondida", "conversas respondidas")}</CardBody>
           </Card>
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
@@ -98,7 +96,7 @@ export default async function ChatReportsPage({ searchParams }: { searchParams: 
             <CardHeader title="Por dia" />
             <CardBody>
               {rep.byDay.length === 0 ? <p className="text-sm text-muted">Sem mensagens no período.</p> : (
-                <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th>Dia (UTC)</th><th>Recebidas</th><th>Enviadas</th></tr></thead>
+                <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th>Dia</th><th>Recebidas</th><th>Enviadas</th></tr></thead>
                   <tbody>{rep.byDay.map((d) => <tr key={d.day}><td>{d.day.split("-").reverse().join("/")}</td><td>{d.in}</td><td>{d.out}</td></tr>)}</tbody></table>
               )}
             </CardBody>
@@ -107,18 +105,18 @@ export default async function ChatReportsPage({ searchParams }: { searchParams: 
       ) : null}
       {extra ? (
         <>
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card>
-              <CardHeader title="Mensagens por status do chat" description="Etapa em que cada conversa do período está agora." />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {extra.hasStatuses ? <Card>
+              <CardHeader title="Mensagens por etiqueta de etapa" description="Etiqueta que cada conversa do período tem agora (não é a situação Aberto/Em atendimento)." />
               <CardBody>
                 {extra.byStatus.length === 0 ? <p className="text-sm text-muted">Sem movimento no período.</p> : (
-                  <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th>Status</th><th>Conversas</th><th>Mensagens</th></tr></thead>
+                  <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th>Etiqueta</th><th>Conversas</th><th>Mensagens</th></tr></thead>
                     <tbody>{extra.byStatus.map((x) => <tr key={x.statusId ?? "none"}><td>{x.name}</td><td>{x.conversations}</td><td>{x.messages}</td></tr>)}</tbody></table>
                 )}
               </CardBody>
-            </Card>
+            </Card> : null}
             <Card>
-              <CardHeader title="Chats adicionados" description="Conversas novas no período, por número." />
+              <CardHeader title="Conversas adicionadas" description="Conversas novas no período, por número." />
               <CardBody>
                 <p className="mb-2 text-sm">Total: {extra.added.reduce((s, d) => s + d.count, 0)}</p>
                 <table className="w-full text-sm"><tbody>{extra.addedByNumber.map((n) => <tr key={n.accountId}><td>{n.label}</td><td>{n.count}</td></tr>)}</tbody></table>
@@ -126,7 +124,7 @@ export default async function ChatReportsPage({ searchParams }: { searchParams: 
             </Card>
             <Card>
               <CardHeader title="Tempo de resposta por usuário" description="Média até a primeira resposta humana, por quem respondeu." />
-              <CardBody>
+              <CardBody className="overflow-x-auto">
                 {extra.responseByUser.length === 0 ? <p className="text-sm text-muted">Sem respostas no período.</p> : (
                   <table className="w-full text-sm"><thead><tr className="text-left text-xs text-muted"><th>Usuário</th><th>Respostas</th><th>1ª resposta (média)</th></tr></thead>
                     <tbody>{extra.responseByUser.map((u) => <tr key={u.userId}><td>{u.name}</td><td>{u.replies}</td><td>{min(u.avgFirstResponseMinutes)}</td></tr>)}</tbody></table>
@@ -153,10 +151,19 @@ export default async function ChatReportsPage({ searchParams }: { searchParams: 
         <Card>
           <CardHeader title="Satisfação (NPS)" />
           <CardBody className="text-sm">
-            {nps.asked === 0 ? "Nenhuma pesquisa enviada no período." : `${nps.asked} enviada(s) · ${nps.answered} respondida(s) (${nps.responseRate}%) · Promotores ${nps.promoters} · Neutros ${nps.passives} · Detratores ${nps.detractors} · NPS ${nps.nps ?? "—"}`}
+            {nps.asked === 0 ? "Nenhuma pesquisa enviada no período." : `${nps.asked} ${plural(nps.asked, "enviada", "enviadas")} · ${nps.answered} ${plural(nps.answered, "respondida", "respondidas")} (${nps.responseRate}%) · Promotores ${nps.promoters} · Neutros ${nps.passives} · Detratores ${nps.detractors} · NPS ${nps.nps ?? "—"}`}
           </CardBody>
         </Card>
       ) : null}
+      {/* Vai para o fim e só aparece quando há o que mostrar. */}
+      {workbench&&(workbench.receipts.length>0||workbench.automations.length>0||workbench.bot.length>0||(workbench.funnel?.length??0)>0)&&<section className="rounded-xl border border-border bg-surface p-4">
+        <h2 className="font-semibold">Campanhas, automações e funil</h2>
+        <div className="mt-3 grid gap-4 text-sm md:grid-cols-3">
+          <div><h3 className="font-medium">Recibos de campanhas</h3>{workbench.receipts.map(r=><p key={r.status}>{situation(r.status)}: {r.total}</p>)}<p className="mt-2 text-xs text-muted">Campanhas criadas no período. Envios antigos sem vínculo não comprovam entrega nem leitura. Respostas não são atribuídas à campanha.</p></div>
+          <div><h3 className="font-medium">Execuções no período</h3>{workbench.automations.map(r=><p key={r.status}>Automação {situation(r.status)}: {r.total}</p>)}{workbench.bot.map(r=><p key={r.state}>Triagem {situation(r.state)}: {r.total}</p>)}<p className="mt-2 text-xs text-muted">A triagem mostra a situação atual das sessões iniciadas no período.</p></div>
+          <div><h3 className="font-medium">Oportunidades ligadas ao WhatsApp</h3>{workbench.funnel===null?<p>Exige acesso ao CRM.</p>:workbench.funnel.length?workbench.funnel.map(r=><p key={r.stage}>{LEAD_STAGE_LABEL[r.stage as keyof typeof LEAD_STAGE_LABEL] ?? r.stage}: {r.total}</p>):<p>Nenhuma oportunidade vinculada.</p>}<p className="mt-2 text-xs text-muted">Etapa atual das oportunidades com conversa iniciada no período; não é uma taxa histórica de conversão.{workbench.truncated?" Limitado a 10.000 oportunidades.":""}</p></div>
+        </div>
+      </section>}
     </div>
   );
 }

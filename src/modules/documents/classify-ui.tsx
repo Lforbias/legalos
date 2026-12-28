@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/form";
 import { decideClassificationAction, suggestBatchAction, suggestClassificationAction } from "./classify-actions";
 import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_LABEL, type DocumentCategory } from "./schemas";
+import { safeAction } from "@/lib/safe-action";
+import { plural } from "@/lib/format/plural";
 
 export type SuggestionRow = { id: string; documentId: string; documentName: string; suggested: DocumentCategory; confidence: number; reason: string | null; stale: boolean };
 
@@ -18,7 +20,7 @@ export function SuggestionItem({ s, showName = true }: { s: SuggestionRow; showN
   const [pick, setPick] = React.useState<string>(s.suggested);
   const run = (input: unknown) =>
     start(async () => {
-      const r = await decideClassificationAction(s.id, s.documentId, input);
+      const r = await safeAction(() => decideClassificationAction(s.id, s.documentId, input));
       if (!r.ok) setError(r.message ?? "Não foi possível salvar.");
       else {
         setError(null);
@@ -43,7 +45,7 @@ export function SuggestionItem({ s, showName = true }: { s: SuggestionRow; showN
         <Button size="sm" variant="secondary" loading={pending} disabled={pick === s.suggested} onClick={() => run({ action: "correct", category: pick })}>Usar esta</Button>
         <Button size="sm" variant="ghost" loading={pending} onClick={() => run({ action: "dismiss" })}>Descartar</Button>
       </div>
-      {error ? <p className="text-xs text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
     </div>
   );
 }
@@ -61,7 +63,7 @@ export function SuggestOneButton({ documentId }: { documentId: string }) {
         loading={pending}
         onClick={() =>
           start(async () => {
-            const r = await suggestClassificationAction(documentId);
+            const r = await safeAction(() => suggestClassificationAction(documentId));
             if (!r.ok) setError(r.message ?? "Não foi possível pedir a sugestão.");
             else {
               setError(null);
@@ -88,10 +90,10 @@ export function SuggestBatchButton() {
         loading={pending}
         onClick={() =>
           start(async () => {
-            const r = await suggestBatchAction();
+            const r = await safeAction(() => suggestBatchAction());
             if (!r.ok || !r.data) setMsg({ tone: "error", text: r.message ?? "Não foi possível pedir as sugestões." });
             else {
-              setMsg({ tone: r.data.stoppedBecause ? "error" : "success", text: `${r.data.suggested} sugestão(ões) nova(s)${r.data.stoppedBecause ? `. Parou: ${r.data.stoppedBecause}` : "."}` });
+              setMsg({ tone: r.data.stoppedBecause ? "error" : "success", text: `${r.data.suggested} ${plural(r.data.suggested, "sugestão nova", "sugestões novas")}${r.data.stoppedBecause ? `. Parou: ${r.data.stoppedBecause}` : "."}` });
               router.refresh();
             }
           })

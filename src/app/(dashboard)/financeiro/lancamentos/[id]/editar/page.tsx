@@ -6,6 +6,7 @@ import { fromCents, toCents } from "@/lib/finance/money";
 import { NotFoundError } from "@/lib/permissions/check";
 import { uuidSchema } from "@/lib/validation/common";
 import { EntryForm } from "@/modules/finance/entry-form";
+import { formatMoneyInput } from "@/lib/validation/money";
 import { can } from "@/server/context";
 import { db } from "@/lib/db/client";
 import { caseVisibility } from "@/server/services/case.service";
@@ -55,7 +56,7 @@ export default async function EditEntryPage({ params }: { params: Promise<{ id: 
           kind: entry.kind,
           type: entry.type,
           description: entry.description,
-          amount: fromCents(toCents(entry.amount.toString()) ?? 0n).replace(".", ","),
+          amount: formatMoneyInput(fromCents(toCents(entry.amount.toString()) ?? 0n)),
           issueDate: ymd(entry.issueDate),
           dueDate: ymd(entry.dueDate),
           accountId: entry.accountId ?? "",

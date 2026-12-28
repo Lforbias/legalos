@@ -14,7 +14,7 @@ export type ModuleShot = { id: string; label: string; image: string; alt: string
 
 const ALL_MODULES: ModuleShot[] = [
   {
-    id: "processos", label: "Processos", image: "/produto/processo.webp", alt: "Tela de um processo no LegalOS com dados, vínculos e conversa de WhatsApp",
+    id: "processos", label: "Processos", image: "/produto/processo.webp", alt: "Tela de um processo no LegalOS com dados do cliente, do processo e próximas atividades",
     title: "Cada processo, com tudo o que importa num lugar só",
     text: "Dados, partes, linha do tempo, prazos, tarefas e documentos, ligados ao cliente e à conversa de WhatsApp daquele caso.",
     points: ["Número CNJ validado pelo dígito verificador", "Registro de andamentos do processo", "Compartilhamento opcional com o portal do cliente, só do que você marcar", "Processos sigilosos visíveis apenas a quem tem acesso"],

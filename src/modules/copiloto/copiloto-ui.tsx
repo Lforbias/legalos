@@ -1,6 +1,7 @@
 "use client";
 
 import { CaseSearchField } from "@/modules/cases/case-search-field";
+import { ClientPicker } from "@/modules/clients/client-picker";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
@@ -9,8 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { useRun } from "@/modules/kanban/use-run";
 import { analyzeSessionAction, approveSessionAction, createSessionAction, deleteSessionAction } from "./actions";
+import { plural } from "@/lib/format/plural";
 
-export function NewSessionForm({ clients }: { cases?: { id: string; label: string }[]; clients: { id: string; label: string }[] }) {
+export function NewSessionForm({ canPickClient }: { canPickClient: boolean }) {
+  const [client, setClient] = React.useState({ id: "", name: "" });
   const router = useRouter();
   const { run, pending, error } = useRun();
   const [text, setText] = React.useState("");
@@ -40,12 +43,12 @@ export function NewSessionForm({ clients }: { cases?: { id: string; label: strin
       onSubmit={(e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget);
-        run(() => createSessionAction({ title: fd.get("title"), transcript: text, clientId: fd.get("clientId"), caseId: fd.get("caseId") }), undefined, (d) => d && router.push(`/copiloto/${d.id}`));
+        run(() => createSessionAction({ title: fd.get("title"), transcript: text, clientId: client.id, caseId: fd.get("caseId") }), undefined, (d) => d && router.push(`/copiloto/${d.id}`));
       }}
     >
       <Field label="Título do atendimento" htmlFor="cp-t"><Input id="cp-t" name="title" required maxLength={160} /></Field>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Cliente (opcional)" htmlFor="cp-c"><Select id="cp-c" name="clientId" defaultValue=""><option value="">—</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</Select></Field>
+        {canPickClient ? <Field label="Cliente (opcional)" htmlFor="cp-c"><ClientPicker id="cp-c" value={client.id} label={client.name} onChange={(id, name) => setClient({ id, name })} /></Field> : null}
         <Field label="Processo (opcional)" htmlFor="cp-p"><CaseSearchField id="cp-p" name="caseId" value={caseId} initialLabel="" onChange={setCaseId} /></Field>
       </div>
       <Field label="Transcrição" htmlFor="cp-x" hint="Cole o texto do Plaud, Meet ou outro. Ou envie o áudio abaixo para transcrever (usa Gemini; só envia quando você escolhe o arquivo).">
@@ -117,7 +120,7 @@ export function SessionView({ id, status, summary, actions, tasks, documents, ca
                 <Field label="Responsável pelas tarefas marcadas" htmlFor="cp-a"><Select id="cp-a" value={assignee} onChange={(e) => setAssignee(e.target.value)}><option value="">Sem responsável</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></Field>
               ) : null}
               <div className="flex flex-wrap gap-2">
-                <Button loading={pending} onClick={() => run(() => approveSessionAction(id, { taskIndexes: picked, assigneeId: assignee, summary: sum }))}>{picked.length ? `Revisei: criar ${picked.length} tarefa(s)` : "Revisei e encerrar"}</Button>
+                <Button loading={pending} onClick={() => run(() => approveSessionAction(id, { taskIndexes: picked, assigneeId: assignee, summary: sum }))}>{picked.length ? `Revisei: criar ${picked.length} ${plural(picked.length, "tarefa", "tarefas")}` : "Revisei e encerrar"}</Button>
                 <Button variant="secondary" loading={pending} disabled={!canAi} onClick={() => run(() => analyzeSessionAction(id))}>Gerar de novo</Button>
               </div>
             </div>

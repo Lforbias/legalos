@@ -33,8 +33,8 @@ test("Financeiro: no lançamento, o Processo mostra só os do cliente escolhido 
   }
 
   await page.goto("/financeiro/lancamentos/novo");
-  await page.getByLabel("Cliente").fill(`LUIZ BERNARDES ${id}`);
-  await page.getByRole("button", { name: new RegExp(`LUIZ BERNARDES ${id}`) }).click();
+  await page.getByRole("textbox", { name: "Cliente", exact: true }).fill(`LUIZ BERNARDES ${id}`);
+  await page.getByRole("button", { name: `LUIZ BERNARDES ${id} PF`, exact: true }).click();
 
   // Ao abrir: só os 2 processos do cliente.
   await page.getByRole("textbox", { name: "Processo" }).click();
@@ -52,6 +52,6 @@ test("Financeiro: no lançamento, o Processo mostra só os do cliente escolhido 
 
   await page.getByLabel("Descrição").fill(`Honorários ${id}`);
   await page.getByLabel(/Valor/).fill("1.250,00");
-  await page.getByRole("button", { name: "Criar lançamento" }).click();
+  await page.getByRole("button", { name: "Salvar lançamento" }).click();
   await expect(page.getByText(`Cobrança ${id}`).first()).toBeVisible();
 });

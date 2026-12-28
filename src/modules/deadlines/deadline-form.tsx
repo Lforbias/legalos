@@ -1,5 +1,8 @@
 "use client";
 
+import { flash } from "@/components/ui/flash";
+import { FormErrorSummary } from "@/components/forms/error-summary";
+import { confirmLeave } from "@/components/forms/leave-guard";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Calculator } from "lucide-react";
@@ -8,10 +11,11 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
-import { formatYmd } from "@/lib/dates/ymd";
+import { formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { CasePicker } from "@/modules/cases/case-picker";
 import { ClientPicker } from "@/modules/clients/client-picker";
 import { calculateDeadlineAction, createDeadlineAction, updateDeadlineAction } from "./actions";
+import { countKey, isDueDateStale, isPastDueDate } from "./form-checks";
 import { COUNT_TYPES, COUNT_TYPE_LABEL, DEADLINE_KINDS, deadlineSchema, type DeadlineInput } from "./schemas";
 
 
@@ -52,6 +56,7 @@ export function DeadlineForm({
       return createDeadlineAction(v, noticeId);
     },
     onSuccess: (data) => {
+      flash("Prazo salvo.");
       if (onClose) return onClose(true);
       router.replace(`/prazos/${data?.id ?? deadlineId}`);
       router.refresh();
@@ -63,15 +68,37 @@ export function DeadlineForm({
     setCalcMsg(null);
     const [startDate, days, countType] = form.getValues(["startDate", "days", "countType"]);
     startCalc(async () => {
-      const res = await calculateDeadlineAction({ startDate, days, countType });
+      const res = await calculateDeadlineAction({ startDate, days, countType }).catch(() => ({ ok: false as const, message: "Não deu para calcular agora. Tente de novo.", data: undefined }));
       if (!res.ok || !res.data) {
         setCalcMsg({ tone: "error", text: res.message ?? "Não foi possível calcular. Confira a data de início, os dias e o tipo de contagem." });
         return;
       }
       form.setValue("dueDate", res.data.dueDate, { shouldDirty: true, shouldValidate: true });
       form.setValue("calculationNote", res.data.note, { shouldDirty: true });
+      setBaseline(countKey({ startDate, days, countType }));
       setCalcMsg({ tone: "info", text: `Sugestão: ${formatYmd(res.data.dueDate)}. Confira o resultado antes de salvar — o cálculo é apenas um auxílio.` });
     });
+  };
+
+  const [startDate, days, countType, dueDate] = form.watch(["startDate", "days", "countType", "dueDate"]);
+  const currentKey = countKey({ startDate, days, countType });
+  const [baseline, setBaseline] = React.useState<string | null>(initial.dueDate && initial.startDate && initial.days ? countKey(initial) : null);
+  const stale = isDueDateStale(baseline, currentKey, dueDate);
+  // data fatal no passado: avisa e pede confirmação (na edição, só se a data mudou)
+  const past = isPastDueDate(dueDate, todayYmd(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  const needsConfirm = past && !(deadlineId && dueDate === initial.dueDate);
+  const [confirmedPast, setConfirmedPast] = React.useState("");
+  const [askPast, setAskPast] = React.useState(false);
+  const confirmRef = React.useRef<HTMLInputElement>(null);
+  const onSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    if (needsConfirm && confirmedPast !== dueDate) {
+      e.preventDefault();
+      setAskPast(true);
+      confirmRef.current?.focus();
+      confirmRef.current?.scrollIntoView({ block: "center" });
+      return;
+    }
+    void submit(e);
   };
 
   // o cliente só filtra a lista de processos; o prazo continua ligado ao processo
@@ -80,12 +107,16 @@ export function DeadlineForm({
   const [caseLabel, setCaseLabel] = React.useState(initialCase ? `${initialCase.title}${initialCase.number ? ` (${initialCase.number})` : ""}` : initial.caseId ? "Processo vinculado" : "");
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-4">
-      {message ? <Alert tone="error">{message}</Alert> : null}
+    <form onSubmit={onSubmit} noValidate className="space-y-4">
       {notice ? <Alert tone="warning">{notice}</Alert> : null}
       <Alert tone="warning">
-        Todo prazo cadastrado fica <strong>aguardando validação</strong> até que um profissional habilitado o confira e valide. A calculadora é uma sugestão
-        (considera fins de semana, feriados nacionais, recesso forense e Sexta-feira Santa) e <strong>não substitui a conferência humana</strong> — feriados locais e suspensões de prazo não são considerados.
+        O prazo fica <strong>aguardando conferência</strong>.
+        <details className="inline-block align-top open:block">
+          <summary className="ml-1 cursor-pointer underline">Saiba mais</summary>
+          <p className="mt-1">
+            Um profissional habilitado precisa conferir e validar. A calculadora é uma sugestão (considera fins de semana, feriados nacionais, recesso forense e Sexta-feira Santa) e <strong>não substitui a conferência humana</strong> — feriados locais e suspensões de prazo não são considerados.
+          </p>
+        </details>
       </Alert>
 
       <Card>
@@ -113,7 +144,7 @@ export function DeadlineForm({
             </Field>
           )}
           {deadlineId ? null : <div className={lockCase ? "md:col-span-2" : undefined}>
-            <Field label="Processo" htmlFor="caseId" error={err("caseId")}>
+            <Field label="Processo" htmlFor="caseId" required error={err("caseId")}>
               <CasePicker
                 key={client.id}
                 clientId={client.id || null}
@@ -130,7 +161,7 @@ export function DeadlineForm({
               />
             </Field>
           </div>}
-          <Field label="Título" htmlFor="title" error={err("title")}>
+          <Field label="Título" htmlFor="title" required error={err("title")}>
             <Input id="title" aria-invalid={Boolean(err("title"))} {...form.register("title")} />
           </Field>
           <Field label="Tipo" htmlFor="kind" error={err("kind")}>
@@ -185,12 +216,30 @@ export function DeadlineForm({
       <Card>
         <CardHeader title="Datas" />
         <CardBody className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <Field label="Data fatal" htmlFor="dueDate" error={err("dueDate")}>
-            <Input id="dueDate" type="date" aria-invalid={Boolean(err("dueDate"))} {...form.register("dueDate")} />
+          <Field label="Data fatal" htmlFor="dueDate" required error={err("dueDate")}>
+            <Input id="dueDate" type="date" aria-invalid={Boolean(err("dueDate"))} {...form.register("dueDate", { onChange: () => setBaseline((b) => (b === null ? null : currentKey)) })} />
           </Field>
           <Field label="Prazo interno" htmlFor="internalDueDate" error={err("internalDueDate")} hint="Meta de entrega anterior à data fatal.">
             <Input id="internalDueDate" type="date" aria-invalid={Boolean(err("internalDueDate"))} {...form.register("internalDueDate")} />
           </Field>
+          {stale ? (
+            <div className="md:col-span-2">
+              <Alert tone="warning"><strong>Data fatal desatualizada:</strong> a ciência, os dias ou a contagem mudaram. Clique em “Calcular sugestão” ou corrija a data.</Alert>
+            </div>
+          ) : null}
+          {past ? (
+            <div className="md:col-span-2">
+              <Alert tone="warning">
+                <strong>A data fatal {formatYmd(dueDate)} já passou.</strong> Confira o dia, o mês e o ano.
+                {needsConfirm ? (
+                  <label className="mt-1 flex items-center gap-2">
+                    <input ref={confirmRef} type="checkbox" className="h-4 w-4" checked={confirmedPast === dueDate} onChange={(e) => setConfirmedPast(e.target.checked ? dueDate : "")} />
+                    Confirmo que a data fatal é anterior a hoje
+                  </label>
+                ) : null}
+              </Alert>
+            </div>
+          ) : null}
           <details className="md:col-span-2" open={Boolean(err("calculationNote"))}>
             <summary className="cursor-pointer text-sm font-medium">Memória do cálculo</summary>
             <div className="mt-2">
@@ -207,9 +256,12 @@ export function DeadlineForm({
         </CardBody>
       </Card>
 
-      <div className="flex gap-2">
-        <Button type="submit" loading={pending}>{deadlineId ? "Salvar alterações" : "Cadastrar prazo"}</Button>
-        <Button variant="ghost" onClick={() => (onClose ? onClose(false) : router.back())} disabled={pending}>Cancelar</Button>
+      {message ? <Alert tone="error">{message}</Alert> : null}
+      {askPast && needsConfirm && confirmedPast !== dueDate ? <Alert tone="error">Para salvar, confirme que a data fatal é anterior a hoje.</Alert> : null}
+      <FormErrorSummary errors={form.formState.errors} labels={{ caseId: "Processo", title: "Título", startDate: "Ciência / publicação", days: "Dias", countType: "Contagem", dueDate: "Data fatal", internalDueDate: "Prazo interno" }} />
+      <div className="sticky bottom-0 z-10 flex gap-2 border-t border-border bg-bg py-3">
+        <Button type="submit" loading={pending}>{deadlineId ? "Salvar alterações" : "Salvar prazo"}</Button>
+        <Button variant="ghost" onClick={() => confirmLeave(() => (onClose ? onClose(false) : router.back()))} disabled={pending}>Cancelar</Button>
       </div>
     </form>
   );

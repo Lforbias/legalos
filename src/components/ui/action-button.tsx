@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import type { ActionState } from "@/lib/validation/common";
+import { safeAction } from "@/lib/safe-action";
 
 /** Botão que executa uma Server Action, mostra o erro devolvido e atualiza a página. */
 export function ActionButton({
@@ -31,10 +32,10 @@ export function ActionButton({
         onClick={() =>
           start(async () => {
             setError(null);
-            const res = await action();
+            const res = await safeAction(action);
             if (!res.ok) setError(res.message ?? "Não foi possível concluir a operação.");
             onDone?.(res);
-            router.refresh();
+            if (!res.offline) router.refresh();
           })
         }
       >

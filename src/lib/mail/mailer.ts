@@ -2,7 +2,7 @@ import nodemailer, { type Transporter } from "nodemailer";
 import { logger } from "@/lib/logging/logger";
 
 /** `sensitive`: o corpo tem link/código de uso pessoal — nem o driver de console o registra em log. */
-export type MailMessage = { to: string; subject: string; text: string; html?: string; sensitive?: boolean };
+export type MailMessage = { to: string; subject: string; text: string; html?: string; sensitive?: boolean; attachments?: { filename: string; content: Buffer; contentType: string }[] };
 
 export interface Mailer {
   readonly name: string;
@@ -61,7 +61,7 @@ class SmtpMailer implements Mailer {
   async send(message: MailMessage) {
     // Evita injeção de cabeçalhos: destinatário e assunto não podem ter quebra de linha.
     if (/[\r\n]/.test(message.to) || /[\r\n]/.test(message.subject)) throw new Error("Cabeçalho de e-mail inválido.");
-    await this.transport.sendMail({ from: this.cfg.from, to: message.to, subject: message.subject, text: message.text, ...(message.html ? { html: message.html } : {}) });
+    await this.transport.sendMail({ from: this.cfg.from, to: message.to, subject: message.subject, text: message.text, ...(message.html ? { html: message.html } : {}), ...(message.attachments ? { attachments: message.attachments } : {}) });
   }
 }
 

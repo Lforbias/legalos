@@ -67,7 +67,7 @@ export function CasePicker({
   if (value) {
     return (
       <div className="flex h-9 items-center justify-between rounded-md border border-border bg-surface-2 px-3 text-sm">
-        <span className="truncate">{label || "Processo selecionado"}</span>
+        <span className="min-w-0 truncate">{label || "Processo selecionado"}</span>
         {!disabled ? (
           <button type="button" aria-label="Remover processo selecionado" onClick={() => onChange("", "")} className="ml-2 cursor-pointer text-muted hover:text-fg">
             <X className="h-4 w-4" aria-hidden />

@@ -7,10 +7,13 @@ import { EmptyState } from "@/components/evolution/empty-state";
 import { DataError } from "@/components/evolution/data-error";
 import { requireTenant } from "@/server/session";
 import { can } from "@/server/context";
-import { listLeads } from "@/server/services/crm.service";
-import { LEAD_STAGE_LABEL, type LeadStageKey } from "@/modules/crm/schemas";
+import { listLeads, listProposals } from "@/server/services/crm.service";
+import { LEAD_STAGE_LABEL, PROPOSAL_STATUS_LABEL, type LeadStageKey, type ProposalStatusKey } from "@/modules/crm/schemas";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { dateToYmd, formatYmd } from "@/lib/dates/ymd";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { title: "Comercial" };
 
 export default async function ComercialPage() {
   const { ctx } = await requireTenant();
@@ -21,6 +24,8 @@ export default async function ComercialPage() {
   const [leads, leadsErr] = hasCrm
     ? await listLeads(ctx).then((result) => [result, false] as const).catch(() => [null, true] as const)
     : [null, false] as const;
+  const proposals = hasCrm ? await listProposals(ctx).catch(() => null) : null;
+  const proposalDetail = proposals?.byStatus.map((g) => `${g.count} ${PROPOSAL_STATUS_LABEL[g.status as ProposalStatusKey].toLowerCase()}${g.count === 1 ? "" : "s"}`).join(" · ");
   const leadCounts = new Map((leads?.summary ?? []).map((stage) => [stage.stage, stage._count._all]));
   const openCount = (["NEW", "CONTACTED", "MEETING", "PROPOSAL"] as LeadStageKey[]).reduce((sum, stage) => sum + (leadCounts.get(stage) ?? 0), 0);
 
@@ -41,20 +46,34 @@ export default async function ComercialPage() {
       {hasCrm && (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard icon={Briefcase} label="Leads em andamento" value={leadsErr ? "—" : openCount} color={dept.color} />
-            <StatCard icon={TrendingUp} label="Propostas" value={leadsErr ? "—" : leadCounts.get("PROPOSAL") ?? 0} detail="leads na etapa de proposta" color="#f59e0b" />
+            <StatCard icon={Briefcase} label="Oportunidades em andamento" value={leadsErr ? "—" : openCount} color={dept.color} />
+            <StatCard icon={TrendingUp} label="Propostas" value={proposals ? proposals.total : "—"} detail={proposalDetail || undefined} detailHref={proposals?.total ? "#propostas" : undefined} color="#f59e0b" />
             <StatCard icon={Briefcase} label="Convertidos" value={leadsErr ? "—" : leadCounts.get("WON") ?? 0} detail="clientes ganhos" color="#10b981" />
-            <StatCard icon={Briefcase} label="Total de leads" value={leadsErr ? "—" : leads?.total ?? 0} color="#6366f1" />
+            <StatCard icon={Briefcase} label="Total de oportunidades" value={leadsErr ? "—" : leads?.total ?? 0} color="#6366f1" />
           </div>
+
+          {proposals?.items.length ? (
+            <section id="propostas" className="mt-8">
+              <h2 className="mb-3 text-base font-semibold">Propostas recentes</h2>
+              <div className="divide-y divide-border rounded-xl border border-border bg-surface">
+                {proposals.items.map((p) => (
+                  <Link key={p.id} href={`/crm/${p.lead.id}/propostas/${p.id}?ver=1`} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm transition hover:bg-surface-2">
+                    <span className="min-w-0 flex-1 truncate font-medium">{p.title} · {p.lead.name}</span>
+                    <span className="text-xs text-muted">{PROPOSAL_STATUS_LABEL[p.status as ProposalStatusKey]} · {formatMoneyBR(p.amount.toString())}</span>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <section className="mt-8">
             <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold">Leads atualizados recentemente</h2>
+                <h2 className="text-base font-semibold">Oportunidades atualizadas recentemente</h2>
                 <p className="mt-1 text-sm text-muted">Acompanhe a etapa e a próxima ação registrada.</p>
               </div>
               <div className="flex items-center gap-2">
-                {canWriteCrm && <Link href="/crm/novo" className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-medium text-primary-fg transition hover:bg-primary-hover">Novo lead</Link>}
+                {canWriteCrm && <Link href="/crm/novo" className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-medium text-primary-fg transition hover:bg-primary-hover">Nova oportunidade</Link>}
                 <Link href="/crm" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm transition hover:bg-surface-2">Abrir funil <ArrowUpRight className="h-4 w-4" aria-hidden /></Link>
               </div>
             </div>
@@ -74,7 +93,7 @@ export default async function ComercialPage() {
                   </Link>
                 ))}
               </div>
-            ) : <p className="rounded-xl border border-dashed border-border p-6 text-sm text-muted">Nenhum lead cadastrado ainda.</p>}
+            ) : <p className="rounded-xl border border-dashed border-border p-6 text-sm text-muted">Nenhuma oportunidade cadastrada ainda.</p>}
           </section>
         </>
       )}
@@ -85,8 +104,8 @@ export default async function ComercialPage() {
           <Link href="/crm" className="group flex items-center gap-3 rounded-xl border border-border bg-surface p-4 transition-shadow hover:shadow-md">
             <Briefcase className="h-5 w-5 text-muted" aria-hidden />
             <div>
-              <p className="text-sm font-medium group-hover:text-primary">CRM / Leads</p>
-              <p className="text-[12px] text-muted">Funil de leads, propostas e conversão em cliente</p>
+              <p className="text-sm font-medium group-hover:text-primary">CRM / Oportunidades</p>
+              <p className="text-[12px] text-muted">Funil de oportunidades, propostas e conversão em cliente</p>
             </div>
           </Link>
         )}
@@ -102,10 +121,7 @@ export default async function ComercialPage() {
       </div>
 
       <div className="mt-8 rounded-xl border border-border/60 bg-surface-2/50 p-5">
-        <p className="text-sm text-muted">
-          <strong className="text-fg">Nota:</strong> Este é o Comercial do escritório — captação de clientes e funil de vendas.
-          Ele é diferente do módulo <code className="rounded bg-surface-3 px-1 text-[12px]">/comercial</code> interno do LegalOS (planos e assinatura), que continua em Administração.
-        </p>
+        <p className="text-sm text-muted">Cadastre quem pediu orçamento e acompanhe até virar cliente.</p>
       </div>
     </>
   );

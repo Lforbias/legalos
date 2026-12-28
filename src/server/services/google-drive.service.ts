@@ -257,6 +257,7 @@ async function readStored(key: string): Promise<Buffer> {
 async function assertSendable(ctx: TenantContext, documentId: string) {
   assertCan(ctx, "documents:write");
   const doc = await loadDocumentChecked(ctx, documentId);
+  if (!doc.caseId && !doc.clientId) throw new ConflictError("Vincule o documento a um cliente ou processo antes de enviar ao Google Drive.");
   if (doc.caseId) {
     const c = await db.case.findFirst({ where: { id: doc.caseId, organizationId: ctx.organizationId }, select: { confidential: true } });
     if (c?.confidential) throw new ConflictError("Documentos de processos sigilosos não vão para o Google Drive.");
@@ -463,6 +464,7 @@ export async function runDriveAutoSync(opts: { limit?: number; documentIds?: str
     LEFT JOIN document_drive_links l ON l.document_id = d.id
     LEFT JOIN document_drive_syncs s ON s.document_id = d.id
     WHERE d.deleted_at IS NULL
+      AND (d.case_id IS NOT NULL OR d.client_id IS NOT NULL)
       AND (c.id IS NULL OR c.confidential = false)
       AND ((l.document_id IS NULL AND (g.auto_sync_from IS NULL OR d.created_at >= g.auto_sync_from))
         OR (l.document_id IS NOT NULL AND l.is_google_doc = false AND l.sent_version < d.current_version))
@@ -526,7 +528,7 @@ export async function getDriveAutoSyncStatus(ctx: TenantContext) {
   assertCan(ctx, "integrations:manage");
   const g = await load(ctx.organizationId);
   const notSentOld = g?.autoSyncFrom
-    ? await db.document.count({ where: { organizationId: ctx.organizationId, deletedAt: null, driveLink: null, createdAt: { lt: g.autoSyncFrom }, OR: [{ caseId: null }, { case: { confidential: false } }] } })
+    ? await db.document.count({ where: { organizationId: ctx.organizationId, deletedAt: null, driveLink: null, createdAt: { lt: g.autoSyncFrom }, OR: [{ caseId: null, clientId: { not: null } }, { case: { confidential: false } }] } })
     : 0;
   const [pending, failed, lastFailure] = await Promise.all([
     db.documentDriveSync.count({ where: { organizationId: ctx.organizationId, status: "PENDING" } }),

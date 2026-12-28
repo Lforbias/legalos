@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AlarmClock, AlertTriangle } from "lucide-react";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import type { clockWatch, noticeClock } from "@/server/services/notice-clock.service";
+import { plural } from "@/lib/format/plural";
 
 const br = (ymd: string | null) => (ymd ? `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}` : "—");
 const BASE = "/escritorio/juridico/publicacoes";
@@ -14,7 +15,7 @@ function line(c: One["clock"]): string {
   if (c.state === "TACITA_OCORRIDA") return `Ninguém abriu o expediente: a ciência automática ocorreu em ${br(c.intimationDate)} e o prazo começou em ${br(c.startDate)}.`;
   return c.daysToTacit === 0
     ? `Vira ciência automática HOJE (${br(c.tacitDate)}), mesmo sem abrir. O prazo começa em ${br(c.startDate)}.`
-    : `Vira ciência automática em ${c.daysToTacit} dia(s), em ${br(c.tacitDate)}, mesmo sem abrir. O prazo começa em ${br(c.startDate)}.`;
+    : `Vira ciência automática em ${c.daysToTacit} ${plural(c.daysToTacit, "dia", "dias")}, em ${br(c.tacitDate)}, mesmo sem abrir. O prazo começa em ${br(c.startDate)}.`;
 }
 
 /** Cartão "Relógio do prazo" na tela da publicação. */
@@ -48,15 +49,15 @@ export function ClockStrip({ data }: { data: Watch }) {
     <div className="mb-4 grid gap-3 md:grid-cols-2" data-testid="clock-strip">
       {data.soon.length ? (
         <div className="rounded-lg border border-danger/40 bg-danger-bg p-3 text-sm">
-          <p className="flex items-center gap-2 font-medium text-danger"><AlarmClock className="h-4 w-4" aria-hidden />{data.soon.length} expediente(s) viram ciência sozinhos em até 3 dias</p>
+          <p className="flex items-center gap-2 font-medium text-danger"><AlarmClock className="h-4 w-4" aria-hidden />{data.soon.length} {plural(data.soon.length, "expediente", "expedientes")} {plural(data.soon.length, "vira ciência sozinho", "viram ciência sozinhos")} em até 3 dias</p>
           <ul className="mt-2 space-y-1">
-            {data.soon.slice(0, 6).map((s) => <li key={s.id}><Link className="hover:underline" href={`${BASE}/${s.id}`}>{s.caseNumber ?? s.title}</Link> <span className="text-muted">· {s.court ?? ""} · {s.daysToTacit === 0 ? "hoje" : `em ${s.daysToTacit} dia(s)`} · prazo começa {br(s.startDate)}</span></li>)}
+            {data.soon.slice(0, 6).map((s) => <li key={s.id}><Link className="hover:underline" href={`${BASE}/${s.id}`}>{s.caseNumber ?? s.title}</Link> <span className="text-muted">· {s.court ?? ""} · {s.daysToTacit === 0 ? "hoje" : `em ${s.daysToTacit} ${plural(s.daysToTacit, "dia", "dias")}`} · prazo começa {br(s.startDate)}</span></li>)}
           </ul>
         </div>
       ) : null}
       {data.conflicts.length ? (
         <div className="rounded-lg border border-warning/40 bg-warning-bg p-3 text-sm">
-          <p className="flex items-center gap-2 font-medium text-warning"><AlertTriangle className="h-4 w-4" aria-hidden />{data.conflicts.length} ato(s) com datas diferentes no Diário e no tribunal</p>
+          <p className="flex items-center gap-2 font-medium text-warning"><AlertTriangle className="h-4 w-4" aria-hidden />{data.conflicts.length} {plural(data.conflicts.length, "ato", "atos")} com datas diferentes no Diário e no tribunal</p>
           <ul className="mt-2 space-y-1">
             {data.conflicts.slice(0, 6).map((c) => <li key={c.id}><Link className="hover:underline" href={`${BASE}/${c.id}`}>{c.caseNumber ?? c.title}</Link> <span className="text-muted">· {c.starts.map((s) => `${s.via}: ${br(s.start)}`).join(" × ")} · use {br(c.safe)}</span></li>)}
           </ul>

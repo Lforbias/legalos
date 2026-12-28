@@ -14,7 +14,7 @@ test("2FA: ativar na conta, login pede o código, código errado falha, recupera
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca mfa ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   const res = await page.goto("/conta");
   expect(res?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");

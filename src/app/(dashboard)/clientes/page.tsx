@@ -10,9 +10,9 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/form";
 import { Pagination } from "@/components/ui/pagination";
+import { SortHeader } from "@/components/ui/sort-header";
 import { formatPhone } from "@/lib/format/phone";
 import { formatDocument } from "@/lib/validation/br-documents";
-import { ArchiveClientButton } from "@/modules/clients/client-actions";
 import { CLIENT_STATUS_LABEL, CLIENT_STATUSES, CLIENT_TYPE_LABEL, CLIENT_TYPES } from "@/modules/clients/schemas";
 import { can } from "@/server/context";
 import { listClients, listClientTags } from "@/server/services/client.service";
@@ -20,7 +20,7 @@ import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Clientes" };
 
-type SP = { q?: string; status?: string; tipo?: string; etiqueta?: string; pagina?: string };
+type SP = { q?: string; status?: string; tipo?: string; etiqueta?: string; pagina?: string; ordem?: string };
 
 const TONE = { ACTIVE: "success", PROSPECT: "info", INACTIVE: "neutral" } as const;
 
@@ -31,9 +31,11 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
   const status = (CLIENT_STATUSES as readonly string[]).includes(sp.status ?? "") ? (sp.status as (typeof CLIENT_STATUSES)[number]) : undefined;
   const type = (CLIENT_TYPES as readonly string[]).includes(sp.tipo ?? "") ? (sp.tipo as (typeof CLIENT_TYPES)[number]) : undefined;
   const page = Math.max(1, Number.parseInt(sp.pagina ?? "1", 10) || 1);
-  const [result, tags] = await Promise.all([listClients(ctx, { q: sp.q, status, type, tag: sp.etiqueta, page }), listClientTags(ctx)]);
+  const order = (["nome", "-nome"] as const).find((o) => o === sp.ordem);
+  const listParams = { q: sp.q, status, tipo: type, etiqueta: sp.etiqueta };
+  const [result, tags] = await Promise.all([listClients(ctx, { q: sp.q, status, type, tag: sp.etiqueta, page, order }), listClientTags(ctx)]);
   const filtered = Boolean(sp.q || status || type || sp.etiqueta);
-  const canDelete = can(ctx, "clients:delete");
+  const canChat = can(ctx, "whatsapp:read");
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -42,7 +44,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
         description="Pessoas físicas e jurídicas do escritório."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <ExportLinks kind="clientes" />
+            <ExportLinks kind="clientes" count={result.total} filters={{ q: sp.q, status, tipo: type, etiqueta: sp.etiqueta }} />
             {can(ctx, "clients:write") ? (
               <Link href="/clientes/novo" className={buttonVariants({})}>
                 <Plus className="h-4 w-4" aria-hidden /> Novo cliente
@@ -106,13 +108,12 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
           </Select>
         </div>
         <button type="submit" className={buttonVariants({ variant: "secondary" })}>
-          Aplicar filtros
+          Filtrar
         </button>
         </div>
         </FilterPanel>
       </form>
 
-      <p className="mb-3 text-xs text-muted">{result.total} cliente(s){filtered ? " nesta seleção" : " cadastrados"}</p>
       <Card className="overflow-hidden">
         {result.items.length === 0 ? (
           <div className="p-10 text-center text-sm text-muted">
@@ -131,29 +132,31 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
               <caption className="sr-only">Lista de clientes</caption>
               <thead className="border-b border-border bg-surface-2/60 text-left text-xs text-muted">
                 <tr>
-                  <th scope="col" className="px-4 py-2 font-medium">Nome</th>
-                  <th scope="col" className="hidden px-4 py-2 font-medium md:table-cell">Documento</th>
+                  <SortHeader basePath="/clientes" params={listParams} current={order ?? "nome"} field="nome" label="Nome" className="px-4 py-2 font-medium" />
+                  <th scope="col" className="hidden px-4 py-2 font-medium lg:table-cell">Documento</th>
                   <th scope="col" className="hidden px-4 py-2 font-medium md:table-cell">Contato</th>
                   <th scope="col" className="px-4 py-2 font-medium">Situação</th>
                   <th scope="col" className="hidden px-4 py-2 font-medium lg:table-cell">Etiquetas</th>
-                  <th scope="col" className="px-4 py-2 text-right font-medium">Processos</th>
-                  {canDelete ? <th scope="col" className="px-4 py-2 text-right font-medium">Ações</th> : null}
+                  <th scope="col" className="hidden px-4 py-2 text-right font-medium sm:table-cell">Processos</th>
+                  <th scope="col" className="hidden px-4 py-2 text-right font-medium sm:table-cell">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {result.items.map((c) => (
                   <tr key={c.id} className="hover:bg-surface-2/40">
-                    <td className="px-4 py-4">
-                      <Link href={`/clientes/${c.id}`} className="font-medium hover:underline">
+                    {/* no celular cada linha é um cartão: nome em uma linha, telefone tocável e situação */}
+                    <td className="px-4 py-4 max-sm:w-full max-sm:max-w-0">
+                      <Link href={`/clientes/${c.id}`} className="font-medium hover:underline max-sm:block max-sm:truncate">
                         {c.name}
                       </Link>
                       <p className="text-xs text-muted">{CLIENT_TYPE_LABEL[c.type]}</p>
-                      {c.document ? <p className="mt-1 text-xs tabular-nums text-muted md:hidden">{formatDocument(c.type, c.document)}</p> : null}
+                      {c.document ? <p className="mt-1 text-xs tabular-nums text-muted lg:hidden">{formatDocument(c.type, c.document)}</p> : null}
+                      {c.phone ? <a href={`tel:${c.phone}`} className="inline-flex min-h-9 items-center text-sm tabular-nums text-primary-text underline md:hidden">{formatPhone(c.phone)}</a> : null}
                     </td>
-                    <td className="hidden px-4 py-2.5 tabular-nums text-muted md:table-cell">{c.document ? formatDocument(c.type, c.document) : "—"}</td>
+                    <td className="hidden px-4 py-2.5 tabular-nums text-muted lg:table-cell">{c.document ? formatDocument(c.type, c.document) : "—"}</td>
                     <td className="hidden px-4 py-2.5 text-xs text-muted md:table-cell">
                       {c.email ? <a href={`mailto:${c.email}`} className="hover:text-fg hover:underline">{c.email}</a> : "—"}
-                      {c.phone ? <p className="mt-1"><a href={`tel:${c.phone}`} className="hover:text-fg hover:underline">{formatPhone(c.phone)}</a></p> : null}
+                      {c.phone ? <p className="mt-1 whitespace-nowrap"><a href={`tel:${c.phone}`} className="hover:text-fg hover:underline">{formatPhone(c.phone)}</a></p> : null}
                     </td>
                     <td className="px-4 py-2.5">
                       <Badge tone={TONE[c.status]}>{CLIENT_STATUS_LABEL[c.status]}</Badge>
@@ -165,8 +168,13 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
                         ))}
                       </div>
                     </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">{c._count.parties}</td>
-                    {canDelete ? <td className="px-4 py-2.5 text-right"><div className="flex justify-end"><ArchiveClientButton clientId={c.id} compact redirectToList={false} /></div></td> : null}
+                    <td className="hidden px-4 py-2.5 text-right tabular-nums sm:table-cell">{c._count.parties}</td>
+                    <td className="hidden px-4 py-2.5 text-right sm:table-cell">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <Link href={`/clientes/${c.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>Abrir</Link>
+                        {canChat && c.phone ? <Link href={`/clientes/${c.id}#conversar`} className={buttonVariants({ variant: "ghost", size: "sm" })}>Conversar</Link> : null}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -174,7 +182,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
           </div>
         )}
       </Card>
-      <Pagination basePath="/clientes" params={{ q: sp.q, status, tipo: type, etiqueta: sp.etiqueta }} page={result.page} pages={result.pages} total={result.total} />
+      <Pagination basePath="/clientes" noun={["cliente", "clientes"]} params={{ ...listParams, ordem: order }} page={result.page} pages={result.pages} total={result.total} />
     </div>
   );
 }

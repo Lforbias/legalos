@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/form";
 import { HISTORY_CSV_MAX_BYTES, HISTORY_CSV_TEMPLATE } from "@/lib/whatsapp/history-csv-template";
 import type { HistoryImportReport } from "@/server/services/whatsapp-history-import.service";
+import { plural } from "@/lib/format/plural";
 
 type NumberOption = { id: string; label: string; phone: string | null; provider: "QR" | "META" };
 type Entry = { file: File; report: HistoryImportReport | null; error: string | null; done: boolean };
@@ -73,7 +74,7 @@ export function HistoryCsvImport({ numbers }: { numbers: NumberOption[] }) {
             <li><strong>Chats Adicionados</strong>: conversas iniciadas, no número do escritório que as iniciou</li>
             <li><strong>Mensagens</strong>: o que a equipe enviou, com o autor</li>
             <li><strong>Anotações Internas</strong>: viram notas internas da conversa</li>
-            <li>Diálogos e Acessos são reconhecidos, mas não têm equivalente no Chat</li>
+            <li>Diálogos e Acessos são reconhecidos, mas não têm equivalente no WhatsApp</li>
           </ul>
           <p className="mt-1 text-muted">Áudios, imagens e documentos entram como registro: os links do ChatGuru expiram em minutos e não trazem o arquivo. Grupos não são importados.</p>
         </div>
@@ -139,10 +140,10 @@ function FileReport({ entry }: { entry: Entry }) {
   const parts: string[] = [];
   if (report && !report.notImported) {
     const m = report.messages, n = report.notes;
-    if (m.new || m.existing) parts.push(`${fmt(m.new)} mensage${m.new === 1 ? "m" : "ns"}${will ? " a gravar" : " gravadas"}${m.existing ? ` (${fmt(m.existing)} já estavam no Chat)` : ""}`);
+    if (m.new || m.existing) parts.push(`${fmt(m.new)} mensage${m.new === 1 ? "m" : "ns"}${will ? " a gravar" : " gravadas"}${m.existing ? ` (${fmt(m.existing)} já estavam no WhatsApp)` : ""}`);
     if (n.new || n.existing) parts.push(`${fmt(n.new)} anotaç${n.new === 1 ? "ão" : "ões"} interna${n.new === 1 ? "" : "s"}${n.existing ? ` (${fmt(n.existing)} já existiam)` : ""}`);
-    if (report.contacts) parts.push(`${fmt(report.contacts)} contato(s), ${fmt(report.newConversations)} conversa(s) nova(s)`);
-    if (report.newLabels.length || report.labelLinks) parts.push(`${fmt(report.labelLinks)} etiqueta(s) em conversas${report.newLabels.length ? `, criando ${report.newLabels.map((l) => `“${l}”`).join(", ")}` : ""}`);
+    if (report.contacts) parts.push(`${fmt(report.contacts)} ${plural(report.contacts, "contato", "contatos")}, ${fmt(report.newConversations)} ${plural(report.newConversations, "conversa nova", "conversas novas")}`);
+    if (report.newLabels.length || report.labelLinks) parts.push(`${fmt(report.labelLinks)} ${plural(report.labelLinks, "etiqueta", "etiquetas")} em conversas${report.newLabels.length ? `, criando ${report.newLabels.map((l) => `“${l}”`).join(", ")}` : ""}`);
   }
   const skipped = report ? Object.entries(report.skipped) : [];
   return (
@@ -160,7 +161,7 @@ function FileReport({ entry }: { entry: Entry }) {
       ) : null}
       {report?.unknownNumber ? (
         <Alert tone="warning">
-          {fmt(report.unknownNumber)} linha(s) de número(s) do escritório não cadastrado(s) no LegalOS {report.dryRun ? "serão descartadas" : "foram descartadas"}: {report.unknownNumbers.map((n) => `+${n}`).join(", ")}.
+          {fmt(report.unknownNumber)} {plural(report.unknownNumber, "linha", "linhas")} de números do escritório não cadastrados no LegalOS {report.dryRun ? "serão descartadas" : "foram descartadas"}: {report.unknownNumbers.map((n) => `+${n}`).join(", ")}.
         </Alert>
       ) : null}
       {report?.unmatchedAuthors.length ? (
@@ -171,7 +172,7 @@ function FileReport({ entry }: { entry: Entry }) {
       ) : null}
       {report?.errorCount ? (
         <div className="rounded-lg border border-warning/40 bg-warning-bg p-3 text-xs">
-          <p className="font-medium text-warning">{fmt(report.errorCount)} linha(s) com problema{report.dryRun ? " não serão importadas" : " foram ignoradas"}:</p>
+          <p className="font-medium text-warning">{fmt(report.errorCount)} {plural(report.errorCount, "linha", "linhas")} com problema{report.dryRun ? " não serão importadas" : " foram ignoradas"}:</p>
           <ul className="mt-1 max-h-40 list-disc space-y-0.5 overflow-auto pl-5">{report.errors.map((e, i) => <li key={i}>Linha {e.line}: {e.message}</li>)}</ul>
           {report.errorCount > report.errors.length ? <p className="mt-1 text-muted">… e mais {fmt(report.errorCount - report.errors.length)}.</p> : null}
         </div>

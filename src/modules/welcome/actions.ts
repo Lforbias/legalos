@@ -56,7 +56,7 @@ export async function completeWelcomeOrganizationAction(input: unknown): Promise
         throw new ValidationError("Escolha um plano oficial para continuar.");
       }
       if (!billingConfig().config?.sandbox) {
-        throw new ValidationError("A contratação está temporariamente indisponível até a homologação do checkout em sandbox. Você pode iniciar pela avaliação gratuita.");
+        throw new ValidationError("Ainda não dá para assinar pelo site. Comece com os 14 dias grátis; avisamos quando o pagamento abrir.");
       }
     }
     const organization = await createOrganization(

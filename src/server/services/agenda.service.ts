@@ -15,6 +15,12 @@ function assertWrite(ctx: TenantContext) {
   if (!can(ctx, "deadlines:write") && !can(ctx, "tasks:write")) assertCan(ctx, "deadlines:write");
 }
 
+/** Audiência só é criada, alterada, concluída ou excluída por quem mexe em prazos; para os demais é consulta. */
+export const canEditEvent = (ctx: TenantContext, kind: string) => can(ctx, "deadlines:write") || (kind !== "HEARING" && can(ctx, "tasks:write"));
+export function assertEditEvent(ctx: TenantContext, kind: string) {
+  if (!canEditEvent(ctx, kind)) assertCan(ctx, "deadlines:write");
+}
+
 export const visibleEvents = (ctx: TenantContext): Prisma.AgendaEventWhereInput => ({ OR: [{ caseId: null }, { case: { AND: [{ deletedAt: null }, caseVisibility(ctx)] } }] });
 
 function present<T extends { startsAt: Date; endsAt: Date | null }>(ctx: TenantContext, e: T) {
@@ -74,6 +80,7 @@ async function validateLinks(ctx: TenantContext, d: ReturnType<typeof toData>) {
 export async function createEvent(ctx: TenantContext, raw: EventInput) {
   assertWrite(ctx);
   const data = toData(ctx, eventSchema.parse(raw));
+  assertEditEvent(ctx, data.kind);
   await validateLinks(ctx, data);
   return db.$transaction(async (tx) => {
     const e = await tx.agendaEvent.create({ data: { ...data, organizationId: ctx.organizationId, createdById: ctx.userId } });
@@ -87,6 +94,8 @@ export async function updateEvent(ctx: TenantContext, id: string, raw: EventInpu
   assertWrite(ctx);
   const data = toData(ctx, eventSchema.parse(raw));
   const current = await getEvent(ctx, id);
+  assertEditEvent(ctx, current.kind);
+  assertEditEvent(ctx, data.kind);
   await validateLinks(ctx, data);
   // mudou a data ou o horário: o resultado registrado era da audiência anterior
   const moved = current.startsAt.getTime() !== data.startsAt.getTime();
@@ -101,7 +110,7 @@ export async function updateEvent(ctx: TenantContext, id: string, raw: EventInpu
 
 export async function deleteEvent(ctx: TenantContext, id: string) {
   assertWrite(ctx);
-  await getEvent(ctx, id);
+  assertEditEvent(ctx, (await getEvent(ctx, id)).kind);
   await db.$transaction(async (tx) => {
     await tx.agendaEvent.update({ where: { id }, data: { deletedAt: new Date() } });
     await audit({ action: "agenda.delete", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "agenda_event", resourceId: id, meta: ctx.meta }, tx);
@@ -112,6 +121,7 @@ export async function deleteEvent(ctx: TenantContext, id: string) {
 export async function changeEventStatus(ctx: TenantContext, id: string, status: "TODO" | "IN_PROGRESS" | "WAITING" | "DONE" | "CANCELED") {
   assertWrite(ctx);
   const current = await getEvent(ctx, id);
+  assertEditEvent(ctx, current.kind);
   if (!["TODO", "IN_PROGRESS", "WAITING", "DONE", "CANCELED"].includes(status)) throw new ValidationError("Situação inválida.");
   await db.$transaction(async tx => {
     const updated = await tx.agendaEvent.updateMany({ where: { id, organizationId: ctx.organizationId, deletedAt: null, updatedAt: current.updatedAt }, data: { status, completedAt: status === "DONE" ? current.completedAt ?? new Date() : null } });

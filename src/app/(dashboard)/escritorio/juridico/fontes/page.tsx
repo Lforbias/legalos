@@ -16,10 +16,13 @@ import { coverageOverview, linkageOverview } from "@/server/services/court-linka
 import { can } from "@/server/context";
 import { listCourtCatalog, getCourtCatalogSummary } from "@/server/services/court-catalog.service";
 import { requireTenant } from "@/server/session";
+import type { Metadata } from "next";
 
 const BASE = "/escritorio/juridico/fontes";
 const TABS = ["geral", "tribunais", "acessos", "catalogo"] as const;
 type Tab = (typeof TABS)[number];
+
+export const metadata: Metadata = { title: "Fontes e conexões" };
 
 export default async function FontesPage({ searchParams }: { searchParams: Promise<{ aba?: string; tribunal?: string; editar?: string }> }) {
   const { ctx } = await requireTenant();

@@ -11,7 +11,7 @@ async function signUp(page: Page, label: string) {
   await page.getByLabel("Senha", { exact: true }).fill("SenhaForte123");
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ${label} ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
   return id;
 }
 
@@ -19,7 +19,7 @@ test("painel Atividades do escritório mostra o que a equipe fez e não vaza par
   const id = await signUp(page, "a");
   await page.goto("/tarefas/nova");
   await page.getByLabel("Título", { exact: true }).fill(`Revisar acordo ${id}`);
-  await page.getByRole("button", { name: "Criar tarefa" }).click();
+  await page.getByRole("button", { name: "Salvar tarefa" }).click();
   await expect(page.getByRole("heading", { name: `Revisar acordo ${id}` })).toBeVisible();
   const taskUrl = page.url();
 

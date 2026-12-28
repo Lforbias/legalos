@@ -1,6 +1,7 @@
 import { currentText } from "@/lib/whatsapp/message-text";
 import { conversationVisibility } from "./chat-visibility";
 import { db } from "@/lib/db/client";
+import { utcToZoned } from "@/lib/dates/zoned";
 import { ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
@@ -38,10 +39,11 @@ export async function chatReport(ctx: TenantContext, range: ChatReportRange): Pr
 
 export async function computeChatReport(org: string, range: ChatReportRange): Promise<ChatReport> {
   checkRange(range);
-  const [msgs, convs, accounts] = await Promise.all([
+  const [msgs, convs, accounts, office] = await Promise.all([
     db.whatsappMessage.findMany({ where: { organizationId: org, createdAt: { gte: range.from, lt: range.to } }, orderBy: { createdAt: "asc" }, select: { conversationId: true, direction: true, automatic: true, createdAt: true, conversation: { select: { accountId: true, assignedToId: true } } } }),
     db.whatsappConversation.findMany({ where: { organizationId: org, OR: [{ lastMessageAt: { gte: range.from, lt: range.to } }, { createdAt: { gte: range.from, lt: range.to } }] }, select: { id: true, accountId: true, status: true, assignedToId: true, lastInboundAt: true } }),
     db.whatsappAccount.findMany({ where: { organizationId: org }, select: { id: true, label: true } }),
+    db.organization.findUniqueOrThrow({ where: { id: org }, select: { timezone: true } }),
   ]);
   const rows: Row[] = msgs.map((m) => ({ conversation_id: m.conversationId, account_id: m.conversation.accountId, assigned_to_id: m.conversation.assignedToId, direction: m.direction, automatic: m.automatic, created_at: m.createdAt }));
 
@@ -73,7 +75,7 @@ export async function computeChatReport(org: string, range: ChatReportRange): Pr
     a.conv.add(r.conversation_id);
     if (r.direction === "OUT" && !r.automatic) a.out++;
     agent.set(r.assigned_to_id, a);
-    const k = r.created_at.toISOString().slice(0, 10);
+    const k = utcToZoned(r.created_at, office.timezone).ymd; // dia no horário do escritório
     const d = day.get(k) ?? { in: 0, out: 0 };
     if (r.direction === "IN") d.in++; else d.out++;
     day.set(k, d);
@@ -97,15 +99,21 @@ function csvCell(v: unknown): string {
   return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-const HEADER = ["data_hora", "numero", "conversa", "contato", "direcao", "automatica", "tipo", "texto"];
+const HEADER = ["Data", "Hora", "Número", "Contato", "Quem", "Mensagem"];
+const MEDIA_LABEL: Record<string, string> = { image: "[imagem]", audio: "[áudio]", video: "[vídeo]", document: "[documento]", sticker: "[figurinha]" };
 
-type ExportMsg = { createdAt: Date; direction: string; automatic: boolean; type: string; body: string | null; editedBody: string | null; deletedAt: Date | null; conversation: { id: string; waId: string; contactName: string | null; account: { label: string } } };
-function toCsv(rows: ExportMsg[]): string {
+type ExportMsg = { createdAt: Date; direction: string; automatic: boolean; type: string; body: string | null; editedBody: string | null; deletedAt: Date | null; conversation: { waId: string; contactName: string | null; account: { label: string } } };
+/** Data e hora no fuso do escritório: o histórico pode ser usado como prova. */
+function toCsv(rows: ExportMsg[], timeZone: string): string {
   const lines = [HEADER.join(";")];
-  for (const m of rows) lines.push([m.createdAt, m.conversation.account.label, m.conversation.id, m.conversation.contactName ?? m.conversation.waId, m.direction === "IN" ? "cliente" : "equipe", m.automatic ? "sim" : "não", m.type, currentText(m) ?? ""].map(csvCell).join(";"));
-  return "﻿" + lines.join("\r\n") + "\r\n";
+  for (const m of rows) {
+    const { ymd, hhmm } = utcToZoned(m.createdAt, timeZone);
+    const who = m.direction === "IN" ? "cliente" : m.direction === "NOTE" ? "nota interna" : m.automatic ? "equipe (automática)" : "equipe";
+    lines.push([ymd.split("-").reverse().join("/"), hhmm, m.conversation.account.label, m.conversation.contactName ?? m.conversation.waId, who, currentText(m) || (MEDIA_LABEL[m.type] ?? "")].map(csvCell).join(";"));
+  }
+  return "\uFEFF" + lines.join("\r\n") + "\r\n";
 }
-const SEL = { createdAt: true, direction: true, automatic: true, type: true, body: true, editedBody: true, deletedAt: true, conversation: { select: { id: true, waId: true, contactName: true, account: { select: { label: true } } } } } as const;
+const SEL = { createdAt: true, direction: true, automatic: true, type: true, body: true, editedBody: true, deletedAt: true, conversation: { select: { waId: true, contactName: true, account: { select: { label: true } } } } } as const;
 
 /** Uma conversa (quem pode ler o Chat). Registra auditoria. */
 export async function exportConversationCsv(ctx: TenantContext, conversationId: string): Promise<{ filename: string; csv: string; count: number }> {
@@ -114,7 +122,7 @@ export async function exportConversationCsv(ctx: TenantContext, conversationId: 
   if (!conv) throw new ValidationError("Conversa não encontrada.");
   const rows = await db.whatsappMessage.findMany({ where: { organizationId: ctx.organizationId, conversationId }, orderBy: { createdAt: "asc" }, select: SEL, take: MAX_EXPORT_MESSAGES });
   await audit({ action: "whatsapp.export_conversation", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_conversation", resourceId: conversationId, metadata: { messages: rows.length }, meta: ctx.meta });
-  return { filename: `conversa-${conversationId.slice(0, 8)}.csv`, csv: toCsv(rows), count: rows.length };
+  return { filename: `conversa-${conversationId.slice(0, 8)}.csv`, csv: toCsv(rows, ctx.timezone), count: rows.length };
 }
 
 /** Todas as conversas do período (somente gestão). Limite de 50 mil mensagens; acima disso, pede para reduzir o período. */
@@ -126,7 +134,9 @@ export async function exportAllCsv(ctx: TenantContext, range: ChatReportRange, a
   if (total > MAX_EXPORT_MESSAGES) throw new ValidationError(`Este período tem ${total} mensagens (limite de ${MAX_EXPORT_MESSAGES}). Escolha um período menor.`, { to: ["Período grande demais."] });
   const rows = await db.whatsappMessage.findMany({ where, orderBy: { createdAt: "asc" }, select: SEL });
   await audit({ action: "whatsapp.export_all", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_export", metadata: { messages: rows.length, from: range.from.toISOString(), to: range.to.toISOString(), accountId: accountId ?? null }, meta: ctx.meta });
-  return { filename: `chat-${range.from.toISOString().slice(0, 10)}_${range.to.toISOString().slice(0, 10)}.csv`, csv: toCsv(rows), count: rows.length };
+  // o nome leva o período pedido: o limite final é exclusivo (00h do dia seguinte)
+  const day = (d: Date) => utcToZoned(d, ctx.timezone).ymd;
+  return { filename: `chat-${day(range.from)}_${day(new Date(range.to.getTime() - 1))}.csv`, csv: toCsv(rows, ctx.timezone), count: rows.length };
 }
 
 
@@ -134,6 +144,8 @@ export async function exportAllCsv(ctx: TenantContext, range: ChatReportRange, a
 
 export type ChatReportExtra = {
   byStatus: { statusId: string | null; name: string; conversations: number; messages: number }[];
+  /** O escritório criou alguma etiqueta de etapa? Sem nenhuma, o quadro não aparece. */
+  hasStatuses: boolean;
   added: { day: string; count: number }[];
   addedByNumber: { accountId: string; label: string; count: number }[];
   responseByUser: { userId: string; name: string; replies: number; avgFirstResponseMinutes: number | null }[];
@@ -167,19 +179,21 @@ export async function chatReportExtra(ctx: TenantContext, range: ChatReportRange
   const resp = new Map<string, { n: number; waits: number[] }>();
   for (const m of msgs) {
     if (m.direction === "IN" && !firstIn.has(m.conversationId)) firstIn.set(m.conversationId, m.createdAt);
-    else if (m.direction === "OUT" && !m.automatic && m.authorId) {
-      const r = resp.get(m.authorId) ?? { n: 0, waits: [] };
+    else if (m.direction === "OUT" && !m.automatic) {
+      const who = m.authorId ?? ""; // "": saiu do celular ou sem autor registrado
+      const r = resp.get(who) ?? { n: 0, waits: [] };
       r.n++;
       if (firstIn.has(m.conversationId) && !answered.has(m.conversationId)) { answered.add(m.conversationId); r.waits.push((m.createdAt.getTime() - firstIn.get(m.conversationId)!.getTime()) / 60_000); }
-      resp.set(m.authorId, r);
+      resp.set(who, r);
     }
   }
   const logins = await db.auditLog.groupBy({ by: ["userId"], where: { action: "auth.login", result: "SUCCESS", createdAt: { gte: range.from, lt: range.to }, userId: { in: members.map((m) => m.userId) } }, _count: true, _max: { createdAt: true } });
   return {
-    byStatus: [...by].map(([id, v]) => ({ statusId: id, name: id ? sname.get(id) ?? "Status" : "Sem status", conversations: v.c, messages: v.m })).sort((a, b) => b.messages - a.messages),
+    byStatus: [...by].map(([id, v]) => ({ statusId: id, name: id ? sname.get(id) ?? "Etiqueta" : "Sem etiqueta", conversations: v.c, messages: v.m })).sort((a, b) => b.messages - a.messages),
+    hasStatuses: statuses.length > 0,
     added: [...day].map(([d, count]) => ({ day: d, count })).sort((a, b) => a.day.localeCompare(b.day)),
     addedByNumber: [...num].map(([id, count]) => ({ accountId: id, label: label.get(id) ?? "Número", count })).sort((a, b) => b.count - a.count),
-    responseByUser: [...resp].map(([id, v]) => ({ userId: id, name: uname.get(id) ?? "Usuário", replies: v.n, avgFirstResponseMinutes: v.waits.length ? Math.round((v.waits.reduce((a, b) => a + b, 0) / v.waits.length) * 10) / 10 : null })).sort((a, b) => b.replies - a.replies),
+    responseByUser: [...resp].map(([id, v]) => ({ userId: id, name: id ? uname.get(id) ?? "Usuário" : "Sem autor identificado (ex.: enviado pelo celular)", replies: v.n, avgFirstResponseMinutes: v.waits.length ? Math.round((v.waits.reduce((a, b) => a + b, 0) / v.waits.length) * 10) / 10 : null })).sort((a, b) => b.replies - a.replies),
     logins: logins.filter((l) => l.userId).map((l) => ({ userId: l.userId!, name: uname.get(l.userId!) ?? "Usuário", logins: l._count, lastLoginAt: l._max.createdAt })).sort((a, b) => b.logins - a.logins),
   };
 }

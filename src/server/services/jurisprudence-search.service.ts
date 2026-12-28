@@ -13,7 +13,7 @@ export async function searchJurisprudence(ctx:TenantContext,raw:string){
  const question=maskSensitive(z.string().trim().min(10).max(1500).parse(raw));await gate(ctx);
  const settings=await db.ruteSettings.findUnique({where:{organizationId:ctx.organizationId},select:{provider:true,model:true,emergencyStop:true}});
  if(settings?.emergencyStop)throw new ConflictError("A IA está em parada de emergência.");
- if(settings?.provider!=="GEMINI")throw new ConflictError("A pesquisa com fontes requer Gemini configurado em Configurações → IA. O mapa de pesquisa continua disponível com os outros provedores.");
+ if(settings?.provider!=="GEMINI")throw new ConflictError("A pesquisa com fontes ainda não está disponível neste escritório. Fale com o suporte. O mapa de pesquisa continua disponível.");
  const key=await officeProviderKey(ctx.organizationId)??process.env.GEMINI_API_KEY?.trim();if(!key)throw new ConflictError("Configure a chave do Gemini.");
  const model=settings.model||DEFAULT_MODELS.GEMINI;let result;
  try{result=await groundedSearch(key,model,question);}catch(e){if(e instanceof AiProviderError)throw new ConflictError(e.message);throw e;}

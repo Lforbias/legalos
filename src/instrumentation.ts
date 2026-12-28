@@ -1,4 +1,5 @@
 import type { Instrumentation } from "next";
+import "@/lib/validation/zod-locale"; // validações do servidor em português
 
 /** Ao subir o servidor, religa as sessões de WhatsApp por QR-Code que já tinham sido pareadas. */
 export async function register() {

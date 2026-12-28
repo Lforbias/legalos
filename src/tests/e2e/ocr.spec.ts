@@ -14,25 +14,21 @@ test("OCR: envia imagem, extrai o texto, busca pelo conteúdo e isola entre escr
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(page, `Banca ocr ${id}`);
-  await expect(page.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
   await page.goto("/processos/novo");
   await page.getByLabel("Título do caso ou processo").fill(`Caso OCR ${id}`);
-  await page.getByRole("button", { name: "Cadastrar caso ou processo" }).click();
+  await page.getByRole("button", { name: "Salvar caso ou processo" }).click();
   await expect(page.getByRole("heading", { name: `Caso OCR ${id}` })).toBeVisible();
   await page.goto(`${page.url()}?aba=documentos`);
   await page.locator("#document-file").setInputFiles({ name: "intimacao.png", mimeType: "image/png", buffer: fs.readFileSync(path.join(process.cwd(), "src/tests/fixtures/scan.png")) });
   await expect(page.getByText("intimacao.png")).toBeVisible();
 
-  // antes de extrair: a busca por conteúdo não acha
-  await page.goto("/documentos?conteudo=hearing");
-  await expect(page.getByText(/Nada encontrado/)).toBeVisible();
-
-  // extração em lote
-  await page.getByRole("button", { name: /Extrair texto dos pendentes/ }).click();
-  await expect(page.getByTestId("pending-result")).toContainText("1 com texto");
-  await page.goto("/documentos?conteudo=HEARING");
-  await expect(page.getByTestId("content-count")).toContainText("1 documento(s)");
+  // o texto é lido sozinho depois do envio
+  await expect(async () => {
+    await page.goto("/documentos?q=HEARING");
+    await expect(page.getByTestId("content-count")).toContainText("1 documento", { timeout: 2_000 });
+  }).toPass({ timeout: 90_000 });
   await expect(page.getByText(/Hearing scheduled for March/)).toBeVisible();
 
   // página do documento mostra status e prévia
@@ -51,8 +47,8 @@ test("OCR: envia imagem, extrai o texto, busca pelo conteúdo e isola entre escr
   await p2.getByLabel("Senha", { exact: true }).fill(password);
   await p2.getByRole("button", { name: "Criar conta" }).click();
   await completeWelcomeOnboarding(p2, `Banca o2 ${id2}`);
-  await expect(p2.getByRole("heading", { name: /Bom dia/ })).toBeVisible();
-  await p2.goto("/documentos?conteudo=hearing");
-  await expect(p2.getByText(/Nada encontrado/)).toBeVisible();
+  await expect(p2.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
+  await p2.goto("/documentos?q=hearing");
+  await expect(p2.getByTestId("content-count")).toContainText("0 documentos");
   await other.close();
 });

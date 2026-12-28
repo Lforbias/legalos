@@ -42,7 +42,7 @@ export function WorkbenchComposer({id,text,onDraft}:{id:string;text:string;onDra
         {mode==="translate"&&<input className="rounded border border-border bg-bg px-2 text-sm" aria-label="Idioma da tradução" value={language} onChange={e=>setLanguage(e.target.value)} maxLength={40}/>}
         <Button size="sm" variant="secondary" loading={pending} onClick={()=>run(async()=>{const r=await assistChatAction({conversationId:id,mode,text,language});if(r.ok)setSuggestion(r.data??null);return r;})}>Gerar sugestão</Button>
       </div>
-      <p className="text-xs text-muted">A IA usa até 40 mensagens e os artigos aprovados da base do Chat. Revise antes de aplicar ou enviar.</p>
+      <p className="text-xs text-muted">A IA usa até 40 mensagens e os artigos aprovados da base do WhatsApp. Revise antes de aplicar ou enviar.</p>
       {suggestion?.text&&<div className="space-y-2 rounded border border-border p-3"><p className="whitespace-pre-wrap text-sm">{suggestion.text}</p><Button size="sm" variant="secondary" onClick={()=>onDraft(suggestion.text)}>Usar no rascunho</Button></div>}
       {suggestion?.classification&&<div className="space-y-2 rounded border border-border p-3 text-sm">
         <p>Prioridade: {suggestion.classification.priority} · Sentimento: {suggestion.classification.sentiment}</p><p>{suggestion.classification.reason}</p>
