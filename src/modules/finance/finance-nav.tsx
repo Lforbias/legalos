@@ -51,7 +51,7 @@ export async function FinanceNav({ current, tipo }: { current: Key; tipo?: strin
         <summary className={cn(tab(Boolean(inMore)), "flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden")}>
           {inMore ? `Mais: ${inMore.label}` : "Mais"} <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" aria-hidden />
         </summary>
-        <div className="z-30 mt-1 w-64 max-w-full rounded-xl border border-border bg-surface p-1.5 shadow-xl sm:absolute sm:left-0 sm:top-full">
+        <div className="z-30 mt-1 max-h-[65vh] w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-xl sm:absolute sm:left-0 sm:top-full">
           {more.map((t) => (
             <Link key={t.key} href={t.href} aria-current={t.key === inMore?.key ? "page" : undefined} className="block rounded-lg px-3 py-2 text-sm hover:bg-surface-2 aria-[current=page]:bg-surface-2 aria-[current=page]:font-medium">{t.label}</Link>
           ))}
