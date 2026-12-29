@@ -6,7 +6,7 @@ import { listChatResources } from "@/server/services/chat-workbench.service";
 import { viewHref } from "@/lib/whatsapp/workbench";
 import { SERVICE_STATUSES, SERVICE_STATUS_LABEL, type ServiceStatus, isClosedService } from "@/lib/whatsapp/lifecycle";
 import type { Metadata } from "next";
-import { BarChart3, Gauge, Mail, MessageSquare, Search, SlidersHorizontal } from "lucide-react";
+import { BarChart3, ClipboardList, Gauge, Mail, MessageSquare, Search, SlidersHorizontal } from "lucide-react";
 import { PageActionsMenu } from "@/components/layout/page-actions-menu";
 import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
@@ -212,9 +212,9 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
             <Link href="/atendimento/email" className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-muted hover:text-fg"><Mail className="h-3.5 w-3.5" aria-hidden />E-mail</Link>
           </nav>
           {manage ? <><Link href="/atendimento/painel" className={buttonVariants({ size: "sm", variant: "secondary" })}><Gauge className="mr-1.5 h-3.5 w-3.5" aria-hidden />Painel</Link><Link href="/atendimento/relatorios" className={buttonVariants({ size: "sm", variant: "secondary" })}><BarChart3 className="mr-1.5 h-3.5 w-3.5" aria-hidden />Relatórios</Link></> : null}
+          {can(ctx, "tasks:read") ? <Link href="/atendimento/gestor" className={buttonVariants({ size: "sm", variant: "secondary" })}><ClipboardList className="mr-1.5 h-3.5 w-3.5" aria-hidden />Gestor diário</Link> : null}
           {writer ? <AvailabilityButton available={available} /> : null}
           <PageActionsMenu iconOnly label="Ferramentas do atendimento" items={[
-            { href: "/atendimento/gestor", label: "Gestor diário" },
             ...(writer ? [{ href: "/atendimento/operacoes", label: "Operações" }] : []),
             ...(manage ? [{ href: "/atendimento/configuracoes", label: "Configurações" }] : []),
           ]} />

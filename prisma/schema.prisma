@@ -6526,6 +6526,10 @@ model DailyManagerItem {
   assigneeId     String?   @map("assignee_id") @db.Uuid
   waitingSince   DateTime? @map("waiting_since") @db.Timestamptz(3)
   lastMessageAt  DateTime? @map("last_message_at") @db.Timestamptz(3)
+  criticalDate   DateTime? @map("critical_date") @db.Date
+  criticalLabel  String?   @map("critical_label")
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(3)
+  resolvedById   String?   @map("resolved_by_id") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)

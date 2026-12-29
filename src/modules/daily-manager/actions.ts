@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { runAction } from "@/server/action-helpers";
 import { requireTenant } from "@/server/session";
-import { proposeGuideRules, saveDailyManagerSettings, startDailyRun } from "@/server/services/daily-manager.service";
+import { proposeGuideRules, resolveDailyItem, saveDailyManagerSettings, startDailyRun } from "@/server/services/daily-manager.service";
 
 export async function saveDailyManagerAction(input: unknown) {
   return runAction(async () => {
@@ -28,5 +28,14 @@ export async function proposeGuideRulesAction() {
   return runAction(async () => {
     const { ctx } = await requireTenant();
     return proposeGuideRules(ctx);
+  });
+}
+
+export async function resolveDailyItemAction(itemId: string, resolved: boolean) {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await resolveDailyItem(ctx, itemId, resolved);
+    revalidatePath("/atendimento/gestor");
+    return undefined;
   });
 }
