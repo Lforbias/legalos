@@ -10,7 +10,7 @@ type Scope = { key: string; label: string };
 export function OAuthConsent(p: { clientId: string; redirectUri: string; codeChallenge: string; state?: string; scopes: Scope[] }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string[]>(p.scopes.map((s) => s.key));
+  const [picked, setPicked] = useState<string[]>(p.scopes.map((s) => s.key).filter((k) => k !== "mcp:execute")); // alterar direto é marcado de propósito
   const [done, setDone] = useState(false);
 
   const go = (allow: boolean) => {

@@ -4,11 +4,14 @@ import { handleRpc, type McpMode, type RpcRequest, type RpcResponse } from "@/li
 import { limiters } from "@/lib/security/rate-limit";
 import { ConflictError } from "@/lib/permissions/check";
 import { authenticateMcpBearer } from "@/server/services/mcp-auth.service";
+import { completoEnabled } from "@/server/mcp-completo";
 import { assertRuteOn } from "@/server/services/rute-settings.service";
 
 export const dynamic = "force-dynamic";
 // o áudio de uma ligação (ligar_whatsapp) chega no corpo; sem ela, o teto continua baixo
-const MAX_BODY = process.env.LEGALOS_WHATSAPP_CALLS === "1" ? 2 * 1024 * 1024 : 256 * 1024;
+const MAX_BODY = 256 * 1024;
+// MCP completo (só conexão OAuth): envio de arquivo vem em base64 no corpo
+const MAX_BODY_FULL = 6 * 1024 * 1024;
 const H = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } as const;
 const ip = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown";
 const rpcError = (status: number, code: number, message: string, extra: Record<string, string> = {}) =>
@@ -32,7 +35,7 @@ export async function POST(req: Request) {
   // Opt-in por conexão: a URL configurada no cliente de IA escolhe o modo (ex.: /api/mcp?modo=setores).
   const mode: McpMode = new URL(req.url).searchParams.get("modo") === "setores" ? "setores" : "lista";
   const text = await req.text();
-  if (text.length > MAX_BODY) return rpcError(413, -32600, "Corpo grande demais.");
+  if (text.length > (completoEnabled(principal) ? MAX_BODY_FULL : MAX_BODY)) return rpcError(413, -32600, "Corpo grande demais.");
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

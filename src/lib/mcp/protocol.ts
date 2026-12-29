@@ -6,6 +6,7 @@ import type { GatewaySession } from "@/server/agents/registry/types";
 import { getPrompt, listPrompts, PromptError } from "@/server/agents/gateway/prompts";
 import { gatewayScopes } from "@/server/agents/registry/sector-registry";
 import { GATEWAY_EXCLUDED, TOOL_SECTOR } from "@/server/agents/registry/sectors";
+import { callCompleto, COMPLETO_INSTRUCTIONS, COMPLETO_TOOL_NAMES, completoEnabled, completoSpecs } from "@/server/mcp-completo";
 
 /**
  * "lista": modo original, todas as ferramentas permitidas de uma vez (padrão, mantém as conexões existentes).
@@ -52,7 +53,7 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
     case "initialize": {
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
       const version = (SUPPORTED_VERSIONS as readonly string[]).includes(asked) ? asked : SUPPORTED_VERSIONS[0];
-      return ok(id, { protocolVersion: version, capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: mode === "setores" ? `${SERVER_INSTRUCTIONS} ${META_INSTRUCTIONS}` : SERVER_INSTRUCTIONS });
+      return ok(id, { protocolVersion: version, capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: mode === "setores" ? `${SERVER_INSTRUCTIONS} ${META_INSTRUCTIONS}` : completoEnabled(p) ? SERVER_INSTRUCTIONS + COMPLETO_INSTRUCTIONS : SERVER_INSTRUCTIONS });
     }
     case "ping":
       return ok(id, {});
@@ -65,7 +66,7 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
         inputSchema: t.scope === "read" ? t.input : { ...t.input, properties: { ...t.input.properties, idempotencyKey: IDEMPOTENCY_SCHEMA }, required: [...(t.input.required ?? []), "idempotencyKey"] },
         annotations: { readOnlyHint: t.scope === "read", destructiveHint: t.scope === "execute", idempotentHint: true, openWorldHint: false },
       }));
-      return ok(id, { tools });
+      return ok(id, { tools: [...tools, ...completoSpecs(p)] });
     }
     case "tools/call": {
       const name = params.name;
@@ -81,6 +82,11 @@ export async function handleRpc(p: McpPrincipal, msg: RpcRequest, mode: McpMode 
       if (argumentKey !== undefined && args && typeof args === "object") delete (args as Record<string, unknown>).idempotencyKey;
       const metaKey = meta["legalos/idempotency-key"];
       if (argumentKey !== undefined && metaKey !== undefined && argumentKey !== metaKey) return err(id, -32602, "Chaves de idempotência divergentes.");
+      if (typeof name === "string" && COMPLETO_TOOL_NAMES.has(name)) {
+        const c = await callCompleto(p, name, args, argumentKey ?? metaKey);
+        const file = c.file ? [{ type: "resource", resource: { uri: `legalos://arquivo/${encodeURIComponent(c.file.nome)}`, mimeType: c.file.mimeType, blob: c.file.base64 } }] : [];
+        return ok(id, { content: [{ type: "text", text: c.text }, ...file], isError: !c.ok, _meta: { ...(c.code ? { "legalos/error-code": c.code } : {}), ...(c.replayed !== undefined ? { "legalos/replayed": c.replayed } : {}) } });
+      }
       const r = await callExternalTool(p.ctx, p.scopes, { via: "MCP", connection: p.connection, provider: "MCP" }, p.id, name, args, argumentKey ?? metaKey);
       return ok(id, { content: [{ type: "text", text: r.text }, ...(r.audio ? [{ type: "audio", data: r.audio, mimeType: "audio/pcm;rate=16000" }] : [])], isError: !r.ok, _meta: { ...(r.code ? { "legalos/error-code": r.code } : {}), ...(r.replayed !== undefined ? { "legalos/replayed": r.replayed } : {}) } });
     }
