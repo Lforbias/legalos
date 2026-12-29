@@ -75,6 +75,8 @@ const ACTIONS: Record<string, string> = {
   "agenda.hearing_prep": "Salvou as anotações da audiência",
   "daily_manager.settings": "Alterou o gestor diário",
   "daily_manager.run": "Rodou o gestor diário",
+  "daily_manager.remind": "Lembrou o responsável de uma pendência",
+  "daily_manager.reassign": "Passou uma pendência para outra pessoa",
   "task.create": "Criou uma tarefa",
   "task.update": "Alterou uma tarefa",
   "task.status": "Mudou a situação de uma tarefa",
