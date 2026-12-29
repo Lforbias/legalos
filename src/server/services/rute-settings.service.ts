@@ -76,7 +76,7 @@ export async function setEmergencyStop(ctx: TenantContext, on: boolean) {
 }
 
 export async function setAssistantProvider(ctx: TenantContext, input: { provider: string; model?: string; apiKey?: string; clearKey?: boolean }) {
-  if (!RUTE_ENABLED) throw new ConflictError("Os recursos da RUTE estão desativados no momento.");
+  // Sem exigir a RUTE ligada: a mesma chave serve a todas as ferramentas de IA do escritório.
   assertCan(ctx, "integrations:manage");
   if (!Object.hasOwn(PROVIDERS, input.provider)) throw new ValidationError("Escolha o provedor.", { provider: ["Escolha o provedor."] });
   const model = input.model?.trim() || null;

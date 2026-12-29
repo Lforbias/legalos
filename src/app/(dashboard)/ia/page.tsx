@@ -8,9 +8,11 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { AskPanel } from "@/modules/ai/ask-panel";
 import { EnableToggle } from "@/modules/ai/enable-toggle";
 import { DraftPanel, JurisPanel } from "@/modules/ai/tools-ui";
+import { ProviderForm } from "@/modules/rute/provider-form";
 import { can } from "@/server/context";
 import { aiStatus } from "@/server/services/ai.service";
 import { listCaseOptions } from "@/server/services/case.service";
+import { getRuteSettings } from "@/server/services/rute-settings.service";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Inteligência artificial" };
@@ -21,6 +23,7 @@ export default async function AiPage({ searchParams }: { searchParams: Promise<{
   const sp = await searchParams;
   const [status, caseRows] = await Promise.all([aiStatus(ctx), can(ctx, "cases:read") ? listCaseOptions(ctx) : Promise.resolve([])]);
   const cases = caseRows.map((c) => ({ id: c.id, label: c.number ? `${c.title} (${c.number})` : c.title }));
+  const provider = can(ctx, "integrations:manage") ? await getRuteSettings(ctx) : null;
   const disabledReason = !status.providerConfigured
     ? AI_UNAVAILABLE
     : !status.orgEnabled
@@ -33,7 +36,7 @@ export default async function AiPage({ searchParams }: { searchParams: Promise<{
       <div className="space-y-4">
         {!status.providerConfigured || !status.orgEnabled ? (
           <ol className="space-y-1 rounded-lg border border-border bg-surface p-4 text-sm" data-testid="ai-steps">
-            <li>{status.providerConfigured ? "✓" : "1."} Configurar o provedor de IA e a chave{status.providerConfigured ? " (feito)" : " (fale com o suporte)"}</li>
+            <li>{status.providerConfigured ? "✓" : "1."} Configurar o provedor de IA e a chave{status.providerConfigured ? " (feito)" : provider ? ", no quadro “Provedor de IA do escritório”" : " (fale com quem administra o escritório)"}</li>
             <li>2. Ligar a IA no escritório, no botão do cartão “Situação”</li>
           </ol>
         ) : null}
@@ -48,6 +51,9 @@ export default async function AiPage({ searchParams }: { searchParams: Promise<{
             {can(ctx, "integrations:manage") && (status.providerConfigured || status.orgEnabled) ? <EnableToggle enabled={status.orgEnabled} /> : null}
           </CardBody>
         </Card>
+        {provider ? (
+          <ProviderForm provider={provider.provider} model={provider.model} hasOfficeKey={provider.hasOfficeKey} />
+        ) : null}
         <AskPanel cases={cases} initialCaseId={sp.processo ?? ""} disabledReason={disabledReason} />
         {!disabledReason ? (
           <>
