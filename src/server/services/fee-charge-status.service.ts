@@ -4,11 +4,12 @@ import { assertCan, type TenantContext } from "@/server/context";
 import type { Prisma } from "@prisma/client";
 
 const OPEN_ASAAS = ["CREATING", "PENDING", "OVERDUE"];
+const ISSUED_ASAAS = [...OPEN_ASAAS, "PAID"];
 const OPEN_RECEIVABLE = { kind: "RECEIVABLE", status: { in: ["OPEN", "PARTIAL"] } } satisfies Prisma.FinanceEntryWhereInput;
 
 /**
- * Regra única de "cobrança gerada" (lista, exportação e fluxo de caixa): a receber em aberto com Pix/boleto Itaú
- * pagável, cobrança Asaas aberta ou boleto externo anotado no lançamento. Cancelada, expirada ou paga não conta.
+ * Fila de cobrança (lista e exportação): a receber em aberto com Pix/boleto Itaú pagável, cobrança Asaas aberta
+ * ou boleto externo anotado no lançamento. Cancelada, expirada ou paga não conta.
  */
 async function chargeRule(ctx: TenantContext, entryIds?: string[]) {
   const now = new Date();
@@ -59,6 +60,51 @@ export async function chargeGeneratedMap(ctx: TenantContext, entryIds: string[])
   });
   const open = new Set(rows.map((r) => r.id));
   return Object.fromEntries(entryIds.map((id) => [id, open.has(id)]));
+}
+
+/**
+ * Fluxo de caixa: cobrança emitida continua valendo depois da baixa. Pix/boleto Itaú pago ou ainda pagável,
+ * Asaas pago ou aberto, ou boleto externo anotado. Cancelada e expirada sem pagamento não entram.
+ */
+export async function chargeIssuedMap(ctx: TenantContext, entryIds: string[]): Promise<Record<string, boolean>> {
+  assertCan(ctx, "finance:read");
+  if (entryIds.length === 0) return {};
+  const now = new Date();
+  const org = ctx.organizationId;
+  const issuedPix: Prisma.FeePixChargeWhereInput = {
+    organizationId: org,
+    entryId: { in: entryIds },
+    OR: [{ status: "PAID" }, { status: "PENDING", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }],
+  };
+  const [asaas, pix, withCode, linked] = await Promise.all([
+    db.feeCharge.findMany({
+      where: { organizationId: org, status: { in: ISSUED_ASAAS }, entryId: { in: entryIds } },
+      select: { entryId: true },
+    }),
+    db.feePixCharge.findMany({ where: issuedPix, select: { entryId: true } }),
+    db.financeEntry.findMany({
+      where: { organizationId: org, id: { in: entryIds }, kind: "RECEIVABLE", boletoCode: { not: null } },
+      select: { id: true },
+    }),
+    db.financeEntry.findMany({
+      where: { organizationId: org, id: { in: entryIds }, kind: "RECEIVABLE", boletoCode: null, boletoUrl: { not: null } },
+      select: { id: true, boletoUrl: true },
+    }),
+  ]);
+  const dead = linked.length
+    ? await db.feeCharge.findMany({
+        where: { organizationId: org, status: { notIn: ISSUED_ASAAS }, boletoUrl: { in: linked.map((e) => e.boletoUrl!) } },
+        select: { boletoUrl: true },
+      })
+    : [];
+  const deadUrls = new Set(dead.map((c) => c.boletoUrl));
+  const issued = new Set<string>([
+    ...asaas.map((c) => c.entryId),
+    ...pix.map((c) => c.entryId),
+    ...withCode.map((e) => e.id),
+    ...linked.filter((e) => !deadUrls.has(e.boletoUrl)).map((e) => e.id),
+  ]);
+  return Object.fromEntries(entryIds.map((id) => [id, issued.has(id)]));
 }
 
 /** Lançamentos cujo Pix Itaú venceu sem pagamento (antes ou depois de a conferência marcar como expirado). */

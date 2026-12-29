@@ -227,8 +227,11 @@ export default async function CashflowPage({ searchParams }: { searchParams: Pro
                       <th className="px-4 py-2 font-medium">Vencimento</th>
                       <th className="px-2 py-2 font-medium">Movimento</th>
                       <th className="px-2 py-2 font-medium">Situação</th>
-                      <th className="px-2 py-2 text-right font-medium">Valor</th>
-                      <th className="px-4 py-2 text-right font-medium">Saldo acumulado</th>
+                      <th className="px-2 py-2 text-right font-medium">Projetado</th>
+                      <th className="px-2 py-2 text-right font-medium">Parcial</th>
+                      <th className="px-2 py-2 text-right font-medium">Real</th>
+                      <th className="px-2 py-2 text-right font-medium">Saldo projetado</th>
+                      <th className="px-4 py-2 text-right font-medium">Saldo real</th>
                     </tr>
                   </thead>
                   <tbody className="block divide-y divide-border tabular-nums lg:table-row-group">
@@ -249,7 +252,7 @@ export default async function CashflowPage({ searchParams }: { searchParams: Pro
                                 {row.kind === "RECEIVABLE" ? "A receber" : "A pagar"}
                                 {row.clientName ? ` · ${row.clientName}` : ""}
                                 {row.priorPending ? " · pendente de mês anterior" : ""}
-                                {needsChargeSignal(row.kind, row.status) ? <> · <Badge tone={row.chargeGenerated ? "success" : "warning"}>{chargeBadgeLabel(row.chargeGenerated)}</Badge></> : null}
+                                {needsChargeSignal(row.kind, row.status) || (row.kind === "RECEIVABLE" && row.chargeGenerated) ? <> · <Badge tone={row.chargeGenerated ? "success" : "warning"}>{chargeBadgeLabel(row.chargeGenerated)}</Badge></> : null}
                               </p>
                             </td>
                             <td className="order-last col-span-2 block lg:table-cell lg:px-2 lg:py-2">
@@ -270,11 +273,13 @@ export default async function CashflowPage({ searchParams }: { searchParams: Pro
                               />
                             </td>
                             <td className="block whitespace-nowrap lg:table-cell lg:px-2 lg:py-2 lg:text-right">
-                              <p className="text-xs text-muted lg:hidden">Valor</p>
+                              <p className="text-xs text-muted lg:hidden">Projetado</p>
                               <p className={`font-medium ${tone}`}>{sign}{formatMoneyBR(row.projectedAmount)}</p>
-                              {/* sem baixa parcial, o bloco só aparece quando o campo do valor parcial é aberto */}
-                              <div className={`w-32 max-w-full text-xs lg:ml-auto ${row.status === "PARTIAL" && row.paidAmount !== "0.00" ? "" : "hidden has-[input]:block"}`}>
-                                <span className="text-muted">Parcial </span>
+                            </td>
+                            <td className="block whitespace-nowrap lg:table-cell lg:px-2 lg:py-2 lg:text-right">
+                              <p className="text-xs text-muted lg:hidden">Parcial</p>
+                              {/* o valor aparece na baixa parcial; o campo, quando se escolhe "parcial" na situação */}
+                              <div className={`peer w-28 max-w-full text-sm lg:ml-auto ${row.status === "PARTIAL" && row.paidAmount !== "0.00" ? "" : "hidden has-[input]:block"}`}>
                                 <CashflowPartialAmount
                                   entryId={row.id}
                                   description={row.description}
@@ -285,12 +290,19 @@ export default async function CashflowPage({ searchParams }: { searchParams: Pro
                                   canWrite={canWrite}
                                 />
                               </div>
-                              {row.realAmount !== "0.00" ? <p className="text-xs text-muted">Real <span className={tone}>{sign}{formatMoneyBR(row.realAmount)}</span></p> : null}
+                              {row.status === "PARTIAL" && row.paidAmount !== "0.00" ? null : <span className="text-muted peer-has-[input]:hidden">—</span>}
                             </td>
-                            <td className="block whitespace-nowrap text-right lg:table-cell lg:px-4 lg:py-2">
-                              <p className="text-xs text-muted lg:hidden">Saldo acumulado</p>
+                            <td className="block whitespace-nowrap lg:table-cell lg:px-2 lg:py-2 lg:text-right">
+                              <p className="text-xs text-muted lg:hidden">Real</p>
+                              {row.realAmount !== "0.00" ? <p className={tone}>{sign}{formatMoneyBR(row.realAmount)}</p> : <p className="text-muted">—</p>}
+                            </td>
+                            <td className="block whitespace-nowrap lg:table-cell lg:px-2 lg:py-2 lg:text-right">
+                              <p className="text-xs text-muted lg:hidden">Saldo projetado</p>
                               <p className={`font-medium ${row.projectedAccumulated.startsWith("-") ? "text-danger" : ""}`} data-testid={`acc-proj-${row.id}`}>{money(row.projectedAccumulated)}</p>
-                              <p className="text-xs text-muted">Real <span className={row.realAccumulated.startsWith("-") ? "text-danger" : ""} data-testid={`acc-real-${row.id}`}>{money(row.realAccumulated)}</span></p>
+                            </td>
+                            <td className="block whitespace-nowrap lg:table-cell lg:px-4 lg:py-2 lg:text-right">
+                              <p className="text-xs text-muted lg:hidden">Saldo real</p>
+                              <p className={`font-medium ${row.realAccumulated.startsWith("-") ? "text-danger" : ""}`} data-testid={`acc-real-${row.id}`}>{money(row.realAccumulated)}</p>
                             </td>
                           </tr>
                         </CashflowRowState>

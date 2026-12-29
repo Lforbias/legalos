@@ -6,8 +6,8 @@ import type { ClientInput } from "@/modules/clients/schemas";
 import type { EntryInput } from "@/modules/finance/schemas";
 import { createClient } from "@/server/services/client.service";
 import { exportList } from "@/server/services/export.service";
-import { chargeGeneratedMap } from "@/server/services/fee-charge-status.service";
-import { createAccount, createEntry, listEntries } from "@/server/services/finance.service";
+import { chargeGeneratedMap, chargeIssuedMap } from "@/server/services/fee-charge-status.service";
+import { createAccount, createEntry, listEntries, registerPayment } from "@/server/services/finance.service";
 import { accountMonthCashflow } from "@/server/services/account-cashflow.service";
 import { filterCashflowRows } from "@/lib/finance/cashflow-filters";
 import { makeOrgWithOwner } from "./helpers";
@@ -68,6 +68,26 @@ describe("fila de recebimentos sem cobrança gerada", () => {
     expect(flow.rows.find((r) => r.id === withPix.id)?.chargeGenerated).toBe(true);
     expect(flow.rows.find((r) => r.id === open.id)?.chargeGenerated).toBe(false);
     expect(filterCashflowRows(flow.rows, { status: "todos", reconcile: "todos", clientId: "", supplier: "", charge: "sem" }, TODAY).map((r) => r.description).sort()).toEqual(["Pix expirado", "Sem cobrança"]);
+    expect(filterCashflowRows(flow.rows, { status: "todos", reconcile: "todos", clientId: "", supplier: "", charge: "gerada" }, TODAY).map((r) => r.description).sort()).toEqual(["Com Asaas", "Com Pix"]);
+  });
+
+  it("no fluxo de caixa, Pix pago continua como cobrança gerada depois da baixa", async () => {
+    const paid = await createEntry(A.ctx, entry({ description: "Pix pago", clientId: client.id, accountId: acc.id }));
+    await db.feePixCharge.create({ data: { organizationId: A.org.id, entryId: paid.id, clientId: client.id, txid: `T${randomUUID().replace(/-/g, "")}`, kind: "COB", value: "100.00", status: "PENDING", pixCopiaECola: "pix" } });
+    await registerPayment(A.ctx, paid.id, { amount: "100,00", paidOn: TODAY, accountId: acc.id, method: "PIX", note: "" });
+    await db.feePixCharge.updateMany({ where: { entryId: paid.id }, data: { status: "PAID", paidAt: new Date(), paidValue: "100.00" } });
+
+    expect((await chargeGeneratedMap(A.ctx, [paid.id]))[paid.id]).toBe(false);
+    expect((await chargeIssuedMap(A.ctx, [paid.id]))[paid.id]).toBe(true);
+
+    const flow = await accountMonthCashflow(A.ctx, acc.id, MONTH, false);
+    expect(flow.rows.find((r) => r.id === paid.id)?.status).toBe("PAID");
+    expect(flow.rows.find((r) => r.id === paid.id)?.chargeGenerated).toBe(true);
+    expect(filterCashflowRows(flow.rows, { status: "todos", reconcile: "todos", clientId: "", supplier: "", charge: "gerada" }, TODAY).some((r) => r.id === paid.id)).toBe(true);
+    expect(filterCashflowRows(flow.rows, { status: "todos", reconcile: "todos", clientId: "", supplier: "", charge: "sem" }, TODAY).some((r) => r.id === paid.id)).toBe(false);
+
+    const listed = await listEntries(A.ctx, { cobranca: "gerada", status: "todos" });
+    expect(listed.items.some((i) => i.id === paid.id)).toBe(false);
   });
 
   it("boleto externo conta como gerada; link de boleto Asaas cancelado não; CSV acompanha a tela", async () => {

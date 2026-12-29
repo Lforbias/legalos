@@ -10,6 +10,7 @@ import { fromCents, toCents } from "@/lib/finance/money";
 import { formatYmd } from "@/lib/dates/ymd";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { FinanceNav } from "@/modules/finance/finance-nav";
+import { countPendingRequests } from "@/server/services/finance-request.service";
 import { can } from "@/server/context";
 import { accountBalances, cashflow, financeSummary, listEntries } from "@/server/services/finance.service";
 import { overdueAging } from "@/server/services/finance-report.service";
@@ -50,6 +51,7 @@ export default async function FinancePage() {
         actions={<div className="flex flex-wrap gap-2">{can(ctx, "finance:write") ? <Link href="/financeiro/lancamentos/novo" className={bv({})}><Plus className="h-4 w-4" aria-hidden /> Novo lançamento</Link> : null}</div>}
       />
       <FinanceNav current="visao" />
+      {await countPendingRequests(ctx).then((n) => (n ? <Link href="/financeiro/solicitacoes" className="mb-3 block rounded-xl border border-border bg-surface px-4 py-3 text-sm hover:bg-surface-2" data-testid="pending-requests">{n === 1 ? "1 solicitação financeira pendente de lançamento" : `${n} solicitações financeiras pendentes de lançamento`} →</Link> : null))}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Stat id="stat-receivable-open" label="A receber (em aberto)" value={summary.receivableOpen} />
         <Stat id="stat-receivable-overdue" label="A receber vencido" value={summary.receivableOverdue} tone={summary.receivableOverdue !== "0.00" ? "danger" : undefined} />

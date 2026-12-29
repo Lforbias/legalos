@@ -6,7 +6,7 @@ import { fromCents } from "@/lib/finance/money";
 import { NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { hiddenCaseIds } from "./case.service";
-import { chargeGeneratedMap } from "./fee-charge-status.service";
+import { chargeGeneratedMap, chargeIssuedMap } from "./fee-charge-status.service";
 
 export type AccountCashflowRow = {
   id: string;
@@ -181,7 +181,14 @@ export async function accountMonthCashflow(
   });
 
   const accumulated = accumulateCashflow(openingProjected, openingReal, prepared.map((row) => ({ kind: row.kind, projectedCents: row.balanceProjected, realCents: row.balanceReal })));
-  const charges = await chargeGeneratedMap(ctx, prepared.filter((row) => row.kind === "RECEIVABLE").map((row) => row.id));
+  // em aberto (mesmo pago em parte) só conta cobrança ainda pagável; quitado, conta a que foi emitida
+  const receivables = prepared.filter((row) => row.kind === "RECEIVABLE");
+  const isOpen = (status: string) => status === "OPEN" || status === "PARTIAL";
+  const [active, issued] = await Promise.all([
+    chargeGeneratedMap(ctx, receivables.filter((row) => isOpen(row.status)).map((row) => row.id)),
+    chargeIssuedMap(ctx, receivables.filter((row) => !isOpen(row.status)).map((row) => row.id)),
+  ]);
+  const charges: Record<string, boolean> = { ...active, ...issued };
   const rows: AccountCashflowRow[] = prepared.map((row, i) => ({
     id: row.id,
     dueDate: row.dueDate,

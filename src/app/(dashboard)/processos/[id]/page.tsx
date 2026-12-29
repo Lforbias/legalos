@@ -503,6 +503,13 @@ export default async function CaseDetailPage({
         <div className="space-y-4">
           <SettlementPanel ctx={ctx} caseId={c.id} orgName={organization.name} />
           {!can(ctx, "finance:read") ? <p className="text-sm text-muted">Honorários visíveis só para o Financeiro.</p> : null}
+          {can(ctx, "finance:write") || can(ctx, "cases:write") ? (
+            <p className="text-sm">
+              <Link href={`/financeiro/solicitacoes/nova?processo=${c.id}`} className="font-medium text-primary-text hover:underline">Pedir lançamento ao Financeiro</Link>
+              <span className="text-muted"> · </span>
+              <Link href="/financeiro/solicitacoes" className="text-primary-text hover:underline">ver pedidos</Link>
+            </p>
+          ) : null}
           {caseFees ? (
             <Card data-testid="case-fees-summary">
               <CardHeader
