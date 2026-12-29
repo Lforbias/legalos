@@ -103,7 +103,7 @@ export function DocumentRequestsPanel({ clientId, requests, lists, cases, receiv
                     Lembrar o cliente sozinho do que falta
                   </label>
                 ) : null}
-                {r.remindEnabled && !officeEnabled ? <Alert tone="warning">O lembrete automático do escritório está desligado: nada será enviado sozinho. <Link href="/atendimento/configuracoes#documentos-lembrete" className="underline">Configurar</Link></Alert> : null}
+                {r.remindEnabled && !officeEnabled ? <Alert tone="warning">O lembrete automático do escritório está desligado: nada será enviado sozinho. <Link href="/atendimento/configuracoes?aba=automaticas#documentos-lembrete" className="underline">Configurar</Link></Alert> : null}
                 {r.info ? <p className="text-xs text-muted">{r.info}</p> : null}
                 {r.charge ? <SendToClient compact label="Cobrar o que falta agora" target={r.charge} send={(text) => chargeRequestAction(r.id, clientId, text)} /> : null}
               </div>

@@ -77,6 +77,23 @@ describe("LegalOS Chat — liga e desliga das automações", () => {
     expect((await getSwitches(A.ctx)).away).toEqual({ configured: true, enabled: true });
   });
 
+  it("salvar o menu ou a ausência sem mexer na caixinha não religa o que foi desligado no interruptor", async () => {
+    const menu = { greeting: "Escolha:", invalidText: "Não entendi.", handoffText: "Um atendente vai falar.", options: [{ label: "Falar de processo", reply: "", actions: [], questions: [] }] };
+    const expediente = { awayMessage: "Estamos fora do expediente.", openFrom: "09:00", openUntil: "18:00", openDays: [1, 2, 3, 4, 5] };
+    await setSwitch(A.ctx, "bot", false);
+    await setSwitch(A.ctx, "away", false);
+    await saveBot(A.ctx, menu);
+    await updateSettings(A.ctx, expediente);
+    expect(await getSwitches(A.ctx)).toMatchObject({ bot: { enabled: false }, away: { enabled: false } });
+    await setSwitch(A.ctx, "bot", true);
+    await setSwitch(A.ctx, "away", true);
+    await saveBot(A.ctx, menu);
+    await updateSettings(A.ctx, expediente);
+    expect(await getSwitches(A.ctx)).toMatchObject({ bot: { enabled: true }, away: { enabled: true } });
+    // ligada e sem mensagem continua proibido, mesmo sem mandar a caixinha
+    await expect(updateSettings(A.ctx, { ...expediente, awayMessage: "" })).rejects.toThrow("Escreva a mensagem de ausência.");
+  });
+
   it("automações: liga e desliga todas de uma vez; a nova nasce desligada pela tela (aqui, o que o serviço recebe)", async () => {
     await saveAutomation(A.ctx, null, { name: "Uma", trigger: "NEW_CONVERSATION", triggerValue: null, actions: [{ type: "ADD_LABEL", labelId }], oncePerConversation: true, active: true });
     await saveAutomation(A.ctx, null, { name: "Duas", trigger: "NEW_CONVERSATION", triggerValue: null, actions: [{ type: "ADD_LABEL", labelId }], oncePerConversation: true, active: true });

@@ -120,7 +120,7 @@ function BotSwitch({ conversationId, initial, office, manage, onMsg }: { convers
     return (
       <div className="flex items-center justify-between gap-3 py-1" data-testid="wa-bot-switch">
         <span className="flex items-center gap-2 text-sm text-muted"><Bot className="h-4 w-4" aria-hidden />Robô: desligado</span>
-        {manage ? <Link href="/atendimento/configuracoes#chat-automacoes" className="text-sm font-medium text-primary-text underline">Ligar</Link> : null}
+        {manage ? <Link href="/atendimento/configuracoes?aba=automaticas#chat-automacoes" className="text-sm font-medium text-primary-text underline">Ligar</Link> : null}
       </div>
     );
   }

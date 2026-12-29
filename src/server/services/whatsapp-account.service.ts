@@ -97,7 +97,8 @@ export async function removeAccount(ctx: TenantContext) {
   await audit({ action: "whatsapp.account_remove", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_account", meta: ctx.meta });
 }
 
-export type SettingsInput = { awayEnabled: boolean; awayMessage?: string | null; openFrom: string; openUntil: string; openDays: number[] };
+/** awayEnabled ausente = não mexer (o interruptor pode ter mudado depois que o formulário abriu). */
+export type SettingsInput = { awayEnabled?: boolean; awayMessage?: string | null; openFrom: string; openUntil: string; openDays: number[] };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export async function updateSettings(ctx: TenantContext, i: SettingsInput) {
@@ -106,7 +107,8 @@ export async function updateSettings(ctx: TenantContext, i: SettingsInput) {
   const days = [...new Set(i.openDays)].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
   const msg = i.awayMessage?.replace(/\r\n/g, "\n").trim() || null;
   if (msg && msg.length > 1000) throw new ValidationError("Mensagem longa demais.", { awayMessage: ["Máximo de 1000 caracteres."] });
-  if (i.awayEnabled && !msg) throw new ValidationError("Escreva a mensagem de ausência.", { awayMessage: ["Informe a mensagem."] });
+  const awayOn = i.awayEnabled ?? (await db.whatsappAccount.findFirst({ where: { organizationId: ctx.organizationId, isPrimary: true }, select: { awayEnabled: true } }))?.awayEnabled;
+  if (awayOn && !msg) throw new ValidationError("Escreva a mensagem de ausência.", { awayMessage: ["Informe a mensagem."] });
   const r = await db.whatsappAccount.updateMany({ where: { organizationId: ctx.organizationId, isPrimary: true }, data: { awayEnabled: i.awayEnabled, awayMessage: msg, openFrom: i.openFrom, openUntil: i.openUntil, openDays: days } });
   if (r.count !== 1) throw new NotFoundError("O WhatsApp não está conectado.");
   await audit({ action: "whatsapp.settings_update", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "whatsapp_account", meta: ctx.meta });

@@ -36,7 +36,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(page.getByText(/ainda não foi conectado/)).toBeVisible();
 
   // Conectar exige 2FA.
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=conexao&abrir=meta");
   await page.getByLabel("ID do número de telefone (Meta)").fill(pnid);
   await page.getByLabel("Token de acesso permanente").fill(WA_TOKEN);
   await page.getByRole("button", { name: "Conectar número" }).click();
@@ -49,7 +49,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await page.getByRole("button", { name: "Ativar", exact: true }).click();
   await page.getByRole("button", { name: "Já guardei os códigos" }).click();
 
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=conexao&abrir=meta");
   await page.getByLabel("ID do número de telefone (Meta)").fill(pnid);
   await page.getByLabel("Token de acesso permanente").fill("token-que-a-meta-recusa-0123456789");
   await page.getByRole("button", { name: "Conectar número" }).click();
@@ -59,11 +59,20 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(page.getByText(/Conectado: \+55 71 99999-0000/)).toBeVisible();
 
   // Resposta rápida.
+  await page.goto("/atendimento/configuracoes?aba=prontas&abrir=respostas");
   await page.getByLabel("Atalho", { exact: true }).fill("boas-vindas");
   await page.locator("#qr-ti").fill("Boas-vindas");
   await page.getByLabel("Texto", { exact: true }).fill("Olá! Como podemos ajudar?");
   await page.getByRole("button", { name: "Adicionar resposta rápida" }).click();
   await expect(page.getByText("/boas-vindas — Boas-vindas")).toBeVisible();
+
+  // Links antigos com #âncora: aba certa, com o alvo visível.
+  for (const [hash, aba] of [["chat-automacoes", "automaticas"], ["documentos-lembrete", "automaticas"], ["chat-modelos", "prontas"]]) {
+    await page.goto(`/atendimento/configuracoes#${hash}`);
+    await expect(page).toHaveURL(new RegExp(`aba=${aba}#${hash}$`));
+    await expect(page.locator(`#${hash} h2`).first()).toBeVisible();
+  }
+  await expect(page.locator("#chat-modelos")).toHaveAttribute("open", "");
 
   // Webhook: verificação e assinatura.
   const ok = await request.get("/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=verifica-e2e-0123456789&hub.challenge=desafio42");
@@ -184,7 +193,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   expect(fake.requests.filter((r) => /\/messages$/.test(r.path) && r.body?.type === "text").length).toBe(1); // a nota não foi para a Meta
 
   // Filas: criar a fila padrão, distribuir a conversa que esperava e conferir tela, filtro e pausa.
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=equipe&abrir=filas");
   const qp = page.getByTestId("queues-panel");
   await qp.getByLabel("Nome da fila").fill("Previdenciário");
   await qp.getByLabel("Fila padrão (recebe as conversas novas)").check();
@@ -211,7 +220,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await page.getByTestId("wa-list").getByText("Maria Teste").click();
 
   // Etiquetas e campos: definir nas configurações, usar na conversa, filtrar e buscar pelo valor.
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=prontas&abrir=etiquetas,avancado,campos");
   await page.getByTestId("labels-panel").getByLabel("Nome da etiqueta").fill("Urgente");
   await page.getByTestId("labels-panel").getByRole("button", { name: "Criar etiqueta" }).click();
   await expect(page.getByTestId("labels-panel").getByText(/Urgente · 0/)).toBeVisible({ timeout: 10_000 });
@@ -240,7 +249,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await page.getByTestId("wa-list").getByText("Maria Teste").click();
 
   // Automação: criar a regra, receber a mensagem pelo webhook e ver o efeito na conversa e no histórico.
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=equipe&abrir=avancado,automacoes");
   const ap = page.getByTestId("automations-panel");
   await ap.getByLabel("Nome da automação").fill("Audiência é urgente");
   await ap.getByLabel("Quando", { exact: true }).selectOption("KEYWORD");
@@ -259,13 +268,13 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(pedro.getByText("Urgente")).toBeVisible({ timeout: 10_000 });
   await pedro.click();
   await expect(page.getByTestId("wa-msg-note").getByText(/Automação “Audiência é urgente”: etiqueta “Urgente”/)).toBeVisible();
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=equipe&abrir=avancado,automacoes");
   await expect(page.getByTestId("au-runs").getByText("Audiência é urgente")).toBeVisible();
   await page.goto("/atendimento");
   await page.getByTestId("wa-list").getByText("Maria Teste").click();
 
   // Cobrança de honorários: nasce DESLIGADA; salvar não liga; ligar exige confirmação; dá para desligar.
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=automaticas&abrir=cobranca");
   const sw = page.getByTestId("switches-panel");
   await expect(sw.getByTestId("switch-status-billing")).toHaveText("Desligada");
   const bl = page.getByTestId("billing-panel");
@@ -290,7 +299,7 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(page.getByTestId("billing-panel").getByLabel("1 dia depois do vencimento (atraso)")).toBeChecked();
 
   // SLA de resposta: nasce DESLIGADO; ligar e desligar; valida os minutos.
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=equipe&abrir=demora,avancado,triagem");
   const slaP = page.getByTestId("sla-panel");
   await expect(slaP.getByTestId("sla-status")).toHaveText("Desligado");
   await slaP.getByLabel("Avisar se ninguém responder em (minutos)").fill("0");
@@ -309,13 +318,24 @@ test("WhatsApp: conectar o número, receber pelo webhook assinado, responder, an
   await expect(tp.getByText(/Criadas \(desligadas\): Trabalhista/)).toBeVisible({ timeout: 10_000 });
 
   // Menu de triagem: montar pelo modelo, salvar, receber conversa nova e responder o número.
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=automaticas&abrir=menu");
   const bp = page.getByTestId("bot-panel");
+  const swm = page.getByTestId("switches-panel");
   await bp.getByRole("button", { name: "Usar modelo para escritório de advocacia" }).click();
   await expect(bp.getByTestId("bt-preview")).toContainText("1 - Já sou cliente e quero saber do meu processo");
   await bp.getByLabel("Menu de triagem ligado").check();
   await bp.getByRole("button", { name: "Salvar menu de triagem" }).click();
   await expect(bp.getByText("Menu de triagem salvo.")).toBeVisible({ timeout: 10_000 });
+  // Desligar no interruptor e salvar o menu de novo não pode religar.
+  await swm.getByTestId("switch-bot").getByRole("button", { name: "Desligar", exact: true }).click();
+  await expect(swm.getByTestId("switch-status-bot")).toHaveText("Desligado", { timeout: 10_000 });
+  await bp.getByRole("button", { name: "Salvar menu de triagem" }).click();
+  await expect(bp.getByText("Menu de triagem salvo.")).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(1000);
+  await expect(swm.getByTestId("switch-status-bot")).toHaveText("Desligado");
+  await swm.getByTestId("switch-bot").getByRole("button", { name: "Ligar", exact: true }).click();
+  await swm.getByRole("button", { name: "Confirmo, ligar" }).click();
+  await expect(swm.getByTestId("switch-status-bot")).toHaveText("Ligado", { timeout: 10_000 });
   const sendIn = async (mid: string, text: string) => {
     const e = inbound(pnid, { id: mid, from: "5571988882222", name: "Lucia Menu", text });
     const r = await request.post("/api/whatsapp/webhook", { data: e.body, headers: { "content-type": "application/json", "x-hub-signature-256": e.signature } });
@@ -402,6 +422,11 @@ test("WhatsApp: o menu mostra a aba WhatsApp e quem não tem permissão não ent
   await nav.getByRole("link", { name: "Configurar o WhatsApp" }).click();
   await expect(page.getByTestId("wa-config")).toBeVisible();
   await expect(nav).toBeVisible();
+  // Início sem número conectado, e links antigos (só com #âncora) chegam à aba certa.
+  await expect(page.getByText("Falta", { exact: true })).toBeVisible();
+  await page.goto("/atendimento/configuracoes#chat-conexao");
+  await expect(page).toHaveURL(/aba=conexao#chat-conexao$/);
+  await expect(page.locator("#chat-conexao")).toBeVisible();
   await nav.getByRole("link", { name: "Início", exact: true }).click();
   await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 });
@@ -416,7 +441,7 @@ test("WhatsApp por QR-Code: exige 2FA e aceite do risco, mostra o QR, conecta e 
   await completeWelcomeOnboarding(page, `Banca qr ${id}`);
   await expect(page.getByRole("heading", { name: /Bom dia|Boa tarde|Boa noite/ })).toBeVisible();
 
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=conexao&abrir=qr");
   await expect(page.getByText(/contraria os Termos de Uso do WhatsApp/)).toBeVisible();
   const gen = page.getByRole("button", { name: "Gerar QR-Code" });
   await expect(gen).toBeDisabled(); // sem aceitar o risco
@@ -431,7 +456,7 @@ test("WhatsApp por QR-Code: exige 2FA e aceite do risco, mostra o QR, conecta e 
   await page.getByRole("button", { name: "Ativar", exact: true }).click();
   await page.getByRole("button", { name: "Já guardei os códigos" }).click();
 
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=conexao&abrir=qr");
   await page.getByLabel(/Entendi os riscos/).check();
   await page.getByRole("button", { name: "Gerar QR-Code" }).click();
   await expect(page.getByTestId("qr-image")).toBeVisible({ timeout: 15_000 });
@@ -439,12 +464,13 @@ test("WhatsApp por QR-Code: exige 2FA e aceite do risco, mostra o QR, conecta e 
   await expect(page.getByTestId("qr-state")).toContainText("Conectado", { timeout: 20_000 }); // o driver falso "lê" o QR
   await expect(page.getByTestId("qr-state")).toContainText("+5571999990000");
   await expect(page.getByText("QR-Code (não oficial)")).toBeVisible();
+  await page.goto("/atendimento/configuracoes?aba=prontas&abrir=modelos");
   await expect(page.getByText(/não há modelos nem janela de 24 horas/)).toBeVisible();
 
   await page.goto("/atendimento");
   await expect(page.getByText(/ainda não foi conectado/)).toHaveCount(0);
 
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=conexao");
   await page.getByRole("button",{name:"Trocar aparelho ou número (preservar histórico)",exact:true}).click();
   await page.getByTestId("confirm-dialog").getByRole("button", { name: "Gerar novo pareamento" }).click();
   await expect(page.getByTestId("qr-state")).toContainText("Conectado",{timeout:20000});
@@ -464,7 +490,7 @@ test("Campanha de 2.601 contatos: seleção completa, rascunho e relatório pagi
  await database.query("INSERT INTO whatsapp_accounts(id,organization_id,label,provider,qr_state,risk_ack_at) VALUES(gen_random_uuid(),$1,'Número de teste','QR','DISCONNECTED',now())",[person.organization_id]);
  await database.query("INSERT INTO whatsapp_extras_settings(organization_id,campaigns_enabled) VALUES($1,true)",[person.organization_id]);
  await database.query("INSERT INTO clients(id,organization_id,type,name,phone) SELECT gen_random_uuid(),$1,'PERSON','Campanha '||lpad(i::text,4,'0'),'55719'||lpad(i::text,7,'0') FROM generate_series(1,2601) i",[person.organization_id]);
- await page.goto("/atendimento/configuracoes");const panel=page.getByTestId("campaigns-panel");await panel.getByLabel("Nome (só para vocês)").fill(`Aviso de recesso ${id}`);await panel.getByLabel("Mensagem (use {nome})").fill("Olá {nome}, aviso de recesso.");await expect(panel.getByText(/2601 clientes no filtro/)).toBeVisible();await panel.getByRole("button",{name:"Selecionar todos do filtro",exact:true}).click();await expect(panel.getByText(/2601 selecionado/)).toBeVisible();await panel.getByRole("button",{name:"Criar rascunho",exact:true}).click();await expect(panel.getByText(`Aviso de recesso ${id}`,{exact:true})).toBeVisible();await panel.getByRole("button",{name:"Relatório",exact:true}).click();await expect(panel.getByText(/1\/27 · 2601 destinatários/)).toBeVisible();await panel.getByRole("button",{name:"Próxima",exact:true}).click();await expect(panel.getByText(/2\/27 · 2601 destinatários/)).toBeVisible();
+ await page.goto("/atendimento/configuracoes?aba=campanhas");const panel=page.getByTestId("campaigns-panel");await panel.getByLabel("Nome (só para vocês)").fill(`Aviso de recesso ${id}`);await panel.getByLabel("Mensagem (use {nome})").fill("Olá {nome}, aviso de recesso.");await expect(panel.getByText(/2601 clientes no filtro/)).toBeVisible();await panel.getByRole("button",{name:"Selecionar todos do filtro",exact:true}).click();await expect(panel.getByText(/2601 selecionado/)).toBeVisible();await panel.getByRole("button",{name:"Criar rascunho",exact:true}).click();await expect(panel.getByText(`Aviso de recesso ${id}`,{exact:true})).toBeVisible();await panel.getByRole("button",{name:"Relatório",exact:true}).click();await expect(panel.getByText(/1\/27 · 2601 destinatários/)).toBeVisible();await panel.getByRole("button",{name:"Próxima",exact:true}).click();await expect(panel.getByText(/2\/27 · 2601 destinatários/)).toBeVisible();
  const {rows:[counts]}=await database.query('SELECT (SELECT count(*) FROM whatsapp_campaign_recipients WHERE organization_id=$1)::int AS recipients,(SELECT count(*) FROM whatsapp_messages WHERE organization_id=$1)::int AS messages',[person.organization_id]);expect(counts).toEqual({recipients:2601,messages:0});await panel.screenshot({path:"/tmp/legalos-chat-campanha-2601.png"});
  }finally{await database.end();}
 });

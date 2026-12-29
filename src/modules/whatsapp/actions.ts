@@ -228,7 +228,7 @@ export async function removeAccountAction(): Promise<ActionState> {
   });
 }
 
-const settingsSchema = z.object({ awayEnabled: z.boolean(), awayMessage: z.string().max(1200).nullable().optional(), openFrom: z.string().max(5), openUntil: z.string().max(5), openDays: z.array(z.number().int().min(0).max(6)).max(7) });
+const settingsSchema = z.object({ awayEnabled: z.boolean().optional(), awayMessage: z.string().max(1200).nullable().optional(), openFrom: z.string().max(5), openUntil: z.string().max(5), openDays: z.array(z.number().int().min(0).max(6)).max(7) });
 
 export async function updateSettingsAction(input: z.input<typeof settingsSchema>): Promise<ActionState> {
   return runAction(async () => {

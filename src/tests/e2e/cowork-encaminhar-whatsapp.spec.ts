@@ -40,7 +40,7 @@ test("Chat → Cowork: encaminha a foto do cliente e a conversa inteira para o C
   await page.getByLabel("Código de 6 dígitos").fill(totpCode(secret, totpStep()));
   await page.getByRole("button", { name: "Ativar", exact: true }).click();
   await page.getByRole("button", { name: "Já guardei os códigos" }).click();
-  await page.goto("/atendimento/configuracoes");
+  await page.goto("/atendimento/configuracoes?aba=conexao&abrir=meta");
   await page.getByLabel("ID do número de telefone (Meta)").fill(pnid);
   await page.getByLabel("Token de acesso permanente").fill(WA_TOKEN);
   await page.getByRole("button", { name: "Conectar número" }).click();

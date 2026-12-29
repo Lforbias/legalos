@@ -24,7 +24,7 @@ Mais detalhes (fila de e-mails, reenvio): `docs/cobranca-e-email.md`.
 
 ## 2. WhatsApp do escritório
 
-O WhatsApp é o mesmo da tela **Atendimento → Configurações → Números e conexão** (`/atendimento/configuracoes#chat-conexao`). Quem tem a permissão "whatsapp:manage" conecta; é preciso 2FA ativo na conta.
+O WhatsApp é o mesmo da tela **Atendimento → Configurações → Número do WhatsApp** (`/atendimento/configuracoes?aba=conexao#chat-conexao`). Quem tem a permissão "whatsapp:manage" conecta; é preciso 2FA ativo na conta.
 
 | Conexão | Como | Para assinatura |
 |---|---|---|
