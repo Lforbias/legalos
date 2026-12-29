@@ -28,7 +28,7 @@ export function ProviderForm({ provider, model, hasOfficeKey }: { provider: stri
     });
   }}>
     <h2 className="text-sm font-semibold">Provedor de IA do escritório</h2>
-    <p className="text-xs text-muted">Esta configuração é usada pela RUTE e pelas ferramentas de IA do escritório. Salvar não liga os recursos automaticamente.</p>
+    <p className="text-xs text-muted">Esta configuração é usada pelas ferramentas de IA do escritório. Salvar não liga os recursos automaticamente.</p>
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Provedor" htmlFor="rp-p"><Select id="rp-p" name="provider" value={selected} onChange={e => { setSelected(e.target.value); setError(null); setSuccess(null); }}><option value="ANTHROPIC">Claude (Anthropic)</option><option value="GEMINI">Gemini (Google)</option><option value="OPENAI">OpenAI</option></Select></Field>
       <Field label="Modelo (opcional)" htmlFor="rp-m" hint="Vazio = modelo padrão do provedor."><Input key={selected} id="rp-m" name="model" defaultValue={selected === provider ? model ?? "" : ""} maxLength={80} /></Field>
