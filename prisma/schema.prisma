@@ -143,6 +143,9 @@ model LegalMailPilot {
 }
 
 model Organization {
+  dailyManagerSettings DailyManagerSettings?
+  dailyManagerRuns     DailyManagerRun[]
+  dailyManagerItems    DailyManagerItem[]
   chatExports               ChatExport[]
   caseIntakes               CaseIntake[]
   settlements               Settlement[]
@@ -2374,6 +2377,7 @@ model WhatsappAccount {
 }
 
 model WhatsappConversation {
+  dailyManagerItems DailyManagerItem[]
   serviceStatus  String    @default("OPEN") @map("service_status")
   /// "Chatbot: Não" nesta conversa: nada automático responde este cliente.
   botPaused      Boolean   @default(false) @map("bot_paused")
@@ -6465,4 +6469,70 @@ model CommissionShare {
 
   @@unique([entryId, userId], map: "commission_shares_entry_user_key")
   @@map("commission_shares")
+}
+
+/// Gestor diário: lê as conversas, cria tarefa com sugestão de resposta. Nunca envia mensagem.
+model DailyManagerSettings {
+  organizationId     String   @id @map("organization_id") @db.Uuid
+  enabled            Boolean  @default(false)
+  runAt              String   @default("08:32") @map("run_at")
+  runAsUserId        String?  @map("run_as_user_id") @db.Uuid
+  fallbackAssigneeId String?  @map("fallback_assignee_id") @db.Uuid
+  manual             String   @default("")
+  guide              String   @default("")
+  chaseAfterDays     Int      @default(15) @map("chase_after_days")
+  lastRunDay         String?  @map("last_run_day")
+  updatedById        String?  @map("updated_by_id") @db.Uuid
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("daily_manager_settings")
+}
+
+model DailyManagerRun {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  status         String    @default("RUNNING")
+  total          Int       @default(0)
+  done           Int       @default(0)
+  failed         Int       @default(0)
+  error          String?
+  startedAt      DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  heartbeatAt    DateTime  @default(now()) @map("heartbeat_at") @db.Timestamptz(3)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  items        DailyManagerItem[]
+
+  @@index([organizationId, startedAt])
+  @@map("daily_manager_runs")
+}
+
+model DailyManagerItem {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  runId          String    @map("run_id") @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  pendingOf      String    @map("pending_of")
+  summary        String    @default("")
+  suggestion     String    @default("")
+  exception      String?
+  note           String?
+  memory         String    @default("")
+  archiveHint    Boolean   @default(false) @map("archive_hint")
+  unsavedFiles   Int       @default(0) @map("unsaved_files")
+  taskId         String?   @map("task_id") @db.Uuid
+  assigneeId     String?   @map("assignee_id") @db.Uuid
+  waitingSince   DateTime? @map("waiting_since") @db.Timestamptz(3)
+  lastMessageAt  DateTime? @map("last_message_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  run          DailyManagerRun      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  conversation WhatsappConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@index([conversationId, createdAt])
+  @@map("daily_manager_items")
 }

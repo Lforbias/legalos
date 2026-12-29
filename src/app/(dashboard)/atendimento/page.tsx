@@ -88,7 +88,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
   if (!account) {
     return (
       <div className="mx-auto h-full max-w-5xl overflow-y-auto p-4 md:p-8">
-        <PageHeader title="WhatsApp" description="Um espaço para atender clientes, organizar a equipe e acompanhar cada conversa." actions={<div className="flex gap-3 text-sm underline"><Link href="/atendimento/email">E-mail</Link><Link href="/atendimento/operacoes">Operações</Link></div>}/>
+        <PageHeader title="WhatsApp" description="Um espaço para atender clientes, organizar a equipe e acompanhar cada conversa." actions={<div className="flex gap-3 text-sm underline"><Link href="/atendimento/email">E-mail</Link><Link href="/atendimento/gestor">Gestor diário</Link><Link href="/atendimento/operacoes">Operações</Link></div>}/>
         <Card className="mb-5"><CardBody className="py-8 sm:py-12">
           <span className="mb-5 inline-flex rounded-2xl bg-primary/10 p-4 text-primary-text"><MessageSquare className="h-7 w-7" aria-hidden /></span>
           <h2 className="text-xl font-semibold tracking-tight">Prepare seu espaço de atendimento</h2>
@@ -214,6 +214,7 @@ export default async function AtendimentoPage({ searchParams }: { searchParams: 
           {manage ? <><Link href="/atendimento/painel" className={buttonVariants({ size: "sm", variant: "secondary" })}><Gauge className="mr-1.5 h-3.5 w-3.5" aria-hidden />Painel</Link><Link href="/atendimento/relatorios" className={buttonVariants({ size: "sm", variant: "secondary" })}><BarChart3 className="mr-1.5 h-3.5 w-3.5" aria-hidden />Relatórios</Link></> : null}
           {writer ? <AvailabilityButton available={available} /> : null}
           <PageActionsMenu iconOnly label="Ferramentas do atendimento" items={[
+            { href: "/atendimento/gestor", label: "Gestor diário" },
             ...(writer ? [{ href: "/atendimento/operacoes", label: "Operações" }] : []),
             ...(manage ? [{ href: "/atendimento/configuracoes", label: "Configurações" }] : []),
           ]} />

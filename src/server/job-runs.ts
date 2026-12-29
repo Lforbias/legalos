@@ -12,6 +12,7 @@ export const JOBS = {
   billing: { label: "Rotina de assinaturas (cobrança da plataforma)", everyMin: 60, manual: false },
   "chat-sla": { label: "SLA de resposta do WhatsApp (avisos internos)", everyMin: 5, manual: true },
   "chat-extras": { label: "Mensagens agendadas e lembretes de retorno do WhatsApp", everyMin: 1, manual: true },
+  "daily-manager": { label: "Gestor diário do atendimento (cria tarefas, nunca envia mensagem)", everyMin: 5, manual: false },
   "push-due": { label: "Avisos no celular (prazos e tarefas a vencer)", everyMin: 15, manual: true },
   "petition-queue": { label: "Fila de protocolos agendados", everyMin: 1, manual: true },
   "autos-queue": { label: "Fila de download dos autos", everyMin: 1, manual: false },

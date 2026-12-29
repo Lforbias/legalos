@@ -35,6 +35,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 */10 * * * * root $S/cron-call.sh assinatura-propria
 6-59/15 * * * * root $S/cron-call.sh assinaai
 */15 * * * * root $S/cron-call.sh push-due
+*/5 * * * *  root $S/cron-call.sh daily-manager
 3-59/15 * * * * root $S/cron-call.sh judicial-alerts
 */30 * * * * root $S/cron-call.sh djen
 1-59/5 * * * * root $S/cron-call.sh datajud
