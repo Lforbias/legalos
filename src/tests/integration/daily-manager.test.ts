@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { __setAiProviderForTests } from "@/lib/ai/provider";
-import { dailyManagerReport, saveDailyManagerSettings, startDailyRun, startDueDailyRuns } from "@/server/services/daily-manager.service";
+import { dailyManagerReport, resolveDailyItem, saveDailyManagerSettings, startDailyRun, startDueDailyRuns } from "@/server/services/daily-manager.service";
 import { addMember, makeOrgWithOwner } from "./helpers";
 
 const seen: string[] = [];
@@ -28,6 +28,10 @@ async function setup(label: string, confidential = false) {
   await saveDailyManagerSettings(a.ctx, { enabled: true, runAt: "00:00", fallbackAssigneeId: a.ctx.userId, manual: "Manual de teste.", guide: "Guia de teste.", chaseAfterDays: 15 });
   return { ...a, kase, conv };
 }
+async function newMessage(a: Awaited<ReturnType<typeof setup>>, body: string) {
+  await db.whatsappMessage.create({ data: { organizationId: a.org.id, conversationId: a.conv.id, direction: "IN", status: "RECEIVED", body } });
+  await db.whatsappConversation.update({ where: { id: a.conv.id }, data: { lastMessageAt: new Date(), lastInboundAt: new Date() } });
+}
 const run = async (ctx: Parameters<typeof startDailyRun>[0], now?: Date) => (await startDailyRun(ctx, now)).work();
 
 afterEach(() => { __setAiProviderForTests(undefined); seen.length = 0; });
@@ -51,9 +55,13 @@ describe("Gestor diário", () => {
     expect(comments).toHaveLength(2);
     expect(comments[1]!.body).toContain("COBRANÇA");
 
-    // Tarefa concluída sem resposta ao cliente: abre outra.
+    // Concluída a tarefa, não volta sem mensagem nova.
     await db.task.update({ where: { id: tasks[0]!.id }, data: { status: "DONE" } });
+    expect((await dailyManagerReport(a.ctx))!.items).toHaveLength(0);
     await run(a.ctx, new Date(Date.now() + 2 * 86_400_000));
+    expect(await db.task.count({ where })).toBe(1);
+    await newMessage(a, "E então?");
+    await run(a.ctx, new Date(Date.now() + 3 * 86_400_000));
     expect(await db.task.count({ where })).toBe(2);
 
     expect(await db.whatsappMessage.count({ where: { ...where, direction: "OUT" } })).toBe(0);
@@ -112,5 +120,59 @@ describe("Gestor diário", () => {
     await run(b.ctx);
     expect(await db.task.count({ where: { organizationId: b.org.id } })).toBe(0);
     expect((await dailyManagerReport(b.ctx))!.run.status).toBe("PARTIAL");
+  });
+
+  it("compromisso na agenda vira urgente, escala a tarefa já aberta e segura parecer e senha", async () => {
+    const a = await setup("gestor-urgente");
+    const where = { organizationId: a.org.id };
+    fakeAi(OFFICE);
+    await run(a.ctx);
+    const boss = await addMember(a.org.id, "LAWYER");
+    await saveDailyManagerSettings(a.ctx, { enabled: false, runAt: "00:00", fallbackAssigneeId: boss.ctx.userId, manual: "Manual.", guide: "", chaseAfterDays: 15 });
+    await db.agendaEvent.create({ data: { ...where, title: "Perícia do INSS", startsAt: new Date(Date.now() + 2 * 86_400_000), caseId: a.kase.id, clientId: null } });
+    await newMessage(a, "Posso remarcar? Minha senha do gov é Abc12345");
+    fakeAi({ ...OFFICE, sugestao_resposta: "O INSS paga tudo, pode ficar tranquila." });
+    await run(a.ctx);
+    const task = await db.task.findFirstOrThrow({ where, include: { comments: true } });
+    expect(await db.task.count({ where })).toBe(1);
+    expect(task).toMatchObject({ priority: "HIGH", assigneeId: boss.ctx.userId });
+    expect(task.comments.some((c) => c.body.startsWith("ATENÇÃO: Perícia do INSS"))).toBe(true);
+    expect(seen.at(-1)).toContain("Perícia do INSS");
+    expect(seen.at(-1)).not.toContain("Abc12345");
+    const item = (await dailyManagerReport(a.ctx))!.items[0]!;
+    expect(item).toMatchObject({ group: "urgent", deadline: { label: "Perícia do INSS" } });
+    expect(item.suggestion).not.toContain("INSS paga");
+  });
+
+  it("Resolvido tira da lista, desfazer volta, e quem aguarda o cliente não some na rodada seguinte", async () => {
+    const a = await setup("gestor-resolvido");
+    const where = { organizationId: a.org.id };
+    fakeAi({ ...OFFICE, pendencia_de: "CLIENTE" });
+    await run(a.ctx);
+    await run(a.ctx, new Date(Date.now() + 86_400_000));
+    const item = (await dailyManagerReport(a.ctx))!.items[0]!;
+    expect(item.group).toBe("waiting");
+    await resolveDailyItem(a.ctx, item.id, true);
+    expect((await dailyManagerReport(a.ctx))!.items).toHaveLength(0);
+    await run(a.ctx, new Date(Date.now() + 10 * 86_400_000));
+    expect(await db.task.count({ where })).toBe(0);
+    await resolveDailyItem(a.ctx, item.id, false);
+    expect((await dailyManagerReport(a.ctx))!.items).toHaveLength(1);
+    const b = await makeOrgWithOwner("gestor-resolvido-alheio");
+    await expect(resolveDailyItem(b.ctx, item.id, true)).rejects.toThrow();
+  });
+
+  it("rodada travada não fica em andamento; telefone de contato já cadastrado não vira oportunidade", async () => {
+    const a = await setup("gestor-travada");
+    const org = a.org.id;
+    await db.clientContact.create({ data: { organizationId: org, clientId: (await db.client.findFirstOrThrow({ where: { organizationId: org } })).id, name: "Filha", phone: "(71) 9999-0000" } });
+    await db.whatsappConversation.update({ where: { id: a.conv.id }, data: { clientId: null, caseId: null } });
+    fakeAi({ ...OFFICE, cliente_novo: true });
+    await run(a.ctx);
+    expect(await db.lead.count({ where: { organizationId: org } })).toBe(0);
+    expect((await dailyManagerReport(a.ctx))!.items[0]!.note).toContain("Maria Souza");
+    await startDailyRun(a.ctx);
+    await db.dailyManagerRun.updateMany({ where: { organizationId: org, status: "RUNNING" }, data: { heartbeatAt: new Date(Date.now() - 3_600_000) } });
+    expect((await dailyManagerReport(a.ctx))!.run.status).toBe("FAILED");
   });
 });

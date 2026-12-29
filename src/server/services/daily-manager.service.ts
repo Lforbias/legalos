@@ -2,7 +2,7 @@ import { z } from "zod";
 import { db } from "@/lib/db/client";
 import { maskSensitive } from "@/lib/ai/mask";
 import { aiMonthlyTokenLimit, AiProviderError, type AiProvider } from "@/lib/ai/provider";
-import { dateToYmd, isYmd, ymdToDate } from "@/lib/dates/ymd";
+import { addDays, dateToYmd, diffDays, isYmd, ymdToDate } from "@/lib/dates/ymd";
 import { logger } from "@/lib/logging/logger";
 import { phoneCandidates } from "@/lib/whatsapp/phone";
 import { ConflictError, ValidationError } from "@/lib/permissions/check";
@@ -11,10 +11,11 @@ import { audit } from "./audit.service";
 import { caseVisibility, NON_TIMELINE_KINDS } from "./case.service";
 import { confidentialCasesOf, conversationVisibility } from "./chat-visibility";
 import { createLead } from "./crm.service";
+import { dateInText, dayLabel, GROUP_ORDER, groupOf, maskSecrets, nearestDate, ruleException, safeSuggestion, URGENT_DAYS } from "./daily-manager.rules";
 import { listActiveMembers } from "./members";
 import { officeAiProvider } from "./office-ai-provider.service";
 import { assertAiAllowed } from "./plan.service";
-import { addTaskComment, createTask } from "./task.service";
+import { addTaskComment, changeTaskStatus, createTask } from "./task.service";
 import { resolveTenantContext } from "./tenant.service";
 
 /**
@@ -39,6 +40,9 @@ Regras fixas do sistema (valem acima do manual):
 - Onde o manual citar ChatGuru, Astrea, n8n ou Previus, use o que o LegalOS fornece em <dados>. Documento "salvo" é o que aparece em documentos_no_sistema com data igual ou posterior ao envio (o sistema copia para o Drive).
 - O título, o responsável, o prazo e o vínculo da tarefa são aplicados pelo sistema: não crie tarefa duplicada de uma já aberta.
 - Nunca copie senha nem dado bancário para nenhum campo.
+- "compromissos" traz a agenda e os prazos. Agenda vazia não significa que não há compromisso: considere as datas ditas na conversa.
+- Perícia, audiência, prazo ou pedido de remarcação próximos vão em "excecao". Recesso do escritório não adia nada disso: nunca prometa retorno para depois de data_limite.
+- A sugestão de resposta nunca dá parecer: não diga o que será pago, descontado, concedido ou negado, nem se a pessoa tem direito. Pergunta de mérito: a advogada vai analisar.
 - Se existe tarefa aberta sobre o mesmo assunto, informe o id dela em tarefa_existente_id.
 Responda SOMENTE com um objeto JSON, sem texto fora dele:
 {"pendencia_de":"ESCRITORIO"|"CLIENTE"|"NINGUEM",
@@ -47,6 +51,7 @@ Responda SOMENTE com um objeto JSON, sem texto fora dele:
 "passos":"o que já foi feito e o que falta",
 "sugestao_resposta":"mensagem ao cliente conforme o guia, ou vazio",
 "excecao":"motivo para ir à responsável do escritório, ou vazio",
+"data_limite":"AAAA-MM-DD da perícia, audiência, prazo ou compromisso ligado ao assunto, ou vazio",
 "memoria":"combinados e pendências a lembrar na próxima rodada",
 "caso_id":"id de um dos processos listados, ou vazio",
 "arquivar":true|false,
@@ -63,6 +68,7 @@ const answerSchema = z.object({
   sugestao_resposta: z.string().default(""),
   excecao: z.string().nullish(),
   memoria: z.string().default(""),
+  data_limite: z.string().nullish(),
   caso_id: z.string().nullish(),
   arquivar: z.boolean().default(false),
   tarefa_existente_id: z.string().nullish(),
@@ -100,7 +106,8 @@ export async function getDailyManagerSettings(ctx: TenantContext) {
   const [s, org, provider] = await Promise.all([
     db.dailyManagerSettings.findUnique({ where: { organizationId: ctx.organizationId } }),
     db.organization.findUniqueOrThrow({ where: { id: ctx.organizationId }, select: { aiEnabled: true } }),
-    officeAiProvider(ctx.organizationId),
+    // Chave guardada que não abre não pode derrubar a tela: avisa que falta a chave.
+    officeAiProvider(ctx.organizationId).catch(() => null),
   ]);
   return {
     enabled: s?.enabled ?? false, runAt: s?.runAt ?? "08:32", fallbackAssigneeId: s?.fallbackAssigneeId ?? ctx.userId,
@@ -220,8 +227,14 @@ async function analyze(ctx: TenantContext, provider: AiProvider, runId: string, 
   const lastAt = messages[messages.length - 1]!.createdAt;
 
   const previous = await db.dailyManagerItem.findFirst({ where: { organizationId: org, conversationId }, orderBy: { createdAt: "desc" } });
-  // Nada novo e a vez não era do escritório: não gasta IA de novo (o cliente parado é revisto a cada 7 dias).
-  if (previous && previous.pendingOf !== "OFFICE" && previous.lastMessageAt?.getTime() === lastAt.getTime() && (previous.pendingOf === "NONE" || now.getTime() - previous.createdAt.getTime() < RECHECK_CLIENT_MS)) return;
+  // Resolvido (no painel, ou tarefa concluída/cancelada) só volta se o cliente escrever de novo.
+  if (previous?.lastMessageAt && !talk.some((m) => m.direction === "IN" && m.createdAt > previous.lastMessageAt!)) {
+    if (previous.resolvedAt) return;
+    if (previous.taskId && !(await db.task.count({ where: { id: previous.taskId, organizationId: org, deletedAt: null, status: { in: [...OPEN_TASK] } } }))) {
+      await db.dailyManagerItem.update({ where: { id: previous.id }, data: { resolvedAt: new Date() } });
+      return;
+    }
+  }
 
   // Desde quando o cliente espera: primeira mensagem dele depois da última resposta de uma pessoa (robô não conta).
   const lastHuman = talk.reduce((i, m, at) => (m.direction === "OUT" && !m.automatic ? at : i), -1);
@@ -247,6 +260,26 @@ async function analyze(ctx: TenantContext, provider: AiProvider, runId: string, 
     : [[], []];
 
   const at = (d: Date) => { const p = localParts(d, ctx.timezone); return `${p.ymd} ${p.time}`; };
+  const today = localParts(now, ctx.timezone).ymd;
+  const [events, deadlines] = await Promise.all([
+    linked.length
+      ? db.agendaEvent.findMany({ where: { organizationId: org, deletedAt: null, status: { notIn: ["DONE", "CANCELED"] }, startsAt: { gt: new Date(now.getTime() - DAY_MS), lt: new Date(now.getTime() + 45 * DAY_MS) }, OR: linked }, orderBy: { startsAt: "asc" }, take: 10, select: { title: true, startsAt: true, allDay: true } })
+      : [],
+    caseIds.length
+      ? db.deadline.findMany({ where: { organizationId: org, caseId: { in: caseIds }, status: { in: ["DRAFT", "VALIDATED"] }, dueDate: { gte: ymdToDate(today), lte: ymdToDate(addDays(today, 45)) } }, orderBy: { dueDate: "asc" }, take: 10, select: { title: true, dueDate: true } })
+      : [],
+  ]);
+  // Compromisso de dia inteiro é gravado à meia-noite UTC: converter de fuso o jogaria para a véspera.
+  const commitments = [
+    ...events.map((e) => ({ date: e.allDay ? dateToYmd(e.startsAt) : localParts(e.startsAt, ctx.timezone).ymd, label: e.title })),
+    ...deadlines.map((d) => ({ date: dateToYmd(d.dueDate), label: `Prazo: ${d.title}` })),
+  ].filter((c) => c.date >= today);
+
+  // Nada novo e a vez não era do escritório: não gasta IA de novo (o cliente parado é revisto a cada 7 dias,
+  // ou quando um compromisso se aproxima).
+  const near = previous && !previous.exception && previous.pendingOf !== "NONE" && commitments.some((c) => diffDays(c.date, today) <= URGENT_DAYS);
+  if (previous && !near && previous.pendingOf !== "OFFICE" && previous.lastMessageAt?.getTime() === lastAt.getTime() && (previous.pendingOf === "NONE" || now.getTime() - previous.createdAt.getTime() < RECHECK_CLIENT_MS)) return;
+
   const members = await listActiveMembers(ctx);
 
   // Arquivos que o cliente mandou e que ainda não viraram documento no sistema.
@@ -266,6 +299,8 @@ async function analyze(ctx: TenantContext, provider: AiProvider, runId: string, 
   }
   const data = maskSensitive(JSON.stringify({
     agora: at(now),
+    hoje: dayLabel(today),
+    compromissos: commitments.map((c) => ({ data: dayLabel(c.date), titulo: c.label })),
     cliente_cadastrado: clientId ? conv.client!.name : null,
     nome_no_whatsapp: conv.contactName,
     situacao_da_conversa: conv.serviceStatus,
@@ -282,7 +317,7 @@ async function analyze(ctx: TenantContext, provider: AiProvider, runId: string, 
     arquivos_do_cliente_ainda_sem_documento: unsaved.map((m) => ({ quando: at(m.createdAt), tipo: m.type, nome: m.mediaName })),
     outras_conversas_do_mesmo_cliente: elsewhere,
     equipe: members.map((m) => m.name),
-  }));
+  }, (_key, value) => (typeof value === "string" ? maskSecrets(value) : value)));
 
   let parsed: z.infer<typeof answerSchema>;
   const reply = await provider.complete({ system, messages: [{ role: "user", content: `<dados>\n${data}\n</dados>` }], maxTokens: 1500 });
@@ -294,7 +329,13 @@ async function analyze(ctx: TenantContext, provider: AiProvider, runId: string, 
   }
 
   const pendingOf = parsed.pendencia_de === "ESCRITORIO" ? "OFFICE" : parsed.pendencia_de === "CLIENTE" ? "CLIENT" : "NONE";
-  const exception = parsed.excecao?.trim() || null;
+  const clientTalk = talk.slice(lastHuman + 1).filter((m) => m.direction === "IN").map((m) => ({ text: m.editedBody ?? m.body ?? "", day: localParts(m.createdAt, ctx.timezone).ymd }));
+  const critical = nearestDate(today, [
+    ...commitments,
+    parsed.data_limite ? { date: parsed.data_limite, label: "Data citada na conversa" } : null,
+    ...clientTalk.map((m) => dateInText(m.text, m.day)),
+  ]);
+  const exception = parsed.excecao?.trim() || ruleException(today, pendingOf, critical, clientTalk.map((m) => m.text));
   const kase = cases.find((c) => c.id === parsed.caso_id) ?? cases.find((c) => c.id === conv.caseId) ?? cases[0] ?? null;
   let taskId: string | null = null;
   let assigneeId: string | null = null;
@@ -305,36 +346,44 @@ async function analyze(ctx: TenantContext, provider: AiProvider, runId: string, 
   const wanted = plain(parsed.responsavel ?? "");
   const named = wanted.length >= 3 ? members.filter((m) => plain(m.name).split(/\s+/)[0] === wanted.split(/\s+/)[0]) : [];
   const chooseAssignee = () => (exception ? member(fallbackId) : null) ?? (named.length === 1 ? named[0]!.id : null) ?? member(conv.assignedToId) ?? member(kase?.members[0]?.userId) ?? member(fallbackId) ?? ctx.userId;
-  const today = localParts(now, ctx.timezone).ymd;
   const name = conv.client?.name ?? conv.contactName ?? conv.waId;
+  const reviewed = safeSuggestion(parsed.sugestao_resposta, name, today, critical);
   const links = { caseId: kase?.id ?? "", clientId: clientId ?? "" };
   const author = (await db.user.findUnique({ where: { id: ctx.userId }, select: { name: true } }))?.name ?? "LegalOS";
   const signed = (body: string) => clip(`Criada por: ${author} (gestor diário automático)\n\n${body}`, 2000);
   const openTask = async (id: string | null | undefined) =>
-    id ? db.task.findFirst({ where: { id, organizationId: org, deletedAt: null, status: { in: [...OPEN_TASK] } }, select: { id: true, assigneeId: true } }) : null;
+    id ? db.task.findFirst({ where: { id, organizationId: org, deletedAt: null, status: { in: [...OPEN_TASK] } }, select: { id: true, assigneeId: true, priority: true } }) : null;
   const newTask = async (title: string, description: string, comment: string, dueDate: string) => {
     const task = await createTask(ctx, { title: clip(title, 200), description: clip(description, 4000), status: "TODO", priority: exception ? "HIGH" : "NORMAL", dueDate, assigneeId: assigneeId!, ...links });
     await addTaskComment(ctx, task.id, { body: signed(comment) });
     return task.id;
   };
 
-  if (pendingOf === "OFFICE") {
+  // Exceção vale mesmo quando a vez não é do escritório.
+  if (pendingOf === "OFFICE" || exception) {
     assigneeId = chooseAssignee();
-    if (!clientId && parsed.cliente_novo) note = await registerNewContact(ctx, conv, name);
-    else if (!kase) note = clientId ? "Cliente sem processo: tarefa sem vínculo." : "Contato sem cadastro.";
-    const suggestion = parsed.sugestao_resposta ? `\n\nSUGESTÃO DE RESPOSTA:\n${parsed.sugestao_resposta}` : "";
-    const withTask = await db.dailyManagerItem.findFirst({ where: { organizationId: org, conversationId, taskId: { not: null }, pendingOf: "OFFICE" }, orderBy: { createdAt: "desc" }, select: { taskId: true } });
+    if (!clientId && parsed.cliente_novo) note = await registerNewContact(ctx, conv, name, talk.filter((m) => m.direction === "IN").map((m) => m.body ?? "").join("\n"));
+    else if (!kase && !clientId) note = "Contato sem cadastro.";
+    const suggestion = reviewed.text ? `\n\nSUGESTÃO DE RESPOSTA:\n${reviewed.text}` : "";
+    const withTask = await db.dailyManagerItem.findFirst({ where: { organizationId: org, conversationId, taskId: { not: null }, OR: [{ pendingOf: "OFFICE" }, { exception: { not: null } }] }, orderBy: { createdAt: "desc" }, select: { taskId: true } });
     // Só vale o id que foi mostrado à IA: assim ela não comenta em tarefa de outro cliente.
     const pointed = tasks.some((t) => t.id === parsed.tarefa_existente_id) ? parsed.tarefa_existente_id : null;
     const open = (await openTask(withTask?.taskId)) ?? (await openTask(pointed));
     if (open) {
       taskId = open.id;
       assigneeId = open.assigneeId;
+      // Urgência que aparece depois sobe a tarefa já aberta e passa para quem decide.
+      const escalated = !!exception && (!previous?.exception || open.priority === "NORMAL" || open.priority === "LOW");
+      if (escalated) {
+        assigneeId = member(fallbackId) ?? open.assigneeId;
+        await db.task.updateMany({ where: { id: open.id, organizationId: org }, data: { priority: open.priority === "URGENT" ? "URGENT" : "HIGH", assigneeId, dueDate: ymdToDate(today) } });
+      }
       // Uma cobrança por dia, mesmo que se rode várias vezes.
       const day = previous ? localParts(previous.createdAt, ctx.timezone).ymd : null;
-      if (day !== today) {
+      if (day !== today || escalated) {
         const from = waitingSince ? ` desde ${localParts(waitingSince, ctx.timezone).short}` : "";
-        await addTaskComment(ctx, open.id, { body: clip(`COBRANÇA: cliente segue sem resposta${from}.\n${parsed.resumo}${suggestion}`, 2000) });
+        const head = pendingOf === "OFFICE" ? `COBRANÇA: cliente segue sem resposta${from}.` : "Atualização.";
+        await addTaskComment(ctx, open.id, { body: clip(`${escalated ? `ATENÇÃO: ${exception}\n` : ""}${head}\n${parsed.resumo}${suggestion}`, 2000) });
       }
     } else {
       const origin = localParts(waitingSince ?? lastAt, ctx.timezone).short;
@@ -350,7 +399,7 @@ async function analyze(ctx: TenantContext, provider: AiProvider, runId: string, 
   // Cliente que sumiu: passados os dias configurados, vira tarefa de cobrá-lo.
   const lastFromClient = [...talk].reverse().find((m) => m.direction === "IN")?.createdAt ?? talk[0]!.createdAt;
   const silentDays = Math.floor((now.getTime() - lastFromClient.getTime()) / DAY_MS);
-  if (pendingOf === "CLIENT" && settings.chaseAfterDays > 0 && silentDays >= settings.chaseAfterDays) {
+  if (pendingOf === "CLIENT" && !taskId && settings.chaseAfterDays > 0 && silentDays >= settings.chaseAfterDays) {
     assigneeId = chooseAssignee();
     const chased = await db.dailyManagerItem.findFirst({ where: { organizationId: org, conversationId, taskId: { not: null }, pendingOf: "CLIENT", createdAt: { gt: lastFromClient } }, orderBy: { createdAt: "desc" }, select: { taskId: true } });
     // Uma cobrança por silêncio: concluída a tarefa, não abre outra até o cliente voltar a falar.
@@ -376,24 +425,44 @@ async function analyze(ctx: TenantContext, provider: AiProvider, runId: string, 
 
   await db.dailyManagerItem.create({
     data: {
-      organizationId: org, runId, conversationId, pendingOf, summary: clip(parsed.resumo, 2000), suggestion: clip(parsed.sugestao_resposta, 4000), exception: exception && clip(exception, 500),
-      note, memory: clip(parsed.memoria, 2000), archiveHint: (pendingOf === "NONE" && parsed.arquivar) || closedByText, unsavedFiles: unsaved.length, taskId, assigneeId, waitingSince: pendingOf === "OFFICE" ? waitingSince : null, lastMessageAt: lastAt,
+      organizationId: org, runId, conversationId, pendingOf, summary: clip(parsed.resumo, 2000), suggestion: clip(reviewed.text, 4000), exception: exception && clip(exception, 500),
+      criticalDate: critical ? ymdToDate(critical.date) : null, criticalLabel: critical && clip(critical.label, 120),
+      note: [note, reviewed.note].filter(Boolean).join(" ") || null, memory: clip(parsed.memoria, 2000), archiveHint: (pendingOf === "NONE" && parsed.arquivar) || closedByText, unsavedFiles: unsaved.length, taskId, assigneeId, waitingSince: pendingOf === "OFFICE" ? waitingSince : null, lastMessageAt: lastAt,
     },
   });
 }
 
-/** Contato que procura o escritório: confere o telefone e, se for mesmo novo, abre a oportunidade no CRM. */
-async function registerNewContact(ctx: TenantContext, conv: { id: string; waId: string; leadId: string | null }, name: string): Promise<string> {
+/** Contato que procura o escritório: confere telefone e nome e, sem nenhum indício de que já é cliente, abre a oportunidade no CRM. */
+async function registerNewContact(ctx: TenantContext, conv: { id: string; waId: string; leadId: string | null }, name: string, said: string): Promise<string> {
   if (conv.leadId) return "Contato novo, já registrado no CRM.";
   const org = ctx.organizationId;
-  const phones = conv.waId.startsWith("lid:") ? [] : phoneCandidates(conv.waId);
-  if (phones.length) {
-    const found = await db.$queryRaw<{ name: string }[]>`SELECT name FROM clients WHERE organization_id = ${org}::uuid AND deleted_at IS NULL AND regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') = ANY(${phones}) LIMIT 1`;
+  const lid = !/^\d+$/.test(conv.waId);
+  if (!lid) {
+    // Mesmo número com ou sem país, com ou sem o nono dígito, e mais de um telefone no mesmo campo.
+    const pattern = /^55\d{10,11}$/.test(conv.waId) ? `(${conv.waId.slice(2, 4)}9?|^9?)${conv.waId.slice(-8)}` : `^(${phoneCandidates(conv.waId).join("|")})$`;
+    const found = await db.$queryRaw<{ name: string }[]>`
+      SELECT name FROM (
+        SELECT name, phone FROM clients WHERE organization_id = ${org}::uuid AND deleted_at IS NULL
+        UNION ALL SELECT c.name, k.phone FROM client_contacts k JOIN clients c ON c.id = k.client_id WHERE k.organization_id = ${org}::uuid AND c.deleted_at IS NULL
+        UNION ALL SELECT name, phone FROM leads WHERE organization_id = ${org}::uuid AND deleted_at IS NULL
+      ) p WHERE regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') ~ ${pattern} LIMIT 1`;
     if (found[0]) return `O telefone é o do cadastro de ${found[0].name}: confira e vincule a conversa.`;
   }
+  const words = name.split(/\s+/).filter((w) => w.length > 2);
+  if (words.length >= 2) {
+    const same = await db.client.findFirst({ where: { organizationId: org, deletedAt: null, AND: words.map((w) => ({ name: { contains: w, mode: "insensitive" as const } })) }, select: { name: true } });
+    if (same) return `Pode ser ${same.name} (nome parecido): confira e vincule a conversa.`;
+  }
+  if (/\b(parcela|boleto|meu processo|minha audi[êe]ncia|minha per[íi]cia|j[áa] sou cliente)/i.test(said)) return "Parece já ser cliente: confira o cadastro antes de criar contato novo.";
+  if (lid) return "Contato sem telefone visível: confira se já é cliente antes de cadastrar.";
   if (!can(ctx, "crm:write")) return "Contato sem cadastro: criar o cliente e o atendimento.";
-  const lead = await createLead(ctx, { name: name.slice(0, 160), type: "PERSON", email: "", phone: phones.length ? conv.waId : "", source: "WhatsApp", interest: "", estimatedValue: "", ownerId: "", nextActionDate: "", notes: "Criado pelo gestor diário a partir da conversa." });
-  await db.whatsappConversation.updateMany({ where: { id: conv.id, organizationId: org, leadId: null }, data: { leadId: lead.id } });
+  try {
+    const lead = await createLead(ctx, { name: name.slice(0, 160), type: "PERSON", email: "", phone: conv.waId, source: "WhatsApp", interest: "", estimatedValue: "", ownerId: "", nextActionDate: "", notes: "Criado pelo gestor diário a partir da conversa." });
+    await db.whatsappConversation.updateMany({ where: { id: conv.id, organizationId: org, leadId: null }, data: { leadId: lead.id } });
+  } catch {
+    // Nome ou número que o CRM não aceita não pode esconder a pendência.
+    return "Contato novo: não deu para criar no CRM, cadastre à mão.";
+  }
   return "Contato novo: oportunidade criada no CRM.";
 }
 
@@ -450,6 +519,8 @@ export async function startDueDailyRuns(now = new Date()) {
       work.push((await startDailyRun(ctx, now)).work);
     } catch (e) {
       failed++;
+      // Já há uma rodada em andamento (manual): ela mesma é o relatório do dia.
+      if (e instanceof ConflictError && e.message.includes("em andamento")) continue;
       await db.dailyManagerRun.create({ data: { organizationId: s.organizationId, status: "FAILED", error: e instanceof ConflictError ? e.message : "Não foi possível iniciar a rodada.", finishedAt: new Date() } });
     }
   }
@@ -461,28 +532,70 @@ export async function startDueDailyRuns(now = new Date()) {
 export async function dailyManagerReport(ctx: TenantContext, now = new Date()) {
   assertCan(ctx, "whatsapp:read");
   assertCan(ctx, "tasks:read");
-  const run = await db.dailyManagerRun.findFirst({ where: { organizationId: ctx.organizationId }, orderBy: { startedAt: "desc" } });
-  if (!run) return null;
-  // Pendências do escritório continuam na lista até a próxima análise; o resto é só o desta rodada.
+  const org = ctx.organizationId;
+  const latest = await db.dailyManagerRun.findFirst({ where: { organizationId: org }, orderBy: { startedAt: "desc" } });
+  if (!latest) return null;
+  // Rodada que parou de dar sinal (servidor reiniciado) não pode prender o botão.
+  const run = latest.status === "RUNNING" && latest.heartbeatAt.getTime() < Date.now() - STALE_MS
+    ? { ...latest, status: "FAILED", error: "A rodada foi interrompida. Rode de novo." }
+    : latest;
+  // A análise mais recente de cada conversa vale até ser refeita: "aguardando" e "cobrar" não somem.
   const items = await db.dailyManagerItem.findMany({
-    where: { organizationId: ctx.organizationId, conversation: conversationVisibility(ctx), createdAt: { gt: new Date(run.startedAt.getTime() - 30 * 86_400_000) } },
+    where: { organizationId: org, conversation: conversationVisibility(ctx), createdAt: { gt: new Date(run.startedAt.getTime() - 30 * DAY_MS) } },
     orderBy: { createdAt: "desc" },
     distinct: ["conversationId"],
-    include: { conversation: { select: { contactName: true, waId: true, client: { select: { name: true } } } } },
+    include: { conversation: { select: { contactName: true, waId: true, serviceStatus: true, lastInboundAt: true, client: { select: { id: true, name: true } } } } },
   });
-  const names = new Map((await listActiveMembers(ctx)).map((m) => [m.id, m.name]));
+  const [members, tasks, replies] = await Promise.all([
+    listActiveMembers(ctx),
+    db.task.findMany({ where: { organizationId: org, id: { in: items.flatMap((i) => (i.taskId ? [i.taskId] : [])) } }, select: { id: true, status: true, deletedAt: true } }),
+    db.whatsappMessage.groupBy({ by: ["conversationId"], where: { organizationId: org, conversationId: { in: items.map((i) => i.conversationId) }, direction: "OUT", automatic: false, deletedAt: null }, _max: { createdAt: true } }),
+  ]);
+  const names = new Map(members.map((m) => [m.id, m.name]));
+  const openTasks = new Set(tasks.filter((t) => !t.deletedAt && (OPEN_TASK as readonly string[]).includes(t.status)).map((t) => t.id));
+  const repliedAt = new Map(replies.map((r) => [r.conversationId, r._max.createdAt]));
+  const today = localParts(now, ctx.timezone).ymd;
+  const seenClients = new Set<string>();
   return {
     run,
     answered: can(ctx, "whatsapp:manage") ? await answered(ctx) : [],
     items: items
-      .filter((i) => i.runId === run.id || i.pendingOf === "OFFICE")
-      .map((i) => ({
-        id: i.id, conversationId: i.conversationId, name: i.conversation.client?.name ?? i.conversation.contactName ?? i.conversation.waId,
-        pendingOf: i.pendingOf, summary: i.summary, suggestion: i.suggestion, exception: i.exception, note: i.note, archiveHint: i.archiveHint, unsavedFiles: i.unsavedFiles, taskId: i.taskId,
-        since: i.waitingSince ? localParts(i.waitingSince, ctx.timezone).short : null,
-        assignee: (i.assigneeId && names.get(i.assigneeId)) || null,
-        waitingDays: i.waitingSince ? Math.max(0, Math.floor((now.getTime() - i.waitingSince.getTime()) / 86_400_000)) : null,
-      }))
-      .sort((a, b) => Number(!!b.exception) - Number(!!a.exception) || (b.waitingDays ?? -1) - (a.waitingDays ?? -1)),
+      .flatMap((i) => {
+        const newMessage = !!i.conversation.lastInboundAt && i.conversation.lastInboundAt > i.createdAt;
+        const done = !!i.resolvedAt || (!!i.taskId && !openTasks.has(i.taskId)) || ["RESOLVED", "CLOSED"].includes(i.conversation.serviceStatus);
+        if (done && !newMessage) return [];
+        const critical = i.criticalDate && dateToYmd(i.criticalDate) >= today ? dateToYmd(i.criticalDate) : null;
+        const group = groupOf(today, { pendingOf: i.pendingOf, exception: done ? null : i.exception, critical, taskId: i.taskId, unsavedFiles: i.unsavedFiles, archiveHint: i.archiveHint, note: i.note, newMessage });
+        if (!group) return [];
+        const replied = repliedAt.get(i.conversationId);
+        return [{
+          client: i.conversation.client?.id ?? i.conversationId,
+          id: i.id, conversationId: i.conversationId, name: i.conversation.client?.name ?? i.conversation.contactName ?? i.conversation.waId,
+          group, pendingOf: i.pendingOf, summary: i.summary, suggestion: i.suggestion, exception: i.exception, note: i.note, archiveHint: i.archiveHint, unsavedFiles: i.unsavedFiles, taskId: i.taskId,
+          newMessage, replied: !!replied && replied > i.createdAt, critical,
+          deadline: critical ? { days: diffDays(critical, today), label: i.criticalLabel ?? "Data", day: dayLabel(critical) } : null,
+          since: i.waitingSince ? localParts(i.waitingSince, ctx.timezone).short : null,
+          assignee: (i.assigneeId && names.get(i.assigneeId)) || null,
+          waitingDays: i.waitingSince ? Math.max(0, Math.floor((now.getTime() - i.waitingSince.getTime()) / DAY_MS)) : null,
+        }];
+      })
+      .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || (a.critical ?? "9999").localeCompare(b.critical ?? "9999") || (b.waitingDays ?? -1) - (a.waitingDays ?? -1))
+      // Cliente com duas conversas aparece uma vez, na mais urgente.
+      .filter((i) => !seenClients.has(i.client) && !!seenClients.add(i.client)),
   };
+}
+
+/** "Resolvido": sai da lista e não volta sem mensagem nova do cliente. Conclui a tarefa; desfazer reabre. */
+export async function resolveDailyItem(ctx: TenantContext, itemId: string, resolved: boolean) {
+  assertCan(ctx, "whatsapp:read");
+  assertCan(ctx, "tasks:write");
+  const item = await db.dailyManagerItem.findFirst({ where: { id: itemId, organizationId: ctx.organizationId, conversation: conversationVisibility(ctx) }, select: { id: true, taskId: true } });
+  if (!item) throw new ValidationError("Item não encontrado.");
+  if (item.taskId) {
+    const task = await db.task.findFirst({ where: { id: item.taskId, organizationId: ctx.organizationId, deletedAt: null }, select: { status: true } });
+    if (task && resolved && (OPEN_TASK as readonly string[]).includes(task.status)) await changeTaskStatus(ctx, item.taskId, "DONE");
+    if (task && !resolved && task.status === "DONE") await changeTaskStatus(ctx, item.taskId, "TODO");
+  }
+  await db.dailyManagerItem.update({ where: { id: item.id }, data: { resolvedAt: resolved ? new Date() : null, resolvedById: resolved ? ctx.userId : null } });
+  await audit({ action: resolved ? "daily_manager.resolve" : "daily_manager.reopen", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "daily_manager", resourceId: item.id, meta: ctx.meta });
 }

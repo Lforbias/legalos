@@ -42,6 +42,7 @@ import {
   Settings,
   ChartPie,
   LineChart,
+  ClipboardList,
 } from "lucide-react";
 import type { PermissionKey } from "@/lib/permissions/catalog";
 
@@ -108,6 +109,7 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   // Atendimento
   { key: "evo-atendimento", department: "atendimento", label: "WhatsApp", href: "/escritorio/atendimento", icon: HeadphonesIcon },
   { key: "evo-atendimento-conversas", department: "atendimento", label: "Conversas", href: "/atendimento", icon: MessageCircle, permission: "whatsapp:read" },
+  { key: "evo-atendimento-gestor", department: "atendimento", label: "Gestor diário", href: "/atendimento/gestor", icon: ClipboardList, permission: "whatsapp:read" },
   { key: "evo-atendimento-painel", department: "atendimento", label: "Painel", href: "/atendimento/painel", icon: Gauge, permission: "whatsapp:manage" },
   { key: "evo-atendimento-relatorios", department: "atendimento", label: "Relatórios", href: "/atendimento/relatorios", icon: FileChartColumn, permission: "whatsapp:manage" },
   { key: "evo-atendimento-copiloto", department: "atendimento", label: "Copiloto", href: "/copiloto", icon: Sparkles, permission: "ai:use", hidden: true },
