@@ -3,6 +3,7 @@ import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db/client";
+import { machineTenant } from "@/server/machine-tenant";
 import { mfaBlockedFor } from "@/lib/mfa-policy";
 import type { RequestMeta, TenantContext } from "@/server/context";
 import { getSessionByToken, type ValidSession } from "@/server/services/auth.service";
@@ -14,6 +15,8 @@ import { SESSION_COOKIE } from "@/lib/auth/cookie";
 const isProd = process.env.NODE_ENV === "production";
 
 export async function getRequestMeta(): Promise<RequestMeta> {
+  const machine = machineTenant.getStore();
+  if (machine) return machine.ctx.meta;
   const h = await headers();
   const forwarded = h.get("x-forwarded-for")?.split(",")[0]?.trim();
   return {
@@ -41,10 +44,14 @@ export async function getSessionToken(): Promise<string | null> {
   return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
 }
 
-export const getSession = cache(async (): Promise<ValidSession | null> => {
+const cookieSession = cache(async (): Promise<ValidSession | null> => {
   const token = await getSessionToken();
   return token ? getSessionByToken(token) : null;
 });
+
+export async function getSession(): Promise<ValidSession | null> {
+  return machineTenant.getStore()?.session ?? cookieSession();
+}
 
 /** Sem sessão válida: se havia cookie, ela venceu; o login explica e devolve a pessoa para onde estava. */
 async function redirectToLogin(): Promise<never> {
@@ -109,11 +116,13 @@ const loadTenant = cache(async (): Promise<Tenant | null> => {
 
 /** Para rotas de API: devolve null (sem acesso) enquanto a pessoa não cumprir a exigência de 2FA do escritório. */
 export async function getTenant(): Promise<Tenant | null> {
-  const t = await loadTenant();
+  const t = machineTenant.getStore() ?? (await loadTenant());
   return t && !t.mfaBlocked && !t.accessBlocked ? t : null;
 }
 
 export async function requireTenant(): Promise<Tenant> {
+  const machine = machineTenant.getStore();
+  if (machine) return machine;
   const session = await getSession();
   if (!session) return redirectToLogin();
   const tenant = await loadTenant();

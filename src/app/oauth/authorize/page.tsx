@@ -64,9 +64,9 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
       <p className="text-sm text-muted">
         Escritório: <strong>{organization.name}</strong>. A IA vai agir como você, com as suas permissões e o seu sigilo.{" "}
         {scopes.includes("mcp:execute")
-          ? <strong className="text-foreground">Este pedido inclui EXECUTAR ações: a IA poderá criar e alterar registros no LegalOS em seu nome.</strong>
+          ? <strong className="text-foreground">Este pedido inclui EXECUTAR ações. Se você marcar essa caixa, a IA poderá consultar, criar, alterar, excluir e enviar tudo o que você pode pelo site, vendo CPF, CNPJ e e-mails.</strong>
           : "Ela só consulta e propõe: nada é criado, alterado ou enviado sem a sua confirmação aqui no LegalOS."}{" "}
-        CPF, CNPJ e e-mails são ocultados.
+        {scopes.includes("mcp:execute") ? "Sem essa caixa, CPF, CNPJ e e-mails são ocultados." : "CPF, CNPJ e e-mails são ocultados."}
       </p>
       <OAuthConsent
         key={clientId + challenge}

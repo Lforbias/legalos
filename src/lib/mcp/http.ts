@@ -8,7 +8,7 @@ export const protectedResourceMetadata = () => ({
   resource: mcpUrl(),
   authorization_servers: [issuer()],
   bearer_methods_supported: ["header"],
-  scopes_supported: ["mcp:read", "mcp:propose"],
+  scopes_supported: ["mcp:read", "mcp:propose", "mcp:execute"],
   resource_name: "LegalOS — RUTE",
 });
 
@@ -21,7 +21,7 @@ export const authServerMetadata = () => ({
   grant_types_supported: ["authorization_code", "refresh_token"],
   code_challenge_methods_supported: ["S256"],
   token_endpoint_auth_methods_supported: ["none"],
-  scopes_supported: ["mcp:read", "mcp:propose"],
+  scopes_supported: ["mcp:read", "mcp:propose", "mcp:execute"],
 });
 
 export const META_HEADERS = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" } as const;
