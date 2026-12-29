@@ -5,6 +5,11 @@
 - **Projeção** em Financeiro → Mais: a receber e a pagar em aberto por ano, mês, semana ou dia, em gráfico e tabela, com os vencidos em aberto à parte.
 - Selo de cobrança (Pix/boleto) nos recebimentos em aberto, com filtro.
 
+## Solicitações financeiras (2026-12-29)
+
+- **Solicitações** em Financeiro → Mais (ou pelo processo): escreva o combinado em texto livre, com valor, entrada, parcelas, comissão, prazo e urgência se quiser. O Financeiro lança (entrada e parcelas de uma vez) ou vincula o que já existe, devolve com dúvida e avisa ao concluir. Concluir sem lançamento exige justificativa.
+- No fluxo de caixa voltaram as colunas Projetado, Parcial e Real.
+
 ## Meu financeiro (2026-12-29)
 
 - Em **Configurações → Equipe**, quem administra a equipe define o vínculo do colaborador (CLT, PJ, Sócio, Estágio, Outro).

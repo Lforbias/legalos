@@ -141,6 +141,7 @@ export function ContractsPanel({ rows, canWrite, canPickCase }: { rows: Contract
               <Badge tone={r.status === "ACTIVE" ? "info" : "success"}>{r.status === "ACTIVE" ? (r.expected ? `Previsto R$ ${r.expected.replace(".", ",")}` : "Aguardando êxito") : "Honorário gerado"}</Badge>
             </div>
             {r.status === "TRIGGERED" && r.entryId ? <Link className="text-xs underline" href={`/financeiro/lancamentos/${r.entryId}`}>Ver lançamento a receber</Link> : null}
+            {canWrite && r.status === "ACTIVE" ? <Link className="text-xs underline" href={`/financeiro/solicitacoes/nova?contrato=${r.id}`}>Pedir lançamento (parcelas, comissão, calendário)</Link> : null}
             {canWrite && r.status === "ACTIVE" ? (
               <div className="flex flex-wrap items-end gap-2">
                 {!r.fixedAmount ? <Input aria-label="Valor obtido no processo" className="w-44" placeholder="Valor obtido (R$)" value={trig[r.id]?.base ?? ""} onChange={(e) => setTrig((t) => ({ ...t, [r.id]: { base: e.target.value, due: t[r.id]?.due ?? "" } }))} /> : null}

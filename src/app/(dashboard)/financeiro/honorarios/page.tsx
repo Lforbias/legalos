@@ -77,7 +77,7 @@ async function OneCase({ ctx, caseId, canEdit }: { ctx: TenantContext; caseId: s
   const pix = await pixQuickChargeInfo(ctx, receivables.items);
   return (
     <div className="space-y-4">
-      <p className="text-sm"><Link className="text-primary-text hover:underline" href="/financeiro/honorarios">← Todos os honorários</Link> · <Link className="text-primary-text hover:underline" href={`/processos/${caseId}`}>Abrir o processo</Link></p>
+      <p className="text-sm"><Link className="text-primary-text hover:underline" href="/financeiro/honorarios">← Todos os honorários</Link> · <Link className="text-primary-text hover:underline" href={`/processos/${caseId}`}>Abrir o processo</Link>{canEdit && !receivables.total ? <> · <Link className="text-primary-text hover:underline" href={`/financeiro/solicitacoes/nova?processo=${caseId}`}>Pedir lançamento ao Financeiro</Link></> : null}</p>
       <Card>
         <CardHeader title={c.title} description={`Contratado em valor fixo: ${formatMoneyBR(data.contractedFixed)}. Lançado no financeiro: ${formatMoneyBR(data.finance.receivable.total)} (recebido ${formatMoneyBR(data.finance.receivable.paid)}, a receber ${formatMoneyBR(data.finance.receivable.remaining)}).`} />
         <CardBody>

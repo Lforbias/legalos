@@ -325,6 +325,7 @@ model Organization {
   documentRequests         DocumentRequest[]
   commissionSettings CommissionSettings?
   commissionShares CommissionShare[]
+  financeRequests FinanceRequest[]
   @@map("organizations")
   limitationClocks LimitationClock[]
 }
@@ -1807,6 +1808,7 @@ model FinanceEntry {
   commissionKey String? @map("commission_key")
   commissionShares CommissionShare[]
 
+  requestId String? @map("request_id") @db.Uuid
   @@index([organizationId, dueDate])
   @@index([organizationId, memberUserId, dueDate], map: "finance_entries_org_member_due_idx")
   @@map("finance_entries")
@@ -6539,4 +6541,36 @@ model DailyManagerItem {
   @@index([runId])
   @@index([conversationId, createdAt])
   @@map("daily_manager_items")
+}
+
+model FinanceRequest {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String    @map("organization_id") @db.Uuid
+  clientId          String    @map("client_id") @db.Uuid
+  caseId            String?   @map("case_id") @db.Uuid
+  feeContractId     String?   @map("fee_contract_id") @db.Uuid
+  documentId        String?   @map("document_id") @db.Uuid
+  title             String
+  conditions        String
+  status            String    @default("PENDING")
+  urgent            Boolean   @default(false)
+  dueOn             DateTime? @map("due_on") @db.Date
+  amount            Decimal?  @db.Decimal(14, 2)
+  downPayment       Decimal?  @map("down_payment") @db.Decimal(14, 2)
+  installments      Int?
+  firstDue          DateTime? @map("first_due") @db.Date
+  commissionUserId  String?   @map("commission_user_id") @db.Uuid
+  commissionPercent Decimal?  @map("commission_percent") @db.Decimal(5, 2)
+  requestedById     String    @map("requested_by_id") @db.Uuid
+  completedById     String?   @map("completed_by_id") @db.Uuid
+  completedAt       DateTime? @map("completed_at") @db.Timestamptz(3)
+  completionNote    String?   @map("completion_note")
+  thread            Json      @default("[]")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status, createdAt], map: "finance_requests_org_status_idx")
+  @@map("finance_requests")
 }

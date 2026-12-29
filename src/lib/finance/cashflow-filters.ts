@@ -56,8 +56,9 @@ export function filterCashflowRows<T extends CashflowFilterRow>(rows: T[], filte
     if (filters.supplier && (row.kind !== "PAYABLE" || (row.counterparty ?? "") !== filters.supplier)) return false;
     const charge = filters.charge ?? "todas";
     if (charge !== "todas") {
-      if (!needsChargeSignal(row.kind, row.status)) return false;
-      if (charge === "sem" && row.chargeGenerated) return false;
+      if (row.kind !== "RECEIVABLE") return false;
+      // Sem cobrança: fila do que ainda falta emitir. Cobrança gerada: o Pix/boleto existiu, mesmo depois da baixa.
+      if (charge === "sem" && (!needsChargeSignal(row.kind, row.status) || row.chargeGenerated)) return false;
       if (charge === "gerada" && !row.chargeGenerated) return false;
     }
     return true;
