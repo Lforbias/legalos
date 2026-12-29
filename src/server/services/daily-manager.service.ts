@@ -551,6 +551,8 @@ export async function dailyManagerReport(ctx: TenantContext, now = new Date()) {
     db.task.findMany({ where: { organizationId: org, id: { in: items.flatMap((i) => (i.taskId ? [i.taskId] : [])) } }, select: { id: true, status: true, deletedAt: true } }),
     db.whatsappMessage.groupBy({ by: ["conversationId"], where: { organizationId: org, conversationId: { in: items.map((i) => i.conversationId) }, direction: "OUT", automatic: false, deletedAt: null }, _max: { createdAt: true } }),
   ]);
+  // Adiado (retorno marcado para outro dia) sai da lista até o dia, salvo mensagem nova.
+  const postponed = await db.whatsappFollowUp.findMany({ where: { organizationId: org, doneAt: null, dueAt: { gt: now }, conversationId: { in: items.map((i) => i.conversationId) } }, select: { conversationId: true, createdAt: true, dueAt: true } });
   const names = new Map(members.map((m) => [m.id, m.name]));
   const openTasks = new Set(tasks.filter((t) => !t.deletedAt && (OPEN_TASK as readonly string[]).includes(t.status)).map((t) => t.id));
   const repliedAt = new Map(replies.map((r) => [r.conversationId, r._max.createdAt]));
@@ -564,6 +566,10 @@ export async function dailyManagerReport(ctx: TenantContext, now = new Date()) {
         const newMessage = !!i.conversation.lastInboundAt && i.conversation.lastInboundAt > i.createdAt;
         const done = !!i.resolvedAt || (!!i.taskId && !openTasks.has(i.taskId)) || ["RESOLVED", "CLOSED"].includes(i.conversation.serviceStatus);
         if (done && !newMessage) return [];
+        // Nunca esconde o que vence antes do retorno.
+        const parked = postponed.some((f) => f.conversationId === i.conversationId && !(i.conversation.lastInboundAt && i.conversation.lastInboundAt > f.createdAt)
+          && !(i.criticalDate && dateToYmd(i.criticalDate) >= today && dateToYmd(i.criticalDate) <= localParts(f.dueAt, ctx.timezone).ymd));
+        if (parked) return [];
         const critical = i.criticalDate && dateToYmd(i.criticalDate) >= today ? dateToYmd(i.criticalDate) : null;
         const group = groupOf(today, { pendingOf: i.pendingOf, exception: done ? null : i.exception, critical, taskId: i.taskId, unsavedFiles: i.unsavedFiles, archiveHint: i.archiveHint, note: i.note, newMessage });
         if (!group) return [];
