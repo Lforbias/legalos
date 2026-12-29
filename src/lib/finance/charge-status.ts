@@ -5,8 +5,9 @@ export function chargeFilter(value?: string): ChargeFilter {
   return (CHARGE_FILTERS as readonly string[]).includes(value ?? "") ? (value as ChargeFilter) : "todas";
 }
 
-export function chargeBadgeLabel(generated: boolean): string {
-  return generated ? "Cobrança gerada" : "Sem cobrança";
+export function chargeBadgeLabel(generated: boolean, pixExpired = false): string {
+  if (generated) return "Cobrança gerada";
+  return pixExpired ? "Pix vencido" : "Sem cobrança";
 }
 
 /** Só recebimento em aberto ou parcial entra na fila de cobrança. */

@@ -84,6 +84,7 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   // No alto do menu, abaixo de Início.
   { key: "evo-mesa-agenda", department: "lobby", top: true, label: "Agenda", href: "/agenda", icon: CalendarClock, permissionAny: ["deadlines:read", "tasks:read"] },
   { key: "evo-clientes", department: "lobby", top: true, label: "Clientes", href: "/clientes", icon: Users, permission: "clients:read" },
+  { key: "evo-meu-financeiro", department: "lobby", top: true, label: "Meu financeiro", href: "/meu-financeiro", icon: Wallet },
 
   // Jurídico
   { key: "evo-juridico", department: "juridico", label: "Jurídico", href: "/escritorio/juridico", icon: Scale },

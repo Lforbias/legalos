@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -9,12 +10,14 @@ import {
   PROJECTION_GROUP_LABEL,
   PROJECTION_GROUPS,
   defaultProjectionRange,
+  isProjectionDate,
   parseProjectionRange,
   projectionGroup,
   listProjectionBuckets,
 } from "@/lib/finance/projection-series";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { uuidSchema } from "@/lib/validation/common";
+import { NotFoundError } from "@/lib/permissions/check";
 import { FinanceNav } from "@/modules/finance/finance-nav";
 import { ProjectionPayablesChart } from "@/modules/finance/projection-chart";
 import { can } from "@/server/context";
@@ -47,14 +50,19 @@ export default async function ProjectionPage({ searchParams }: { searchParams: P
   const defaults = defaultProjectionRange(today);
   const group = projectionGroup(sp.agrupar);
   const range = parseProjectionRange(sp.de, sp.ate, today);
-  const from = "error" in range ? (sp.de && sp.de.length === 10 ? sp.de : defaults.from) : range.from;
-  const to = "error" in range ? (sp.ate && sp.ate.length === 10 ? sp.ate : defaults.to) : range.to;
+  const from = "error" in range ? (sp.de && isProjectionDate(sp.de) ? sp.de : defaults.from) : range.from;
+  const to = "error" in range ? (sp.ate && isProjectionDate(sp.ate) ? sp.ate : defaults.to) : range.to;
   const accountId = sp.conta && uuidSchema.safeParse(sp.conta).success ? sp.conta : "";
+  const badAccount = Boolean(sp.conta) && !accountId;
   const accounts = await listAccounts(ctx, { includeInactive: true });
   const buckets = "error" in range ? range : listProjectionBuckets(range.from, range.to, group);
   const rangeError = "error" in buckets ? buckets.error : null;
-  const series = !rangeError && !("error" in range)
-    ? await projectedPayablesReceivables(ctx, { from: range.from, to: range.to, group, accountId: accountId || undefined }).catch(() => null)
+  // só "conta não encontrada" vira aviso; qualquer outra falha sobe para a tela de erro
+  const series = !rangeError && !badAccount && !("error" in range)
+    ? await projectedPayablesReceivables(ctx, { from: range.from, to: range.to, group, accountId: accountId || undefined }).catch((error) => {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      })
     : null;
   const empty = series ? series.receivableTotal === "0.00" && series.payableTotal === "0.00" : false;
   const chartData = series?.points.map((p) => ({ label: p.label, receivable: Number(p.receivable), payable: Number(p.payable) })) ?? [];
@@ -99,9 +107,9 @@ export default async function ProjectionPage({ searchParams }: { searchParams: P
       </Card>
 
       {rangeError ? (
-        <p className="text-sm text-muted">{rangeError}</p>
+        <p role="alert" className="text-sm text-danger">{rangeError}</p>
       ) : !series ? (
-        <p className="text-sm text-muted">Conta não encontrada.</p>
+        <p role="alert" className="text-sm text-danger">Conta não encontrada.</p>
       ) : (
         <>
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
@@ -109,6 +117,37 @@ export default async function ProjectionPage({ searchParams }: { searchParams: P
             <Stat id="proj-pagar" label="A pagar projetado" value={series.payableTotal} tone="danger" />
             <Stat id="proj-diferenca" label="Diferença (receber − pagar)" value={series.difference} />
           </div>
+
+          {series.overdue.receivable.count + series.overdue.payable.count > 0 ? (
+            <Card className="mb-4">
+              <CardHeader
+                title="Vencidos em aberto"
+                description={from < today
+                  ? "Tudo o que venceu antes de hoje e segue em aberto. A parte com vencimento dentro do período escolhido também está somada acima."
+                  : "Venceram antes de hoje e seguem em aberto. Não estão somados na projeção acima."}
+              />
+              <CardBody>
+                <dl className="grid gap-3 sm:grid-cols-2">
+                  {([
+                    ["receivable", "A receber vencido", "receber", "proj-vencido-receber"],
+                    ["payable", "A pagar vencido", "pagar", "proj-vencido-pagar"],
+                  ] as const).map(([side, label, tipo, id]) => {
+                    const { total, count } = series.overdue[side];
+                    return (
+                      <div key={side}>
+                        <dt className="text-xs text-muted">{label}</dt>
+                        <dd data-testid={id} className={`text-lg font-semibold tabular-nums ${count ? "text-danger" : ""}`}>{money(total)}</dd>
+                        <dd className="text-xs text-muted">
+                          {count} {count === 1 ? "lançamento" : "lançamentos"}
+                          {count && !accountId ? <>{" · "}<Link href={`/financeiro/lancamentos?status=vencido&tipo=${tipo}`} className="underline">ver lista</Link></> : null}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              </CardBody>
+            </Card>
+          ) : null}
 
           <Card>
             <CardHeader title="A pagar e a receber projetados" description="Cada ponto soma o saldo em aberto com vencimento naquele ano, mês, semana ou dia. Títulos pagos ou cancelados não entram." />

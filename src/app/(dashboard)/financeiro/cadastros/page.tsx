@@ -4,6 +4,8 @@ import { PageHeader } from "@/components/layout/page-header";
 import { dateToYmd } from "@/lib/dates/ymd";
 import { formatMoneyBR } from "@/lib/validation/money";
 import { Cadastros } from "@/modules/finance/cadastros";
+import { CommissionSettingsCard } from "@/modules/finance/commission-ui";
+import { getCommissionSettings } from "@/server/services/commission.service";
 import { FinanceNav } from "@/modules/finance/finance-nav";
 import { ACCOUNT_KINDS, ACCOUNT_KIND_LABEL } from "@/modules/finance/schemas";
 import { can } from "@/server/context";
@@ -30,6 +32,7 @@ export default async function FinanceSettingsPage() {
         categories={categories.map((c) => ({ id: c.id, name: c.name, active: c.active, color: c.color ?? "" }))}
         costCenters={costCenters.map((c) => ({ id: c.id, name: c.name, active: c.active }))}
       />
+      <CommissionSettingsCard initial={await getCommissionSettings(ctx)} canManage={can(ctx, "finance:manage")} />
     </div>
   );
 }

@@ -53,25 +53,6 @@ type CashflowPayment = {
   statementLine: { status: string } | null;
 };
 
-/** Prévia do acerto: quita o saldo na data de corte e trata as baixas como conciliadas, sem gravar. */
-function simulateSettle<T extends { dueDate: Date; status: string; amount: { toString(): string }; paidAmount: { toString(): string }; accountId: string | null; payments: CashflowPayment[] }>(
-  entry: T,
-  accountId: string,
-  cutoff: Date | null,
-): T {
-  if (!cutoff || entry.dueDate > cutoff) return entry;
-  const onAccount = entry.payments.filter((p) => p.accountId === accountId);
-  const belongs = entry.accountId === accountId || (entry.accountId == null && onAccount.length > 0);
-  if (!belongs && onAccount.length === 0) return entry;
-  const remaining = centsOf(entry.amount) - centsOf(entry.paidAmount);
-  const payments = entry.payments.map((p) => ({ ...p, reconciledAt: p.reconciledAt ?? cutoff }));
-  if (belongs && remaining > 0n && (entry.status === "OPEN" || entry.status === "PARTIAL")) {
-    payments.push({ accountId, amount: fromCents(remaining), paidOn: cutoff, reconciledAt: cutoff, statementLine: null });
-    return { ...entry, status: "PAID", paidAmount: entry.amount, payments };
-  }
-  return { ...entry, payments };
-}
-
 function pendingOnAccount(
   entry: { status: string },
   remaining: bigint,
@@ -84,22 +65,24 @@ function pendingOnAccount(
 }
 
 /**
- * Fluxo de caixa de uma conta em um mês, pelos vencimentos.
- * Projetado: todos os movimentos da conta. Real: só baixas conciliadas (marca manual ou linha do extrato).
+ * Fluxo de caixa de uma conta em um mês.
+ * Projetado: baixas pela data do pagamento mais o saldo em aberto pelo vencimento. Real: só baixas conciliadas
+ * (marca manual ou linha do extrato), pela data do pagamento.
  * Com `includePending`, entram também os pendentes de meses anteriores (em aberto, parcial ou pago sem conciliar).
+ * Baixa feita no mês entra sempre, seja qual for o vencimento: o saldo final real é o saldo inicial da conta mais
+ * todas as baixas conciliadas até o fim do mês.
  */
 export async function accountMonthCashflow(
   ctx: TenantContext,
   accountId: string,
   month: string,
   includePending = true,
-  opts: { tx?: Tx; simulateSettleUntil?: string } = {},
+  opts: { tx?: Tx } = {},
 ): Promise<AccountCashflow> {
   assertCan(ctx, "finance:read");
   const range = monthRange(month);
   if (!range) throw new ValidationError("Mês inválido.");
   const client = opts.tx ?? db;
-  const simulateUntil = opts.simulateSettleUntil ? ymdToDate(opts.simulateSettleUntil) : null;
   const account = await client.financeAccount.findFirst({
     where: { id: accountId, organizationId: ctx.organizationId, deletedAt: null },
     select: { id: true, name: true, initialBalance: true },
@@ -113,7 +96,7 @@ export async function accountMonthCashflow(
 
   const prior = await client.financePayment.findMany({
     where: { organizationId: ctx.organizationId, accountId, reversedAt: null, paidOn: { lt: from }, entry: visible },
-    select: { amount: true, reconciledAt: true, statementLine: { select: { status: true } }, entry: { select: { kind: true, dueDate: true } } },
+    select: { amount: true, reconciledAt: true, statementLine: { select: { status: true } }, entry: { select: { kind: true } } },
   });
 
   let openingProjected = centsOf(account.initialBalance);
@@ -121,18 +104,18 @@ export async function accountMonthCashflow(
   for (const payment of prior) {
     const signed = signedCash(payment.entry.kind, centsOf(payment.amount));
     openingProjected += signed;
-    const reconciled = paymentReconciled(payment) || Boolean(simulateUntil && payment.entry.dueDate <= simulateUntil);
-    if (reconciled) openingReal += signed;
+    if (paymentReconciled(payment)) openingReal += signed;
   }
 
-  const loaded = await client.financeEntry.findMany({
+  // Entra o que vence no período e tudo que teve baixa nesta conta no mês, qualquer que seja o vencimento.
+  const paidInMonth = { payments: { some: { accountId, reversedAt: null, paidOn: { gte: from, lt: to } } } };
+  const entries = await client.financeEntry.findMany({
     where: {
       organizationId: ctx.organizationId,
-      status: { not: "CANCELED" },
-      dueDate: includePending ? { lt: to } : { gte: from, lt: to },
       AND: [
         visible,
         { OR: [{ accountId }, { payments: { some: { accountId, reversedAt: null } } }] },
+        { OR: [{ status: { not: "CANCELED" } as const, dueDate: includePending ? { lt: to } : { gte: from, lt: to } }, paidInMonth] },
       ],
     },
     include: {
@@ -144,32 +127,34 @@ export async function accountMonthCashflow(
     orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 
-  const entries = loaded.map((entry) => simulateSettle(entry, accountId, simulateUntil));
-  const clientIds = [...new Set(entries.map((e) => e.clientId).filter((id): id is string => !!id))];
+    const clientIds = [...new Set(entries.map((e) => e.clientId).filter((id): id is string => !!id))];
   const clients = clientIds.length
     ? await client.client.findMany({ where: { id: { in: clientIds }, organizationId: ctx.organizationId }, select: { id: true, name: true } })
     : [];
   const clientName = new Map(clients.map((c) => [c.id, c.name]));
 
+  const sum = (payments: CashflowPayment[]) => payments.reduce((total, p) => total + centsOf(p.amount), 0n);
   const prepared = entries.flatMap((entry) => {
     const onAccount = entry.payments.filter((p) => p.accountId === accountId);
-    const priorPending = entry.dueDate < from;
-    const paidSince = onAccount.filter((p) => p.paidOn >= from).reduce((sum, p) => sum + centsOf(p.amount), 0n);
+    const inMonth = onAccount.filter((p) => p.paidOn >= from && p.paidOn < to);
+    const dueBefore = entry.dueDate < from;
     const remaining = centsOf(entry.amount) - centsOf(entry.paidAmount);
-    const remainingHere = remaining > 0n && (entry.accountId === accountId || (entry.accountId == null && onAccount.length > 0));
-    const unreconciledPaid = onAccount.filter((p) => !paymentReconciled(p)).reduce((sum, p) => sum + centsOf(p.amount), 0n);
-    if (priorPending && !includePending) return [];
-    if (priorPending && !pendingOnAccount(entry, remaining, onAccount)) return [];
+    // Saldo em aberto conta no mês do vencimento; o de meses anteriores, só com `includePending`.
+    const open =
+      (entry.status === "OPEN" || entry.status === "PARTIAL") &&
+      remaining > 0n &&
+      (entry.accountId === accountId || (entry.accountId == null && onAccount.length > 0)) &&
+      entry.dueDate < to &&
+      (!dueBefore || includePending);
+    // Baixado em mês anterior e sem conciliar: o valor já está no saldo inicial; só reaparece para acompanhamento.
+    const tracked = dueBefore && includePending ? sum(onAccount.filter((p) => p.paidOn < from && !paymentReconciled(p))) : 0n;
 
-    const monthProjected = paidSince + (remainingHere ? remaining : 0n);
-    const monthReal = onAccount.filter((p) => p.paidOn >= from && paymentReconciled(p)).reduce((sum, p) => sum + centsOf(p.amount), 0n);
-    // Pendente já baixado em mês anterior: o caixa projetado já está no saldo inicial; só reaparece para acompanhamento.
-    const projectedCents = priorPending && remaining === 0n ? unreconciledPaid : monthProjected;
-    const realCents = priorPending && remaining === 0n ? 0n : monthReal;
-    const balanceProjected = priorPending && remaining === 0n ? 0n : monthProjected;
-    const balanceReal = priorPending && remaining === 0n ? 0n : monthReal;
-    if (!priorPending && projectedCents === 0n && realCents === 0n) return [];
-    if (priorPending && projectedCents === 0n && remaining === 0n && unreconciledPaid === 0n) return [];
+    const balanceProjected = sum(inMonth) + (open ? remaining : 0n);
+    const balanceReal = sum(inMonth.filter(paymentReconciled));
+    if (balanceProjected === 0n && tracked === 0n) return [];
+    const projectedCents = balanceProjected === 0n ? tracked : balanceProjected;
+    const realCents = balanceReal;
+    const priorPending = dueBefore && includePending && pendingOnAccount(entry, remaining, onAccount);
 
     const paidOnAccount = onAccount.reduce((sum, p) => sum + centsOf(p.amount), 0n);
     const reconciledOnAccount = onAccount.filter(paymentReconciled).reduce((sum, p) => sum + centsOf(p.amount), 0n);

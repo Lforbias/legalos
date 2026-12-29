@@ -10,10 +10,10 @@ import { ENTRY_STATUS_LABEL, ENTRY_TYPE_LABEL } from "@/modules/finance/schemas"
 import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL } from "@/modules/tasks/schemas";
 import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
-import { caseListWhere, caseVisibility } from "./case.service";
+import { caseListWhere, caseVisibility, hiddenCaseIds } from "./case.service";
 import { listWhere } from "./client.service";
 import { chargeFilter } from "@/lib/finance/charge-status";
-import { chargeFilterWhere } from "./fee-charge-status.service";
+import { chargeFilterWhere, chargeLabels } from "./fee-charge-status.service";
 import { entryWhere } from "./finance.service";
 
 /**
@@ -105,7 +105,9 @@ export async function exportList(ctx: TenantContext, kind: ExportKind, sp = new 
     rows = r.slice(0, LIMIT).map((t) => [t.title, TASK_STATUS_LABEL[t.status], TASK_PRIORITY_LABEL[t.priority], ymd(t.dueDate), dt(t.completedAt, ctx.timezone), t.case?.title ?? "", t.client?.name ?? "", dt(t.createdAt, ctx.timezone)]);
     return { headers, rows, truncated: r.length > LIMIT };
   }
-  const visible: Prisma.FinanceEntryWhereInput = { OR: [{ caseId: null }, { caseId: { in: (await db.case.findMany({ where: { AND: [{ organizationId: org, deletedAt: null }, caseVisibility(ctx)] }, select: { id: true } })).map((c) => c.id) } }] };
+  // mesma regra de sigilo da tela
+  const hidden = await hiddenCaseIds(ctx);
+  const visible: Prisma.FinanceEntryWhereInput = hidden.length ? { OR: [{ caseId: null }, { caseId: { notIn: hidden } }] } : {};
   const r = await db.financeEntry.findMany({
     where: f.entry ? { AND: [f.entry, visible] } : { organizationId: org, canceledAt: null, ...visible },
     orderBy: { dueDate: "desc" },
@@ -116,8 +118,9 @@ export async function exportList(ctx: TenantContext, kind: ExportKind, sp = new 
   const today = todayYmd(ctx.timezone);
   // como na tela: o que está em aberto (ou parcial) com vencimento passado aparece como vencido
   const entryStatus = (e: (typeof r)[number]) => ((e.status === "OPEN" || e.status === "PARTIAL") && dateToYmd(e.dueDate) < today ? "Vencido" : ENTRY_STATUS_LABEL[e.status]);
-  headers = ["Descrição", "Tipo", "Natureza", "Situação", "Valor", "Pago", "Saldo", "Emissão", "Vencimento", "Cliente", "Parcela"];
-  rows = r.slice(0, LIMIT).map((e) => [e.description, ENTRY_TYPE_LABEL[e.type], e.kind === "RECEIVABLE" ? "A receber" : "A pagar", entryStatus(e), money(e.amount), money(e.paidAmount), Math.round(((money(e.amount) ?? 0) - (money(e.paidAmount) ?? 0)) * 100) / 100, ymd(e.issueDate), ymd(e.dueDate), e.clientId ? (clients.get(e.clientId) ?? "") : e.counterparty ?? "", e.installmentNo ? `${e.installmentNo}/${e.installmentTotal ?? "?"}` : ""]);
+  const charges = await chargeLabels(ctx, r.slice(0, LIMIT)); // mesmo selo da tela
+  headers = ["Descrição", "Tipo", "Natureza", "Situação", "Valor", "Pago", "Saldo", "Emissão", "Vencimento", "Cliente", "Parcela", "Cobrança"];
+  rows = r.slice(0, LIMIT).map((e) => [e.description, ENTRY_TYPE_LABEL[e.type], e.kind === "RECEIVABLE" ? "A receber" : "A pagar", entryStatus(e), money(e.amount), money(e.paidAmount), Math.round(((money(e.amount) ?? 0) - (money(e.paidAmount) ?? 0)) * 100) / 100, ymd(e.issueDate), ymd(e.dueDate), e.clientId ? (clients.get(e.clientId) ?? "") : e.counterparty ?? "", e.installmentNo ? `${e.installmentNo}/${e.installmentTotal ?? "?"}` : "", charges[e.id] ?? ""]);
   return { headers, rows, truncated: r.length > LIMIT };
 }
 

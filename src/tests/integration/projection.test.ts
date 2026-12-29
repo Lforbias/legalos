@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { todayYmd } from "@/lib/dates/ymd";
+import { db } from "@/lib/db/client";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import type { EntryInput } from "@/modules/finance/schemas";
 import { cancelEntry, createAccount, createEntry, registerPayment } from "@/server/services/finance.service";
@@ -72,5 +73,28 @@ describe("projeção de contas a pagar e a receber", () => {
     await expect(projectedPayablesReceivables(A.ctx, { from: "2027-02-28", to: "2027-01-01", group: "mes" })).rejects.toBeInstanceOf(ValidationError);
     await expect(projectedPayablesReceivables(A.ctx, { from: "2026-01-01", to: "2027-01-02", group: "dia" })).rejects.toBeInstanceOf(ValidationError);
     await expect(projectedPayablesReceivables(A.ctx, { from: "2027-01-01", to: "2027-02-28", group: "mes", accountId: accB.id })).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("deixa de fora o processo sigiloso de quem não é da equipe, no período e nos vencidos", async () => {
+    const C = await makeOrgWithOwner("proj-C");
+    const finance = await addMember(C.org.id, "FINANCE", "proj-fin");
+    const secret = await db.case.create({ data: { organizationId: C.org.id, title: "Sigiloso", confidential: true } });
+    await createEntry(C.ctx, entry({ amount: "10,00", dueDate: "2027-01-10" }));
+    await createEntry(C.ctx, entry({ amount: "700,00", dueDate: "2027-01-10", caseId: secret.id }));
+    await createEntry(C.ctx, entry({ amount: "5,00", issueDate: "2020-01-01", dueDate: "2020-01-10" }));
+    await createEntry(C.ctx, entry({ amount: "900,00", issueDate: "2020-01-01", dueDate: "2020-01-10", caseId: secret.id }));
+    const q = { from: "2027-01-01", to: "2027-01-31", group: "mes" as const };
+
+    const owner = await projectedPayablesReceivables(C.ctx, q);
+    expect(owner.receivableTotal).toBe("710.00");
+    expect(owner.overdue.receivable).toEqual({ total: "905.00", count: 2 });
+
+    const restricted = await projectedPayablesReceivables(finance.ctx, q);
+    expect(restricted.receivableTotal).toBe("10.00");
+    expect(restricted.overdue.receivable).toEqual({ total: "5.00", count: 1 });
+    expect(restricted.overdue.payable).toEqual({ total: "0.00", count: 0 });
+
+    await db.caseMember.create({ data: { organizationId: C.org.id, caseId: secret.id, userId: finance.user.id } });
+    expect((await projectedPayablesReceivables(finance.ctx, q)).receivableTotal).toBe("710.00");
   });
 });

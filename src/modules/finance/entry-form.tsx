@@ -23,6 +23,7 @@ export function EntryForm({
   accounts,
   categories,
   costCenters,
+  collaborators = [],
   caseLabel,
   clientLabel,
   locked,
@@ -32,6 +33,7 @@ export function EntryForm({
   accounts: Opt[];
   categories: Opt[];
   costCenters: Opt[];
+  collaborators?: Opt[];
   /** Rótulo do processo já escolhido; `null` = a pessoa não vê processos (campo some). */
   caseLabel: string | null;
   clientLabel: string;
@@ -124,6 +126,16 @@ export function EntryForm({
           <Field label={installments > 1 && !entryId ? "Vencimento da 1ª parcela" : "Vencimento"} htmlFor="fe-due" required error={err("dueDate")}>
             <Input id="fe-due" type="date" {...form.register("dueDate")} />
           </Field>
+          {collaborators.length ? (
+            <Field label="Colaborador" htmlFor="fe-member" error={err("memberUserId")} hint="Opcional. A pessoa vê este lançamento em Meu financeiro. Salário e comissão são lançamentos a pagar.">
+              <Select id="fe-member" {...form.register("memberUserId")}>
+                <option value="">—</option>
+                {collaborators.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
           <details className="md:col-span-2" open={more || Boolean(entryId) || hiddenError} onToggle={(e) => setMore(e.currentTarget.open)}>
             <summary className="cursor-pointer text-sm font-medium text-primary-text">Mais detalhes</summary>
             <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">

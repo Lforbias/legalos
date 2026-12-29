@@ -75,4 +75,13 @@ describe("série de projeção de contas a pagar e a receber", () => {
     expect(series.payableTotal).toBe("90.00");
     expect(series.difference).toBe("160.50");
   });
+
+  it("recusa data inexistente ou fora de faixa em vez de trocar pela padrão", () => {
+    const error = { error: "Informe datas válidas, entre 2000 e 2100." };
+    expect(parseProjectionRange("2027-02-30", undefined, "2026-12-28")).toEqual(error);
+    expect(parseProjectionRange("abc", "2027-01-01", "2026-12-28")).toEqual(error);
+    expect(parseProjectionRange("0000-01-01", "2027-01-01", "2026-12-28")).toEqual(error);
+    expect(listProjectionBuckets("2027-01-01", "9999-12-31", "ano")).toEqual(error);
+    expect(parseProjectionRange("", "", "2026-12-28")).toEqual({ from: "2026-12-28", to: "2027-06-28" });
+  });
 });

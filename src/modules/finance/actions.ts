@@ -12,6 +12,12 @@ import { changeCashflowPaymentStatus, changeCashflowReconcile } from "@/server/s
 import { PAYMENT_STATUSES } from "@/lib/finance/cashflow-status";
 import { accountSchema, categorySchema, costCenterSchema, entrySchema, paymentSchema, reasonSchema } from "./schemas";
 
+const cashflowChangeSchema = z.object({
+  amount: z.string().max(40).optional(),
+  accountId: z.union([z.literal(""), uuidSchema]).optional(),
+  reason: z.string().max(500, "Use no máximo 500 caracteres no motivo.").optional(),
+});
+
 const touch = (entryId?: string) => {
   revalidatePath("/financeiro");
   revalidatePath("/financeiro/lancamentos");
@@ -81,8 +87,12 @@ export async function changeCashflowPaymentStatusAction(
   return runAction(async () => {
     const { ctx } = await requireTenant();
     const status = parse(z.enum(PAYMENT_STATUSES), target);
-    await changeCashflowPaymentStatus(ctx, parse(uuidSchema, entryId), status, input);
-    touch(entryId);
+    const id = parse(uuidSchema, entryId);
+    try {
+      await changeCashflowPaymentStatus(ctx, id, status, parse(cashflowChangeSchema, input));
+    } finally {
+      touch(id); // o estorno de várias baixas pode falhar no meio
+    }
     return undefined;
   });
 }

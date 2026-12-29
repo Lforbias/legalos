@@ -9,6 +9,7 @@ import { EMPTY_ENTRY } from "@/modules/finance/schemas";
 import { can } from "@/server/context";
 import { caseVisibility } from "@/server/services/case.service";
 import { listAccounts, listCategories, listCostCenters } from "@/server/services/finance.service";
+import { listCollaborators } from "@/server/services/collaborator.service";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Novo lançamento" };
@@ -20,6 +21,7 @@ export default async function NewEntryPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const [accounts, categories, costCenters] = await Promise.all([listAccounts(ctx), listCategories(ctx), listCostCenters(ctx)]);
   const canCases = can(ctx, "cases:read");
+  const collaborators = await listCollaborators(ctx);
   const preCase = canCases && sp.processo && UUID.test(sp.processo)
     ? await db.case.findFirst({ where: { AND: [{ id: sp.processo, organizationId: ctx.organizationId, deletedAt: null }, caseVisibility(ctx)] }, select: { id: true, title: true, number: true } })
     : null;
@@ -35,6 +37,7 @@ export default async function NewEntryPage({ searchParams }: { searchParams: Pro
         accounts={accounts}
         categories={categories}
         costCenters={costCenters}
+        collaborators={collaborators}
         caseLabel={canCases ? (preCase ? (preCase.number ? `${preCase.title} (${preCase.number})` : preCase.title) : "") : null}
         clientLabel={client?.name ?? ""}
       />

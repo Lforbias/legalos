@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { syncCommissions } from "./commission.service";
 import type { AsaasConfig } from "@/lib/billing/asaas";
 import { asaas, BillingProviderError, paymentOutcome } from "@/lib/billing/asaas";
 import { db } from "@/lib/db/client";
@@ -214,6 +215,7 @@ export async function handleFeeWebhook(orgId: string, token: string | null, body
       status = CASE WHEN paid_amount + ${amt}::numeric >= amount THEN 'PAID'::"FinanceEntryStatus" ELSE 'PARTIAL'::"FinanceEntryStatus" END, updated_at = now()
       WHERE id = ${ch.entryId}::uuid AND organization_id = ${orgId}::uuid`;
     await tx.financePayment.create({ data: { organizationId: orgId, entryId: ch.entryId, accountId: cfg.accountId!, amount: amt, paidOn: ymdToDate(paidOn), method: ch.billingType === "PIX" ? "PIX" : "Boleto", note: `Baixa automática (Asaas ${ch.asaasPaymentId})`, createdById: null } });
+    await syncCommissions(tx, orgId, ch.entryId, null);
     await audit({ action: "finance.fee_charge_paid", organizationId: orgId, resourceType: "finance_entry", resourceId: ch.entryId, metadata: { chargeId: ch.id, amount: amt }, meta: undefined }, tx);
     return pay < (toCents(ch.value.toString()) ?? 0n); // sobrou dinheiro recebido sem lançar
   });

@@ -10,13 +10,15 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { fieldError, useServerForm } from "@/components/forms/use-server-form";
+import { EMPLOYMENT_LABEL, EMPLOYMENT_TYPES } from "@/lib/finance/collaborator";
 import { formatDate } from "@/lib/dates/format";
-import { changeMemberRoleAction, inviteAction, removeMemberAction, revokeInvitationAction, setMemberStatusAction } from "./actions";
+import { changeMemberRoleAction, inviteAction, removeMemberAction, revokeInvitationAction, setEmploymentTypeAction, setMemberStatusAction } from "./actions";
 import { inviteSchema, type InviteInput } from "./schemas";
 
 type Member = {
   id: string;
   status: "ACTIVE" | "SUSPENDED";
+  employmentType?: string | null;
   createdAt: string;
   user: { id: string; name: string; email: string };
   role: { id: string; key: string; name: string };
@@ -72,6 +74,7 @@ export function TeamManager({
               <tr>
                 <th className="px-4 py-2 font-medium">Pessoa</th>
                 <th className="px-4 py-2 font-medium">Perfil</th>
+                <th className="px-4 py-2 font-medium">Colaborador</th>
                 <th className="px-4 py-2 font-medium">Situação</th>
                 <th className="px-4 py-2 font-medium">Desde</th>
                 <th className="px-4 py-2" />
@@ -130,6 +133,14 @@ export function TeamManager({
                           </div>
                         </div>
                       ) : null}
+                    </td>
+                    <td className="block w-full lg:table-cell lg:w-auto lg:px-4 lg:py-2.5">
+                      {canManage ? (
+                        <Select aria-label={`Vínculo de ${m.user.name}`} className="h-8 w-48" value={m.employmentType ?? ""} disabled={pending} onChange={(e) => run(() => setEmploymentTypeAction(m.id, e.target.value), "Vínculo atualizado.")}>
+                          <option value="">Não é colaborador</option>
+                          {EMPLOYMENT_TYPES.map((t) => <option key={t} value={t}>{EMPLOYMENT_LABEL[t]}</option>)}
+                        </Select>
+                      ) : m.employmentType ? <Badge>{EMPLOYMENT_LABEL[m.employmentType as keyof typeof EMPLOYMENT_LABEL] ?? m.employmentType}</Badge> : <span className="text-xs text-muted">—</span>}
                     </td>
                     <td className="block lg:table-cell lg:px-4 lg:py-2.5">{m.status === "ACTIVE" ? <Badge tone="success">Ativo</Badge> : <Badge tone="warning">Suspenso</Badge>}</td>
                     <td className="block text-xs text-muted lg:table-cell lg:px-4 lg:py-2.5">

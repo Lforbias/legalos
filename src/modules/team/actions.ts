@@ -9,6 +9,7 @@ import { requireTenant } from "@/server/session";
 import { returnCare, transferCare, type HandoffInput } from "@/server/services/handoff.service";
 import { createInvitation, revokeInvitation } from "@/server/services/invitation.service";
 import { changeMemberRole, removeMember, setMemberStatus } from "@/server/services/membership.service";
+import { setEmploymentType } from "@/server/services/collaborator.service";
 import { createRole, deleteRole, updateRole } from "@/server/services/role.service";
 import { inviteSchema, roleSchema } from "./schemas";
 
@@ -52,6 +53,15 @@ export async function setMemberStatusAction(membershipId: string, status: "ACTIV
     const res = await setMemberStatus(ctx, parse(uuidSchema, membershipId), status);
     refresh();
     return res;
+  });
+}
+
+export async function setEmploymentTypeAction(membershipId: string, type: string): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await setEmploymentType(ctx, parse(uuidSchema, membershipId), String(type).slice(0, 20));
+    refresh();
+    return undefined;
   });
 }
 

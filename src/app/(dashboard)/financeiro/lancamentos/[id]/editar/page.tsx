@@ -11,6 +11,7 @@ import { can } from "@/server/context";
 import { db } from "@/lib/db/client";
 import { caseVisibility } from "@/server/services/case.service";
 import { getEntry, listAccounts, listCategories, listCostCenters } from "@/server/services/finance.service";
+import { listCollaborators } from "@/server/services/collaborator.service";
 import { requireTenant } from "@/server/session";
 
 export const metadata: Metadata = { title: "Editar lançamento" };
@@ -45,6 +46,7 @@ export default async function EditEntryPage({ params }: { params: Promise<{ id: 
     withCurrent(categories, entry.categoryId, data.categoryName),
     withCurrent(costCenters, entry.costCenterId, data.costCenterName),
   ]);
+  const collaborators = await listCollaborators(ctx, entry.memberUserId);
   const ymd = (d: Date) => d.toISOString().slice(0, 10);
   return (
     <div className="mx-auto max-w-3xl">
@@ -65,12 +67,14 @@ export default async function EditEntryPage({ params }: { params: Promise<{ id: 
           clientId: entry.clientId ?? "",
           caseId: entry.caseId ?? "",
           counterparty: entry.counterparty ?? "",
+          memberUserId: entry.memberUserId ?? "",
           notes: entry.notes ?? "",
           installments: "1",
         }}
         accounts={accs}
         categories={cats}
         costCenters={ccs}
+        collaborators={collaborators}
         caseLabel={canCases ? (cur ? (cur.number ? `${cur.title} (${cur.number})` : cur.title) : entry.caseId ? "Processo vinculado" : "") : null}
         clientLabel={client?.name ?? ""}
       />

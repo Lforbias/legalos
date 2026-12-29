@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { syncCommissions } from "./commission.service";
 import { Prisma, type FeeItauPixConfig, type FeePixCharge } from "@prisma/client";
 import QRCode from "qrcode";
 import { db } from "@/lib/db/client";
@@ -389,6 +390,7 @@ export async function settlePix(cfgRow: FeeItauPixConfig, ch: FeePixCharge, pix:
       WHERE id = ${ch.entryId}::uuid AND organization_id = ${orgId}::uuid`;
     const payment = await tx.financePayment.create({ data: { organizationId: orgId, entryId: ch.entryId, accountId: cfgRow.accountId!, amount: amt, paidOn: ymdToDate(todayYmd("America/Sao_Paulo", paidAt)), method: via, note: via === "BOLETO" ? `Baixa automática boleto Itaú (nosso número ${ch.boletoOurNumber ?? "—"})` : `Baixa automática ${ch.kind === "BOLECODE" ? "Pix do boleto" : "Pix"} Itaú (txid ${ch.txid}, E2E ${pix.endToEndId})`, createdById: null }, select: { id: true } });
     await tx.feePixReceipt.update({ where: { e2eId: pix.endToEndId }, data: { paymentId: payment.id } });
+    await syncCommissions(tx, orgId, ch.entryId, null);
     await audit({ action: via === "BOLETO" ? "finance.boleto_itau_paid" : "finance.pix_itau_paid", organizationId: orgId, resourceType: "finance_entry", resourceId: ch.entryId, metadata: { chargeId: ch.id, txid: ch.txid, e2eId: pix.endToEndId, amount: amt, received: fromCents(received), source }, meta: undefined }, tx);
     return received === pay ? ("paid" as const) : ("recorded_only" as const);
     });

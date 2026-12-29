@@ -320,6 +320,8 @@ model Organization {
 
   documentReminderSettings DocumentReminderSettings?
   documentRequests         DocumentRequest[]
+  commissionSettings CommissionSettings?
+  commissionShares CommissionShare[]
   @@map("organizations")
   limitationClocks LimitationClock[]
 }
@@ -409,12 +411,16 @@ model Membership {
   userId         String           @map("user_id") @db.Uuid
   roleId         String           @map("role_id") @db.Uuid
   status         MembershipStatus @default(ACTIVE)
+  /// vínculo de colaborador (CLT, PJ…); nulo = não é colaborador
+  employmentType String?          @map("employment_type")
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   role         Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  commissionPercent Decimal? @map("commission_percent") @db.Decimal(5, 2)
 
   @@unique([organizationId, userId])
   @@index([userId])
@@ -1770,6 +1776,8 @@ model FinanceEntry {
   clientId         String?            @map("client_id") @db.Uuid
   caseId           String?            @map("case_id") @db.Uuid
   counterparty     String?
+  /// colaborador a quem o lançamento se refere (salário, comissão, reembolso)
+  memberUserId     String?            @map("member_user_id") @db.Uuid
   notes            String?
   groupId          String?            @map("group_id") @db.Uuid
   installmentNo    Int?               @map("installment_no")
@@ -1792,7 +1800,12 @@ model FinanceEntry {
   invoice          FeeInvoice?         @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   pixCharges       FeePixCharge[]
 
+  commissionSourceId String? @map("commission_source_id") @db.Uuid
+  commissionKey String? @map("commission_key")
+  commissionShares CommissionShare[]
+
   @@index([organizationId, dueDate])
+  @@index([organizationId, memberUserId, dueDate], map: "finance_entries_org_member_due_idx")
   @@map("finance_entries")
 }
 
@@ -6424,4 +6437,32 @@ model CaseIntake {
   @@index([organizationId, lawyerId, status])
   @@index([status, dueOn])
   @@map("case_intakes")
+}
+
+model CommissionSettings {
+  organizationId     String   @id @map("organization_id") @db.Uuid
+  enabled            Boolean  @default(false)
+  base               String   @default("RECEIPT")
+  dueRule            String   @default("NEXT_MONTH") @map("due_rule")
+  dueDay             Int      @default(5) @map("due_day")
+  defaultPercent     Decimal? @map("default_percent") @db.Decimal(5, 2)
+  useCaseResponsible Boolean  @default(false) @map("use_case_responsible")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("commission_settings")
+}
+
+model CommissionShare {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  entryId        String   @map("entry_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  percent        Decimal? @db.Decimal(5, 2)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  entry        FinanceEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@unique([entryId, userId], map: "commission_shares_entry_user_key")
+  @@map("commission_shares")
 }

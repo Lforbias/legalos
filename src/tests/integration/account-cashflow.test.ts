@@ -123,4 +123,107 @@ describe("fluxo de caixa mensal da conta", () => {
     expect(flow.closingProjected).toBe("1200.00");
     expect(flow.closingReal).toBe("1000.00");
   });
+
+  describe("baixa fora do mês do vencimento", () => {
+    const setup = async (slug: string) => {
+      const org = await makeOrgWithOwner(slug);
+      const conta = await createAccount(org.ctx, { name: "Virada", kind: "CHECKING", initialBalance: "1.000,00", openingDate: "2026-01-01" });
+      const add = (o: Partial<EntryInput>) => createEntry(org.ctx, entry({ issueDate: "2026-09-01", accountId: conta.id, ...o }));
+      const pay = async (id: string, amount: string, paidOn: string, reconciled = true) => {
+        const p = await registerPayment(org.ctx, id, { amount, paidOn, accountId: conta.id, method: "PIX", note: "" });
+        if (reconciled) await db.financePayment.update({ where: { id: p.id }, data: { reconciledAt: new Date() } });
+      };
+      const flow = (month: string, pending = true) => accountMonthCashflow(org.ctx, conta.id, month, pending);
+      return { add, pay, flow };
+    };
+
+    it("vencido num mês e recebido no seguinte entra no mês da baixa, com ou sem pendentes", async () => {
+      const t = await setup("fluxo-atraso");
+      const late = await t.add({ description: "Outubro pago em novembro", amount: "100,00", dueDate: "2026-10-20" });
+      const rent = await t.add({ kind: "PAYABLE", type: "EXPENSE", description: "Conta de outubro", amount: "30,00", dueDate: "2026-10-25" });
+      await t.pay(late.id, "100,00", "2026-11-03");
+      await t.pay(rent.id, "30,00", "2026-11-04");
+
+      for (const pending of [true, false]) {
+        const nov = await t.flow("2026-11", pending);
+        expect(nov.openingReal).toBe("1000.00");
+        expect(nov.closingReal).toBe("1070.00");
+        expect(nov.closingProjected).toBe("1070.00");
+        expect(nov.rows.map((r) => [r.id, r.projectedAmount, r.realAmount, r.priorPending])).toEqual([
+          [late.id, "100.00", "100.00", false],
+          [rent.id, "30.00", "30.00", false],
+        ]);
+      }
+      const oct = await t.flow("2026-10");
+      expect(oct.rows).toEqual([]);
+      expect(oct.closingReal).toBe("1000.00");
+      const dec = await t.flow("2026-12");
+      expect(dec.openingReal).toBe("1070.00");
+      expect(dec.openingProjected).toBe("1070.00");
+    });
+
+    it("recebido antes do vencimento entra no mês da baixa, sem repetir no do vencimento", async () => {
+      const t = await setup("fluxo-adiantado");
+      const early = await t.add({ description: "Dezembro recebido em novembro", amount: "200,00", dueDate: "2026-12-15" });
+      await t.pay(early.id, "200,00", "2026-11-10");
+
+      for (const pending of [true, false]) {
+        const nov = await t.flow("2026-11", pending);
+        expect(nov.rows.map((r) => r.id)).toEqual([early.id]);
+        expect(nov.closingReal).toBe("1200.00");
+        expect(nov.closingProjected).toBe("1200.00");
+        const dec = await t.flow("2026-12", pending);
+        expect(dec.openingReal).toBe("1200.00");
+        expect(dec.closingReal).toBe("1200.00");
+        expect(dec.closingProjected).toBe("1200.00");
+      }
+    });
+
+    it("parcelas em meses diferentes: cada mês leva a sua baixa e o saldo em aberto pelo vencimento", async () => {
+      const t = await setup("fluxo-parcial");
+      const e = await t.add({ description: "Parcial", amount: "100,00", dueDate: "2026-10-10" });
+      await t.pay(e.id, "20,00", "2026-10-10");
+      await t.pay(e.id, "30,00", "2026-11-10", false);
+      await t.pay(e.id, "10,00", "2026-12-10");
+
+      const oct = await t.flow("2026-10");
+      expect([oct.closingProjected, oct.closingReal]).toEqual(["1060.00", "1020.00"]);
+      const nov = await t.flow("2026-11");
+      expect([nov.openingProjected, nov.openingReal]).toEqual(["1020.00", "1020.00"]);
+      expect([nov.closingProjected, nov.closingReal]).toEqual(["1090.00", "1020.00"]);
+      const novOnly = await t.flow("2026-11", false);
+      expect([novOnly.closingProjected, novOnly.closingReal]).toEqual(["1050.00", "1020.00"]);
+      const dec = await t.flow("2026-12");
+      expect([dec.openingProjected, dec.openingReal]).toEqual(["1050.00", "1020.00"]);
+      expect([dec.closingProjected, dec.closingReal]).toEqual(["1100.00", "1030.00"]);
+    });
+
+    it("mês futuro leva os em aberto de antes no projetado e mantém o real", async () => {
+      const t = await setup("fluxo-futuro");
+      await t.add({ description: "Aberto de dezembro", amount: "40,00", dueDate: "2026-12-05" });
+      await t.add({ description: "Aberto de março", amount: "5,00", dueDate: "2027-03-05" });
+      const feb = await t.flow("2027-02");
+      expect([feb.openingProjected, feb.closingProjected, feb.closingReal]).toEqual(["1000.00", "1040.00", "1000.00"]);
+      expect((await t.flow("2027-02", false)).rows).toEqual([]);
+    });
+
+    it("saldo final real é o saldo inicial mais as baixas conciliadas até o fim do mês", async () => {
+      const t = await setup("fluxo-invariante");
+      const a = await t.add({ description: "Lançamento A", amount: "11,00", dueDate: "2026-09-10" });
+      const b = await t.add({ kind: "PAYABLE", type: "EXPENSE", description: "Lançamento B", amount: "7,00", dueDate: "2026-12-20" });
+      const c = await t.add({ description: "Lançamento C", amount: "13,00", dueDate: "2026-10-10" });
+      await t.pay(a.id, "11,00", "2026-11-02");
+      await t.pay(b.id, "7,00", "2026-09-02");
+      await t.pay(c.id, "13,00", "2026-10-02", false);
+      const expected: [string, string][] = [["2026-09", "993.00"], ["2026-10", "993.00"], ["2026-11", "1004.00"], ["2026-12", "1004.00"], ["2027-01", "1004.00"]];
+      let previous = "1000.00";
+      for (const [month, closing] of expected) {
+        for (const pending of [true, false]) {
+          const flow = await t.flow(month, pending);
+          expect([month, flow.openingReal, flow.closingReal]).toEqual([month, previous, closing]);
+        }
+        previous = closing;
+      }
+    });
+  });
 });

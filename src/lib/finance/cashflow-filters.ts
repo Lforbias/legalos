@@ -75,3 +75,17 @@ export function cashflowClientOptions(rows: { clientId: string | null; clientNam
 export function cashflowSupplierOptions(rows: { kind: string; counterparty: string | null }[]) {
   return [...new Set(rows.filter((row) => row.kind === "PAYABLE" && row.counterparty).map((row) => row.counterparty!))].sort((a, b) => a.localeCompare(b, "pt-BR"));
 }
+
+/** Mês vizinho (`AAAA-MM`), para os atalhos de anterior e próximo. */
+export function shiftMonth(month: string, delta: number): string {
+  const [year, mon] = month.split("-").map(Number) as [number, number];
+  const index = year * 12 + (mon - 1) + delta;
+  return `${String(Math.floor(index / 12)).padStart(4, "0")}-${String((index % 12) + 1).padStart(2, "0")}`;
+}
+
+/** Conta a abrir sem perguntar: a única ativa ou, sem nenhuma ativa, a única cadastrada. */
+export function onlyCashflowAccount(accounts: { id: string; active: boolean }[]): string {
+  const active = accounts.filter((account) => account.active);
+  const candidates = active.length ? active : accounts;
+  return candidates.length === 1 ? candidates[0]!.id : "";
+}

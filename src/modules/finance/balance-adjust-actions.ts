@@ -16,6 +16,7 @@ const schema = z.object({
   cutoffDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe a data de corte."),
   informedBalance: z.string().trim().min(1, "Informe o saldo do mês.").max(30),
   checked: z.boolean(),
+  entryIds: z.array(uuidSchema).max(10_000, "Escolha no máximo 10.000 movimentos por acerto."),
 });
 
 export async function executeFinanceBalanceAdjustAction(input: unknown): Promise<ActionState<BalanceAdjustResult>> {

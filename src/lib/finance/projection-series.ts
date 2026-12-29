@@ -34,6 +34,13 @@ export function projectionGroup(value?: string): ProjectionGroup {
   return (PROJECTION_GROUPS as readonly string[]).includes(value ?? "") ? (value as ProjectionGroup) : "mes";
 }
 
+const INVALID_DATES = "Informe datas válidas, entre 2000 e 2100.";
+
+/** Data de calendário que existe e cujo ano faz sentido (o ano 0000, por exemplo, derruba a consulta no banco). */
+export function isProjectionDate(value: string): boolean {
+  return isYmd(value) && value >= "2000-01-01" && value <= "2100-12-31";
+}
+
 /** Padrão: de hoje até daqui a 6 meses. */
 export function defaultProjectionRange(today: string): { from: string; to: string } {
   return { from: today, to: addMonthsClamped(today, 6) };
@@ -41,8 +48,9 @@ export function defaultProjectionRange(today: string): { from: string; to: strin
 
 export function parseProjectionRange(fromRaw: string | undefined, toRaw: string | undefined, today: string): { from: string; to: string } | { error: string } {
   const defaults = defaultProjectionRange(today);
-  const from = fromRaw && isYmd(fromRaw) ? fromRaw : defaults.from;
-  const to = toRaw && isYmd(toRaw) ? toRaw : defaults.to;
+  const from = fromRaw || defaults.from;
+  const to = toRaw || defaults.to;
+  if (!isProjectionDate(from) || !isProjectionDate(to)) return { error: INVALID_DATES };
   if (from > to) return { error: "A data inicial precisa ser anterior ou igual à data final." };
   return { from, to };
 }
@@ -75,7 +83,7 @@ function limitMessage(group: ProjectionGroup): string {
 
 /** Pontos do eixo, inclusive os vazios. Recusa intervalo invertido ou acima do limite do agrupamento. */
 export function listProjectionBuckets(from: string, to: string, group: ProjectionGroup): ProjectionBucket[] | { error: string } {
-  if (!isYmd(from) || !isYmd(to)) return { error: "Informe datas válidas." };
+  if (!isProjectionDate(from) || !isProjectionDate(to)) return { error: INVALID_DATES };
   if (from > to) return { error: "A data inicial precisa ser anterior ou igual à data final." };
   const keys: string[] = [];
   if (group === "dia") {

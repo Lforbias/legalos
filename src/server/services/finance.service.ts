@@ -13,8 +13,9 @@ import { caseVisibility, hiddenCaseIds } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
 import { userNames } from "./members";
 import { warnOpenCharges } from "./open-charges.service";
-import { chargeFilterWhere, chargeGeneratedMap } from "./fee-charge-status.service";
+import { chargeFilterWhere, chargeGeneratedMap, expiredPixEntryIds } from "./fee-charge-status.service";
 import { assertPeriodOpen } from "./ledger.service";
+import { syncCommissions } from "./commission.service";
 import { centsOf } from "@/lib/finance/chart";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -153,7 +154,7 @@ export async function setCostCenterActive(ctx: TenantContext, id: string, active
 // ======================= lançamentos =======================
 
 /** Valida, DENTRO do escritório, todas as referências informadas. Processo sigiloso sem acesso = "não encontrado". */
-async function resolveRefs(ctx: TenantContext, v: Pick<EntryInput, "accountId" | "categoryId" | "costCenterId" | "clientId" | "caseId">, tx: Tx | typeof db = db) {
+async function resolveRefs(ctx: TenantContext, v: Pick<EntryInput, "accountId" | "categoryId" | "costCenterId" | "clientId" | "caseId" | "memberUserId">, tx: Tx | typeof db = db) {
   const org = ctx.organizationId;
   const checks: [string, Promise<unknown>, string][] = [];
   if (v.accountId) checks.push(["accountId", tx.financeAccount.findFirst({ where: { id: v.accountId, organizationId: org, deletedAt: null, active: true }, select: { id: true } }), "Conta não encontrada ou inativa."]);
@@ -161,6 +162,7 @@ async function resolveRefs(ctx: TenantContext, v: Pick<EntryInput, "accountId" |
   if (v.costCenterId) checks.push(["costCenterId", tx.costCenter.findFirst({ where: { id: v.costCenterId, organizationId: org, deletedAt: null, active: true }, select: { id: true } }), "Centro de custo não encontrado ou inativo."]);
   if (v.clientId) checks.push(["clientId", tx.client.findFirst({ where: { id: v.clientId, organizationId: org, deletedAt: null }, select: { id: true } }), "Cliente não encontrado."]);
   if (v.caseId) checks.push(["caseId", tx.case.findFirst({ where: { AND: [{ id: v.caseId, organizationId: org, deletedAt: null }, caseVisibility(ctx)] }, select: { id: true } }), "Processo não encontrado."]);
+  if (v.memberUserId) checks.push(["memberUserId", tx.membership.findFirst({ where: { userId: v.memberUserId, organizationId: org }, select: { id: true } }), "Colaborador não encontrado."]);
   const found = await Promise.all(checks.map((c) => c[1]));
   found.forEach((f, i) => {
     if (!f) throw new ValidationError(checks[i]![2], { [checks[i]![0]]: [checks[i]![2]] });
@@ -179,6 +181,7 @@ function entryData(v: Omit<EntryInput, "installments">) {
     clientId: nullIfEmpty(v.clientId),
     caseId: nullIfEmpty(v.caseId),
     counterparty: nullIfEmpty(v.counterparty),
+    ...(v.memberUserId === undefined ? {} : { memberUserId: nullIfEmpty(v.memberUserId) }),
     notes: nullIfEmpty(v.notes),
   };
 }
@@ -301,6 +304,7 @@ export async function registerPayment(ctx: TenantContext, entryId: string, raw: 
     const p = await tx.financePayment.create({
       data: { organizationId: ctx.organizationId, entryId, accountId: v.accountId, amount, paidOn: ymdToDate(v.paidOn), method: nullIfEmpty(v.method), note: nullIfEmpty(v.note), createdById: ctx.userId },
     });
+    await syncCommissions(tx, ctx.organizationId, entryId, ctx.userId);
     await audit({ action: "finance.payment_register", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_payment", resourceId: p.id, metadata: { entryId, amount }, meta: ctx.meta }, tx);
     return { id: p.id };
   };
@@ -347,6 +351,7 @@ export async function reversePayment(ctx: TenantContext, paymentId: string, rawR
           updated_at = now()
       WHERE id = ${p.entryId}::uuid AND organization_id = ${ctx.organizationId}::uuid AND status IN ('PAID', 'PARTIAL') AND paid_amount - ${amount}::numeric >= 0`;
     if (n === 0) throw new ConflictError("Não foi possível estornar: o lançamento mudou. Recarregue a página.");
+    await syncCommissions(tx, ctx.organizationId, p.entryId, ctx.userId);
     await audit({ action: "finance.payment_reverse", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_payment", resourceId: paymentId, metadata: { entryId: p.entryId, amount, reason }, meta: ctx.meta }, tx);
   };
   if (outer) return run(outer);
@@ -422,10 +427,11 @@ export async function listEntries(ctx: TenantContext, f: EntryFilters = {}) {
     db.financeEntry.groupBy({ by: ["kind"], where: sumWhere, _sum: { amount: true, paidAmount: true } }),
   ]);
   const clientIds = [...new Set(items.map((i) => i.clientId).filter((x): x is string => !!x))];
-  const [clients, titles, charges] = await Promise.all([
+  const [clients, titles, charges, expiredPix] = await Promise.all([
     clientIds.length ? db.client.findMany({ where: { id: { in: clientIds }, organizationId: ctx.organizationId }, select: { id: true, name: true } }) : Promise.resolve([]),
     visibleCaseTitles(ctx, items.map((i) => i.caseId)),
     chargeGeneratedMap(ctx, items.map((i) => i.id)),
+    expiredPixEntryIds(ctx, items.map((i) => i.id)),
   ]);
   const cmap = new Map(clients.map((c) => [c.id, c.name]));
   // a receber e a pagar nunca se somam: cada lado tem o seu total e a diferença é calculada entre eles
@@ -438,7 +444,7 @@ export async function listEntries(ctx: TenantContext, f: EntryFilters = {}) {
   const payable = side("PAYABLE");
   const totals = (k: "amount" | "remaining") => ({ receivable: fromCents(receivable[k]), payable: fromCents(payable[k]), difference: fromCents(receivable[k] - payable[k]) });
   return {
-    items: items.map((i) => ({ ...i, clientName: i.clientId ? (cmap.get(i.clientId) ?? null) : null, caseTitle: i.caseId ? (titles.get(i.caseId) ?? null) : null, chargeGenerated: Boolean(charges[i.id]) })),
+    items: items.map((i) => ({ ...i, clientName: i.clientId ? (cmap.get(i.clientId) ?? null) : null, caseTitle: i.caseId ? (titles.get(i.caseId) ?? null) : null, chargeGenerated: Boolean(charges[i.id]), pixExpired: expiredPix.has(i.id) })),
     total,
     page,
     pageSize: PAGE_SIZE,

@@ -104,7 +104,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
           <div className="p-8 text-center text-sm text-muted">
             <p>{status !== "aberto" ? "Nenhum lançamento encontrado com estes filtros." : sp.q?.trim() ? `Nada em aberto para “${sp.q.trim()}”.` : filtered ? "Nada em aberto com estes filtros." : "Nenhum lançamento em aberto."}</p>
             <div className="mt-3 flex flex-wrap justify-center gap-2">
-              {status === "aberto" ? <Link href={`/financeiro/lancamentos?${new URLSearchParams({ ...params, status: "todos" })}`} className={bv({ variant: "secondary", size: "sm" })}>Procurar também nos pagos</Link> : null}
+              {status === "aberto" && cobranca === "todas" ? <Link href={`/financeiro/lancamentos?${new URLSearchParams({ ...params, status: "todos" })}`} className={bv({ variant: "secondary", size: "sm" })}>Procurar também nos pagos</Link> : null}
               {filtered ? <Link href="/financeiro/lancamentos" className={bv({ variant: "ghost", size: "sm" })}>Limpar filtros</Link> : null}
             </div>
           </div>
@@ -122,7 +122,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
                     <Badge tone={e.status === "PAID" ? "success" : e.status === "CANCELED" ? "neutral" : overdue ? "danger" : e.status === "PARTIAL" ? "warning" : "info"}>
                       {overdue ? "Vencido" : ENTRY_STATUS_LABEL[e.status]}
                     </Badge>
-                    {needsChargeSignal(e.kind, e.status) ? <>{" "}<Badge tone={e.chargeGenerated ? "success" : "warning"}>{chargeBadgeLabel(e.chargeGenerated)}</Badge></> : null}
+                    {needsChargeSignal(e.kind, e.status) ? <>{" "}<Badge tone={e.chargeGenerated ? "success" : "warning"}>{chargeBadgeLabel(e.chargeGenerated, e.pixExpired)}</Badge></> : null}
                   </p>
                   <p className="text-xs text-muted">
                     {e.kind === "RECEIVABLE" ? "A receber" : "A pagar"} · {ENTRY_TYPE_LABEL[e.type]} · vence {formatYmd(due)}

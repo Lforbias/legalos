@@ -46,6 +46,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
       members={filtered.map((m) => ({
         id: m.id,
         status: m.status,
+        employmentType: m.employmentType,
         createdAt: m.createdAt.toISOString(),
         user: m.user,
         role: m.role,

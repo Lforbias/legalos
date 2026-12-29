@@ -10,6 +10,8 @@ describe("situação da cobrança do recebimento", () => {
     expect(cashflowChargeFilter("")).toBe("todas");
     expect(chargeBadgeLabel(false)).toBe("Sem cobrança");
     expect(chargeBadgeLabel(true)).toBe("Cobrança gerada");
+    expect(chargeBadgeLabel(false, true)).toBe("Pix vencido");
+    expect(chargeBadgeLabel(true, true)).toBe("Cobrança gerada");
     expect(needsChargeSignal("RECEIVABLE", "OPEN")).toBe(true);
     expect(needsChargeSignal("RECEIVABLE", "PAID")).toBe(false);
     expect(needsChargeSignal("PAYABLE", "OPEN")).toBe(false);
