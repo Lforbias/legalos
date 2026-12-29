@@ -1,3 +1,7 @@
+## Financeiro — acerto financeiro (2026-12-28)
+
+- **Acerto financeiro** em Financeiro → Mais: quem acessa o módulo consulta a tela; quem lança quita e concilia os movimentos da conta até a data de corte (vencido e demais situações em aberto passam a pago/recebido) e informa o saldo real do mês. O sistema lança o acerto na data de corte, já pago e conciliado, para o saldo final real fechar no valor informado.
+
 ## Financeiro & Contábil — razão contábil, fechamento e assistente de BPO (2026-12-20)
 
 - **Razão de partida dobrada por competência**, derivado do financeiro existente (sem mudar lançamentos nem baixas): plano de contas para advocacia, balancete, DRE, balanço, rentabilidade por cliente e centro de custo, razão por conta e pacote do contador (ZIP de CSVs). Telas em `/financeiro/contabil`.

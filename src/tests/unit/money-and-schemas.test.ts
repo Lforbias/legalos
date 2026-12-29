@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMoneyBR, parseMoneyBR } from "@/lib/validation/money";
+import { formatMoneyBR, parseMoneyBR, parseSignedMoneyBR } from "@/lib/validation/money";
 import { clientSchema, parseTags, toClientData, type ClientInput } from "@/modules/clients/schemas";
 import { caseSchema, toCaseData, type CaseInput } from "@/modules/cases/schemas";
 import { computeCnjCheck } from "@/lib/validation/br-documents";
@@ -16,6 +16,13 @@ describe("dinheiro BRL", () => {
     for (const bad of ["abc", "1,2,3", "-5", "1.23.4", "9999999999999,00"]) expect(parseMoneyBR(bad)).toBeNull();
   });
   it("formata", () => expect(formatMoneyBR("1234567.8")).toBe("R$ 1.234.567,80"));
+  it("aceita saldo negativo no acerto financeiro", () => {
+    expect(parseSignedMoneyBR("-1.234,56")).toBe("-1234.56");
+    expect(parseSignedMoneyBR("−10,5")).toBe("-10.50");
+    expect(parseSignedMoneyBR("0,00")).toBe("0.00");
+    expect(parseSignedMoneyBR("-0")).toBe("0.00");
+    expect(parseSignedMoneyBR("abc")).toBeNull();
+  });
 });
 
 const baseClient: ClientInput = {

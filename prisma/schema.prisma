@@ -1831,6 +1831,9 @@ model FinancePayment {
   reversedAt     DateTime? @map("reversed_at") @db.Timestamptz(3)
   reversedById   String?   @map("reversed_by_id") @db.Uuid
   reversalReason String?   @map("reversal_reason")
+  /// conciliação manual no fluxo de caixa, mesmo sem linha de extrato
+  reconciledAt   DateTime? @map("reconciled_at") @db.Timestamptz(3)
+  reconciledById String?   @map("reconciled_by_id") @db.Uuid
 
   organization  Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   entry         FinanceEntry       @relation(fields: [entryId], references: [id], onDelete: Restrict)

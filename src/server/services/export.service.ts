@@ -12,6 +12,8 @@ import { assertCan, can, type TenantContext } from "@/server/context";
 import { audit } from "./audit.service";
 import { caseListWhere, caseVisibility } from "./case.service";
 import { listWhere } from "./client.service";
+import { chargeFilter } from "@/lib/finance/charge-status";
+import { chargeFilterWhere } from "./fee-charge-status.service";
 import { entryWhere } from "./finance.service";
 
 /**
@@ -60,7 +62,9 @@ async function filteredWhere(ctx: TenantContext, kind: ExportKind, sp: URLSearch
   }
   if (kind === "lancamentos") {
     const side = sp.get("classe");
-    return { entry: entryWhere(ctx, { kind: side === "receber" ? "RECEIVABLE" : side === "pagar" ? "PAYABLE" : undefined, status: sp.get("status") ?? "aberto", q: get("q"), from: day("de"), to: day("ate"), clientId: id("cliente"), caseId: id("processo"), categoryId: id("categoria") }) };
+    const charge = await chargeFilterWhere(ctx, chargeFilter(sp.get("cobranca") ?? undefined));
+    const entry = entryWhere(ctx, { kind: side === "receber" ? "RECEIVABLE" : side === "pagar" ? "PAYABLE" : undefined, status: sp.get("status") ?? "aberto", q: get("q"), from: day("de"), to: day("ate"), clientId: id("cliente"), caseId: id("processo"), categoryId: id("categoria") });
+    return { entry: charge ? { AND: [entry, charge] } : entry };
   }
   return {};
 }

@@ -22,9 +22,11 @@ describe("financeiro: vencido, caixa, menu e modelos prontos", () => {
 
   it("o menu Lançamentos abre a lista e há uma só visão geral do financeiro", () => {
     expect(departmentItems("financeiro").find((i) => i.label === "Lançamentos")?.href).toBe("/financeiro/lancamentos");
+    expect(departmentItems("financeiro").find((i) => i.label === "Fluxo de caixa")?.href).toBe("/financeiro/fluxo-de-caixa");
     expect(EVOLUTION_NAV.find((i) => i.key === "evo-financeiro")?.href).toBe("/financeiro");
     expect(departmentOfPath("/financeiro")).toBe("financeiro");
     expect(departmentOfPath("/financeiro/faturas")).toBe("financeiro");
+    expect(departmentOfPath("/financeiro/fluxo-de-caixa")).toBe("financeiro");
   });
 
   it("os modelos prontos passam na validação e só usam campos conhecidos", () => {

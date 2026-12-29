@@ -8,11 +8,14 @@ import { requireTenant } from "@/server/session";
 import {
   cancelEntry, createAccount, createCategory, createCostCenter, createEntry, quickSettle, registerPayment, reversePayment, setAccountActive, setCategoryActive, setCostCenterActive, updateAccount, updateCategory, updateCostCenter, updateEntry,
 } from "@/server/services/finance.service";
+import { changeCashflowPaymentStatus, changeCashflowReconcile } from "@/server/services/cashflow-status.service";
+import { PAYMENT_STATUSES } from "@/lib/finance/cashflow-status";
 import { accountSchema, categorySchema, costCenterSchema, entrySchema, paymentSchema, reasonSchema } from "./schemas";
 
 const touch = (entryId?: string) => {
   revalidatePath("/financeiro");
   revalidatePath("/financeiro/lancamentos");
+  revalidatePath("/financeiro/fluxo-de-caixa");
   if (entryId) revalidatePath(`/financeiro/lancamentos/${entryId}`);
 };
 
@@ -66,6 +69,29 @@ export async function reversePaymentAction(paymentId: string, entryId: string, r
     const { ctx } = await requireTenant();
     await reversePayment(ctx, parse(uuidSchema, paymentId), parse(reasonSchema, { reason }).reason);
     touch(parse(uuidSchema, entryId));
+    return undefined;
+  });
+}
+
+export async function changeCashflowPaymentStatusAction(
+  entryId: string,
+  target: string,
+  input: { amount?: string; accountId?: string; reason?: string } = {},
+): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const status = parse(z.enum(PAYMENT_STATUSES), target);
+    await changeCashflowPaymentStatus(ctx, parse(uuidSchema, entryId), status, input);
+    touch(entryId);
+    return undefined;
+  });
+}
+
+export async function changeCashflowReconcileAction(entryId: string, reconciled: boolean): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await changeCashflowReconcile(ctx, parse(uuidSchema, entryId), parse(z.boolean(), reconciled));
+    touch(entryId);
     return undefined;
   });
 }

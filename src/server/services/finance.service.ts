@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db, type Tx } from "@/lib/db/client";
 import { addDays, dateToYmd as dateToYmdLocal, todayYmd, ymdToDate } from "@/lib/dates/ymd";
+import { chargeFilter } from "@/lib/finance/charge-status";
 import { addMonthsClamped, fromCents, splitInstallments, toCents } from "@/lib/finance/money";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { parseMoneyBR } from "@/lib/validation/money";
@@ -12,6 +13,7 @@ import { caseVisibility, hiddenCaseIds } from "./case.service";
 import { isUniqueViolation } from "./db-errors";
 import { userNames } from "./members";
 import { warnOpenCharges } from "./open-charges.service";
+import { chargeFilterWhere, chargeGeneratedMap } from "./fee-charge-status.service";
 import { assertPeriodOpen } from "./ledger.service";
 import { centsOf } from "@/lib/finance/chart";
 
@@ -362,6 +364,7 @@ export type EntryFilters = {
   clientId?: string;
   caseId?: string;
   categoryId?: string;
+  cobranca?: string; // todas | sem | gerada
   page?: number;
 };
 const PAGE_SIZE = 50;
@@ -408,7 +411,8 @@ export async function listEntries(ctx: TenantContext, f: EntryFilters = {}) {
   assertCan(ctx, "finance:read");
   const base = entryWhere(ctx, f);
   const hidden = await hiddenCaseFilter(ctx);
-  const where: Prisma.FinanceEntryWhereInput = hidden ? { AND: [base, hidden] } : base;
+  const charge = await chargeFilterWhere(ctx, chargeFilter(f.cobranca));
+  const where: Prisma.FinanceEntryWhereInput = { AND: [base, ...(hidden ? [hidden] : []), ...(charge ? [charge] : [])] };
   const page = Math.max(1, Math.floor(f.page ?? 1));
   // cancelados não entram nas somas, a não ser quando a lista é justamente a de cancelados
   const sumWhere: Prisma.FinanceEntryWhereInput = f.status === "cancelado" ? where : { AND: [where, { status: { not: "CANCELED" } }] };
@@ -418,9 +422,10 @@ export async function listEntries(ctx: TenantContext, f: EntryFilters = {}) {
     db.financeEntry.groupBy({ by: ["kind"], where: sumWhere, _sum: { amount: true, paidAmount: true } }),
   ]);
   const clientIds = [...new Set(items.map((i) => i.clientId).filter((x): x is string => !!x))];
-  const [clients, titles] = await Promise.all([
+  const [clients, titles, charges] = await Promise.all([
     clientIds.length ? db.client.findMany({ where: { id: { in: clientIds }, organizationId: ctx.organizationId }, select: { id: true, name: true } }) : Promise.resolve([]),
     visibleCaseTitles(ctx, items.map((i) => i.caseId)),
+    chargeGeneratedMap(ctx, items.map((i) => i.id)),
   ]);
   const cmap = new Map(clients.map((c) => [c.id, c.name]));
   // a receber e a pagar nunca se somam: cada lado tem o seu total e a diferença é calculada entre eles
@@ -433,7 +438,7 @@ export async function listEntries(ctx: TenantContext, f: EntryFilters = {}) {
   const payable = side("PAYABLE");
   const totals = (k: "amount" | "remaining") => ({ receivable: fromCents(receivable[k]), payable: fromCents(payable[k]), difference: fromCents(receivable[k] - payable[k]) });
   return {
-    items: items.map((i) => ({ ...i, clientName: i.clientId ? (cmap.get(i.clientId) ?? null) : null, caseTitle: i.caseId ? (titles.get(i.caseId) ?? null) : null })),
+    items: items.map((i) => ({ ...i, clientName: i.clientId ? (cmap.get(i.clientId) ?? null) : null, caseTitle: i.caseId ? (titles.get(i.caseId) ?? null) : null, chargeGenerated: Boolean(charges[i.id]) })),
     total,
     page,
     pageSize: PAGE_SIZE,

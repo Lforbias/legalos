@@ -41,6 +41,7 @@ import {
   ArrowLeftRight,
   Settings,
   ChartPie,
+  LineChart,
 } from "lucide-react";
 import type { PermissionKey } from "@/lib/permissions/catalog";
 
@@ -124,6 +125,7 @@ export const EVOLUTION_NAV: EvolutionNavItem[] = [
   { key: "evo-financeiro-honorarios", department: "financeiro", label: "Honorários", href: "/financeiro/honorarios", icon: HandCoins, permission: "finance:read" },
   { key: "evo-financeiro-terceiros", department: "financeiro", label: "Dinheiro de terceiros", href: "/financeiro/terceiros", icon: ShieldCheck, permission: "finance:read", hidden: true },
   { key: "evo-financeiro-lancamentos", department: "financeiro", label: "Lançamentos", href: "/financeiro/lancamentos", icon: ArrowLeftRight, permission: "finance:read" },
+  { key: "evo-financeiro-fluxo", department: "financeiro", label: "Fluxo de caixa", href: "/financeiro/fluxo-de-caixa", icon: LineChart, permission: "finance:read" },
 
   // Administração
   { key: "evo-administracao", department: "administracao", label: "Administração & Gestão", href: "/escritorio/administracao", icon: Settings2 },
