@@ -14,6 +14,7 @@ export async function listMembers(ctx: TenantContext) {
       id: true,
       status: true,
       createdAt: true,
+      employmentType: true,
       user: { select: { id: true, name: true, email: true, lastLoginAt: true } },
       role: { select: { id: true, key: true, name: true } },
     },

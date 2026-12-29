@@ -158,7 +158,7 @@ export function generate() {
   const entries: Entry[] = [];
   const skipped: { file: string; fn: string; reason: string }[] = [];
 
-  const DESTRUCTIVE = /delete|remove|cancel|revoke|send|resend|pay|settle|refund|charge|transfer|reverse|archive|close|stop|disconnect|purge|erase|anonym|emit|publish|sign|protocol|reject|discard|suspend|reset|merge|bulk|notify|invite|call|role|permission|member/i;
+  const DESTRUCTIVE = /delete|remove|cancel|revoke|send|resend|pay|settle|refund|charge|transfer|reverse|archive|close|stop|disconnect|purge|erase|anonym|emit|publish|sign|protocol|reject|discard|suspend|reset|merge|bulk|notify|reconcile|balanceadjust|invite|call|role|permission|member/i;
   const ACTION_READ = /^(list|get|search|load|find|count|fullTimeline|readOlder|preview|olderRequestStatus|connectionStatus|qrStatus|numberQrStatus|newActivityOptions|campaignClientOptions)/;
   const WRITES = /\.(create|createMany|update|updateMany|delete|deleteMany|upsert)\(|\$executeRaw|\bsendMail\(|method:\s*["'](POST|PUT|PATCH|DELETE)["']/;
   const humanize = (s: string) => s.replace(/Action$/, "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();

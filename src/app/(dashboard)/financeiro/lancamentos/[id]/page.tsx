@@ -30,6 +30,7 @@ import { PixItauCard } from "@/modules/finance/pix-itau-ui";
 import { db } from "@/lib/db/client";
 import { requireTenant } from "@/server/session";
 import { waLink } from "@/lib/whatsapp/wa-link";
+import { CommissionPanel } from "@/modules/finance/commission-panel";
 import { TitleAccount } from "@/modules/finance/title-account";
 import { recordMetadata } from "@/server/record-metadata";
 
@@ -134,6 +135,8 @@ export default async function EntryPage({ params }: { params: Promise<{ id: stri
       </Card>
 
       {entry.kind === "RECEIVABLE" ? <TitleAccount ctx={ctx} entryId={entry.id} canWrite={canWrite} /> : null}
+
+      {entry.kind === "RECEIVABLE" && entry.type === "FEE" && entry.status !== "CANCELED" ? <CommissionPanel ctx={ctx} entryId={entry.id} /> : null}
 
       {canWrite ? (
         <PaymentSection open={open} receivable={entry.kind === "RECEIVABLE"} entryId={entry.id} accounts={accounts.map((a) => ({ id: a.id, name: a.name }))} defaultAccountId={entry.accountId ?? ""} remaining={remaining} today={today} />

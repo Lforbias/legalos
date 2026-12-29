@@ -8,11 +8,20 @@ import { requireTenant } from "@/server/session";
 import {
   cancelEntry, createAccount, createCategory, createCostCenter, createEntry, quickSettle, registerPayment, reversePayment, setAccountActive, setCategoryActive, setCostCenterActive, updateAccount, updateCategory, updateCostCenter, updateEntry,
 } from "@/server/services/finance.service";
+import { changeCashflowPaymentStatus, changeCashflowReconcile } from "@/server/services/cashflow-status.service";
+import { PAYMENT_STATUSES } from "@/lib/finance/cashflow-status";
 import { accountSchema, categorySchema, costCenterSchema, entrySchema, paymentSchema, reasonSchema } from "./schemas";
+
+const cashflowChangeSchema = z.object({
+  amount: z.string().max(40).optional(),
+  accountId: z.union([z.literal(""), uuidSchema]).optional(),
+  reason: z.string().max(500, "Use no máximo 500 caracteres no motivo.").optional(),
+});
 
 const touch = (entryId?: string) => {
   revalidatePath("/financeiro");
   revalidatePath("/financeiro/lancamentos");
+  revalidatePath("/financeiro/fluxo-de-caixa");
   if (entryId) revalidatePath(`/financeiro/lancamentos/${entryId}`);
 };
 
@@ -66,6 +75,33 @@ export async function reversePaymentAction(paymentId: string, entryId: string, r
     const { ctx } = await requireTenant();
     await reversePayment(ctx, parse(uuidSchema, paymentId), parse(reasonSchema, { reason }).reason);
     touch(parse(uuidSchema, entryId));
+    return undefined;
+  });
+}
+
+export async function changeCashflowPaymentStatusAction(
+  entryId: string,
+  target: string,
+  input: { amount?: string; accountId?: string; reason?: string } = {},
+): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const status = parse(z.enum(PAYMENT_STATUSES), target);
+    const id = parse(uuidSchema, entryId);
+    try {
+      await changeCashflowPaymentStatus(ctx, id, status, parse(cashflowChangeSchema, input));
+    } finally {
+      touch(id); // o estorno de várias baixas pode falhar no meio
+    }
+    return undefined;
+  });
+}
+
+export async function changeCashflowReconcileAction(entryId: string, reconciled: boolean): Promise<ActionState> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    await changeCashflowReconcile(ctx, parse(uuidSchema, entryId), parse(z.boolean(), reconciled));
+    touch(entryId);
     return undefined;
   });
 }

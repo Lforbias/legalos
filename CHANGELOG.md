@@ -1,3 +1,17 @@
+## Financeiro — acerto financeiro, fluxo de caixa e projeção (2026-12-29)
+
+- **Acerto financeiro** em Financeiro → Mais: a pessoa marca quais movimentos até a data de corte entram (a receber em aberto ou vencido começa desmarcado), informa o saldo real do mês, confere o resumo e confirma. O sistema quita e concilia só os marcados e lança o acerto na data de corte, já pago e conciliado. Quem consulta o financeiro vê a prévia; executar exige a permissão de administrar o financeiro.
+- **Fluxo de caixa** (também no menu do Financeiro): movimentos de uma conta no mês, com saldos projetado e real, atalhos de mês, filtros, baixa e conciliação na própria linha, com confirmação antes de estornar, cancelar ou desconciliar. Legível no celular.
+- **Projeção** em Financeiro → Mais: a receber e a pagar em aberto por ano, mês, semana ou dia, em gráfico e tabela, com os vencidos em aberto à parte.
+- Selo de cobrança (Pix/boleto) nos recebimentos em aberto, com filtro.
+
+## Meu financeiro (2026-12-29)
+
+- Em **Configurações → Equipe**, quem administra a equipe define o vínculo do colaborador (CLT, PJ, Sócio, Estágio, Outro).
+- No lançamento, o campo **Colaborador** liga salário, comissão ou reembolso à pessoa.
+- **Comissão automática** (desligada até configurar em Financeiro → Cadastros): percentual por pessoa ou padrão, por recebimento ou só na quitação, pagamento no mês seguinte ou no mesmo dia; quem recebe é escolhido no honorário (ou o responsável do processo). Estorno cancela a comissão ainda não paga.
+- **Meu financeiro**: cada um vê só o que está no seu nome, com a projeção de 6 meses, sem acesso ao módulo Financeiro e sem saldos.
+
 ## Financeiro & Contábil — razão contábil, fechamento e assistente de BPO (2026-12-20)
 
 - **Razão de partida dobrada por competência**, derivado do financeiro existente (sem mudar lançamentos nem baixas): plano de contas para advocacia, balancete, DRE, balanço, rentabilidade por cliente e centro de custo, razão por conta e pacote do contador (ZIP de CSVs). Telas em `/financeiro/contabil`.

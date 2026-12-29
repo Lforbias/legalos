@@ -17,7 +17,9 @@ const MORE = [
   { key: "cobranca", label: "Cobrança Pix/boleto", href: "/financeiro/cobranca" },
   { key: "resolver", label: "A resolver", href: "/financeiro/resolver" },
   { key: "conciliacao", label: "Conciliação", href: "/financeiro/conciliacao" },
+  { key: "acerto-financeiro", label: "Acerto financeiro", href: "/financeiro/acerto-financeiro" },
   { key: "terceiros", label: "Dinheiro de terceiros", href: "/financeiro/terceiros" },
+  { key: "projecao", label: "Projeção", href: "/financeiro/projecao" },
   { key: "anual", label: "Fluxo anual", href: "/financeiro/anual" },
   { key: "contabil", label: "Contabilidade", href: "/financeiro/contabil" },
   { key: "resultado", label: "Resultado por centro de custo", href: "/financeiro/resultado" },
@@ -25,7 +27,7 @@ const MORE = [
   { key: "cadastros", label: "Cadastros", href: "/financeiro/cadastros" },
 ] as const;
 
-type Key = (typeof MORE)[number]["key"] | "visao" | "fechamento";
+type Key = (typeof MORE)[number]["key"] | "visao" | "fechamento" | "fluxo";
 
 const tab = (active: boolean) => cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors", active ? "border-primary font-medium text-fg" : "border-transparent text-muted hover:text-fg");
 
@@ -37,6 +39,7 @@ export async function FinanceNav({ current, tipo }: { current: Key; tipo?: strin
     { label: "A receber", href: "/financeiro/lancamentos?tipo=receber", active: receber },
     { label: "A pagar", href: "/financeiro/lancamentos?tipo=pagar", active: pagar },
     { label: "Fechamento", href: "/financeiro/fechamento", active: current === "fechamento" },
+    { label: "Fluxo de caixa", href: "/financeiro/fluxo-de-caixa", active: current === "fluxo" },
   ];
   const { ctx } = await requireTenant();
   // Cobrança é só de quem administra o financeiro (a própria tela também confere)

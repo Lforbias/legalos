@@ -50,12 +50,14 @@ export const entrySchema = z.object({
   clientId: uuidOrEmpty,
   caseId: uuidOrEmpty,
   counterparty: text(160),
+  /** colaborador; ausente = não mexe no vínculo na edição */
+  memberUserId: uuidOrEmpty.optional(),
   notes: text(2000),
   installments: z.string().refine((v) => /^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 60, "Use de 1 a 60 parcelas."),
 });
 export type EntryInput = z.infer<typeof entrySchema>;
 export const EMPTY_ENTRY: EntryInput = {
-  kind: "RECEIVABLE", type: "FEE", description: "", amount: "", issueDate: "", dueDate: "", accountId: "", categoryId: "", costCenterId: "", clientId: "", caseId: "", counterparty: "", notes: "", installments: "1",
+  kind: "RECEIVABLE", type: "FEE", description: "", amount: "", issueDate: "", dueDate: "", accountId: "", categoryId: "", costCenterId: "", clientId: "", caseId: "", counterparty: "", memberUserId: "", notes: "", installments: "1",
 };
 
 export const paymentSchema = z.object({

@@ -25,7 +25,7 @@ describe("tarefa atrasada no processo", () => {
 describe("menu enxuto", () => {
   it("Jurídico tem só o essencial; Agenda e Clientes ficam no alto", () => {
     expect(departmentItems("juridico").map((i) => i.label)).toEqual(["Processos", "Prazos", "Intimações", "Documentos", "Cálculos"]);
-    expect(EVOLUTION_NAV.filter((i) => i.top).map((i) => i.href)).toEqual(["/agenda", "/clientes"]);
+    expect(EVOLUTION_NAV.filter((i) => i.top).map((i) => i.href)).toEqual(["/agenda", "/clientes", "/meu-financeiro"]);
     expect(departmentItems("atendimento").map((i) => i.href)).not.toContain("/clientes");
     expect(departmentItems("administracao").map((i) => i.label)).toContain("Fontes e conexões");
   });

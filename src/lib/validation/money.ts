@@ -19,6 +19,17 @@ export function formatMoneyBR(value: string | number | { toString(): string } | 
   return `R$ ${grouped},${frac.padEnd(2, "0").slice(0, 2)}`;
 }
 
+/** Aceita saldo negativo (`-1.234,56`), usado no acerto financeiro. */
+export function parseSignedMoneyBR(input: string): string | null {
+  const raw = input.trim().replace(/^R\$\s*/i, "");
+  if (!raw) return null;
+  const negative = raw.startsWith("-") || raw.startsWith("−");
+  const parsed = parseMoneyBR(negative ? raw.slice(1).trim() : raw);
+  if (parsed === null) return null;
+  if (parsed === "0.00") return "0.00";
+  return negative ? `-${parsed}` : parsed;
+}
+
 /** Texto de campo em reais no padrão "31.200,00". O que não for um valor válido volta como foi digitado. */
 export function formatMoneyInput(input: string): string {
   const parsed = parseMoneyBR(input);

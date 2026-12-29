@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { syncCommissions } from "./commission.service";
 import { db } from "@/lib/db/client";
 import { toCents } from "@/lib/finance/money";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
@@ -175,6 +176,7 @@ export async function reconcileStatementLine(ctx: TenantContext, importId: strin
       select: { id: true },
     });
     await tx.bankStatementLine.update({ where: { id: line.id }, data: { paymentId: payment.id } });
+    await syncCommissions(tx, ctx.organizationId, entry.id, ctx.userId);
     await audit({ action: "finance.bank_statement_reconcile", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "finance_payment", resourceId: payment.id, metadata: { entryId: entry.id, statementLineId: line.id, amount: paidAmount }, meta: ctx.meta }, tx);
     return { paymentId: payment.id };
   });

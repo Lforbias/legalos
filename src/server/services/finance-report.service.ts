@@ -1,8 +1,11 @@
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { isYmd, todayYmd } from "@/lib/dates/ymd";
 import { fromCents, toCents } from "@/lib/finance/money";
-import { ValidationError } from "@/lib/permissions/check";
+import { fillProjectionSeries, listProjectionBuckets, type ProjectionDue, type ProjectionGroup } from "@/lib/finance/projection-series";
+import { NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
+import { hiddenCaseIds } from "./case.service";
 
 type Row = { cat: string | null; m: number; kind: string; total: string };
 export type AnnualLine = { categoryId: string | null; name: string; realized: string[]; expected: string[]; realizedTotal: string; expectedTotal: string };
@@ -164,4 +167,55 @@ export async function monthlyCostCenterResult(ctx: TenantContext, month: string)
     LEFT JOIN cost_centers c ON c.id = t.cost_center_id AND c.organization_id = ${ctx.organizationId}::uuid
     ORDER BY t.cost_center_id IS NULL, name, id
   `;
+}
+
+/**
+ * Contas a pagar e a receber projetadas: saldo em aberto (amount − paid_amount) de títulos OPEN/PARTIAL,
+ * agrupado pelo vencimento. Sem conta, soma o escritório inteiro, inclusive lançamentos sem conta.
+ * Lançamentos de processo sigiloso que a pessoa não vê ficam de fora.
+ * `overdue` é tudo o que já venceu (antes de hoje) e segue em aberto, qualquer que seja o período pedido.
+ */
+export async function projectedPayablesReceivables(
+  ctx: TenantContext,
+  input: { from: string; to: string; group: ProjectionGroup; accountId?: string },
+) {
+  assertCan(ctx, "finance:read");
+  if (!isYmd(input.from) || !isYmd(input.to)) throw new ValidationError("Informe datas válidas.");
+  const buckets = listProjectionBuckets(input.from, input.to, input.group);
+  if ("error" in buckets) throw new ValidationError(buckets.error);
+  if (input.accountId) {
+    const account = await db.financeAccount.findFirst({
+      where: { id: input.accountId, organizationId: ctx.organizationId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!account) throw new NotFoundError("Conta não encontrada.");
+  }
+  const accountFilter = input.accountId ? Prisma.sql`AND account_id = ${input.accountId}::uuid` : Prisma.empty;
+  const hidden = await hiddenCaseIds(ctx);
+  const visibleFilter = hidden.length
+    ? Prisma.sql`AND (case_id IS NULL OR case_id NOT IN (${Prisma.join(hidden.map((id) => Prisma.sql`${id}::uuid`))}))`
+    : Prisma.empty;
+  const openEntries = Prisma.sql`organization_id = ${ctx.organizationId}::uuid AND status IN ('OPEN', 'PARTIAL') ${accountFilter} ${visibleFilter}`;
+  const today = todayYmd(ctx.timezone);
+  const [rows, late] = await Promise.all([
+    db.$queryRaw<{ due: string; kind: string; total: string }[]>`
+      SELECT due_date::text AS due, kind::text AS kind, SUM(amount - paid_amount)::text AS total
+      FROM finance_entries
+      WHERE ${openEntries} AND due_date >= ${input.from}::date AND due_date <= ${input.to}::date
+      GROUP BY 1, 2`,
+    db.$queryRaw<{ kind: string; total: string; count: number }[]>`
+      SELECT kind::text AS kind, SUM(amount - paid_amount)::text AS total, COUNT(*)::int AS count
+      FROM finance_entries
+      WHERE ${openEntries} AND due_date < ${today}::date
+      GROUP BY 1`,
+  ]);
+  const overdueSide = (kind: "RECEIVABLE" | "PAYABLE") => {
+    const row = late.find((r) => r.kind === kind);
+    return { total: fromCents(toCents(row?.total ?? "0") ?? 0n), count: row?.count ?? 0 };
+  };
+  const overdue = { receivable: overdueSide("RECEIVABLE"), payable: overdueSide("PAYABLE") };
+  const dues: ProjectionDue[] = rows
+    .filter((r): r is { due: string; kind: "RECEIVABLE" | "PAYABLE"; total: string } => r.kind === "RECEIVABLE" || r.kind === "PAYABLE")
+    .map((r) => ({ dueDate: r.due.slice(0, 10), kind: r.kind, total: r.total }));
+  return { from: input.from, to: input.to, group: input.group, accountId: input.accountId ?? "", overdue, ...fillProjectionSeries(buckets, dues, input.group) };
 }
