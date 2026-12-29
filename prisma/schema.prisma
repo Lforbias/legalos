@@ -143,9 +143,9 @@ model LegalMailPilot {
 }
 
 model Organization {
-  dailyManagerSettings      DailyManagerSettings?
-  dailyManagerRuns          DailyManagerRun[]
-  dailyManagerItems         DailyManagerItem[]
+  dailyManagerSettings DailyManagerSettings?
+  dailyManagerRuns     DailyManagerRun[]
+  dailyManagerItems    DailyManagerItem[]
   chatExports               ChatExport[]
   caseIntakes               CaseIntake[]
   settlements               Settlement[]
@@ -323,11 +323,10 @@ model Organization {
 
   documentReminderSettings DocumentReminderSettings?
   documentRequests         DocumentRequest[]
-  commissionSettings       CommissionSettings?
-  commissionShares         CommissionShare[]
-  limitationClocks         LimitationClock[]
-
+  commissionSettings CommissionSettings?
+  commissionShares CommissionShare[]
   @@map("organizations")
+  limitationClocks LimitationClock[]
 }
 
 model WelcomeOnboarding {
@@ -746,7 +745,7 @@ model Case {
   datajudState              CaseDatajudState?
 
   whatsappHistoryMarks WhatsappHistoryMark[]
-  limitationClocks     LimitationClock[]
+  limitationClocks LimitationClock[]
 
   @@index([organizationId, departmentId, nature])
   @@index([organizationId, archivedAt])
@@ -1804,9 +1803,9 @@ model FinanceEntry {
   invoice          FeeInvoice?         @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   pixCharges       FeePixCharge[]
 
-  commissionSourceId String?           @map("commission_source_id") @db.Uuid
-  commissionKey      String?           @map("commission_key")
-  commissionShares   CommissionShare[]
+  commissionSourceId String? @map("commission_source_id") @db.Uuid
+  commissionKey String? @map("commission_key")
+  commissionShares CommissionShare[]
 
   @@index([organizationId, dueDate])
   @@index([organizationId, memberUserId, dueDate], map: "finance_entries_org_member_due_idx")
@@ -2379,32 +2378,32 @@ model WhatsappAccount {
 
 model WhatsappConversation {
   dailyManagerItems DailyManagerItem[]
-  serviceStatus     String             @default("OPEN") @map("service_status")
+  serviceStatus  String    @default("OPEN") @map("service_status")
   /// "Chatbot: Não" nesta conversa: nada automático responde este cliente.
-  botPaused         Boolean            @default(false) @map("bot_paused")
-  botPausedAt       DateTime?          @map("bot_paused_at") @db.Timestamptz(3)
-  botPausedById     String?            @map("bot_paused_by_id") @db.Uuid
-  closedAt          DateTime?          @map("closed_at") @db.Timestamptz(3)
-  id                String             @id @default(uuid()) @db.Uuid
-  organizationId    String             @map("organization_id") @db.Uuid
-  accountId         String             @map("account_id") @db.Uuid
-  waId              String             @map("wa_id")
-  contactName       String?            @map("contact_name")
-  clientId          String?            @map("client_id") @db.Uuid
-  caseId            String?            @map("case_id") @db.Uuid
-  leadId            String?            @map("lead_id") @db.Uuid
-  queueId           String?            @map("queue_id") @db.Uuid
-  assignedAt        DateTime?          @map("assigned_at") @db.Timestamptz(3)
-  chatStatusId      String?            @map("chat_status_id") @db.Uuid
-  assignedToId      String?            @map("assigned_to_id") @db.Uuid
-  status            String             @default("OPEN")
-  lastMessageAt     DateTime?          @map("last_message_at") @db.Timestamptz(3)
-  lastInboundAt     DateTime?          @map("last_inbound_at") @db.Timestamptz(3)
-  lastAwayAt        DateTime?          @map("last_away_at") @db.Timestamptz(3)
-  lastPreview       String?            @map("last_preview")
-  unreadCount       Int                @default(0) @map("unread_count")
-  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  botPaused      Boolean   @default(false) @map("bot_paused")
+  botPausedAt    DateTime? @map("bot_paused_at") @db.Timestamptz(3)
+  botPausedById  String?   @map("bot_paused_by_id") @db.Uuid
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  accountId      String    @map("account_id") @db.Uuid
+  waId           String    @map("wa_id")
+  contactName    String?   @map("contact_name")
+  clientId       String?   @map("client_id") @db.Uuid
+  caseId         String?   @map("case_id") @db.Uuid
+  leadId         String?   @map("lead_id") @db.Uuid
+  queueId        String?   @map("queue_id") @db.Uuid
+  assignedAt     DateTime? @map("assigned_at") @db.Timestamptz(3)
+  chatStatusId   String?   @map("chat_status_id") @db.Uuid
+  assignedToId   String?   @map("assigned_to_id") @db.Uuid
+  status         String    @default("OPEN")
+  lastMessageAt  DateTime? @map("last_message_at") @db.Timestamptz(3)
+  lastInboundAt  DateTime? @map("last_inbound_at") @db.Timestamptz(3)
+  lastAwayAt     DateTime? @map("last_away_at") @db.Timestamptz(3)
+  lastPreview    String?   @map("last_preview")
+  unreadCount    Int       @default(0) @map("unread_count")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization   Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   account        WhatsappAccount             @relation(fields: [accountId], references: [id], onDelete: Cascade)
