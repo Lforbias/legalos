@@ -73,6 +73,8 @@ const ACTIONS: Record<string, string> = {
   "agenda.update": "Alterou um compromisso",
   "agenda.delete": "Excluiu um compromisso",
   "agenda.hearing_prep": "Salvou as anotações da audiência",
+  "daily_manager.settings": "Alterou o gestor diário",
+  "daily_manager.run": "Rodou o gestor diário",
   "task.create": "Criou uma tarefa",
   "task.update": "Alterou uma tarefa",
   "task.status": "Mudou a situação de uma tarefa",

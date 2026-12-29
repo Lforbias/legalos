@@ -4,7 +4,7 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 job="${1:-}"
-case "$job" in webhooks|djen|datajud|mni|mail|drive|billing|whatsapp-billing|document-reminders|pix-itau|chat-sla|chat-extras|push-due|judicial-alerts|bpo|audience|ops-alerts|petition-queue|autos-queue|monitoring|robots|assinatura-propria|assinaai) ;; *) die "uso: cron-call.sh webhooks|djen|datajud|mni|mail|drive|billing|whatsapp-billing|document-reminders|pix-itau|chat-sla|chat-extras|push-due|judicial-alerts|petition-queue|autos-queue|monitoring|robots|bpo|audience|ops-alerts|assinatura-propria|assinaai" ;; esac
+case "$job" in webhooks|djen|datajud|mni|mail|drive|billing|whatsapp-billing|document-reminders|pix-itau|chat-sla|chat-extras|push-due|judicial-alerts|bpo|audience|ops-alerts|petition-queue|autos-queue|monitoring|robots|assinatura-propria|assinaai|daily-manager) ;; *) die "uso: cron-call.sh webhooks|djen|datajud|mni|mail|drive|billing|whatsapp-billing|document-reminders|pix-itau|chat-sla|chat-extras|push-due|judicial-alerts|petition-queue|autos-queue|monitoring|robots|bpo|audience|ops-alerts|assinatura-propria|assinaai|daily-manager" ;; esac
 secret="$(env_get CRON_SECRET)"; url="$(env_get APP_URL)"
 [ -n "$secret" ] && [ -n "$url" ] || die "CRON_SECRET/APP_URL ausentes no $ENV_FILE"
 # curl lê o cabeçalho de um arquivo temporário (o segredo não aparece na lista de processos)
