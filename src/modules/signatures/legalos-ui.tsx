@@ -104,8 +104,8 @@ export function legalosBadge(legalos: LegalosView | null, status: string): strin
   return status === "PENDING" ? `Aguardando (${legalos.signers.filter((s) => s.status === "SIGNED").length}/${legalos.signers.length})` : null;
 }
 
-const WA_SETTINGS = "/atendimento/configuracoes#chat-conexao";
-const WA_TEMPLATES = "/atendimento/configuracoes#chat-conteudo";
+const WA_SETTINGS = "/atendimento/configuracoes?aba=conexao#chat-conexao";
+const WA_TEMPLATES = "/atendimento/configuracoes?aba=prontas#chat-modelos";
 const TPL_LABEL: Record<string, string> = { approved: "aprovado", pending: "aguardando a Meta", rejected: "recusado pela Meta", missing: "ainda não criado" };
 
 /** Passo a passo para o escritório deixar o WhatsApp pronto para mandar link e código de assinatura, e botão de mensagem de teste. */
@@ -120,7 +120,7 @@ export function WhatsappGuide({ setup, canManageWhatsapp, canWrite = true }: { s
       <>
         <p className="font-medium">O WhatsApp do escritório ainda não está conectado. Para mandar assinaturas por WhatsApp:</p>
         <ol className="ml-5 list-decimal space-y-0.5" data-testid="wa-guide-steps">
-          <li>Abra {cfg("Atendimento → Configurações → Números e conexão", WA_SETTINGS)}.</li>
+          <li>Abra {cfg("Atendimento → Configurações → Número do WhatsApp", WA_SETTINGS)}.</li>
           <li>Escolha <strong>API oficial da Meta</strong> (recomendada: tem modelos aprovados e não corre risco de banimento) ou <strong>QR-Code</strong> (lê o código com o celular; não é oficial).</li>
           <li>Na API oficial, cole o ID do número, o ID da conta (WABA) e o token da Meta; no QR-Code, leia o código em Aparelhos conectados.</li>
           <li>Volte aqui: este aviso some e aparece o botão de teste.</li>
@@ -141,7 +141,7 @@ export function WhatsappGuide({ setup, canManageWhatsapp, canWrite = true }: { s
         <ol className="ml-5 list-decimal space-y-0.5" data-testid="wa-guide-steps">
           <li>Modelo do link: <strong>{TPL_LABEL[tpl.link]}</strong> · Modelo do código: <strong>{TPL_LABEL[tpl.code]}</strong>.</li>
           {canManageWhatsapp && setup.hasWaba && need ? <li>Clique em <em>Criar modelos na Meta</em> (envia os dois para aprovação; costuma levar de alguns minutos a 1 dia).</li> : null}
-          {!setup.hasWaba ? <li>Informe o <strong>ID da conta do WhatsApp Business (WABA)</strong> ao conectar o número, em {cfg("Números e conexão", WA_SETTINGS)}.</li> : null}
+          {!setup.hasWaba ? <li>Informe o <strong>ID da conta do WhatsApp Business (WABA)</strong> ao conectar o número, em {cfg("Número do WhatsApp", WA_SETTINGS)}.</li> : null}
           <li>Depois da aprovação, clique em <em>Sincronizar modelos</em> (ou em {cfg("Configurações → Modelos", WA_TEMPLATES)}).</li>
         </ol>
         {canManageWhatsapp ? (

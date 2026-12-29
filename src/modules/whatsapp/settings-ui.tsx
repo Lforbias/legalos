@@ -74,12 +74,13 @@ const DAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 export function AwayForm({ initial }: { initial: { awayEnabled: boolean; awayMessage: string; openFrom: string; openUntil: string; openDays: number[] } }) {
   const router = useRouter();
   const [v, setV] = React.useState(initial);
+  const [on, setOn] = React.useState<boolean>(); // só tem valor se a pessoa mexeu na caixinha
   const [msg, setMsg] = React.useState<Msg>(null);
   const [pending, start] = React.useTransition();
   return (
     <div className="space-y-3">
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.awayEnabled} onChange={(e) => setV({ ...v, awayEnabled: e.target.checked })} /> Responder automaticamente fora do expediente</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={on ?? initial.awayEnabled} onChange={(e) => setOn(e.target.checked)} /> Responder automaticamente fora do expediente</label>
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="Início do expediente" htmlFor="wa-from"><Input id="wa-from" type="time" value={v.openFrom} onChange={(e) => setV({ ...v, openFrom: e.target.value })} /></Field>
         <Field label="Fim do expediente" htmlFor="wa-until"><Input id="wa-until" type="time" value={v.openUntil} onChange={(e) => setV({ ...v, openUntil: e.target.value })} /></Field>
@@ -91,7 +92,8 @@ export function AwayForm({ initial }: { initial: { awayEnabled: boolean; awayMes
       </div>
       <Field label="Mensagem de ausência" htmlFor="wa-away" hint="Enviada no máximo uma vez a cada 12 horas por conversa, só fora do expediente."><Textarea id="wa-away" rows={3} value={v.awayMessage} onChange={(e) => setV({ ...v, awayMessage: e.target.value })} /></Field>
       <Button loading={pending} onClick={() => start(async () => {
-        const r = await updateSettingsAction({ awayEnabled: v.awayEnabled, awayMessage: v.awayMessage || null, openFrom: v.openFrom, openUntil: v.openUntil, openDays: v.openDays });
+        const r = await updateSettingsAction({ awayEnabled: on, awayMessage: v.awayMessage || null, openFrom: v.openFrom, openUntil: v.openUntil, openDays: v.openDays });
+        if (r.ok) setOn(undefined);
         setMsg(r.ok ? { tone: "success", text: "Configuração salva." } : { tone: "error", text: errText(r, "Não foi possível salvar.") });
         router.refresh();
       })}>Salvar</Button>
@@ -255,7 +257,7 @@ export function QueuesPanel({ queues, teams, agents }: { queues: QueueView[]; te
         <div className="text-sm font-medium">{editing ? "Editar fila" : "Nova fila"}</div>
         <div className="grid gap-3 md:grid-cols-2">
           <Field label="Nome da fila" htmlFor="q-name"><Input id="q-name" placeholder="Previdenciário" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
-          <Field label="Equipe" htmlFor="q-team" hint="Equipes são criadas no Box (Caixa de entrada → Equipes)."><Select id="q-team" value={v.teamId} onChange={(e) => setV({ ...v, teamId: e.target.value })}><option value="">Todos os atendentes</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></Field>
+          <Field label="Equipe" htmlFor="q-team"><Select id="q-team" value={v.teamId} onChange={(e) => setV({ ...v, teamId: e.target.value })}><option value="">Todos os atendentes</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></Field>
           <Field label="Como distribuir" htmlFor="q-strategy"><Select id="q-strategy" value={v.strategy} onChange={(e) => setV({ ...v, strategy: e.target.value })}>{Object.entries(STRATEGY_TEXT).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
           <div className="flex flex-col justify-end gap-1 text-sm">
             <label className="flex items-center gap-2"><input type="checkbox" checked={v.isDefault} onChange={(e) => setV({ ...v, isDefault: e.target.checked })} /> Fila padrão (recebe as conversas novas)</label>

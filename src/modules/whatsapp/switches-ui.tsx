@@ -27,7 +27,7 @@ export function SwitchesPanel({ sw }: { sw: SwitchesView }) {
       warn: "Ao ligar, toda conversa nova ou reaberta receberá o menu automaticamente." },
     { key: "away", title: "Mensagem de ausência", desc: "Responde fora do expediente.", on: sw.away.enabled, status: sw.away.enabled ? "Ligada" : "Desligada", sends: true, canTurnOn: sw.away.configured, hint: sw.away.configured ? undefined : "Escreva a mensagem antes de ligar.",
       warn: "Ao ligar, quem escrever fora do expediente receberá a mensagem de ausência." },
-    { key: "automations", title: "Automações do WhatsApp", desc: `${sw.automations.active} de ${sw.automations.total} ligadas. Cada automação também tem o seu botão mais abaixo.`, on: sw.automations.active > 0, status: sw.automations.total === 0 ? "Nenhuma criada" : sw.automations.active > 0 ? `${sw.automations.active} ${plural(sw.automations.active, "ligada", "ligadas")}` : "Todas desligadas", sends: true, canTurnOn: sw.automations.total > 0,
+    { key: "automations", title: "Automações do WhatsApp", desc: `${sw.automations.active} de ${sw.automations.total} ligadas. Cada automação também tem o seu botão em Quem atende › Avançado.`, on: sw.automations.active > 0, status: sw.automations.total === 0 ? "Nenhuma criada" : sw.automations.active > 0 ? `${sw.automations.active} ${plural(sw.automations.active, "ligada", "ligadas")}` : "Todas desligadas", sends: true, canTurnOn: sw.automations.total > 0,
       warn: "Ao ligar, todas as automações criadas voltam a funcionar (algumas respondem ao cliente)." },
     { key: "autoAssign", title: "Distribuição automática de conversas", desc: "Escolhe o atendente de cada conversa nova pelas regras da fila. Desligada, as conversas ficam sem responsável até alguém assumir.", on: sw.autoAssign.enabled, status: sw.autoAssign.enabled ? "Ligada" : "Desligada", sends: false, canTurnOn: true, warn: null },
   ];
@@ -52,7 +52,7 @@ export function SwitchesPanel({ sw }: { sw: SwitchesView }) {
   return (
     <div className="space-y-3" data-testid="switches-panel">
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
-      <Alert tone="info">Nada que envia mensagem sozinho liga por conta própria. Aqui você liga e desliga cada função; todo botão fica registrado na auditoria (quem e quando).</Alert>
+      <Alert tone="info">Nada que envia mensagem sozinho liga por conta própria. Aqui ficam os principais. Os demais envios têm o próprio botão nos cartões abaixo. Todo botão fica registrado na auditoria (quem e quando).</Alert>
       <ul className="divide-y divide-border rounded-md border border-border">
         {rows.map((r) => (
           <li key={r.key} className="space-y-2 p-3 text-sm" data-testid={`switch-${r.key}`}>
@@ -84,9 +84,9 @@ export function SwitchesPanel({ sw }: { sw: SwitchesView }) {
       {anyOn ? (
         <Button variant="danger" loading={pending} onClick={() => start(async () => {
           const r = await stopAllMessagingAction();
-          setMsg(r.ok ? { tone: "success", text: "Tudo o que envia mensagem sozinho foi desligado." } : { tone: "error", text: r.message ?? "Não foi possível desligar." });
+          setMsg(r.ok ? { tone: "success", text: "Cobrança, menu, ausência e automações desligados." } : { tone: "error", text: r.message ?? "Não foi possível desligar." });
           router.refresh();
-        })}>Desligar tudo o que envia mensagem sozinho</Button>
+        })}>Desligar cobrança, menu, ausência e automações</Button>
       ) : null}
     </div>
   );

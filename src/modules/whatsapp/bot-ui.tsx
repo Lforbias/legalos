@@ -49,12 +49,12 @@ function errText(r: { message?: string; fieldErrors?: Record<string, string[] | 
 export function BotPanel({ bot, labels, queues, agents, fields }: { bot: BotView; labels: Opt[]; queues: Opt[]; agents: Opt[]; fields: Opt[] }) {
   const router = useRouter();
   const [v, setV] = React.useState(() => ({
-    enabled: bot?.enabled ?? false,
     greeting: bot?.greeting ?? "Olá! Como podemos ajudar?",
     invalidText: bot?.invalidText ?? "Não entendi. Responda com o número de uma das opções.",
     handoffText: bot?.handoffText ?? "Obrigado! Um atendente vai continuar a conversa com você em instantes.",
     options: (bot?.options ?? []).map(toDraft),
   }));
+  const [on, setOn] = React.useState<boolean>(); // só tem valor se a pessoa mexeu na caixinha
   const [msg, setMsg] = React.useState<Msg>(null);
   const [pending, start] = React.useTransition();
   const setOpt = (i: number, patch: Partial<D>) => setV({ ...v, options: v.options.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
@@ -67,9 +67,9 @@ export function BotPanel({ bot, labels, queues, agents, fields }: { bot: BotView
   const useTemplate = () => {
     setV({
       ...BOT_TEMPLATE,
-      enabled: false,
       options: BOT_TEMPLATE.options.map((o) => ({ ...blank(), label: o.label, reply: o.reply, questions: o.questions.map((t) => ({ text: t, fieldId: "" })) })),
     });
+    setOn(false);
     setMsg({ tone: "success", text: "Modelo carregado. Revise os textos, escolha etiquetas/filas se quiser e clique em Salvar." });
   };
 
@@ -79,7 +79,7 @@ export function BotPanel({ bot, labels, queues, agents, fields }: { bot: BotView
       <Alert tone="info">
         É um menu fixo escrito por vocês (sem inteligência artificial). Chega conversa nova, o cliente recebe o menu e responde com o número. Quando uma pessoa responde, o robô se cala sozinho. As respostas do pré-atendimento ficam numa nota da conversa e, se escolher um campo, no campo personalizado.
       </Alert>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.enabled} onChange={(e) => setV({ ...v, enabled: e.target.checked })} /> Menu de triagem ligado</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={on ?? bot?.enabled ?? false} onChange={(e) => setOn(e.target.checked)} /> Menu de triagem ligado</label>
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="Mensagem de boas-vindas" htmlFor="bt-greet"><Textarea id="bt-greet" rows={2} maxLength={600} value={v.greeting} onChange={(e) => setV({ ...v, greeting: e.target.value })} /></Field>
         <Field label="Quando o cliente digita algo inválido" htmlFor="bt-inv"><Textarea id="bt-inv" rows={2} maxLength={300} value={v.invalidText} onChange={(e) => setV({ ...v, invalidText: e.target.value })} /></Field>
@@ -133,7 +133,8 @@ export function BotPanel({ bot, labels, queues, agents, fields }: { bot: BotView
       ) : null}
 
       <Button loading={pending} onClick={() => start(async () => {
-        const r = await saveBotAction({ enabled: v.enabled, greeting: v.greeting, invalidText: v.invalidText, handoffText: v.handoffText, options: v.options.map(fromDraft) });
+        const r = await saveBotAction({ enabled: on, greeting: v.greeting, invalidText: v.invalidText, handoffText: v.handoffText, options: v.options.map(fromDraft) });
+        if (r.ok) setOn(undefined);
         setMsg(r.ok ? { tone: "success", text: "Menu de triagem salvo." } : { tone: "error", text: errText(r, "Não foi possível salvar.") });
         router.refresh();
       })}>Salvar menu de triagem</Button>

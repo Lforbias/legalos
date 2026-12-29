@@ -14,7 +14,7 @@ export const botOptionSchema = z.object({
 export type BotOption = z.infer<typeof botOptionSchema>;
 
 export const botSchema = z.object({
-  enabled: z.boolean(),
+  enabled: z.boolean().optional(), // ausente = não mexer (quem salva sem tocar na caixinha não religa o interruptor)
   greeting: z.string().trim().min(2, "Escreva a mensagem de boas-vindas.").max(600, "Boas-vindas: no máximo 600 caracteres."),
   invalidText: z.string().trim().min(2, "Escreva o aviso de opção inválida.").max(300),
   handoffText: z.string().trim().min(2, "Escreva a mensagem de encaminhamento.").max(600),
