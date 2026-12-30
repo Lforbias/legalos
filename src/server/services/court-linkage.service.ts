@@ -9,6 +9,7 @@ import { isKzTarget } from "@/lib/robots/pje/kz-api";
 import { PJE_TARGETS } from "@/lib/robots/pje/targets";
 import { assertCan, type TenantContext } from "@/server/context";
 import { caseVisibility, hiddenCaseRedactor } from "./case.service";
+import { isEprocNotFound, isExpectedAbsence } from "./eproc-case-sync.service";
 
 /**
  * Painel de vinculação com os tribunais: para cada tribunal onde o escritório tem processos, junta o que o sistema sabe
@@ -129,7 +130,7 @@ async function lastGoodSync(organizationId: string, caseIds: string[] | null): P
   return out;
 }
 
-type LastJob = { accessId: string; kind: string; status: string; message: string | null; caseId: string | null; createdAt: Date; startedAt: Date | null; finishedAt: Date | null; runAfter: Date };
+type LastJob = { accessId: string; kind: string; status: string; message: string | null; caseId: string | null; batchResults: unknown; createdAt: Date; startedAt: Date | null; finishedAt: Date | null; runAfter: Date };
 
 export async function linkageOverview(ctx: TenantContext, now: Date = new Date()): Promise<LinkageOverview> {
   assertCan(ctx, "integrations:manage");
@@ -142,12 +143,13 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
     db.courtSync.findMany({ where: { organizationId: org, source: { not: ESAJ_SOURCE } }, orderBy: { retrievedAt: "desc" }, distinct: ["caseId"], select: { caseId: true, status: true, retrievedAt: true } }),
     // o último trabalho de CADA acesso (um limite global escondia as falhas de quem roda menos)
     db.$queryRaw<LastJob[]>`
-      SELECT DISTINCT ON (access_id) access_id AS "accessId", kind, status, message, summary->>'caseId' AS "caseId",
+      SELECT DISTINCT ON (access_id) access_id AS "accessId", kind, status, message, summary->>'caseId' AS "caseId", summary->'batchResults' AS "batchResults",
              created_at AS "createdAt", started_at AS "startedAt", finished_at AS "finishedAt", run_after AS "runAfter"
       FROM robot_jobs WHERE organization_id = ${org}::uuid ORDER BY access_id, created_at DESC`,
-    db.$queryRaw<{ kind: string; status: string; message: string | null; summary: unknown; createdAt: Date; finishedAt: Date | null }[]>`
-      SELECT kind, status, message, summary - 'terminalEvents' AS summary, created_at AS "createdAt", finished_at AS "finishedAt"
-      FROM robot_jobs WHERE organization_id = ${org}::uuid AND created_at >= ${since} AND status NOT IN ('QUEUED', 'RUNNING')
+    // um lote em fatias fica "na fila" entre uma parte e outra: o que ele já leu também conta
+    db.$queryRaw<{ accessId: string; kind: string; status: string; message: string | null; summary: unknown; createdAt: Date; finishedAt: Date | null }[]>`
+      SELECT access_id AS "accessId", kind, status, message, summary - 'terminalEvents' AS summary, created_at AS "createdAt", finished_at AS "finishedAt"
+      FROM robot_jobs WHERE organization_id = ${org}::uuid AND created_at >= ${since} AND (status NOT IN ('QUEUED', 'RUNNING') OR summary->'batchResults' IS NOT NULL)
         AND (kind = 'SYNC_CASE' OR summary->'pjeAcervo'->'caseResults' IS NOT NULL)
       ORDER BY created_at DESC`,
     // Mensagens do robô podem citar o número de um processo sigiloso que esta pessoa não vê.
@@ -155,15 +157,21 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
   ]);
   const latestSync = new Map(latestSyncs.map((s) => [s.caseId, s]));
   // última tentativa do robô por processo
-  const attempt = new Map<string, { at: string; ok: boolean; reason: string }>();
+  const attempt = new Map<string, { at: string; ok: boolean; reason: string; notFound?: boolean }>();
+  const numberOf = new Map(cases.map((c) => [c.id, c.number]));
+  const degreeOf = new Map(accesses.map((a) => [a.id, EPROC_PORTAL_TARGETS.find((t) => t.key === a.target)?.degree]));
+  const note = (caseId: string, degree: string | undefined, at: string, ok: boolean, message: string | null) => {
+    // "não encontrado" num grau onde o processo não precisa estar não diz nada sobre ele
+    if (isExpectedAbsence(degree, numberOf.get(caseId), message)) return;
+    const prev = attempt.get(caseId);
+    if (!prev || at > prev.at) attempt.set(caseId, { at, ok, reason: ok ? "Sincronizado." : explainRobotMessage(redact(message)), notFound: isEprocNotFound(message) });
+  };
   for (const j of attemptJobs) {
     const at = (j.finishedAt ?? j.createdAt).toISOString();
     const ids = caseIdsOf(j.summary);
-    for (const [cid, r] of Object.entries(ids.results)) if (!attempt.has(cid)) attempt.set(cid, { at: r.at || at, ok: r.ok, reason: r.ok ? "Sincronizado." : explainRobotMessage(redact(r.message)) });
-    if (j.kind === "SYNC_CASE" && ids.single && !attempt.has(ids.single)) {
-      const ok = j.status === "DONE" && !/falhou|failed/i.test(j.message ?? "");
-      attempt.set(ids.single, { at, ok, reason: ok ? "Sincronizado." : explainRobotMessage(redact(j.message)) });
-    }
+    const degree = degreeOf.get(j.accessId);
+    for (const [cid, r] of Object.entries(ids.results)) note(cid, degree, r.at || at, r.ok, r.message);
+    if (j.kind === "SYNC_CASE" && ids.single) note(ids.single, degree, at, j.status === "DONE" && !/falhou|failed/i.test(j.message ?? ""), j.message);
   }
   const lastJobOf = new Map(lastJobs.map((j) => [j.accessId, j]));
   // robô sem sinal de vida (só importa para quem tem acesso ligado)
@@ -202,7 +210,8 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
       let at = attempt.get(c.id) ?? null;
       // recibo com falha mais novo que a tentativa conhecida; e sucesso posterior (ex.: consulta pública) apaga a falha
       if (receipt?.status === "failed" && !(at && at.at > receipt.retrievedAt.toISOString()) && !(good && good > receipt.retrievedAt)) at = { at: receipt.retrievedAt.toISOString(), ok: false, reason: "A última sincronização falhou." };
-      const isFailed = Boolean(at && !at.ok && !(good && good.toISOString() > at.at));
+      // não encontrado num grau, mas já trazido (pelo outro grau ou antes): não é falha
+      const isFailed = Boolean(at && !at.ok && !(good && (at.notFound || good.toISOString() > at.at)));
       const isStale = Boolean(good && good.getTime() < recentCut);
       if (good && !(lastGood && lastGood >= good)) lastGood = good;
       if (good) { synced++; if (!isStale) syncedRecently++; }
@@ -222,7 +231,12 @@ export async function linkageOverview(ctx: TenantContext, now: Date = new Date()
     if (on.some((a) => { const j = lastJobOf.get(a.id); return j && (queuedFor(j) ?? 0) > STALL_MS; })) workerStalled = true;
     const jobsOn = working.flatMap((a) => { const j = lastJobOf.get(a.id); return j ? [{ a, j }] : []; }).sort((x, y) => y.j.createdAt.getTime() - x.j.createdAt.getTime());
     const stalled = jobsOn.map((x) => queuedFor(x.j) ?? 0).reduce((m, v) => Math.max(m, v), 0);
-    const failedJob = jobsOn.find((x) => x.j.status === "FAILED") ?? null;
+    // lote do 2º grau em que ninguém tinha recurso (registros antigos) não é rodada com falha
+    const onlyAbsences = (j: LastJob) => {
+      const results = Object.entries(resultsOf(j.batchResults));
+      return results.length > 0 && /nenhum dos \d+ processo/i.test(j.message ?? "") && results.every(([id, r]) => r.ok || isExpectedAbsence(degreeOf.get(j.accessId), numberOf.get(id), r.message));
+    };
+    const failedJob = jobsOn.find((x) => x.j.status === "FAILED" && !onlyAbsences(x.j)) ?? null;
     const waiting = jobsOn.find((x) => x.j.status === "WAITING_PERSON") ?? null;
     const anyJob = acc.flatMap((a) => lastJobOf.get(a.id) ?? []).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())[0] ?? null;
     const messageOf = (j: LastJob) => (j.caseId && hidden.includes(j.caseId) ? "Processo restrito." : redact(j.message));

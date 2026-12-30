@@ -20,7 +20,7 @@ type TimelineDocument = {
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
-  status: "captured" | "pending" | "failed" | "not_available";
+  status: "captured" | "pending" | "blocked" | "failed" | "save_failed" | "not_available" | "removed";
   error: string | null;
 };
 
@@ -47,9 +47,12 @@ const sourceText = {
 
 const statusText = {
   captured: "Salvo no LegalOS",
-  pending: "Pendente de captura",
-  failed: "Falha na captura",
+  pending: "Aguardando o próximo lote",
+  blocked: "Não baixado, para não registrar ciência",
+  failed: "Falha ao baixar do tribunal",
+  save_failed: "Falhou ao guardar no LegalOS",
   not_available: "Indisponível no tribunal",
+  removed: "Excluído do LegalOS",
 } as const;
 
 function canPreview(mimeType: string | null) {
@@ -152,6 +155,7 @@ export function TimelineTree({ events, timezone, caseId, canWrite = false, clien
                                     <span className="min-w-0">
                                       <span className="block truncate text-sm font-medium">{document.label ? `${document.label} · ` : ""}{document.name}</span>
                                       <span className="block text-xs text-muted">{statusText[document.status]}{document.sizeBytes !== null ? ` · ${formatBytes(document.sizeBytes)}` : ""}</span>
+                                      {document.error ? <span className="block text-xs text-muted">Motivo: {document.error}</span> : null}
                                     </span>
                                   </span>
                                   {document.status === "captured" && document.id ? <span className="shrink-0 text-[11px] text-primary-text">Abrir</span> : null}
@@ -200,7 +204,7 @@ export function TimelineTree({ events, timezone, caseId, canWrite = false, clien
             <div className="flex h-full min-h-[28rem] flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
               <AlertCircle className="h-8 w-8" aria-hidden />
               <span className="font-medium">{statusText[selectedDocument.document.status]}</span>
-              {selectedDocument.document.error ? <span className="max-w-xl whitespace-pre-wrap text-xs">{selectedDocument.document.error}</span> : <span>O documento aparecerá aqui quando estiver disponível no LegalOS.</span>}
+              {selectedDocument.document.error ? <span className="max-w-xl whitespace-pre-wrap text-xs">{selectedDocument.document.error}</span> : <span>{selectedDocument.document.status === "pending" ? "Os anexos são baixados em lotes; este entra em uma das próximas sincronizações." : "O documento aparecerá aqui quando estiver disponível no LegalOS."}</span>}
             </div>
           ) : (
             <div className="flex h-full min-h-[28rem] flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">

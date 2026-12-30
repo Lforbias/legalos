@@ -1,4 +1,7 @@
 import "./load-env";
+import { readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import { pfxForTls } from "../src/lib/security/pfx";
 import { readProxyUrl, proxyAppliesTo, proxyBypass, slowStepTimeoutMs } from "../src/lib/robots/proxy";
@@ -133,8 +136,19 @@ async function esajLoop() {
 /** Sinal de vida: se parar, o sistema avisa que o robô está parado. */
 const beat = () => beatRobotHeartbeat().catch((e) => log("robot.heartbeat.error", { error: e instanceof Error ? e.message.slice(0, 200) : "erro" }));
 
+/** Anexos temporários de um processo que caiu no meio (o `finally` não rodou): apaga o que tem mais de 3 horas. */
+async function sweepTempFiles() {
+  for (const name of await readdir(tmpdir()).catch(() => [])) {
+    if (!/^legalos-(eproc|pje)-/.test(name)) continue;
+    const dir = path.join(tmpdir(), name);
+    const info = await stat(dir).catch(() => null);
+    if (info && Date.now() - info.mtimeMs > 3 * 3600_000) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 async function main() {
   await beat();
+  await sweepTempFiles();
   setInterval(() => { void beat(); }, 60_000).unref();
   if (pjeProxyError) log("robot.proxy.invalid", { error: pjeProxyError });
   void djenLoop();

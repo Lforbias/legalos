@@ -6,6 +6,8 @@
 #   • até BACKUP_KEEP_WEEKS semanas (padrão 8): guarda o ÚLTIMO de cada semana (segunda a domingo);
 #   • o mais recente de todos nunca é apagado.
 # Uso: backup-retention.sh [--dry-run] [PASTA]   (padrão: BACKUP_DIR ou /var/backups/legalos)
+# Falta de espaço: com BACKUP_NEED_FREE_KB (kB livres desejados) e BACKUP_RCLONE_REMOTE, se depois das regras ainda faltar espaço, apaga do mais antigo
+# para o mais novo SÓ os conjuntos que o rclone confere, na hora, estarem inteiros no remoto. Sem cópia conferida nada é apagado; o mais recente nunca.
 # Só mexe em arquivos legalos-<carimbo>.{dump.enc,files.tar.gz.enc,sha256}. Para teste: BACKUP_TODAY=AAAAMMDD.
 set -euo pipefail
 DRY=0; if [ "${1:-}" = "--dry-run" ]; then DRY=1; shift; fi
@@ -48,4 +50,22 @@ for s in $STAMPS; do
     if [ "$DRY" != 1 ]; then rm -f -- "$DIR/legalos-$s.dump.enc" "$DIR/legalos-$s.files.tar.gz.enc" "$DIR/legalos-$s.sha256"; fi
   fi
 done
+NEED="${BACKUP_NEED_FREE_KB:-0}"; REMOTE="${BACKUP_RCLONE_REMOTE:-}"
+if [ "$NEED" -gt 0 ] && [ -n "$REMOTE" ] && [ "$DRY" != 1 ] && command -v rclone >/dev/null 2>&1; then
+  NEWEST=""; OLDEST_FIRST=""
+  # "o mais recente" aqui é o último conjunto COMPLETO: sobra de um backup interrompido não conta
+  for s in $STAMPS; do
+    if [ -z "$NEWEST" ] && [ -f "$DIR/legalos-$s.dump.enc" ] && [ -f "$DIR/legalos-$s.files.tar.gz.enc" ] && [ -f "$DIR/legalos-$s.sha256" ]; then NEWEST="$s"; fi
+    OLDEST_FIRST="$s $OLDEST_FIRST"
+  done
+  for s in $OLDEST_FIRST; do
+    [ "$(df -Pk "$DIR" | awk 'NR==2 {print $4}')" -lt "$NEED" ] || break
+    [ "$s" != "$NEWEST" ] || continue
+    f="$DIR/legalos-$s"
+    [ -f "$f.dump.enc" ] && [ -f "$f.files.tar.gz.enc" ] && [ -f "$f.sha256" ] || continue
+    rclone check "$DIR" "$REMOTE" --include "legalos-$s.*" --one-way >/dev/null 2>&1 || continue
+    rm -f -- "$f.dump.enc" "$f.files.tar.gz.enc" "$f.sha256"
+    KEPT=$((KEPT - 1)); DROPPED=$((DROPPED + 1)); echo "APAGAR   legalos-$s (sem espaço; cópia externa conferida)"
+  done
+fi
 echo "retenção: mantidos=$KEPT apagados=$DROPPED$([ "$DRY" = 1 ] && echo ' (simulação, nada foi apagado)')"

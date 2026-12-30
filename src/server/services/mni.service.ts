@@ -25,7 +25,7 @@ import { connectorKeyForMniSystem } from "@/lib/judicial/catalog";
 import type { EvidenceEnvironment, OperationFailure } from "@/lib/judicial/contracts";
 import { isLocalOrFakeUrl } from "@/lib/judicial/evidence";
 import { recordEvidence } from "@/server/judicial/evidence.service";
-import { classifyFile, MAX_DOCUMENT_BYTES, sanitizeFileName, storeNewDocument } from "./document.service";
+import { classifyFile, sanitizeFileName, storeNewDocument } from "./document.service";
 import { resolveTenantContext } from "./tenant.service";
 
 export const AUTH_MODES = ["PASSWORD", "CERTIFICATE", "PASSWORD_AND_CERTIFICATE"] as const;
@@ -432,7 +432,7 @@ export const isCommunicationDoc = (d: { tipo: string | null; descricao: string |
 /**
  * Baixa os documentos (autos) do processo no tribunal via MNI e os arquiva nos Documentos do processo, sem duplicar.
  * Em duas fases (lista, depois conteúdo em lotes de 5) para respeitar o limite de resposta. No máximo 25 por execução:
- * rode de novo para continuar. Documentos sigilosos, de tipo não suportado ou acima de 8 MB não são importados (são contados).
+ * rode de novo para continuar. Documentos sigilosos ou de tipo não suportado não são importados (são contados).
  * Consulta de autos NÃO gera ciência de comunicações; mesmo assim, o uso do certificado fica registrado.
  */
 export async function importAutosMni(ctx: TenantContext, caseId: string, post: SoapPost = postSoap, excludedIds: string[] = [], onExcluded?: (id: string) => void, limit = AUTOS_MAX_PER_RUN): Promise<ImportAutosResult> {
@@ -498,13 +498,12 @@ async function importOne(ctx: TenantContext, caseId: string, cnj: string, connec
 
     const store = async (meta: MniDocumento, d: MniDocumento) => {
       if (d.sigilo > 0) { res.skippedSecret++; exclude(meta.id); return; }
-      if (d.content!.length > MAX_DOCUMENT_BYTES) { res.skippedTooBig++; exclude(meta.id); return; }
       const ext = MIME_EXT[(d.mimetype ?? meta.mimetype ?? "").toLowerCase().split(";")[0]!.trim()];
       if (!ext) { res.skippedUnsupported++; exclude(meta.id); return; }
       const base = sanitizeFileName(`${(meta.descricao ?? meta.tipo ?? "Documento").slice(0, 80)} (${meta.id})`).replace(/\.[a-z0-9]{1,5}$/i, "");
       let cls: { name: string; mime: string };
       try {
-        cls = classifyFile(`${base}.${ext}`, d.content!);
+        cls = classifyFile(`${base}.${ext}`, d.content!, Number.POSITIVE_INFINITY);
       } catch {
         res.skippedUnsupported++;
         exclude(meta.id);

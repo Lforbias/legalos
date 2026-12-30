@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/lib/db/client";
+import { DISK_FLOOR_MESSAGE, hasDiskRoom } from "@/lib/storage/disk-guard";
 import { deleteObject, putObject } from "@/lib/storage/local-storage";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { assertCaseVisible } from "./case.service";
 import { assertStorageAvailable } from "./plan.service";
-import { MAX_DOCUMENT_BYTES, classifyFile } from "./document.service";
+import { ALLOWED_TYPES, classifyFile, sanitizeFileName } from "./document.service";
 import { audit } from "./audit.service";
 
 const manifestEntrySchema = z.object({
@@ -21,11 +22,31 @@ const manifestEntrySchema = z.object({
   error: z.object({ code: z.string(), message: z.string() }).nullable(),
 });
 
+/** Formatos que só chegam pelo tribunal (o envio manual continua restrito à lista do sistema). Saem só como download. */
+const COURT_ONLY_MIME: Record<string, string> = { tif: "image/tiff", heic: "image/heic", webm: "video/webm", avi: "video/x-msvideo", zip: "application/zip", rtf: "application/rtf" };
+
+/** Sem limite de tamanho nem recusa de formato: a peça é a do tribunal. O tipo MIME continua sendo definido por nós. */
+function classifyCourtFile(fileName: string, bytes: Buffer): { name: string; mime: string } {
+  const name = sanitizeFileName(fileName);
+  const ext = name.split(".").pop()!.toLowerCase();
+  if (!ALLOWED_TYPES[ext] && bytes.length) return { name, mime: COURT_ONLY_MIME[ext] ?? "application/octet-stream" };
+  // Há PDF com lixo antes do cabeçalho (os leitores aceitam nos primeiros 1024 bytes, e o adaptador também): a
+  // conferência começa no cabeçalho, mas o arquivo é guardado inteiro.
+  const header = ext === "pdf" ? bytes.subarray(0, 1024).indexOf("%PDF-") : -1;
+  try {
+    return classifyFile(name, header > 0 ? bytes.subarray(header) : bytes, Number.POSITIVE_INFINITY);
+  } catch (error) {
+    // Rótulo do tribunal que não bate com o conteúdo (ex.: texto em UTF-16): guarda só para download. PDF continua
+    // exigindo o cabeçalho (senão uma página de erro entraria no lugar da peça).
+    if (ext === "pdf" || !bytes.length) throw error;
+    return { name, mime: "application/octet-stream" };
+  }
+}
+
 /** Saves one verified court attachment and links it to its already-ingested event. */
 export async function ingestCourtDocument(ctx: TenantContext, syncId: string, externalDocumentId: string, bytes: Buffer) {
   assertCan(ctx, "cases:write");
   assertCan(ctx, "documents:write");
-  if (bytes.length > MAX_DOCUMENT_BYTES) throw new ValidationError("Arquivo muito grande. O limite atual é 8 MB.");
 
   const sync = await db.courtSync.findFirst({
     where: { id: syncId, organizationId: ctx.organizationId },
@@ -42,15 +63,13 @@ export async function ingestCourtDocument(ctx: TenantContext, syncId: string, ex
   if (entry.sha256 === null || entry.sizeBytes === null) throw new ConflictError("O manifesto não contém hash e tamanho para validar o arquivo.");
   if (bytes.length !== entry.sizeBytes) throw new ValidationError("O tamanho do arquivo recebido não corresponde ao manifesto.");
 
-  const file = classifyFile(entry.fileName, bytes);
-  if (entry.mediaType && entry.mediaType.split(";")[0]!.trim().toLowerCase() !== file.mime.split(";")[0]!.trim().toLowerCase()) {
-    throw new ValidationError("O tipo do arquivo recebido não corresponde ao manifesto.");
-  }
+  const file = classifyCourtFile(entry.fileName, bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   if (sha256 !== entry.sha256) throw new ValidationError("O SHA-256 do arquivo recebido não corresponde ao manifesto.");
 
   await assertStorageAvailable(ctx.organizationId, bytes.length);
   const storageKey = `${ctx.organizationId}/${randomUUID()}`;
+  if (!(await hasDiskRoom(bytes.length))) throw new ConflictError(DISK_FLOOR_MESSAGE);
   await putObject(storageKey, bytes);
 
   const externalKey = `court:${sync.source}:${sync.caseId}:${entry.externalId}`;
@@ -134,5 +153,3 @@ export async function ingestCourtDocument(ctx: TenantContext, syncId: string, ex
     throw error;
   }
 }
-
-export const COURT_DOCUMENT_MAX_BYTES = MAX_DOCUMENT_BYTES;

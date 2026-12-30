@@ -36,7 +36,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(doc.name)}`,
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": inline ? "SAMEORIGIN" : "DENY",
-        "Content-Security-Policy": inline && doc.mimeType === "text/html"
+        "Content-Security-Policy": inline && baseMime === "text/html"
           ? "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox; frame-ancestors 'self'"
           : "default-src 'none'; frame-ancestors 'self'",
         "Cache-Control": "private, no-store",

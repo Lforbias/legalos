@@ -1,6 +1,7 @@
 process.env.LEGALOS_RUTE_ENABLED = "1";
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgresql://legalos:legalos_dev@localhost:5432/legalos_test";
 process.env.APP_URL = "http://localhost:3000";
+process.env.STORAGE_MIN_FREE_MB ??= "0"; // o piso de disco não pode depender da máquina que roda os testes
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

@@ -82,4 +82,18 @@ describe("retenção de backups do servidor", () => {
     const dir = makeDir([]);
     expect(run(dir, "20261218")).toContain("mantidos=0 apagados=0");
   });
+
+  it("sem espaço: só apaga além das regras o que o rclone confere no remoto, e nunca o mais recente", () => {
+    const dir = makeDir(["20261218-100000", "20261218-090000", "20261218-080000"]);
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "bin-"));
+    // rclone de mentira: só o conjunto das 09h e o mais recente "estão no remoto"; df de mentira: disco sempre cheio
+    fs.writeFileSync(path.join(bin, "rclone"), '#!/bin/sh\ncase "$*" in *20261218-090000*|*20261218-100000*) exit 0;; esac\nexit 1\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "df"), "#!/bin/sh\necho cabecalho\necho 'd 1 1 10 1% /'\n", { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, BACKUP_NEED_FREE_KB: "1000" };
+    run(dir, "20261218", [], env); // sem remoto: nada sai
+    expect(stampsLeft(dir)).toHaveLength(3);
+    const out = run(dir, "20261218", [], { ...env, BACKUP_RCLONE_REMOTE: "r:x" });
+    expect(stampsLeft(dir)).toEqual(["20261218-080000", "20261218-100000"]);
+    expect(out).toContain("mantidos=2 apagados=1");
+  });
 });

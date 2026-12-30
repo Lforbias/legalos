@@ -82,6 +82,10 @@ wait_ready() {
   done
   return 1
 }
+# o volume precisa estar montado no robô (sem ele a escrita iria para dentro do contêiner) e o robô ser o dono
+robot_storage_ok() {
+  compose --profile robot exec -T robot sh -c 'grep -q " /data/storage " /proc/mounts && [ "$(id -u)" = "$(stat -c %u /data/storage)" ] && f="/data/storage/.probe-robot.$$" && : > "$f" && rm -f "$f"' </dev/null
+}
 set_env_value() {
   local key="$1" value="$2" tmp="$ENV_FILE.tmp.$$"
   awk -v key="$key" -v value="$value" '
@@ -152,6 +156,8 @@ else
   log "build (neste servidor)"
   STAGE="build"
   ( compose build && compose --profile tools build migrate ) || rollback
+  # o "compose build" acima não inclui o perfil do robô: sem isto ficaria a imagem antiga dele
+  if [ "$(env_get EVOLUTION_PJE_LOGIN_ENABLED)" = 1 ]; then compose --profile robot build robot || rollback; fi
   BUILD_FLAG=""
 fi
 log "migração"
@@ -165,6 +171,8 @@ STAGE="esperar /api/ready (90 s)"; wait_ready || rollback
 if [ "$(env_get EVOLUTION_PJE_LOGIN_ENABLED)" = "1" ]; then
   log "iniciando o worker limitado aos logins autorizados da Evolution"
   compose --profile robot up -d $BUILD_FLAG robot || rollback
+  # sem isto os anexos baixados dos tribunais se perdem; só avisa, o app continua no ar
+  robot_storage_ok || log "AVISO: o robô NÃO consegue gravar no volume de documentos (anexos dos tribunais não serão salvos). Verifique: docker compose --profile robot exec robot sh -c 'id; ls -ld /data/storage'"
 else
   log "piloto judicial desligado: parando o worker dos portais"
   compose --profile robot stop robot || log "AVISO: confira manualmente se o worker dos portais parou"

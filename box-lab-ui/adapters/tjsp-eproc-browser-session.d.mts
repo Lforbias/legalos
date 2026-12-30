@@ -7,6 +7,8 @@ export type EprocSessionOptions = {
   syncStates?: Map<string, unknown>;
   persist?: () => Promise<void>;
   saveDocument?: (documentKey: string, bytes: Buffer) => Promise<void>;
+  /** Diz se um anexo marcado "saved" no estado existe mesmo no destino; `false` faz baixar de novo. */
+  isStored?: (documentKey: string) => Promise<boolean>;
 };
 
 export function isCourtSystemPage(bytes: Buffer): boolean;

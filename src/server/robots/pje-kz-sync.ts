@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { Page } from "playwright-core";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { logger } from "@/lib/logging/logger";
 import { ConflictError } from "@/lib/permissions/check";
+import { DISK_FLOOR_MESSAGE, hasDiskRoom } from "@/lib/storage/disk-guard";
 import { formatCnj, isValidCnj } from "@/lib/validation/br-documents";
 import { ingestCommunication } from "@/server/judicial/communication-ingest";
 import {
@@ -30,7 +34,7 @@ import type { TenantContext } from "@/server/context";
 import { sanitizeError } from "@/server/job-runs";
 import { ingestCourtSync, type CourtSyncContract } from "@/server/services/court-sync-ingest.service";
 import { ingestCourtDocument } from "@/server/services/court-document-ingest.service";
-import { MAX_DOCUMENT_BYTES, classifyFile } from "@/server/services/document.service";
+import { classifyFile } from "@/server/services/document.service";
 
 /**
  * Acervo + processos do PJe trabalhista (TRTs) dentro do robô do LegalOS, com a sessão do login do cofre.
@@ -82,7 +86,7 @@ export type KzAcervoSummary = {
   noticesComplete?: boolean;
   /** Motivos da rodada parcial ou com falha. */
   problems?: string[];
-  /** Documentos que falharam agora (tentados de novo) e os que não entram (acima do limite ou formato). */
+  /** Documentos que falharam agora (tentados de novo) e os que não entram (formato ou não entregues). */
   failedDocuments?: number;
   refusedDocuments?: number;
 };
@@ -226,6 +230,7 @@ async function importAcervo(args: { access: { id: string; organizationId: string
   const linked: { caseId: string; row: KzPainelRow & { archived: boolean } }[] = [];
   let imported = 0;
   let alreadyPresent = 0;
+  let removed = 0;
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-processes:${access.organizationId}`}, 0))`;
     const existing = wanted.length ? await tx.$queryRaw<{ id: string; digits: string; court: string | null; court_system: string | null; court_monitoring: boolean }[]>`
@@ -247,7 +252,13 @@ async function importAcervo(args: { access: { id: string; organizationId: string
       if (row.court_monitoring) linked.push({ caseId: row.id, row: kz }); // desvinculado do tribunal: não busca andamentos
     }
     alreadyPresent = seen.size;
-    const fresh = [...byDigits.entries()].filter(([d]) => !seen.has(d)).map(([, r]) => r);
+    // Processo que o escritório excluiu não volta a ser cadastrado pela varredura do acervo.
+    const gone = new Set(wanted.length ? (await tx.$queryRaw<{ digits: string }[]>`
+      SELECT DISTINCT regexp_replace(number, '\\D', '', 'g') AS digits FROM cases
+      WHERE organization_id = ${access.organizationId}::uuid AND deleted_at IS NOT NULL AND number IS NOT NULL
+        AND regexp_replace(number, '\\D', '', 'g') = ANY(${wanted}::text[])`).map((r) => r.digits).filter((d) => !seen.has(d)) : []);
+    removed = gone.size;
+    const fresh = [...byDigits.entries()].filter(([d]) => !seen.has(d) && !gone.has(d)).map(([, r]) => r);
     const [subscription, currentCount] = await Promise.all([
       tx.subscription.findUnique({ where: { organizationId: access.organizationId }, select: { plan: { select: { maxProcesses: true } } } }),
       tx.case.count({ where: { organizationId: access.organizationId, deletedAt: null } }),
@@ -275,7 +286,7 @@ async function importAcervo(args: { access: { id: string; organizationId: string
       imported += 1;
     }
   }, { timeout: 120_000 });
-  return { linked, imported, alreadyPresent, discarded: rows.length - valid.length };
+  return { linked, imported, alreadyPresent, removed, discarded: rows.length - valid.length };
 }
 
 /** Completa a ficha com o que o tribunal informa — só campos vazios; partes só se o processo não tiver nenhuma. */
@@ -307,12 +318,24 @@ async function enrichCase(organizationId: string, caseId: string, courtCode: str
   return changed;
 }
 
-/** Sincroniza UM processo: ficha, partes, movimentações e um lote de documentos. */
-async function syncOneCase(args: {
+type OneCaseArgs = {
   client: KzClient; ctx: TenantContext; organizationId: string; target: PjeTarget; caseId: string; kzId: number; number: string; jobId: string; deadline: number;
   /** O painel ainda responde? Distingue "403 só deste processo/documento" de "a sessão caiu". */
   sessionAlive: () => Promise<boolean>;
-}) {
+};
+
+/** Sincroniza UM processo: ficha, partes, movimentações e um lote de documentos. */
+async function syncOneCase(args: OneCaseArgs) {
+  // Sem limite de tamanho, os anexos esperam a ingestão em disco, não na memória do robô.
+  const dir = await mkdtemp(path.join(tmpdir(), "legalos-pje-"));
+  try {
+    return await syncCaseFiles(args, dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function syncCaseFiles(args: OneCaseArgs, dir: string) {
   const { client, ctx, organizationId, target, caseId, kzId, number, jobId } = args;
   const courtCode = kzCourtCode(target.key);
   const degreeKey = target.key.endsWith("2g") ? "g2" : "g1";
@@ -324,9 +347,12 @@ async function syncOneCase(args: {
   const state = await loadState(organizationId, caseId, target.key);
   state.documents ??= {};
   state.kzId = kzId;
+  // Recusados pelo antigo limite de tamanho são baixados de novo.
+  for (const [id, doc] of Object.entries(state.documents)) if (doc.status === "failed" && /acima do limite|muito grande/i.test(doc.lastError ?? "")) delete state.documents[id];
   const downloaded = new Map<string, { fileName: string; mediaType: string; sizeBytes: number; sha256: string }>();
-  const bytesById = new Map<string, Buffer>();
+  const fileById = new Map<string, string>(); // anexo → arquivo temporário
   const failed = new Map<string, string>();
+  let refusal = ""; // motivo que a pessoa pode resolver (ex.: espaço do plano ou do disco)
   // Mais recentes primeiro: o que acabou de acontecer no processo chega antes da retrocarga.
   const candidates = timeline
     .filter((t) => t.documento && t.ativo !== false && !kzDocumentBlock(t))
@@ -343,15 +369,16 @@ async function syncOneCase(args: {
   };
   for (const item of candidates) {
     if (Date.now() > args.deadline) break;
+    // Disco no piso: os anexos ficam pendentes (nada é marcado) e os andamentos seguem.
+    if (!(await hasDiskRoom())) { refusal = DISK_FLOOR_MESSAGE; break; }
     const docId = `${degreeKey}:doc:${item.id}`;
     try {
-      const r = await client.binary(kzDocumentoPath(kzId, item.id), MAX_DOCUMENT_BYTES);
+      const r = await client.binary(kzDocumentoPath(kzId, item.id), Number.POSITIVE_INFINITY);
       if (!r.ok) {
-        // Acima do limite é definitivo; falha HTTP fica para a próxima execução (não grava no ponto de sincronização).
-        const msg = r.reason === "TOO_LARGE" ? "Arquivo acima do limite de 8 MB do LegalOS." : `O PJe não entregou o arquivo (${r.detail}); nova tentativa na próxima sincronização.`;
-        if (r.reason !== "TOO_LARGE" && /HTTP (403|404|410)/.test(r.detail)) { countFailure(docId, msg); continue; }
+        // Falha HTTP fica para a próxima execução (não grava no ponto de sincronização).
+        const msg = `O PJe não entregou o arquivo (${r.detail}); nova tentativa na próxima sincronização.`;
+        if (/HTTP (403|404|410)/.test(r.detail)) { countFailure(docId, msg); continue; }
         failed.set(docId, msg);
-        if (r.reason === "TOO_LARGE") state.documents[docId] = { status: "failed", lastError: msg };
         continue;
       }
       // Erro devolvido com "200": não vira documento e não é definitivo.
@@ -361,10 +388,12 @@ async function syncOneCase(args: {
       }
       const ext = kzFileExtension(r.bytes, r.contentType);
       if (!ext) { const msg = `Formato não suportado pelo LegalOS (${r.contentType}).`; failed.set(docId, msg); state.documents[docId] = { status: "failed", lastError: msg }; continue; }
-      const file = classifyFile(`${docFileBase(item)}.${ext}`, r.bytes);
+      const file = classifyFile(`${docFileBase(item)}.${ext}`, r.bytes, Number.POSITIVE_INFINITY);
       const meta = { fileName: file.name, mediaType: file.mime, sizeBytes: r.bytes.length, sha256: createHash("sha256").update(r.bytes).digest("hex") };
+      const temp = path.join(dir, String(fileById.size));
+      await writeFile(temp, r.bytes, { mode: 0o600 });
       downloaded.set(docId, meta);
-      bytesById.set(docId, r.bytes);
+      fileById.set(docId, temp);
     } catch (error) {
       // Sessão caída interrompe o lote; recusa (403) de um documento só, com o painel respondendo, não.
       if (error instanceof KzApiError && !(error.status === 403 && await args.sessionAlive())) throw error;
@@ -380,9 +409,9 @@ async function syncOneCase(args: {
   const receipt = await ingestCourtSync(ctx, caseId, contract);
   let saved = 0;
   let saveFailed = 0;
-  for (const [docId, bytes] of bytesById) {
+  for (const [docId, temp] of fileById) {
     try {
-      await ingestCourtDocument(ctx, receipt.id, docId, bytes);
+      await ingestCourtDocument(ctx, receipt.id, docId, await readFile(temp));
       const meta = downloaded.get(docId)!;
       state.documents[docId] = { status: "saved", ...meta };
       saved += 1;
@@ -390,6 +419,7 @@ async function syncOneCase(args: {
       // Ex.: espaço do plano esgotado. Não marca como definitivo: tenta de novo na próxima execução.
       delete state.documents[docId];
       saveFailed += 1;
+      if (error instanceof ConflictError) refusal ||= error.message;
       logger.warn("robot.pje_kz_document_failed", { jobId, error: sanitizeError(error) });
     }
   }
@@ -399,7 +429,7 @@ async function syncOneCase(args: {
   const blocked = contract.documents.filter((d) => d.error?.code === "EXPEDIENTE_ABERTO" || d.error?.code === "EXPEDIENTE_INCERTO").length;
   const refused = contract.documents.filter((d) => d.retrievalStatus === "failed" && state.documents![d.externalId]?.status === "failed").length;
   const failedNow = saveFailed + [...failed.keys()].filter((id) => state.documents![id]?.status !== "failed").length;
-  return { insertedEvents: receipt.insertedEvents, saved, pending: pending - contract.documents.filter((d) => d.error?.code === "EXPEDIENTE_INCERTO").length, blocked, failedNow, refused, enriched, events: contract.events.length };
+  return { insertedEvents: receipt.insertedEvents, saved, pending: pending - contract.documents.filter((d) => d.error?.code === "EXPEDIENTE_INCERTO").length, blocked, failedNow, refused, refusal, enriched, events: contract.events.length };
 }
 
 /**
@@ -533,6 +563,7 @@ export async function syncPjeKzAcervo(opts: {
   let imported = 0;
   let alreadyPresent = 0;
   let discarded = 0;
+  let removed = 0;
   try {
     [acervo, arquivados] = await Promise.all([
       kzListPainel(client, userId, KZ_PAINEL.ACERVO),
@@ -540,7 +571,7 @@ export async function syncPjeKzAcervo(opts: {
     ]);
     const rows = [...acervo.rows.map((r) => ({ ...r, archived: false })), ...arquivados.rows.map((r) => ({ ...r, archived: true }))];
     unique = [...new Map(rows.map((r) => [digits(r.numeroProcesso), r])).values()];
-    ({ linked, imported, alreadyPresent, discarded } = await importAcervo({ access, courtCode, rows: unique }));
+    ({ linked, imported, alreadyPresent, discarded, removed } = await importAcervo({ access, courtCode, rows: unique }));
   } catch (error) {
     acervoError = error;
     logger.warn("robot.pje_kz_portfolio_failed", { jobId, error: sanitizeError(error) });
@@ -569,7 +600,7 @@ export async function syncPjeKzAcervo(opts: {
     problems.push(`A leitura do acervo falhou: ${reason(acervoError)}`);
   } else {
     await onProgress(mode === "check" ? `Painel lido: ${acervo.rows.length} no acervo e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".` : `Painel lido: ${acervo.rows.length} no acervo, ${arquivados.rows.length} arquivado(s) e ${expedientes.rows.length} intimação(ões) em "Meus Expedientes".`, "SUCCESS");
-    await onProgress(`Acervo no LegalOS: ${imported} processo(s) novo(s) criado(s), ${alreadyPresent} já existente(s) vinculado(s)${discarded ? `, ${discarded} com número inválido ignorado(s)` : ""}.`, "SUCCESS");
+    await onProgress(`Acervo no LegalOS: ${imported} processo(s) novo(s) criado(s), ${alreadyPresent} já existente(s) vinculado(s)${removed ? `, ${removed} excluído(s) no escritório (não recadastrados)` : ""}${discarded ? `, ${discarded} com número inválido ignorado(s)` : ""}.`, "SUCCESS");
     if (!acervo.complete || !arquivados.complete) problems.push("A lista de processos do painel veio incompleta.");
   }
 
@@ -583,6 +614,7 @@ export async function syncPjeKzAcervo(opts: {
   const queue = [...due].sort((a, b) => Number(a.row.archived) - Number(b.row.archived) || (lastSync.get(a.caseId) ?? 0) - (lastSync.get(b.caseId) ?? 0));
 
   const totals = { synced: 0, failed: 0, events: 0, docs: 0, pending: 0, blocked: 0, docsFailed: 0, refused: 0 };
+  let refusal = "";
   const sessionAlive = () => kzListPainel(client, userId, KZ_PAINEL.ACERVO, 1).then(() => true, () => false);
   let left = queue.length;
   // resultado por processo: o painel de vinculação mostra o motivo de cada falha do PJe
@@ -593,6 +625,7 @@ export async function syncPjeKzAcervo(opts: {
       const r = await syncOneCase({ client, ctx, organizationId: access.organizationId, target, caseId, kzId: row.id, number: row.numeroProcesso, jobId, deadline, sessionAlive });
       caseResults[caseId] = { ok: true, message: "", at: new Date().toISOString() };
       totals.synced += 1; totals.events += r.insertedEvents; totals.docs += r.saved; totals.pending += r.pending; totals.blocked += r.blocked; totals.docsFailed += r.failedNow; totals.refused += r.refused;
+      refusal ||= r.refusal;
       await onProgress(`${row.numeroProcesso}: ${r.insertedEvents} movimentação(ões) nova(s), ${r.saved} documento(s) salvo(s)${r.pending ? `, ${r.pending} na fila` : ""}${r.blocked ? `, ${r.blocked} de intimação em aberto ou em dúvida (não aberto)` : ""}${r.failedNow ? `, ${r.failedNow} com falha` : ""}${r.enriched.length ? `; ficha completada (${r.enriched.join(", ")})` : ""}.`, "SUCCESS");
     } catch (error) {
       // 403 com o painel ainda respondendo é recusa só deste processo: marca e segue (senão o login se repete sem fim).
@@ -617,10 +650,11 @@ export async function syncPjeKzAcervo(opts: {
   const casesLeft = left;
   if (totals.failed) problems.push(`${totals.failed} processo(s) não puderam ser sincronizados.`);
   if (totals.docsFailed) problems.push(`${totals.docsFailed} documento(s) falharam e serão tentados de novo.`);
+  if (refusal) problems.push(`Documento não salvo: ${refusal}`);
   const status: "ok" | "partial" | "failed" = acervoError || (totals.failed > 0 && totals.synced === 0) ? "failed" : problems.length ? "partial" : "ok";
   const problemText = problems.length ? ` Atenção (${status === "failed" ? "falhou" : "parcial"}): ${problems.join(" ")}` : "";
   const extra = (totals.blocked ? ` ${totals.blocked} documento(s) de intimação em aberto ou em dúvida aguardam ciência/conferência no PJe.` : "")
-    + (totals.refused ? ` ${totals.refused} documento(s) não entram no LegalOS (acima de 8 MB, formato não aceito ou não entregues pelo PJe).` : "");
+    + (totals.refused ? ` ${totals.refused} documento(s) não entram no LegalOS (formato não aceito ou não entregues pelo PJe).` : "");
   const counts = {
     total: unique.length, active: acervo.rows.length, imported, linked: alreadyPresent,
     casesSynced: totals.synced, casesFailed: totals.failed, casesLeft, newEvents: totals.events, newDocuments: totals.docs,

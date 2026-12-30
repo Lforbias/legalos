@@ -100,7 +100,11 @@ export async function discoverEprocPortfolio(
     if (!nextControls.length) {
       const infoText = (await activeFrame.locator(".dataTables_info,[class*='pagination' i],[role='navigation']").allInnerTexts().catch(() => [])).join(" ");
       const total = infoText.match(/(?:de|of)\s+(\d+)\s+(?:registros|resultados|entries|processos)/i);
-      if (total && found.size >= Number(total[1])) complete = true;
+      // O eproc também escreve o total no título da tabela: "Lista de Processos (37 registros)".
+      const captions = (await activeFrame.locator("caption,.infraCaption").allInnerTexts().catch(() => [])).join(" ");
+      const captionTotals = [...captions.matchAll(/\(\s*([\d.]+)\s+registros?/gi)].map((match) => Number(match[1]!.replaceAll(".", "")));
+      const reported = captionTotals.length ? Math.max(...captionTotals) : total ? Number(total[1]) : null;
+      if (reported !== null && found.size >= reported) complete = true;
       else message = "Não consegui confirmar se todos os processos foram lidos.";
       break;
     }
@@ -114,7 +118,7 @@ export async function discoverEprocPortfolio(
       throw new Error("O eproc não permitiu avançar para a próxima página da relação.");
     });
     let changed = false;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
       await page.waitForTimeout(250);
       const latest = await Promise.all(page.frames().map((frame) => frame.locator("body").innerText({ timeout: 1_000 }).catch(() => "")));
       const latestNumbers = latest.flatMap((text) => text.match(CNJ_PATTERN) ?? []).map(digits).filter((number) => number.length === 20);

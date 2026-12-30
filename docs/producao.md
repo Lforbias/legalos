@@ -64,3 +64,13 @@ Esse erro vem da cifra (AES-GCM): o dado foi gravado com uma chave e está sendo
 - Se a chave antiga foi perdida, **o dado cifrado com ela não tem recuperação**: refaça só o item afetado (2FA: desative pelo banco/peça ao super-admin e ative de novo; certificado: revogue e envie de novo; conexão MNI: apague e cadastre de novo).
 - Nunca troque as chaves com dados já gravados sem antes exportá-los/recadastrá-los; guarde as chaves no gerenciador de senhas junto com o backup.
 - `scripts/server/rotate-secrets.sh keys` para o app e o robô por alguns minutos, recifra tudo e grava as chaves novas em um arquivo `.env.production.chaves-novas-<data>` antes de começar. Salve as chaves no gerenciador de senhas, confira com `check-keys` e só então apague o arquivo.
+
+## Disco cheio
+
+Disco cheio derruba o banco e o site. O que ocupa: o volume `storage` (cresce com anexos dos tribunais e do WhatsApp) e cada backup local, que leva uma cópia inteira desse volume. Cada 1 GB novo de documentos vira cerca de 1 GB a mais em **cada** backup guardado.
+
+- `STORAGE_MIN_FREE_MB` (padrão 4096): piso de espaço livre para a captura automática de anexos (`src/lib/storage/disk-guard.ts`). Mantenha acima do que o próximo backup precisa (~1,2x o último conjunto + `BACKUP_RESERVE_MB`).
+- `BACKUP_RESERVE_MB` (padrão 1536): espaço que o backup deixa livre para o site.
+- Conferir: `df -h /` e `du -sh /var/backups/legalos`. Simular a retenção: `scripts/server/backup-retention.sh --dry-run`.
+- Só há cópia externa dos conjuntos enviados ao Drive (no máximo um a cada `BACKUP_RCLONE_MIN_HOURS`); os demais só existem no servidor. Confira também a cota do Drive: cada conjunto enviado ocupa o tamanho inteiro do backup.
+- Quando o backup parar por falta de espaço, aumente o disco ou leve os documentos para armazenamento externo; apagar backups só adia.

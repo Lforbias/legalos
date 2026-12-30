@@ -44,6 +44,8 @@ describe("checagem leve do PJe (sessão guardada, sem navegador)", () => {
   });
 
   beforeEach(async () => {
+    // o agendador é global e a ordem dos arquivos varia: acessos deixados por outros testes não entram na conta
+    await db.portalAccess.updateMany({ where: { id: { not: accessId } }, data: { enabled: false } });
     await db.robotJob.deleteMany({ where: { organizationId: a.org.id } });
     await db.portalSession.deleteMany({ where: { accessId } });
     await db.portalAccess.update({ where: { id: accessId }, data: { status: "CONNECTED", enabled: true, lastSyncAt: new Date(Date.now() - 2 * 3_600_000) } });

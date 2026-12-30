@@ -3,12 +3,11 @@ import { RateLimiter } from "@/lib/security/rate-limit";
 import { uuidSchema } from "@/lib/validation/common";
 import { errorResponse, isSameOrigin } from "@/server/http";
 import { getTenant } from "@/server/session";
-import { COURT_DOCUMENT_MAX_BYTES, ingestCourtDocument } from "@/server/services/court-document-ingest.service";
+import { ingestCourtDocument } from "@/server/services/court-document-ingest.service";
 import { authenticateApiKey } from "@/server/services/apikey.service";
 
 export const dynamic = "force-dynamic";
 const limiter = new RateLimiter(30, 60_000);
-const MAX_REQUEST_BYTES = COURT_DOCUMENT_MAX_BYTES + 64 * 1024;
 
 /** Accepts one binary previously captured by the local connector and recorded in the sync manifest. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ syncId: string }> }) {
@@ -33,8 +32,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ syn
     }
     if (!limiter.check(principal?.keyId ?? ctx.userId)) return NextResponse.json({ error: "Muitas requisições. Aguarde um instante." }, { status: 429 });
 
-    const declared = Number(req.headers.get("content-length") ?? 0);
-    if (declared > MAX_REQUEST_BYTES) return NextResponse.json({ error: "O tamanho máximo atual é 8 MB." }, { status: 413 });
     const { syncId: rawSyncId } = await params;
     const syncId = uuidSchema.parse(rawSyncId);
     const form = await req.formData();
@@ -43,7 +40,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ syn
     if (!(file instanceof File) || typeof externalDocumentId !== "string" || !externalDocumentId.trim()) {
       return NextResponse.json({ error: "Envie `file` e `externalDocumentId`." }, { status: 422 });
     }
-    if (file.size > COURT_DOCUMENT_MAX_BYTES) return NextResponse.json({ error: "O tamanho máximo atual é 8 MB." }, { status: 413 });
     const result = await ingestCourtDocument(ctx, syncId, externalDocumentId, Buffer.from(await file.arrayBuffer()));
     return NextResponse.json(result, { status: 201 });
   } catch (err) {

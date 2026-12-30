@@ -50,11 +50,16 @@ function mediaType(document) {
   const type = String(document.type ?? document.expectedType ?? '').toLowerCase();
   if (type === 'pdf') return 'application/pdf';
   if (type === 'html') return 'text/html';
+  if (TYPE_MEDIA[type]) return TYPE_MEDIA[type];
   const fileName = String(document.fileName ?? '').toLowerCase();
   if (fileName.endsWith('.pdf')) return 'application/pdf';
   if (fileName.endsWith('.html') || fileName.endsWith('.htm')) return 'text/html';
   return null;
 }
+
+const TYPE_MEDIA = {
+  png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', tif: 'image/tiff', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4',
+};
 
 function fallbackDocumentId({ tribunal, system, processNumber, eventNumber, label, fileName }) {
   return createHash('sha256')
