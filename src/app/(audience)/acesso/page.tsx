@@ -16,16 +16,20 @@ export default async function Access({
     origin = originSchema.safeParse(s.origem);
   // termos ainda em minuta: o servidor recusa o envio, então nem mostramos o formulário
   const open = (await settings()).legal_approved;
+  const busca = origin.success && origin.data === "busca";
   return (
     <section className="aud-auth">
       <div className="aud-auth-intro">
         <div className="aud-eyebrow">Conta gratuita</div>
-        <h1>Entre para salvar seus cálculos</h1>
+        <h1>{busca ? "Entre para ler o texto completo" : "Entre para salvar seus cálculos"}</h1>
         <p className="aud-lead">
-          Com a conta, você salva o resultado das calculadoras.
+          {busca
+            ? "Com a conta, você lê o texto completo das publicações encontradas na consulta."
+            : "Com a conta, você salva o resultado das calculadoras."}
         </p>
+        {busca && <p>✓ Ler o texto completo das publicações do Diário de Justiça</p>}
         <p>✓ Salvar o resultado das ferramentas em PDF</p>
-        <p>Comunidade e blog em breve.</p>
+        <p>{busca ? "Depois de entrar, faça a consulta de novo para ver o texto." : "Comunidade e blog em breve."}</p>
         <p className="aud-muted" style={{ marginTop: 32, color: "#bec6d8" }}>
           Não compartilhe CPF, CNPJ nem número de processo. A conta não dá
           acesso ao sistema do escritório.

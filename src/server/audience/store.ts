@@ -129,29 +129,35 @@ export async function audit(admin: string, action: string, target: string) {
     target,
   );
 }
+/** Etiqueta da origem no funil comercial. No banco da área pública a consulta se chama "busca"; no Comercial, "consulta". */
+export const etiquetaOrigem = (origin: string) =>
+  "origem:" + (origin === "busca" ? "consulta" : origin);
+
 export async function demo(member: Member) {
+  const tag = etiquetaOrigem(member.origin);
   await db.$transaction(async (t) => {
     await t.$executeRaw`UPDATE audience_members SET converted_at=coalesce(converted_at,now()) WHERE id=${member.id}::uuid`;
     await t.$executeRaw`INSERT INTO audience_events(id,member_id,origin,kind) VALUES(${uid()}::uuid,${member.id}::uuid,${member.origin},'demo')`;
-    await t.$executeRaw`UPDATE com_prospects SET tags=array_append(tags,${"origem:" + member.origin}) WHERE email=${member.email} AND deleted_at IS NULL AND NOT (${"origem:" + member.origin}=ANY(tags))`;
+    await t.$executeRaw`UPDATE com_prospects SET tags=array_append(tags,${tag}) WHERE email=${member.email} AND deleted_at IS NULL AND NOT (${tag}=ANY(tags))`;
     // Qualified inbound requests only; account creation does not authorize sales contact.
-    await t.$executeRaw`INSERT INTO com_prospects(id,name,email,tags,notes,stage) SELECT ${uid()}::uuid,${member.name},${member.email},ARRAY[${"origem:" + member.origin}],${"Solicitou demonstração pelo LegalOS " + member.origin},'QUALIFICADO' WHERE NOT EXISTS(SELECT 1 FROM com_prospects WHERE email=${member.email} AND deleted_at IS NULL)`;
+    await t.$executeRaw`INSERT INTO com_prospects(id,name,email,tags,notes,stage) SELECT ${uid()}::uuid,${member.name},${member.email},ARRAY[${tag}],${"Solicitou demonstração pelo LegalOS " + member.origin},'QUALIFICADO' WHERE NOT EXISTS(SELECT 1 FROM com_prospects WHERE email=${member.email} AND deleted_at IS NULL)`;
   });
   return publicUrl("/produto/contato");
 }
 
 /** Aggregate acquisition metrics only; caller is the protected Commercial dashboard. */
 export async function acquisitionSummary() {
+  // A consulta entra como origem "consulta" e aceita pedidos sem conta (evento sem member_id).
   return sql<{
     origin: string;
     signups: number;
     optins: number;
     demos: number;
     won: number;
-  }>(`SELECT origin,
+  }>(`SELECT o.nome origin,
  (SELECT count(*)::int FROM audience_members m WHERE m.origin=o.origin) signups,
  (SELECT count(*)::int FROM audience_members m WHERE m.origin=o.origin AND m.marketing) optins,
- (SELECT count(DISTINCT e.member_id)::int FROM audience_events e WHERE e.origin=o.origin AND e.kind='demo') demos,
- (SELECT count(*)::int FROM com_prospects p WHERE p.stage='GANHO' AND p.deleted_at IS NULL AND ('origem:'||o.origin)=ANY(p.tags)) won
- FROM (VALUES('blog'),('ferramenta'),('comunidade')) AS o(origin)`);
+ (SELECT count(DISTINCT coalesce(e.member_id,e.id))::int FROM audience_events e WHERE e.origin=o.origin AND e.kind='demo') demos,
+ (SELECT count(*)::int FROM com_prospects p WHERE p.stage='GANHO' AND p.deleted_at IS NULL AND ('origem:'||o.nome)=ANY(p.tags)) won
+ FROM (VALUES('blog','blog'),('ferramenta','ferramenta'),('comunidade','comunidade'),('busca','consulta')) AS o(origin,nome)`);
 }

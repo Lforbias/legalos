@@ -7,6 +7,7 @@ import { sql, db, uid, settings, audit } from "@/server/audience/store";
 import { captureSource, draftFromSnapshot } from "@/server/audience/editorial";
 import { officialUrl, categories, dateSchema } from "@/lib/audience/policy";
 import { postSchema } from "@/lib/audience/policy";
+import { decidirRemocao, definirInterruptor } from "@/server/busca/service";
 export async function manage(form: FormData) {
   const { user } = await requirePlatform();
   const action = String(form.get("action") ?? "");
@@ -48,12 +49,21 @@ export async function manage(form: FormData) {
           "Defina os responsáveis e confirme a revisão jurídica antes de abrir.",
         );
       await sql(
-        "UPDATE audience_settings SET reviewer=$1,moderator=$2,legal_approved=$3,blog_enabled=$4,community_enabled=$5 WHERE id=1",
+        // Sem os termos aprovados a consulta desliga, e não volta sozinha quando aprovarem de novo.
+        "UPDATE audience_settings SET reviewer=$1,moderator=$2,legal_approved=$3,blog_enabled=$4,community_enabled=$5,busca_enabled=busca_enabled AND $3 WHERE id=1",
         reviewer,
         moderator,
         legal,
         blog,
         community,
+      );
+    } else if (action === "busca") {
+      await definirInterruptor(z.enum(["ligar", "desligar"]).parse(form.get("estado")) === "ligar");
+    } else if (action === "remocao") {
+      await decidirRemocao(
+        z.uuid().parse(form.get("id")),
+        z.enum(["mantida", "recusada"]).parse(form.get("status")),
+        user.id,
       );
     } else if (action === "draft") {
       const input = postSchema.parse(Object.fromEntries(form)),
@@ -202,6 +212,7 @@ export async function manage(form: FormData) {
           : "Não foi possível salvar. Confira se o endereço do post já existe.";
   }
   revalidatePath("/blog");
+  revalidatePath("/consulta", "layout");
   revalidatePath("/comunidade");
   revalidatePath("/admin/conteudo");
   redirect(
