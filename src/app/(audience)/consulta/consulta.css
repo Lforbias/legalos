@@ -1,0 +1,59 @@
+/* LegalOS Busca: só o que não existe em ../audience.css */
+.aud-busca-form { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+.aud-busca-form label { flex: 1 1 180px; margin: 0; }
+.aud-busca-form .aud-input { margin-top: 7px; }
+
+/* Formulários em telas estreitas */
+.aud-busca-form label { min-width: 0; }
+@media (max-width: 720px) {
+  .aud-busca-form label { flex-basis: 100%; }
+  .aud-busca-form .aud-btn { width: 100%; }
+}
+
+/* Capa de /consulta */
+.busca-capa .aud-wrap { max-width: 920px; }
+.busca-marca { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; background: transparent; }
+.busca-marca > span:last-child { font-size: 24px; font-weight: 600; color: #ff9aa5; }
+.busca-caixa { margin-top: 30px; padding: 22px; border-radius: 17px; border: 1px solid var(--line); background: var(--c-card, white); color: var(--ink); }
+.busca-abas { display: flex; gap: 8px; flex-wrap: wrap; border: 0; padding: 0; margin: 0 0 18px; }
+.busca-abas legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.busca-aba { position: relative; }
+.busca-aba input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.audience .busca-aba label { margin: 0; padding: 8px 18px; border: 1px solid var(--line); border-radius: 30px; cursor: pointer; }
+.audience .busca-aba input:checked + label { background: var(--blue); border-color: var(--blue); color: white; }
+.busca-aba input:focus-visible + label { outline: 2px solid var(--blue); outline-offset: 3px; }
+.busca-painel { display: none; }
+.audience .busca-painel .aud-muted { margin: 14px 0 0; }
+.busca-caixa:has(#aba-processo:checked) [data-painel="processo"],
+.busca-caixa:has(#aba-oab:checked) [data-painel="oab"],
+.busca-caixa:has(#aba-tema:checked) [data-painel="tema"] { display: block; }
+.audience .busca-nota { margin: 16px 0 0; font-size: 13px; color: #bec6d8; }
+.busca-nota a { text-decoration: underline; }
+.audience .busca-escritorios h2 { margin-top: 0; }
+@media (max-width: 720px) {
+  .busca-caixa { padding: 16px; }
+}
+
+/* Tema escuro nas telas da consulta (as que têm as abas). Vale pelo aparelho ou pelo tema escuro do app. */
+@media (prefers-color-scheme: dark) {
+  .audience main:has(nav[aria-label="Consulta"]) {
+    --ink: #e9ebf3; --soft: #0d1018; --line: #2a3040; --muted-ink: #a9b3c8;
+    --c-card: #151a25; --c-tint: #241620; --c-link: #9db0ff; --c-tag: #ffb3bc; --c-erro: #2c1519; --c-erro-texto: #ffb4b4;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] .audience main:has(nav[aria-label="Consulta"]) {
+  --ink: #e9ebf3; --soft: #0d1018; --line: #2a3040; --muted-ink: #a9b3c8;
+  --c-card: #151a25; --c-tint: #241620; --c-link: #9db0ff; --c-tag: #ffb3bc; --c-erro: #2c1519; --c-erro-texto: #ffb4b4;
+  color-scheme: dark;
+}
+.audience main:has(nav[aria-label="Consulta"]) { background: var(--soft); color: var(--ink); }
+.audience main:has(nav[aria-label="Consulta"]) .aud-card:not(.dark, .blue, .warning, .accepted) { background: var(--c-card, white); border-color: var(--line); }
+.audience main:has(nav[aria-label="Consulta"]) .aud-card.blue { background: var(--c-tint, #f8edef); border-color: var(--c-tint, #f8edef); }
+.audience main:has(nav[aria-label="Consulta"]) :is(.aud-input, .aud-chip:not(.active), .aud-btn:not(.primary, .black)) {
+  background: var(--c-card, white); color: var(--ink); border-color: var(--line);
+}
+.audience main:has(nav[aria-label="Consulta"]) .aud-link { color: var(--c-link, #395eeb); }
+.audience main:has(nav[aria-label="Consulta"]) .aud-tag { background: var(--c-tint, #f8edef); color: var(--c-tag, #294bd1); }
+.audience main:has(nav[aria-label="Consulta"]) .aud-feedback.error { background: var(--c-erro, #fff0ee); color: var(--c-erro-texto, #a02323); }
+.audience main:has(nav[aria-label="Consulta"]) .aud-card > h2:first-child { margin-top: 0; }

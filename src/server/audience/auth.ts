@@ -215,7 +215,9 @@ async function finish(
   });
   (await cookies()).set(COOKIE, token, { ...opts, maxAge: 30 * 86400 });
   (await cookies()).delete(browserCookie);
-  return a.origin === "ferramenta"
+  return a.origin === "busca"
+    ? "/consulta"
+    : a.origin === "ferramenta"
     ? "/ferramentas"
     : a.origin === "comunidade"
       ? "/comunidade"

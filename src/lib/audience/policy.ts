@@ -9,8 +9,8 @@ export const categories = [
 ] as const;
 /** Erro com mensagem escrita para o visitante. Qualquer outro erro vira mensagem genérica (o detalhe vai só para o log). */
 export class PublicError extends Error {}
-export const originSchema = z.enum(["blog", "ferramenta", "comunidade"]);
-export const TERMS_VERSION = "2026-10-26-v1";
+export const originSchema = z.enum(["blog", "ferramenta", "comunidade", "busca"]);
+export const TERMS_VERSION = "2026-12-29-v2";
 export const TERMS_TEXT =
   "Li e aceito os Termos de uso e a Política de privacidade do LegalOS.";
 export const MARKETING_TEXT =

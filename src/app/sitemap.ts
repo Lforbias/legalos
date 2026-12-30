@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { sql } from "@/server/audience/store";
 import { publicUrl } from "@/lib/audience/policy";
+import { buscaAtiva } from "@/server/busca/service";
 export const dynamic = "force-dynamic";
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const rows = await sql<{ slug: string; updated_at: Date }>(
@@ -17,6 +18,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       "/ferramentas",
       "/ferramentas/prazos",
       "/ferramentas/rescisao",
+      ...((await buscaAtiva()) ? ["/consulta", "/consulta/como-funciona"] : []),
     ].map((p) => ({ url: publicUrl(p) })),
     ...rows.map((p) => ({
       url: publicUrl("/blog/" + p.slug),

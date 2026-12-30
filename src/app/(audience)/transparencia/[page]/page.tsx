@@ -65,6 +65,21 @@ export default async function Legal({
                 produto. A equipe analisará a solicitação e comunicará os
                 próximos passos.
               </p>
+              <h2>Consulta pública (LegalOS Busca)</h2>
+              <p>
+                A consulta mostra publicações do Diário de Justiça Eletrônico
+                Nacional (DJEN/CNJ) por número de processo, por OAB ou por tema,
+                dentro do período informado em cada tela. Não é um serviço do
+                CNJ nem de tribunal, não mostra todo o andamento, pode estar
+                incompleta ou fora do ar e não conta prazos. Confira sempre na
+                fonte oficial antes de decidir qualquer coisa.
+              </p>
+              <p>
+                Não é permitido usar a consulta para coleta automatizada ou em
+                massa, para montar perfil de pessoas, para decidir sobre emprego,
+                crédito ou locação, nem para assediar ou discriminar alguém.
+                Podemos limitar ou bloquear o uso.
+              </p>
               <h2>Disponibilidade e atualizações</h2>
               <p>
                 Recursos podem ser atualizados, interrompidos ou corrigidos. Os
@@ -89,6 +104,21 @@ export default async function Legal({
                 salvar. Não solicite nem informe dados de clientes. Guardamos a
                 origem do cadastro para medir o uso do blog, ferramentas e
                 comunidade.
+              </p>
+              <h2>Consulta pública (LegalOS Busca)</h2>
+              <p>
+                Mostramos publicações já divulgadas no DJEN, que podem conter
+                nomes de partes e de advogados. Não oferecemos busca por nome,
+                CPF ou CNPJ. As respostas da fonte ficam em memória temporária
+                por até uma hora e são apagadas nas consultas seguintes. Contamos
+                quantas consultas foram feitas, sem guardar o que foi consultado.
+                O endereço de IP é usado, em memória, para limitar abusos.
+              </p>
+              <p>
+                Para deixar de aparecer, use a página{" "}
+                <a href="/consulta/remocao">Pedir remoção</a>. Guardamos seu nome,
+                e-mail, o motivo e o item indicado para analisar o pedido e
+                lembrar a decisão. A remoção vale só para este site.
               </p>
               <h2>Aceites independentes</h2>
               <p>

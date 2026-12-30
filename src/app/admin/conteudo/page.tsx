@@ -3,6 +3,7 @@ import { requirePlatform } from "@/server/platform";
 import { sql, settings, type Post } from "@/server/audience/store";
 import { categories } from "@/lib/audience/policy";
 import { manage } from "./actions";
+import { CartaoBusca } from "./busca";
 import "../../(audience)/audience.css";
 export const dynamic = "force-dynamic";
 export default async function Editorial({
@@ -125,6 +126,7 @@ export default async function Editorial({
           <button className="aud-btn primary">Salvar configuração</button>
         </form>
       </div>
+      <CartaoBusca />
       <div className="aud-card">
         <h2 style={{ marginTop: 0 }}>Origem e conversão</h2>
         <div className="aud-scroll">

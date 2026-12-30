@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Brand } from "@/components/layout/brand";
 import { viewer } from "@/server/audience/auth";
+import { buscaAtiva } from "@/server/busca/service";
 import { publicUrl } from "@/lib/audience/policy";
 import "./audience.css";
+import { CriarConta } from "./_criar-conta";
 import { pricingIsPublic } from "@/lib/public-pricing";
 import { canSignUp } from "../(public)/produto/site-shell";
 export const metadata: Metadata = {
@@ -30,7 +32,8 @@ export default async function Layout({
   children: React.ReactNode;
 }) {
   const m = await viewer();
-  const links = nav.filter(([href]) => href !== "/produto/precos" || pricingIsPublic());
+  const busca: [string, string][] = (await buscaAtiva()) ? [["/consulta", "Consulta"]] : [];
+  const links = [...nav.slice(0, 2), ...busca, ...nav.slice(2)].filter(([href]) => href !== "/produto/precos" || pricingIsPublic());
   return (
     <div className="audience force-light">
       <header className="aud-head force-dark">
@@ -48,11 +51,7 @@ export default async function Layout({
           <div className="aud-access">
             {m ? <Link href="/minha-conta">Minha conta</Link> : null}
             <Link href="/login">Entrar</Link>
-            {canSignUp() ? (
-              <Link className="aud-btn primary" href="/register">
-                Criar conta
-              </Link>
-            ) : null}
+            <CriarConta escritorio={canSignUp()} />
           </div>
         </div>
       </header>
@@ -70,7 +69,7 @@ export default async function Layout({
           </div>
           <div>
             <b>Explorar</b>
-            {links.slice(2, 6).map(([href, label]) => (
+            {links.slice(2, 6 + busca.length).map(([href, label]) => (
               <Link href={href} key={href}>
                 {label}
               </Link>
