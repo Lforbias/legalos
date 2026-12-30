@@ -114,6 +114,7 @@ const ACTIONS: Record<string, string> = {
   "settlement.cancel": "Encerrou a vigilância de um acordo",
   "settlement.installment_paid": "Deu baixa em parcela de acordo",
   "settlement.installment_reopen": "Desfez a baixa de parcela de acordo",
+  "whatsapp.assign_import": "Definiu responsáveis pelo relatório do ChatGuru",
   "whatsapp.document_held": "Envio de arquivo segurado: CPF de outro cliente",
   "whatsapp.document_override": "Liberou o envio de arquivo com CPF de outro cliente",
   "finance.entry_update": "Alterou um lançamento",

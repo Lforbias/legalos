@@ -45,7 +45,7 @@ const csvMessageId = (accountId: string, key: string) => `csv:${accountId}:${key
 type Account = { id: string; organizationId: string };
 
 /** Autor do relatório → usuário do escritório: nome igual, ou nome que começa com ele (sem "Dr./Dra."), se for único. */
-function authorMatcher(users: { id: string; name: string }[]) {
+export function authorMatcher(users: { id: string; name: string }[]) {
   const strip = (s: string) => fold(s.replace(/^\s*dr[a]?\.?\s+/i, ""));
   const names = users.map((u) => ({ id: u.id, full: strip(u.name) }));
   const cache = new Map<string, string | null>();
