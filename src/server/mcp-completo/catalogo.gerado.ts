@@ -1013,6 +1013,8 @@ export const CATALOG: CatalogEntry[] = [
 ];
 
 export const SKIPPED: { file: string; fn: string; reason: string }[] = [
+  {"file":"src/app/(audience)/consulta/demonstracao/actions.ts","fn":"enviarDemo","reason":"página pública, sem login do escritório"},
+  {"file":"src/app/(audience)/consulta/remocao/actions.ts","fn":"enviarRemocao","reason":"página pública, sem login do escritório"},
   {"file":"src/app/admin/conteudo/actions.ts","fn":"manage","reason":"administração da plataforma (outros escritórios)"},
   {"file":"src/modules/account/actions.ts","fn":"updateProfileAction","reason":"login, senha e verificação em duas etapas"},
   {"file":"src/modules/account/actions.ts","fn":"changePasswordAction","reason":"login, senha e verificação em duas etapas"},
