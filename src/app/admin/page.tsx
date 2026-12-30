@@ -1,72 +1,103 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { PageHeader } from "@/components/layout/page-header";
-import { Alert } from "@/components/ui/alert";
-import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardHeader } from "@/components/ui/card";
+import { AdminSection, Kpi } from "@/modules/platform/admin-ui";
 import { requirePlatform } from "@/server/platform";
-import { platformOverview } from "@/server/services/platform.service";
+import { listProposals } from "@/server/services/approvals.service";
+import { listFeedbackReports } from "@/server/services/feedback.service";
+import { integrationsHealth, platformOverview } from "@/server/services/platform.service";
 import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Administração — visão geral" };
 export const dynamic = "force-dynamic";
 
-function Kpi({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
+type Action = { area: string; tone: "danger" | "warning" | "info"; text: string; href: string };
+
+export default async function AdminHome() {
+  const { pc } = await requirePlatform();
+  const [o, proposals, reports, health] = await Promise.all([
+    platformOverview(pc),
+    listProposals(pc),
+    listFeedbackReports(pc, { status: "PENDING" }, 1),
+    integrationsHealth(pc),
+  ]);
+
+  const actions: Action[] = [];
+  const pending = proposals.pending.length;
+  if (pending) actions.push({ area: "Aprovações", tone: "warning", href: "/admin/aprovacoes", text: `${pending} ${plural(pending, "mudança esperando", "mudanças esperando")} sua aprovação` });
+  const { OPEN: open, IN_PROGRESS: inProgress } = reports.byStatus;
+  if (open || inProgress) actions.push({ area: "Reportes", tone: open ? "warning" : "info", href: "/admin/reportes", text: `${open} ${plural(open, "reporte aberto", "reportes abertos")} e ${inProgress} em andamento` });
+
+  if (!health.system.database) actions.push({ area: "Saúde", tone: "danger", href: "/admin/saude", text: "Banco de dados não responde" });
+  if (!health.system.migrations) actions.push({ area: "Saúde", tone: "danger", href: "/admin/saude", text: "Há migrações do banco pendentes" });
+  const failing = [...health.djen, ...health.mni].filter((i) => i.enabled && i.lastStatus === "ERROR").length;
+  if (failing) actions.push({ area: "Saúde", tone: "danger", href: "/admin/saude", text: `${failing} ${plural(failing, "captura de intimações com erro", "capturas de intimações com erro")}` });
+  const { expired, expiring30 } = health.certificates;
+  if (expired || expiring30) actions.push({ area: "Saúde", tone: "warning", href: "/admin/saude", text: `Certificados digitais: ${expired} ${plural(expired, "vencido", "vencidos")} e ${expiring30} ${plural(expiring30, "vence", "vencem")} em 30 dias` });
+  const missing = health.system.flags.filter((f) => !f.configured).length;
+  if (missing) actions.push({ area: "Saúde", tone: "info", href: "/admin/saude", text: `${missing} ${plural(missing, "configuração ausente", "configurações ausentes")} no sistema` });
+
+  if (o.users.locked) actions.push({ area: "Segurança", tone: "warning", href: "/admin/usuarios", text: `${o.users.locked} ${plural(o.users.locked, "conta bloqueada", "contas bloqueadas")} por tentativas` });
+  if (o.security.failedLogins24 >= 20) actions.push({ area: "Segurança", tone: "danger", href: "/admin/auditoria", text: `${o.security.failedLogins24} logins com falha nas últimas 24 h` });
+
+  const today = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "America/Sao_Paulo" }).format(new Date());
+
   return (
-    <div className="rounded-lg border border-border bg-surface p-4">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-      {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
+    <div>
+      <p className="admin-eyebrow mb-2">{today}</p>
+      <PageHeader title="Visão geral da plataforma" description="Números reais de todos os escritórios, somente contagens. O painel nunca mostra processos, clientes, documentos nem o teor de intimações." />
+
+      <div className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Kpi featured label="Escritórios ativos" value={o.organizations.active} hint={`${o.organizations.total} no total`} />
+        <Kpi label="Com atividade (7 dias)" value={o.organizations.activeLast7} hint="Escritórios que usaram o sistema" />
+        <Kpi label="Usuários ativos" value={o.users.active} hint={`${o.users.disabled} ${plural(o.users.disabled, "desativado", "desativados")}`} />
+        <Kpi label="Com 2FA" value={`${o.users.mfaPct}%`} hint={`${o.users.withMfa} de ${o.users.active}`} />
+      </div>
+
+      <AdminSection title="Precisa de você">
+        {actions.length === 0 ? (
+          <Card className="p-6 text-center text-sm text-muted">Nada pendente agora.</Card>
+        ) : (
+          <Card className="overflow-hidden">
+            <ul className="divide-y divide-border">
+              {actions.map((a) => (
+                <li key={a.text}>
+                  <Link href={a.href} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3.5 text-sm hover:bg-surface-2">
+                    <Badge tone={a.tone}>{a.area}</Badge>
+                    <span className="min-w-0 flex-1">{a.text}</span>
+                    <span aria-hidden="true" className="text-muted">→</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+      </AdminSection>
+
+      <div className="mb-6 grid gap-3 lg:grid-cols-2">
+        <Numbers title="Escritórios" rows={[["Total", o.organizations.total], ["Suspensos", o.organizations.suspended], ["Novos (30 dias)", o.organizations.new30]]} />
+        <Numbers title="Segurança" rows={[["Bloqueados agora", o.users.locked], ["Logins (7 dias)", o.security.logins7], ["Logins com falha (24 h)", o.security.failedLogins24]]} />
+        <Numbers title="Volume de dados" rows={[["Processos", o.volume.cases], ["Intimações em aberto", o.volume.openNotices], ["Prazos em aberto", o.volume.openDeadlines], ["Documentos", o.volume.documents]]} />
+        <Numbers title="Assistente de IA (30 dias)" description="O custo depende do contrato com o provedor." rows={[["Chamadas", o.ai30.calls], ["Tokens de entrada", o.ai30.inputTokens], ["Tokens de saída", o.ai30.outputTokens]]} />
+      </div>
     </div>
   );
 }
 
-export default async function AdminHome() {
-  const { pc } = await requirePlatform();
-  const o = await platformOverview(pc);
+function Numbers({ title, description, rows }: { title: string; description?: string; rows: [string, number][] }) {
   return (
-    <div>
-      <PageHeader title="Visão geral da plataforma" description="Números reais de todos os escritórios, somente contagens. O painel nunca mostra processos, clientes, documentos nem o teor de intimações." />
-      {o.users.locked > 0 || o.security.failedLogins24 >= 20 ? (
-        <div className="mb-4">
-          <Alert tone="warning">{o.users.locked} {plural(o.users.locked, "conta bloqueada", "contas bloqueadas")} por tentativas e {o.security.failedLogins24} {plural(o.security.failedLogins24, "login", "logins")} com falha nas últimas 24 h. Veja a aba Auditoria.</Alert>
-        </div>
-      ) : null}
-      <section aria-label="Escritórios" className="mb-6">
-        <h2 className="mb-2 text-sm font-medium">Escritórios</h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <Kpi label="Total" value={o.organizations.total} />
-          <Kpi label="Ativos" value={o.organizations.active} />
-          <Kpi label="Suspensos" value={o.organizations.suspended} />
-          <Kpi label="Novos (30 dias)" value={o.organizations.new30} />
-          <Kpi label="Com atividade (7 dias)" value={o.organizations.activeLast7} />
-        </div>
-      </section>
-      <section aria-label="Usuários e segurança" className="mb-6">
-        <h2 className="mb-2 text-sm font-medium">Usuários e segurança</h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <Kpi label="Usuários ativos" value={o.users.active} hint={`${o.users.disabled} ${plural(o.users.disabled, "desativado", "desativados")}`} />
-          <Kpi label="Com 2FA" value={`${o.users.mfaPct}%`} hint={`${o.users.withMfa} de ${o.users.active}`} />
-          <Kpi label="Bloqueados agora" value={o.users.locked} />
-          <Kpi label="Logins (7 dias)" value={o.security.logins7} />
-          <Kpi label="Logins com falha (24 h)" value={o.security.failedLogins24} />
-        </div>
-      </section>
-      <section aria-label="Volume" className="mb-6">
-        <h2 className="mb-2 text-sm font-medium">Volume de dados</h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Kpi label="Processos" value={o.volume.cases} />
-          <Kpi label="Intimações em aberto" value={o.volume.openNotices} />
-          <Kpi label="Prazos em aberto" value={o.volume.openDeadlines} />
-          <Kpi label="Documentos" value={o.volume.documents} />
-        </div>
-      </section>
-      <Card>
-        <CardHeader title="Uso do assistente de IA (30 dias)" description="Chamadas e tokens registrados; o custo depende do contrato com o provedor." />
-        <CardBody className="grid grid-cols-3 gap-3 text-sm">
-          <Kpi label="Chamadas" value={o.ai30.calls} />
-          <Kpi label="Tokens de entrada" value={o.ai30.inputTokens.toLocaleString("pt-BR")} />
-          <Kpi label="Tokens de saída" value={o.ai30.outputTokens.toLocaleString("pt-BR")} />
-        </CardBody>
-      </Card>
-    </div>
+    <Card>
+      <CardHeader title={title} description={description} />
+      <dl className="divide-y divide-border px-5">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex items-baseline justify-between gap-3 py-2.5">
+            <dt className="text-sm text-muted">{label}</dt>
+            <dd className="admin-serif text-xl tabular-nums">{value.toLocaleString("pt-BR")}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
   );
 }

@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/dates/format";
 import { ProposalDecision } from "@/modules/approvals/decision-controls";
+import { AdminSection, Kpi } from "@/modules/platform/admin-ui";
 import { requirePlatform } from "@/server/platform";
 import { listProposals } from "@/server/services/approvals.service";
 
@@ -24,32 +25,39 @@ export default async function ApprovalsPage() {
     <div>
       <PageHeader title="Aprovações de mudanças" description="Nada é alterado no produto antes de você aprovar. Aprovou, a mudança entra na fila para ser feita." />
 
-      <h2 className="mb-2 text-sm font-semibold">Esperando você ({pending.length})</h2>
-      {pending.length === 0 ? (
-        <Card className="p-8 text-center text-sm text-muted">Nada para aprovar agora.</Card>
-      ) : (
-        <ul className="space-y-3" aria-label="Propostas pendentes">
-          {pending.map((p) => (
-            <li key={p.id} data-testid="proposal-row">
-              <Card className="grid gap-4 p-4 md:grid-cols-[1fr_280px]">
-                <div className="min-w-0 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="accent">{p.area}</Badge>
-                    <span className="text-xs text-muted">{formatDateTime(p.createdAt)}</span>
-                  </div>
-                  <h3 className="text-base font-medium">{p.title}</h3>
-                  <p className="whitespace-pre-wrap break-words text-sm leading-6">{p.summary}</p>
-                </div>
-                <ProposalDecision id={p.id} />
-              </Card>
-            </li>
-          ))}
-        </ul>
-      )}
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Kpi label="Pendentes" value={pending.length} />
+        <Kpi label="Na fila" value={others.filter((p) => p.status === "APPROVED").length} hint="No histórico abaixo" />
+        <Kpi label="Feitas" value={others.filter((p) => p.status === "DONE").length} hint="No histórico abaixo" />
+        <Kpi label="Recusadas" value={others.filter((p) => p.status === "REJECTED").length} hint="No histórico abaixo" />
+      </div>
 
-      {others.length ? (
-        <>
-          <h2 className="mb-2 mt-8 text-sm font-semibold">Histórico</h2>
+      <AdminSection title={`Esperando você (${pending.length})`}>
+        {pending.length === 0 ? (
+          <Card className="p-8 text-center text-sm text-muted">Nada para aprovar agora.</Card>
+        ) : (
+          <ul className="space-y-3" aria-label="Propostas pendentes">
+            {pending.map((p) => (
+              <li key={p.id} data-testid="proposal-row">
+                <Card className="grid gap-4 p-4 md:grid-cols-[1fr_280px]">
+                  <div className="min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="accent">{p.area}</Badge>
+                      <span className="text-xs text-muted">{formatDateTime(p.createdAt)}</span>
+                    </div>
+                    <h3 className="text-base font-medium">{p.title}</h3>
+                    <p className="whitespace-pre-wrap break-words text-sm leading-6">{p.summary}</p>
+                  </div>
+                  <ProposalDecision id={p.id} />
+                </Card>
+              </li>
+            ))}
+          </ul>
+        )}
+      </AdminSection>
+
+      <AdminSection title="Histórico">
+        {others.length === 0 ? <Card className="p-8 text-center text-sm text-muted">Nenhuma proposta decidida ainda.</Card> : (
           <ul className="space-y-2" aria-label="Histórico de propostas">
             {others.map((p) => {
               const s = STATUS[p.status as keyof typeof STATUS];
@@ -68,8 +76,8 @@ export default async function ApprovalsPage() {
               );
             })}
           </ul>
-        </>
-      ) : null}
+        )}
+      </AdminSection>
     </div>
   );
 }

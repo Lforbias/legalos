@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Input, Select } from "@/components/ui/form";
 import type { ActionState } from "@/lib/validation/common";
 import { archiveOrganizationAction, grantCreditsAction, reactivateOrganizationAction, setCreditsEnabledAction, setSubscriptionAction, updatePlanAction, setUserDisabledAction, suspendOrganizationAction, unlockUserAction } from "./actions";
@@ -81,12 +82,17 @@ export function OrgArchiveControl({ orgId, name, suspended }: { orgId: string; n
 
 export function UserControls({ userId, disabled, locked, protectedUser }: { userId: string; disabled: boolean; locked: boolean; protectedUser: boolean }) {
   const { run, pending, error } = useRun();
+  const router = useRouter();
   if (protectedUser) return <span className="text-xs text-muted">Protegido</span>;
   return (
     <div className="space-y-1">
       {error ? <Alert tone="error">{error}</Alert> : null}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => setUserDisabledAction(userId, !disabled))}>{disabled ? "Reativar" : "Desativar"}</Button>
+        {disabled ? (
+          <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => setUserDisabledAction(userId, false))}>Reativar</Button>
+        ) : (
+          <ConfirmAction label="Desativar" confirmLabel="Desativar usuário" description="Todas as sessões deste usuário, em todos os escritórios, serão encerradas." trigger={{ variant: "secondary" }} action={() => setUserDisabledAction(userId, true)} onDone={() => router.refresh()} />
+        )}
         {locked ? <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => unlockUserAction(userId))}>Desbloquear</Button> : null}
       </div>
     </div>

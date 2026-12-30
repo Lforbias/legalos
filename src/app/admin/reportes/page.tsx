@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/form";
 import { formatDateTime } from "@/lib/dates/format";
 import { uuidSchema } from "@/lib/validation/common";
+import { Kpi } from "@/modules/platform/admin-ui";
 import { FeedbackStatusControl } from "@/modules/feedback/admin-controls";
 import { FEEDBACK_KIND_LABEL, FEEDBACK_KINDS, FEEDBACK_STATUS_LABEL, FEEDBACK_STATUSES, type FeedbackKind, type FeedbackStatus } from "@/modules/feedback/constants";
 import { requirePlatform } from "@/server/platform";
@@ -38,29 +39,29 @@ export default async function FeedbackReportsPage({ searchParams }: { searchPara
         title="Reportes de problemas e sugestões"
         description="Enviados pelos usuários dos escritórios pelo botão “Reportar problema”. A anotação interna e o status não aparecem para o escritório."
       />
-      <div className="mb-4 flex flex-wrap gap-2 text-xs">
+      <nav aria-label="Reportes por status" className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {FEEDBACK_STATUSES.map((s) => (
-          <Link key={s} href={`/admin/reportes?status=${s}`} className="rounded-full border border-border bg-surface px-3 py-1 hover:text-fg">
-            {FEEDBACK_STATUS_LABEL[s]}: <span className="font-semibold tabular-nums">{r.byStatus[s]}</span>
+          <Link key={s} href={`/admin/reportes?status=${s}`} aria-current={status === s ? "page" : undefined} className="rounded-lg hover:opacity-80 aria-[current=page]:ring-2 aria-[current=page]:ring-primary">
+            <Kpi label={FEEDBACK_STATUS_LABEL[s]} value={r.byStatus[s]} />
           </Link>
         ))}
-      </div>
+      </nav>
       <form method="get" className="mb-4 flex flex-wrap gap-2" role="search" aria-label="Filtrar reportes">
         <label htmlFor="q" className="sr-only">Buscar</label>
-        <Input id="q" name="q" defaultValue={sp.q ?? ""} placeholder="Texto ou página" className="w-56" />
+        <Input id="q" name="q" defaultValue={sp.q ?? ""} placeholder="Texto ou página" className="w-full sm:w-56" />
         <label htmlFor="status" className="sr-only">Status</label>
-        <Select id="status" name="status" defaultValue={status === "PENDING" ? "" : (status ?? "todos")} className="w-48">
+        <Select id="status" name="status" defaultValue={status === "PENDING" ? "" : (status ?? "todos")} className="w-full sm:w-48">
           <option value="">Abertos e em andamento</option>
           <option value="todos">Todos os status</option>
           {FEEDBACK_STATUSES.map((s) => <option key={s} value={s}>{FEEDBACK_STATUS_LABEL[s]}</option>)}
         </Select>
         <label htmlFor="tipo" className="sr-only">Tipo</label>
-        <Select id="tipo" name="tipo" defaultValue={kind ?? ""} className="w-48">
+        <Select id="tipo" name="tipo" defaultValue={kind ?? ""} className="w-full sm:w-48">
           <option value="">Todos os tipos</option>
           {FEEDBACK_KINDS.map((k) => <option key={k} value={k}>{FEEDBACK_KIND_LABEL[k]}</option>)}
         </Select>
         <label htmlFor="escritorio" className="sr-only">Escritório</label>
-        <Select id="escritorio" name="escritorio" defaultValue={organizationId ?? ""} className="w-60">
+        <Select id="escritorio" name="escritorio" defaultValue={organizationId ?? ""} className="w-full sm:w-60">
           <option value="">Todos os escritórios</option>
           {orgs.map((o) => <option key={o.id} value={o.id}>{o.name} ({o.count})</option>)}
         </Select>
@@ -77,7 +78,7 @@ export default async function FeedbackReportsPage({ searchParams }: { searchPara
             const meta = (i.metadata && typeof i.metadata === "object" && !Array.isArray(i.metadata) ? i.metadata : {}) as Record<string, unknown>;
             return (
               <li key={i.id} id={i.id} data-testid="feedback-row">
-                <Card className={`grid gap-4 p-4 md:grid-cols-[1fr_260px] ${sp.id === i.id ? "ring-2 ring-primary" : ""}`}>
+                <Card className={`grid gap-4 p-4 md:grid-cols-[minmax(0,1fr)_260px] ${sp.id === i.id ? "ring-2 ring-primary" : ""}`}>
                   <div className="min-w-0 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone={i.kind === "PROBLEM" ? "danger" : "accent"}>{FEEDBACK_KIND_LABEL[i.kind]}</Badge>

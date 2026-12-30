@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Input, Select } from "@/components/ui/form";
-import type { ActionState } from "@/lib/validation/common";
 import { createGiftCodeAction, revokeGiftCodeAction } from "./gift-code-admin-actions";
 
 type GiftCodeRow = { id: string; prefix: string; label: string; benefitType: string; planKey: string | null; accessDays: number; usageLimit: number; redemptions: number; active: boolean; startsAt: Date; expiresAt: Date | null };
@@ -24,6 +24,9 @@ export function GiftCodeAdmin({ initialCodes }: { initialCodes: GiftCodeRow[] })
   const [message, setMessage] = React.useState<string | null>(null);
   const [pending, startTransition] = React.useTransition();
   const [copyState, setCopyState] = React.useState("");
+  const [search, setSearch] = React.useState("");
+  const term = search.trim().toLowerCase();
+  const shownCodes = term ? initialCodes.filter((code) => `${code.label} ${code.prefix}`.toLowerCase().includes(term)) : initialCodes;
 
   function create() {
     setMessage(null);
@@ -37,15 +40,6 @@ export function GiftCodeAdmin({ initialCodes }: { initialCodes: GiftCodeRow[] })
       setCreatedCode(result.data?.code ?? null);
       setLabel("");
       router.refresh();
-    });
-  }
-
-  function revoke(id: string) {
-    setMessage(null);
-    startTransition(async () => {
-      const result: ActionState = await revokeGiftCodeAction(id);
-      if (!result.ok) setMessage(result.message ?? "Não foi possível revogar o código.");
-      else router.refresh();
     });
   }
 
@@ -73,12 +67,13 @@ export function GiftCodeAdmin({ initialCodes }: { initialCodes: GiftCodeRow[] })
 
       <Card>
         <CardHeader title="Códigos emitidos" description="Reservas expiram após 24 horas se a pessoa não concluir o cadastro. Revogar impede novos resgates e invalida reservas ainda não aplicadas." />
-        <CardBody className="overflow-x-auto">
-          {initialCodes.length === 0 ? <p className="text-sm text-muted">Nenhum código foi criado.</p> : (
-            <table className="w-full text-left text-xs">
-              <thead className="text-muted"><tr><th className="py-2">Código</th><th>Campanha</th><th>Benefício</th><th>Usos</th><th>Validade</th><th>Situação</th><th /></tr></thead>
-              <tbody>{initialCodes.map((code) => <tr key={code.id} className="border-t border-border"><td className="py-2 font-mono">{code.prefix}…</td><td>{code.label}</td><td>{code.benefitType === "PLAN_ACCESS" ? `${code.planKey} · ${code.accessDays} dias` : `${code.accessDays} dias de teste`}</td><td>{code.redemptions}/{code.usageLimit}</td><td>{code.expiresAt ? new Intl.DateTimeFormat("pt-BR").format(code.expiresAt) : "Sem vencimento"}</td><td>{code.active ? "Ativo" : "Revogado"}</td><td>{code.active ? <Button size="sm" variant="danger" loading={pending} onClick={() => revoke(code.id)}>Revogar</Button> : null}</td></tr>)}</tbody>
-            </table>
+        <CardBody className="space-y-3">
+          {initialCodes.length > 0 ? <Input type="search" aria-label="Buscar código por campanha ou início" placeholder="Buscar por campanha ou código" value={search} onChange={(event) => setSearch(event.target.value)} className="w-full sm:w-72" /> : null}
+          {initialCodes.length === 0 ? <p className="text-sm text-muted">Nenhum código foi criado.</p> : shownCodes.length === 0 ? <p className="text-sm text-muted">Nenhum código encontrado para essa busca.</p> : (
+            <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-xs">
+              <thead className="text-muted"><tr><th className="py-2">Código</th><th>Campanha</th><th>Benefício</th><th>Usos</th><th>Validade</th><th>Situação</th><th><span className="sr-only">Ações</span></th></tr></thead>
+              <tbody>{shownCodes.map((code) => <tr key={code.id} className="border-t border-border"><td className="py-2 font-mono">{code.prefix}…</td><td>{code.label}</td><td>{code.benefitType === "PLAN_ACCESS" ? `${code.planKey} · ${code.accessDays} dias` : `${code.accessDays} dias de teste`}</td><td>{code.redemptions}/{code.usageLimit}</td><td>{code.expiresAt ? new Intl.DateTimeFormat("pt-BR").format(code.expiresAt) : "Sem vencimento"}</td><td>{code.active ? "Ativo" : "Revogado"}</td><td>{code.active ? <ConfirmAction label="Revogar" confirmLabel="Revogar código" description={`O código ${code.prefix}… (${code.label}) deixa de aceitar resgates e as reservas ainda não aplicadas são invalidadas.`} action={() => revokeGiftCodeAction(code.id)} onDone={() => router.refresh()} /> : null}</td></tr>)}</tbody>
+            </table></div>
           )}
         </CardBody>
       </Card>

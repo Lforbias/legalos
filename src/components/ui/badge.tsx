@@ -16,5 +16,5 @@ const badge = cva("inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] f
 });
 
 export function Badge({ tone, className, ...props }: React.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badge>) {
-  return <span className={cn(badge({ tone }), className)} {...props} />;
+  return <span data-badge="" className={cn(badge({ tone }), className)} {...props} />;
 }

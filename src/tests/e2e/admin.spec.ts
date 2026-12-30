@@ -52,6 +52,12 @@ test("painel de admin: super-admin sem 2FA vai ativar o 2FA; com 2FA vê as tela
   await page.goto("/admin");
   await expect(page.getByRole("heading", { name: "Visão geral da plataforma" })).toBeVisible();
   await expect(page.getByText("Administração da plataforma")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Precisa de você" })).toBeVisible();
+  const menu = page.getByRole("navigation", { name: "Administração" });
+  await expect(menu.getByRole("link", { name: "Visão geral" })).toHaveAttribute("aria-current", "page");
+  await menu.getByRole("link", { name: "Usuários" }).click();
+  await expect(menu.getByRole("link", { name: "Usuários" })).toHaveAttribute("aria-current", "page");
+  await expect(menu.getByRole("link", { name: "Visão geral" })).not.toHaveAttribute("aria-current", "page");
 
   await page.goto(`/admin/escritorios?q=${encodeURIComponent(`Banca adm-alvo ${target.id}`)}`);
   await expect(page.getByText(`Banca adm-alvo ${target.id}`)).toBeVisible();

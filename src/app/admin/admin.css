@@ -1,0 +1,82 @@
+/* Visual do admin: creme, grafite e um único destaque oliva, com serifa nos títulos e números.
+   Só vale dentro de .admin-theme; o resto do produto não muda. */
+.admin-theme,
+:root[data-theme="light"] .admin-theme {
+  --bg: #F6F3EC;
+  --surface: #FBF9F4;
+  --surface-2: #EFEBE1;
+  --surface-3: #E7E2D5;
+  --border: #E1DCCE;
+  --border-strong: #CDC6B3;
+  --card-border: #E1DCCE;
+  --field-border: #D6D0BF;
+  --fg: #1F2121;
+  --muted: #62655E;
+  --primary: #1F2121;
+  --primary-hover: #35382F;
+  --primary-fg: #FBF9F4;
+  --primary-text: #596035;
+  --accent: #6B7342;
+  --accent-text: #596035;
+  --success: #535A30;
+  --success-bg: #E7E9D5;
+  --warning: #7D5A12;
+  --warning-bg: #F4E9CC;
+  --danger: #9A4A2D;
+  --danger-bg: #F3E0D6;
+  --info-bg: #E2E9EB;
+  --ring: #6B7342;
+  color-scheme: light;
+  color: var(--fg);
+  background: var(--bg);
+}
+:root[data-theme="dark"] .admin-theme {
+  --bg: #161716;
+  --surface: #1E201E;
+  --surface-2: #272926;
+  --surface-3: #30332E;
+  --border: #34372F;
+  --border-strong: #474B40;
+  --card-border: #34372F;
+  --field-border: #5A5F50;
+  --fg: #F1EEE5;
+  --muted: #A5A89C;
+  --primary: #EDE9DD;
+  --primary-hover: #FFFFFF;
+  --primary-fg: #1F2121;
+  --primary-text: #B9C285;
+  --accent: #9BA566;
+  --accent-text: #B9C285;
+  --success: #B9C285;
+  --success-bg: #2C3120;
+  --warning: #E0B65A;
+  --warning-bg: #35290F;
+  --danger: #E59A7C;
+  --danger-bg: #3B221A;
+  --info-bg: #1E2C31;
+  --ring: #9BA566;
+  color-scheme: dark;
+}
+
+.admin-theme main :is(h1, h2, h3),
+.admin-theme .admin-serif {
+  font-family: var(--font-admin-serif), Georgia, "Times New Roman", serif;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+.admin-theme main h1 { font-size: 32px; line-height: 1.15; }
+.admin-theme .title-accent { font-style: normal; color: inherit; }
+.admin-theme .admin-eyebrow {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.admin-theme main h2.admin-eyebrow { font-family: var(--font-sans); font-weight: 600; letter-spacing: 0.12em; }
+.admin-theme :is(.rounded-xl, .rounded-2xl) { border-radius: 8px; }
+.admin-theme .rounded-lg { border-radius: 6px; }
+.admin-theme main thead th { font-weight: 600; color: var(--muted); }
+.admin-theme [data-badge] { gap: 6px; border-radius: 999px; border-color: transparent; font-weight: 600; }
+.admin-theme [data-badge]::before { content: ""; width: 5px; height: 5px; border-radius: 999px; background: currentColor; }

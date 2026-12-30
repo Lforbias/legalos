@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -6,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/form";
 import { formatDateTime } from "@/lib/dates/format";
 import { UserControls } from "@/modules/platform/admin-controls";
+import { AdminSection, Kpi } from "@/modules/platform/admin-ui";
 import { requirePlatform } from "@/server/platform";
 import { listPlatformUsers } from "@/server/services/platform.service";
 
@@ -19,51 +21,52 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
   return (
     <div>
       <PageHeader title="Usuários" description="Desativar encerra todas as sessões do usuário em todos os escritórios. Super-administradores só são alterados pelo script de administração." />
-      <form method="get" className="mb-4 flex gap-2" role="search" aria-label="Buscar usuários">
+      <form method="get" className="mb-4 flex flex-wrap gap-2" role="search" aria-label="Buscar usuários">
         <label htmlFor="q" className="sr-only">Buscar</label>
-        <Input id="q" name="q" defaultValue={sp.q ?? ""} placeholder="Nome ou e-mail" className="w-72" />
+        <Input id="q" name="q" defaultValue={sp.q ?? ""} placeholder="Nome ou e-mail" className="w-full sm:w-72" />
         <button type="submit" className={buttonVariants({ variant: "secondary" })}>Buscar</button>
       </form>
-      {r.total > r.items.length ? <p className="mb-2 text-xs text-warning">Mostrando {r.items.length} de {r.total}.</p> : null}
-      <Card className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <caption className="sr-only">Usuários</caption>
-          <thead>
-            <tr className="border-b border-border text-left text-xs text-muted">
-              <th scope="col" className="px-4 py-2 font-medium">Usuário</th>
-              <th scope="col" className="px-3 py-2 font-medium">Escritórios</th>
-              <th scope="col" className="px-3 py-2 font-medium">Segurança</th>
-              <th scope="col" className="px-3 py-2 font-medium">Último login</th>
-              <th scope="col" className="px-3 py-2 font-medium">Ações</th>
-            </tr>
-          </thead>
-          <tbody>
-            {r.items.map((u) => (
-              <tr key={u.id} className="border-b border-border align-top last:border-0">
-                <td className="px-4 py-2.5">
-                  <p className="font-medium">{u.name}</p>
-                  <p className="text-xs text-muted">{u.email}</p>
-                </td>
-                <td className="px-3 py-2.5 text-xs">
-                  {u.organizations.length === 0 ? <span className="text-muted">—</span> : u.organizations.map((o) => (
-                    <p key={o.id}>{o.name} <span className="text-muted">({o.role})</span>{o.suspended ? <Badge tone="danger" className="ml-1">suspenso</Badge> : null}</p>
-                  ))}
-                </td>
-                <td className="px-3 py-2.5">
-                  <div className="flex flex-wrap gap-1">
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Kpi label="Usuários encontrados" value={r.total} />
+        <Kpi label="Sem 2FA" value={r.items.filter((u) => !u.mfa).length} hint="Na lista abaixo" />
+        <Kpi label="Desativados" value={r.items.filter((u) => u.disabledAt).length} hint="Na lista abaixo" />
+        <Kpi label="Bloqueados" value={r.items.filter((u) => u.locked).length} hint="Na lista abaixo" />
+      </div>
+      <AdminSection title="Lista de usuários">
+        {r.total > r.items.length ? <p className="mb-2 text-xs text-warning">Mostrando {r.items.length} de {r.total}.</p> : null}
+        {r.items.length === 0 ? (
+          <Card className="p-10 text-center text-sm text-muted">
+            <p>Nenhum usuário encontrado.</p>
+            {sp.q ? <Link href="/admin/usuarios" className="mt-2 inline-block underline">Limpar busca</Link> : null}
+          </Card>
+        ) : (
+          <Card>
+            <ul aria-label="Usuários" className="divide-y divide-border">
+              {r.items.map((u) => (
+                <li key={u.id} className="grid gap-2 px-4 py-3 text-sm md:grid-cols-[2fr_2fr_1.5fr_1fr_auto] md:gap-4">
+                  <div className="min-w-0">
+                    <p className="break-words font-medium">{u.name}</p>
+                    <p className="break-all text-xs text-muted">{u.email}</p>
+                  </div>
+                  <div className="min-w-0 break-words text-xs">
+                    {u.organizations.length === 0 ? <p className="text-muted">Sem escritório</p> : u.organizations.map((o) => (
+                      <p key={o.id}>{o.name} <span className="text-muted">({o.role})</span>{o.suspended ? <Badge tone="danger" className="ml-1">suspenso</Badge> : null}</p>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap content-start items-start gap-1">
                     {u.mfa ? <Badge tone="success">2FA</Badge> : <Badge tone="warning">Sem 2FA</Badge>}
                     {u.disabledAt ? <Badge tone="danger">Desativado</Badge> : null}
                     {u.locked ? <Badge tone="warning">Bloqueado</Badge> : null}
                     {u.isPlatformAdmin ? <Badge tone="info">Super-admin</Badge> : null}
                   </div>
-                </td>
-                <td className="px-3 py-2.5 text-muted">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Nunca"}</td>
-                <td className="px-3 py-2.5"><UserControls userId={u.id} disabled={Boolean(u.disabledAt)} locked={u.locked} protectedUser={u.isPlatformAdmin || u.id === pc.userId} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
+                  <p className="text-xs text-muted">Último login: {u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Nunca"}</p>
+                  <div className="md:justify-self-end"><UserControls userId={u.id} disabled={Boolean(u.disabledAt)} locked={u.locked} protectedUser={u.isPlatformAdmin || u.id === pc.userId} /></div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+      </AdminSection>
     </div>
   );
 }
