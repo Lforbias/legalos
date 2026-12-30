@@ -6,6 +6,7 @@
  */
 import { formatDateTime } from "@/lib/dates/format";
 import { db } from "@/lib/db/client";
+import { hasDiskRoom } from "@/lib/storage/disk-guard";
 import { getMailer, sendMailSafe } from "@/lib/mail/mailer";
 import { CLIENT_MONITOR_INTERVAL_MS } from "@/lib/djen/client";
 import { evolutionJudicialLoginEnabled } from "@/lib/evolution-judicial-login";
@@ -78,6 +79,8 @@ export async function detectProblems(now = new Date()): Promise<OpsProblem[]> {
     ["preso:drive", driveFailed, "Documentos que não foram para o Google Drive"],
   ];
   for (const [key, n, label] of items) if (n > 0) out.push({ key, label: `${label} (${n})` });
+
+  if (!(await hasDiskRoom())) out.push({ key: "disco:cheio", label: "Servidor com pouco espaço em disco: captura de anexos dos tribunais pausada" });
 
   // robô morto (só onde o login judicial está ligado)
   if (evolutionJudicialLoginEnabled()) {

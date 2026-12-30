@@ -65,6 +65,12 @@ export async function POST(req: NextRequest) {
       const key = digits(kase.number);
       byDigits.set(key, [...(byDigits.get(key) ?? []), kase]);
     }
+    // Número que o escritório excluiu não é recadastrado sozinho pelo conector.
+    const removedDigits = new Set(parsed.data.createMissing ? (await db.case.findMany({
+      where: { organizationId: ctx.organizationId, deletedAt: { not: null }, number: { in: numberVariants } },
+      select: { number: true },
+    })).map((row) => digits(row.number!)) : []);
+    const excluded: string[] = [];
     const matched: Array<{ processNumber: string; caseId: string }> = [];
     const ambiguous: string[] = [];
     const unmatched: string[] = [];
@@ -80,6 +86,7 @@ export async function POST(req: NextRequest) {
         else unavailable.push(processNumber);
       } else if (rows.length > 1) ambiguous.push(processNumber);
       else if (!parsed.data.createMissing) unmatched.push(processNumber);
+      else if (removedDigits.has(number)) excluded.push(processNumber);
       else {
         try {
           const createdCase = await createCase(ctx, {
@@ -112,7 +119,7 @@ export async function POST(req: NextRequest) {
         }
       }
     }
-    return NextResponse.json({ total: unique.length, matched, created, unmatched, ambiguous, unavailable, creationFailed });
+    return NextResponse.json({ total: unique.length, matched, created, unmatched, ambiguous, unavailable, excluded, creationFailed });
   } catch (err) {
     return errorResponse(err);
   }

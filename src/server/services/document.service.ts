@@ -12,7 +12,8 @@ import { assertCaseVisible, caseVisibility, logCaseEvent } from "./case.service"
 import { todayYmd } from "@/lib/dates/ymd";
 import { runWorkflows } from "./workflow.service";
 
-export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024; // abaixo do limite de 10 MB de buffer do proxy do Next
+/** Limite do envio MANUAL (abaixo do buffer do proxy do Next). Documento capturado de tribunal não tem limite. */
+export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 
 type Sniff = (b: Buffer) => boolean;
 const startsWith = (sig: number[]): Sniff => (b) => sig.every((v, i) => b[i] === v);

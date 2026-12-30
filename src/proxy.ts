@@ -111,5 +111,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api/importacoes/astrea$|_next/static|_next/image|favicon.ico|icon.svg|manifest.webmanifest|sw.js|offline.html|pwa/).*)"],
+  // Fora do matcher: envios que o buffer do proxy (proxyClientMaxBodySize) cortaria. Essas rotas autenticam sozinhas.
+  matcher: ["/((?!api/importacoes/astrea$|api/court-sync/[^/]+/documents$|_next/static|_next/image|favicon.ico|icon.svg|manifest.webmanifest|sw.js|offline.html|pwa/).*)"],
 };

@@ -92,3 +92,40 @@ describe("eproc no ciclo automático e na Central Judicial", () => {
     expect(JSON.stringify((await db.robotJob.findUniqueOrThrow({ where: { id: c.id } })).summary)).toMatch(/não encontrada no painel/);
   });
 });
+
+describe("retomada automática dos anexos pendentes do eproc", () => {
+  it("volta só nos processos com anexo por baixar, sem adiar o lote do dia", async () => {
+    const o = await makeOrgWithOwner("eproc-retoma");
+    process.env.EVOLUTION_PJE_LOGIN_ENABLED = "1";
+    process.env.EVOLUTION_PJE_LOGIN_ORGS = o.org.id;
+    const access = await db.portalAccess.create({ data: { organizationId: o.org.id, userId: o.owner.id, system: "eproc-portal", target: "tjsp-1g", label: "x", authMethod: "CERTIFICATE", secretEnc: "x", status: "CONNECTED", lastSyncAt: new Date() } });
+    const make = async (seq: string, documents: Record<string, unknown>) => {
+      const c = await db.case.create({ data: { organizationId: o.org.id, title: `Processo ${seq}`, number: cnj(seq), court: "TJSP", courtSystem: "eproc" } });
+      await db.$executeRaw`INSERT INTO eproc_case_sync_states (organization_id, case_id, target, state, updated_at)
+        VALUES (${o.org.id}::uuid, ${c.id}::uuid, 'tjsp-1g', ${JSON.stringify({ documents })}::jsonb, now())`;
+      return c.id;
+    };
+    const pending = await make("2000001", { a: { status: "pending", attempts: 0 } });
+    await make("2000002", { a: { status: "saved" }, b: { status: "pending", unlisted: true }, c: { status: "failed", attempts: 3 } });
+    const batches = async () => (await db.robotJob.findMany({ where: { accessId: access.id, kind: "SYNC_CASE" }, orderBy: { createdAt: "asc" } })).map((j) => j.summary as { caseIds: string[]; backfill?: boolean });
+    const finish = () => db.robotJob.updateMany({ where: { accessId: access.id }, data: { status: "DONE" } });
+    const later = (min: number) => new Date(Date.now() + min * 60_000);
+
+    await enqueueDuePjeSyncs(new Date(), { force: true });
+    expect((await batches()).map((b) => b.caseIds.length)).toEqual([2]);
+    await finish();
+    await enqueueDuePjeSyncs(later(30), { force: true });
+    expect(await batches()).toHaveLength(1);
+    await finish();
+    await enqueueDuePjeSyncs(later(150), { force: true });
+    expect((await batches())[1]).toMatchObject({ backfill: true, caseIds: [pending] });
+    await finish();
+    // o lote do dia continua valendo 24 h depois do anterior, mesmo com rodadas extras no meio
+    await enqueueDuePjeSyncs(later(25 * 60), { force: true });
+    const all = await batches();
+    expect(all).toHaveLength(3);
+    expect(all[2]!.backfill).toBeUndefined();
+    expect(all[2]!.caseIds).toHaveLength(2);
+    await db.robotJob.deleteMany({ where: { organizationId: o.org.id } });
+  });
+});

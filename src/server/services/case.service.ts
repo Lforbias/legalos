@@ -732,6 +732,15 @@ export const NON_TIMELINE_KINDS = ["FEE_ADDED", "FEE_REMOVED"];
 export const CASE_EVENTS_PAGE = 300;
 export const CASE_EVENTS_MAX = 3000;
 
+/** Erro técnico de gravação em português simples (sem caminho de pasta nem detalhe de banco na tela). */
+function plainSaveError(message: string): string {
+  const raw = message.replace(/^LegalOS:\s*/, "").trim();
+  if (/ENOSPC|no space left/i.test(raw)) return "O servidor está sem espaço em disco.";
+  if (/EACCES|EPERM|EROFS|ENOENT|permission denied/i.test(raw)) return "O servidor não conseguiu gravar o arquivo na pasta de armazenamento (permissão ou pasta indisponível). Avise o suporte.";
+  if (!raw || /prisma|invocation|\n|\/[\w.-]+\//i.test(raw)) return "Erro interno ao gravar o arquivo. Avise o suporte.";
+  return raw.slice(0, 500);
+}
+
 export async function listCaseEvents(ctx: TenantContext, caseId: string, source?: "IMPORTED" | "INTERNAL" | "AUTOMATIC", limit: number = CASE_EVENTS_PAGE) {
   assertCan(ctx, "cases:read");
   await assertCaseVisible(ctx, caseId);
@@ -742,7 +751,7 @@ export async function listCaseEvents(ctx: TenantContext, caseId: string, source?
   });
   const ids = [...new Set(events.map((e) => e.createdById).filter((v): v is string => Boolean(v)))];
   const includeDocuments = can(ctx, "documents:read");
-  const [users, attachedDocuments, courtSyncs] = await Promise.all([
+  const [users, attachedDocuments, courtSyncs, storedCourtDocuments, syncStates] = await Promise.all([
     ids.length ? db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : Promise.resolve([]),
     includeDocuments && events.length ? db.caseEventDocument.findMany({
       where: { organizationId: ctx.organizationId, caseId, caseEventId: { in: events.map((event) => event.id) }, document: { deletedAt: null } },
@@ -753,11 +762,19 @@ export async function listCaseEvents(ctx: TenantContext, caseId: string, source?
       orderBy: { retrievedAt: "desc" },
       select: { source: true, documentManifest: true },
     }) : Promise.resolve([]),
+    // Todos os anexos do tribunal já gravados neste processo: salvo em qualquer rodada ou grau vale como salvo.
+    includeDocuments ? db.document.findMany({
+      where: { organizationId: ctx.organizationId, caseId, externalKey: { startsWith: "court:" } },
+      select: { id: true, name: true, mimeType: true, sizeBytes: true, externalKey: true, deletedAt: true },
+    }) : Promise.resolve([]),
+    // O motivo de um anexo não ter sido gravado fica no ponto de sincronização do robô, não no manifesto.
+    includeDocuments ? db.$queryRaw<{ state: { documents?: Record<string, { status?: string; lastError?: string | null } | undefined> } | null }[]>`
+      SELECT state FROM eproc_case_sync_states WHERE organization_id = ${ctx.organizationId}::uuid AND case_id = ${caseId}::uuid` : Promise.resolve([]),
   ]);
   const names = new Map(users.map((u) => [u.id, u.name]));
   const documentsByEvent = new Map<string, Array<{
     id: string | null; externalId: string | null; label: string | null; name: string; mimeType: string | null;
-    sizeBytes: number | null; status: "captured" | "pending" | "failed" | "not_available"; error: string | null;
+    sizeBytes: number | null; status: "captured" | "pending" | "blocked" | "failed" | "save_failed" | "not_available" | "removed"; error: string | null;
   }>>();
   const pushDocument = (eventKey: string, document: NonNullable<ReturnType<typeof documentsByEvent.get>>[number]) => {
     documentsByEvent.set(eventKey, [...(documentsByEvent.get(eventKey) ?? []), document]);
@@ -772,7 +789,24 @@ export async function listCaseEvents(ctx: TenantContext, caseId: string, source?
 
   if (includeDocuments) {
     const eventByExternalKey = new Map(events.filter((event) => event.externalKey).map((event) => [event.externalKey!, event.id]));
-    const attachedByExternalKey = new Map(attachedDocuments.filter((linked) => linked.document.externalKey).map((linked) => [linked.document.externalKey!, linked.document]));
+    // Identidade do anexo sem o grau: "court:<tribunal>:<sistema>[-2g]:<processo>:<anexo>".
+    const identity = (source: string, externalId: string) => `${source.replace(/-2g$/, "")}|${externalId}`;
+    const marker = `:${caseId}:`;
+    const stored = new Map<string, (typeof storedCourtDocuments)[number]>();
+    for (const document of storedCourtDocuments) {
+      const key = document.externalKey!;
+      const at = key.indexOf(marker);
+      if (at < 0) continue;
+      const id = identity(key.slice("court:".length, at), key.slice(at + marker.length));
+      if (!stored.has(id) || !document.deletedAt) stored.set(id, document);
+    }
+    const saveErrors = new Map<string, string>();
+    for (const row of syncStates) {
+      for (const [externalId, document] of Object.entries(row.state?.documents ?? {})) {
+        if ((document?.status === "failed" || document?.status === "skipped") && document.lastError?.startsWith("LegalOS:")) saveErrors.set(externalId, document.lastError);
+      }
+    }
+    const linkedIds = new Set(attachedDocuments.map((linked) => linked.document.id));
     const knownManifestDocs = new Set<string>();
     for (const sync of courtSyncs) {
       if (!Array.isArray(sync.documentManifest)) continue;
@@ -784,22 +818,43 @@ export async function listCaseEvents(ctx: TenantContext, caseId: string, source?
         if (!externalId || !eventExternalId) continue;
         const eventId = eventByExternalKey.get(`court:${sync.source}:${eventExternalId}`);
         if (!eventId) continue;
-        const externalKey = `court:${sync.source}:${caseId}:${externalId}`;
-        if (knownManifestDocs.has(externalKey)) continue;
-        knownManifestDocs.add(externalKey);
-        const saved = attachedByExternalKey.get(externalKey);
-        if (saved) continue;
-        const status = entry.retrievalStatus === "downloaded" ? "pending"
-          : entry.retrievalStatus === "failed" ? "failed"
-            : entry.retrievalStatus === "not_available" ? "not_available" : "pending";
-        const errorValue = entry.error && typeof entry.error === "object" && !Array.isArray(entry.error)
-          ? (entry.error as Record<string, unknown>).message : null;
+        const id = identity(sync.source, externalId);
+        if (knownManifestDocs.has(id)) continue;
+        knownManifestDocs.add(id);
+        const label = typeof entry.label === "string" ? entry.label : null;
+        const saved = stored.get(id);
+        if (saved && !saved.deletedAt) {
+          if (!linkedIds.has(saved.id)) pushDocument(eventId, { id: saved.id, externalId, label, name: saved.name, mimeType: saved.mimeType, sizeBytes: saved.sizeBytes, status: "captured", error: null });
+          continue;
+        }
+        const errorValue = entry.error && typeof entry.error === "object" && !Array.isArray(entry.error) ? entry.error as Record<string, unknown> : null;
+        const message = typeof errorValue?.message === "string" ? errorValue.message : null;
+        const code = typeof errorValue?.code === "string" ? errorValue.code : null;
+        const saveError = saveErrors.get(externalId) ?? (message?.startsWith("LegalOS:") ? message : null);
+        let status: "pending" | "blocked" | "failed" | "save_failed" | "not_available" | "removed";
+        let error: string | null = message;
+        if (saved) {
+          status = "removed";
+          error = "Este arquivo foi excluído do LegalOS.";
+        } else if (saveError) {
+          status = "save_failed";
+          error = plainSaveError(saveError);
+        } else if (entry.retrievalStatus === "downloaded") {
+          status = "save_failed";
+          error = "O arquivo foi baixado do tribunal, mas não ficou gravado no LegalOS.";
+        } else if (entry.retrievalStatus === "failed" || (entry.retrievalStatus === "not_available" && code === "DOCUMENT_RETRIEVAL_FAILED")) {
+          status = "failed";
+        } else if (entry.retrievalStatus === "not_available") {
+          status = "not_available";
+        } else {
+          status = code?.startsWith("EXPEDIENTE_") ? "blocked" : "pending";
+        }
         pushDocument(eventId, {
-          id: null, externalId, label: typeof entry.label === "string" ? entry.label : null,
-          name: typeof entry.fileName === "string" ? entry.fileName : typeof entry.label === "string" ? entry.label : "Documento do tribunal",
+          id: null, externalId, label,
+          name: typeof entry.fileName === "string" ? entry.fileName : label ?? "Documento do tribunal",
           mimeType: typeof entry.mediaType === "string" ? entry.mediaType : null,
           sizeBytes: typeof entry.sizeBytes === "number" ? entry.sizeBytes : null,
-          status, error: typeof errorValue === "string" ? errorValue : null,
+          status, error,
         });
       }
     }

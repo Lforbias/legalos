@@ -33,6 +33,28 @@ function targetKeysFor(court: string, number: string) {
   return bySection ? [bySection] : EPROC_PORTAL_TARGETS.filter((t) => t.courtCode === court && t.degree === "1").map((t) => t.key);
 }
 
+/** O eproc respondeu que o número não existe naquele sistema (mensagem do adaptador, também nos registros antigos). */
+export const isEprocNotFound = (message: string | null | undefined) => /processo \S+ n[ãa]o foi encontrado neste sistema/i.test(message ?? "");
+
+/**
+ * "Não encontrado" que não é falha: no 2º grau, processo que não nasceu no tribunal e não teve recurso; no 1º grau,
+ * processo que nasce no tribunal (origem 0000 no CNJ) e não poderia estar lá.
+ */
+export function isExpectedAbsence(degree: string | undefined, number: string | null | undefined, message: string | null | undefined): boolean {
+  const startsAtCourt = onlyDigits(number ?? "").slice(16) === "0000";
+  return isEprocNotFound(message) && (degree === "2" ? !startsAtCourt : startsAtCourt);
+}
+
+/** Andamento que diz que os autos subiram: é o sinal (além do acervo e de busca anterior) para procurar no 2º grau. */
+const APPEAL_SIGNAL = "(remetid[oa]s?|remessa).{0,80}(tribunal de justi|2.{0,2} ?grau|segundo grau|segunda inst|grau de recurso|inst[âa]ncia superior)|em grau de recurso|distribu[ií]d[oa].{0,40}(2.{0,2} ?grau|segundo grau)";
+
+async function hasAppealSignal(organizationId: string, caseId: string): Promise<boolean> {
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT e.id FROM case_events e WHERE e.organization_id = ${organizationId}::uuid AND e.case_id = ${caseId}::uuid
+      AND (e.title ~* ${APPEAL_SIGNAL} OR coalesce(e.description, '') ~* ${APPEAL_SIGNAL}) LIMIT 1`;
+  return rows.length > 0;
+}
+
 /** Destinos em que este processo já apareceu (acervo importado ou busca anterior). */
 async function knownTargets(organizationId: string, caseId: string): Promise<Set<string>> {
   const rows = await db.$queryRaw<{ target: string }[]>`
@@ -43,8 +65,8 @@ async function knownTargets(organizationId: string, caseId: string): Promise<Set
 }
 
 /**
- * Graus a consultar: o 1º (salvo processo que nasce no tribunal, origem 0000 no CNJ) e o 2º quando o número ou o
- * histórico dizem que o processo está lá. Recursos ainda desconhecidos são descobertos pelo lote do 2º grau.
+ * Graus a consultar: o 1º (salvo processo que nasce no tribunal, origem 0000 no CNJ) e o 2º quando o número, o acervo,
+ * uma busca anterior ou um andamento de remessa dizem que o processo está lá.
  */
 async function degreesFor(organizationId: string, caseId: string, court: string, number: string) {
   const second = EPROC_PORTAL_TARGETS.filter((t) => t.courtCode === court && t.degree === "2").map((t) => t.key);
@@ -52,7 +74,7 @@ async function degreesFor(organizationId: string, caseId: string, court: string,
   if (!second.length) return [first];
   const startsAtCourt = onlyDigits(number).slice(16) === "0000";
   const known = await knownTargets(organizationId, caseId);
-  const useSecond = startsAtCourt || second.some((key) => known.has(key));
+  const useSecond = startsAtCourt || second.some((key) => known.has(key)) || (await hasAppealSignal(organizationId, caseId));
   return [...(startsAtCourt ? [] : [first]), ...(useSecond ? [second] : [])];
 }
 
@@ -147,7 +169,10 @@ async function presentGroup(organizationId: string, job: JobRow) {
     select: JOB_SELECT,
   });
   const parts = jobs.sort((a, b) => a.access.target.localeCompare(b.access.target)).map(present);
-  const status = ["RUNNING", "QUEUED", "FAILED", "WAITING_PERSON", "CANCELED"].find((st) => parts.some((p) => p.status === st)) ?? job.status;
+  // "não encontrado" num grau não derruba o conjunto quando o outro grau trouxe o processo
+  const found = parts.some((p) => p.status === "DONE" && !isEprocNotFound(p.message));
+  const counted = found ? parts.filter((p) => !(p.status === "FAILED" && isEprocNotFound(p.message))) : parts;
+  const status = ["RUNNING", "QUEUED", "FAILED", "WAITING_PERSON", "CANCELED"].find((st) => counted.some((p) => p.status === st)) ?? (found ? "DONE" : job.status);
   const done = parts.flatMap((p) => (p.progress ? [p.progress] : []));
   const sum = (k: "events" | "documents" | "transferredDocuments" | "failedDocuments" | "pendingDocuments") => done.reduce((total, p) => total + (p[k] ?? 0), 0);
   return {
@@ -195,16 +220,17 @@ export function cnjLikeForCourt(court: string): string | null {
 }
 
 /**
- * Casos do escritório a buscar no eproc deste tribunal: importados do acervo, marcados como eproc ou já sincronizados e
- * também todo processo monitorado cujo número CNJ é deste tribunal (ex.: os importados do Astrea) — no 1º grau os que
- * nascem no 1º grau; no 2º, os que nascem no próprio tribunal (origem 0000). No TJSP, o carimbo antigo "esaj" também
- * entra (o processo pode ter migrado para o eproc).
+ * Casos do escritório a buscar no eproc deste tribunal. Cada um só entra no grau em que pode existir:
+ *  - já visto neste destino (acervo importado ou busca anterior): sempre;
+ *  - 1º grau: processo cujo número CNJ é deste tribunal (ex.: os importados do Astrea) e que não nasce no tribunal;
+ *  - 2º grau: o que nasce no tribunal (origem 0000) ou tem andamento de remessa ao tribunal. O carimbo "eproc"/"esaj"
+ *    não diz o grau, então sozinho não leva um processo ao 2º.
  * Os nunca sincronizados vêm primeiro.
  */
 export async function eprocCaseIds(organizationId: string, court: string, targetKey: string, degree: "1" | "2" = "1") {
-  const base = cnjLikeForCourt(court);
-  const like = degree === "2" ? base?.replace(/____$/, "0000") ?? null : base;
-  const notLike = degree === "1" && EPROC_PORTAL_TARGETS.some((t) => t.courtCode === court && t.degree === "2") ? "%.0000" : null;
+  const like = cnjLikeForCourt(court);
+  const bornAtCourt = "%.0000";
+  const twoDegrees = EPROC_PORTAL_TARGETS.some((t) => t.courtCode === court && t.degree === "2");
   const stamps = court === "TJSP" ? ["eproc", "esaj"] : ["eproc"];
   // TRF2/TRF4: o número diz a seção; o que é de outra UF não entra no lote deste destino.
   const others = Object.entries(EPROC_SECTIONS[court] ?? {}).filter(([, key]) => key !== targetKey).map(([section]) => section);
@@ -213,10 +239,21 @@ export async function eprocCaseIds(organizationId: string, court: string, target
     SELECT c.id FROM cases c
     WHERE c.organization_id = ${organizationId}::uuid AND c.deleted_at IS NULL AND c.number IS NOT NULL AND c.court_monitoring
       AND (
-        (lower(coalesce(c.court_system, '')) = ANY(${stamps}::text[]) AND upper(coalesce(c.court, '')) LIKE ${`%${court}%`})
-        OR EXISTS (SELECT 1 FROM eproc_case_sync_states s WHERE s.case_id = c.id AND s.organization_id = c.organization_id AND s.target = ${targetKey})
+        EXISTS (SELECT 1 FROM eproc_case_sync_states s WHERE s.case_id = c.id AND s.organization_id = c.organization_id AND s.target = ${targetKey})
         OR EXISTS (SELECT 1 FROM case_events e WHERE e.case_id = c.id AND e.organization_id = c.organization_id AND e.external_key LIKE ${`eproc-portfolio:${targetKey}:%`})
-        OR (${like}::text IS NOT NULL AND c.number LIKE ${like ?? ""} AND c.status <> 'CLOSED' AND (${notLike}::text IS NULL OR c.number NOT LIKE ${notLike ?? ""}) AND (${otherSections}::text IS NULL OR c.number !~ ${otherSections ?? ""}))
+        OR (
+          (${like}::text IS NULL OR c.number LIKE ${like ?? ""})
+          AND (${otherSections}::text IS NULL OR c.number !~ ${otherSections ?? ""})
+          AND (
+            (lower(coalesce(c.court_system, '')) = ANY(${stamps}::text[]) AND upper(coalesce(c.court, '')) LIKE ${`%${court}%`})
+            OR (${like !== null} AND c.status <> 'CLOSED')
+          )
+          AND CASE WHEN NOT ${twoDegrees} THEN true
+            WHEN ${degree} = '1' THEN c.number NOT LIKE ${bornAtCourt}
+            ELSE c.number LIKE ${bornAtCourt} OR EXISTS (SELECT 1 FROM case_events r WHERE r.case_id = c.id AND r.organization_id = c.organization_id
+              AND (r.title ~* ${APPEAL_SIGNAL} OR coalesce(r.description, '') ~* ${APPEAL_SIGNAL}))
+          END
+        )
       )
     ORDER BY
       -- 1º os que com certeza estão neste eproc (acervo do advogado ou já sincronizados). Os demais (ex.: monitorados só
@@ -231,23 +268,38 @@ export async function eprocCaseIds(organizationId: string, court: string, target
 }
 
 /**
- * Processos que falharam no último lote deste acesso em que apareceram (ex.: ainda no e-SAJ, fora deste eproc).
- * O agendador os manda para o fim da fila, para não gastarem o lote seguinte antes dos que respondem.
+ * Processos deste destino com anexos ainda por baixar: pendentes (que continuam na lista do tribunal) ou com falha em
+ * menos de 3 tentativas. A busca automática volta neles sem esperar o lote do dia seguinte.
  */
-export async function recentEprocMisses(accessId: string, since: Date): Promise<Set<string>> {
+export async function eprocPendingCaseIds(organizationId: string, targetKey: string): Promise<Set<string>> {
+  const rows = await db.$queryRaw<{ case_id: string }[]>`
+    SELECT s.case_id FROM eproc_case_sync_states s
+    WHERE s.organization_id = ${organizationId}::uuid AND s.target = ${targetKey} AND EXISTS (
+      SELECT 1 FROM jsonb_each(coalesce(s.state->'documents', '{}'::jsonb)) d
+      WHERE d.value->>'unlisted' IS NULL AND (d.value->>'status' = 'pending'
+        OR (d.value->>'status' = 'failed' AND coalesce((d.value->>'attempts')::int, 0) < 3)))`;
+  return new Set(rows.map((r) => r.case_id));
+}
+
+/**
+ * Último resultado de cada processo já tentado nos lotes deste acesso (`false` = falhou, ex.: ainda no e-SAJ).
+ * O agendador põe os nunca tentados na frente e os que falharam no fim.
+ */
+export async function recentEprocResults(accessId: string, since: Date): Promise<Map<string, boolean>> {
   const jobs = await db.robotJob.findMany({
     where: { accessId, kind: "SYNC_CASE", createdAt: { gte: since }, summary: { path: ["batch"], equals: true } },
     select: { summary: true },
-    orderBy: { createdAt: "asc" },
-    take: 60,
+    orderBy: { createdAt: "desc" },
+    take: 200,
   });
   const latest = new Map<string, boolean>();
-  for (const j of jobs) {
+  // do mais antigo para o mais novo: vale o último resultado de cada processo
+  for (const j of jobs.reverse()) {
     const results = (j.summary as { batchResults?: Record<string, { ok?: boolean } | null> } | null)?.batchResults;
     if (!results || typeof results !== "object" || Array.isArray(results)) continue;
     for (const [caseId, r] of Object.entries(results)) latest.set(caseId, Boolean(r?.ok));
   }
-  return new Set([...latest].filter(([, ok]) => !ok).map(([id]) => id));
+  return latest;
 }
 
 /** "Sincronizar todos": UM login e todos os processos eproc do escritório na mesma sessão (1 rodada de anexos por processo). */

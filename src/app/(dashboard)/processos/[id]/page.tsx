@@ -412,6 +412,8 @@ export default async function CaseDetailPage({
 
       {tab === "andamentos" ? <Timeline caseId={c.id} ctx={ctx} tz={tz} limit={Number(sp.limite) || CASE_EVENTS_PAGE} canWrite={canWrite} orgName={organization.name} /> : null}
 
+      {tab === "documentos" && canDocs ? <MissingCourtDocuments caseId={c.id} ctx={ctx} /> : null}
+
       {tab === "documentos" ? (
         <DocumentsPanel
           owner={{ caseId: c.id }}
@@ -604,6 +606,23 @@ export default async function CaseDetailPage({
       ) : null}
 
     </div>
+  );
+}
+
+/** Sem isto a aba fica vazia sem explicação quando os anexos do tribunal não foram gravados. */
+async function MissingCourtDocuments({ caseId, ctx }: { caseId: string; ctx: Parameters<typeof listCaseEvents>[0] }) {
+  const events = await listCaseEvents(ctx, caseId, "IMPORTED", CASE_EVENTS_MAX);
+  const missing = events.flatMap((event) => event.documents).filter((d) => d.status !== "captured" && d.status !== "removed");
+  if (!missing.length) return null;
+  const failed = missing.filter((d) => d.status === "save_failed" || d.status === "failed").length;
+  const waiting = missing.filter((d) => d.status === "pending").length;
+  const unavailable = missing.length - failed - waiting;
+  const parts = [failed ? `${failed} com falha` : null, waiting ? `${waiting} aguardando o próximo lote` : null, unavailable ? `${unavailable} não baixado(s) do tribunal` : null].filter(Boolean).join(", ");
+  return (
+    <p className="mb-4 rounded-md border border-warning/40 bg-warning-bg px-3 py-2 text-sm" data-testid="court-documents-missing">
+      {missing.length === 1 ? "1 documento do tribunal ainda não está" : `${missing.length} documentos do tribunal ainda não estão`} nesta aba: {parts}.{" "}
+      <Link className="font-medium text-primary-text hover:underline" href={`/processos/${caseId}?aba=andamentos`}>Ver o motivo de cada um</Link>
+    </p>
   );
 }
 

@@ -4,12 +4,20 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
-const maxDocumentBytes = Number(process.env.BOX_LAB_MAX_DOCUMENT_BYTES ?? 100 * 1024 * 1024);
+// Não há limite de negócio para o tamanho do anexo. Este teto é só técnico: o arquivo passa inteiro pela memória e o robô
+// tem 2000 MB (mem_limit); acima disso o processo seria derrubado e a fila inteira pararia.
+const maxDocumentBytes = Number(process.env.BOX_LAB_MAX_DOCUMENT_BYTES) || 512 * 1024 * 1024;
+const tooLargeError = () => Object.assign(new Error(`O documento excede o limite técnico de memória de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
 // Um processo que está no eproc abre em segundos; 60 s ainda cobre o tribunal lento sem prender o lote por um que não está.
 const processLookupTimeoutMs = Math.max(15_000, Number(process.env.EPROC_LOOKUP_TIMEOUT_MS ?? 60_000) || 60_000);
 const sessionOpenTimeoutMs = 30_000;
-const documentRequestTimeoutMs = 10_000;
-const documentCaptureTimeoutMs = 15_000;
+// Transferência do arquivo (arquivo grande ou tribunal lento) e espera pela tela são prazos diferentes: um anexo que o
+// eproc não entrega não pode prender a fila pelo prazo de um download grande.
+const documentRequestTimeoutMs = Number(process.env.BOX_LAB_DOCUMENT_TIMEOUT_MS) || 180_000;
+const documentCaptureTimeoutMs = 30_000;
+// Depois disto a consulta não começa outro anexo; os que faltam vão para a próxima rodada.
+const captureBudgetMs = 5 * 60_000;
+const captureBudgetBytes = 200 * 1024 * 1024;
 const documentCaptureBatchSize = Math.max(1, Math.min(20, Number(process.env.BOX_LAB_DOCUMENTS_PER_SYNC ?? 5) || 5));
 
 const searchPatterns = {
@@ -29,6 +37,48 @@ function displayCnj(value) {
 
 function hasPdfSignature(bytes) {
   return bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'));
+}
+
+const MIME_BY_EXTENSION = {
+  pdf: 'application/pdf', html: 'text/html', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', tif: 'image/tiff', webp: 'image/webp',
+  heic: 'image/heic', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', mp4: 'video/mp4', mov: 'video/quicktime',
+  avi: 'video/x-msvideo', webm: 'video/webm', zip: 'application/zip', rtf: 'application/rtf', doc: 'application/msword', xls: 'application/vnd.ms-excel',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  odt: 'application/vnd.oasis.opendocument.text', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ppt: 'application/vnd.ms-powerpoint', msg: 'application/vnd.ms-outlook',
+};
+
+const looksLikeHtml = (bytes) => /^[\uFEFF\s]*</.test(bytes.subarray(0, 512).toString('utf8'));
+
+/** Formato pelo conteúdo do arquivo (o rótulo do eproc nem sempre diz). Devolve a extensão, ou null se não reconhecer. */
+function sniffExtension(bytes, expectedType) {
+  if (looksLikeHtml(bytes)) return null;
+  if (hasPdfSignature(bytes)) return 'pdf';
+  const hex = bytes.subarray(0, 4).toString('hex');
+  const ascii = bytes.subarray(0, 16).toString('latin1');
+  if (hex === '89504e47') return 'png';
+  if (hex.startsWith('ffd8ff')) return 'jpg';
+  if (ascii.startsWith('GIF8')) return 'gif';
+  if (hex === '49492a00' || hex === '4d4d002a') return 'tif';
+  if (ascii.startsWith('RIFF')) return { WEBP: 'webp', WAVE: 'wav', 'AVI ': 'avi' }[ascii.slice(8, 12)] ?? null;
+  if (ascii.startsWith('OggS')) return 'ogg';
+  if (ascii.startsWith('ID3') || /^ff(fb|f3|f2)/.test(hex)) return 'mp3';
+  if (ascii.slice(4, 8) === 'ftyp') {
+    const brand = ascii.slice(8, 12);
+    return brand.startsWith('qt') ? 'mov' : brand.startsWith('M4A') ? 'm4a' : /^(hei|mif)/.test(brand) ? 'heic' : 'mp4';
+  }
+  if (hex === '1a45dfa3') return 'webm';
+  if (hex === '504b0304') return ['docx', 'xlsx', 'pptx', 'odt'].includes(expectedType) ? expectedType : 'zip';
+  if (hex === 'd0cf11e0') return ['xls', 'ppt', 'msg'].includes(expectedType) ? expectedType : 'doc';
+  if (ascii.startsWith('{\\rtf')) return 'rtf';
+  return null;
+}
+
+/** O eproc costuma devolver uma moldura com o arquivo dentro de um quadro. */
+function wrappedDocumentUrl(bytes, baseUrl) {
+  const match = bytes.subarray(0, 200_000).toString('utf8')
+    .match(/<(?:iframe|frame|embed|object)\b[^>]*?\s(?:src|data)\s*=\s*["']([^"']*acao=acessar_documento_implementacao[^"']*)["']/i);
+  return match ? new URL(match[1].replaceAll('&amp;', '&'), baseUrl) : null;
 }
 
 function summarizeNonPdfResponse(bytes) {
@@ -81,7 +131,7 @@ function valueAfterLabel(text, label) {
 }
 
 export class EprocBrowserSession {
-  constructor({ tribunal, hostname, syncStates = new Map(), persist = async () => {}, saveDocument = async () => {} } = {}) {
+  constructor({ tribunal, hostname, syncStates = new Map(), persist = async () => {}, saveDocument = async () => {}, isStored = null } = {}) {
     if (!['TJSP', 'TJMG', 'TRF2'].includes(tribunal) || !hostname) throw new TypeError('Informe tribunal e hostname oficial do eproc.');
     this.tribunal = tribunal;
     this.hostname = hostname;
@@ -97,6 +147,7 @@ export class EprocBrowserSession {
     this.syncStates = syncStates;
     this.persist = persist;
     this.saveDocument = saveDocument;
+    this.isStored = isStored;
     this.diagnostics = { pageCount: 0, eprocPageCount: 0, searchBoxFound: false };
   }
 
@@ -261,7 +312,10 @@ export class EprocBrowserSession {
           const pageInfo = await activeFrame.locator('.dataTables_info,[class*="pagination" i],[role="navigation"]').allInnerTexts().catch(() => []);
           const infoText = pageInfo.join(' ');
           const totalMatch = infoText.match(/(?:de|of)\s+(\d+)\s+(?:registros|resultados|entries|processos)/i);
-          const reportedTotal = totalMatch ? Number(totalMatch[1]) : null;
+          // O eproc também escreve o total no título da tabela: "Lista de Processos (37 registros)".
+          const captions = await activeFrame.locator('caption,.infraCaption').allInnerTexts().catch(() => []);
+          const captionTotals = [...captions.join(' ').matchAll(/\(\s*([\d.]+)\s+registros?/gi)].map((match) => Number(match[1].replaceAll('.', '')));
+          const reportedTotal = captionTotals.length ? Math.max(...captionTotals) : totalMatch ? Number(totalMatch[1]) : null;
           if (reportedTotal !== null && found.size >= reportedTotal) paginationStopped = true;
           else paginationIssue = 'Não reconheci o controle de próxima página nem uma indicação confiável do total de processos.';
           break;
@@ -275,14 +329,14 @@ export class EprocBrowserSession {
           break;
         }
         let pageChanged = false;
-        for (let attempt = 0; attempt < 20; attempt += 1) {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
           await page.waitForTimeout(250);
           const currentFrameTexts = await Promise.all(page.frames().map((frame) => frame.locator('body').innerText({ timeout: 1_000 }).catch(() => '')));
           const currentNumbers = currentFrameTexts.flatMap((content) => content.match(/\b\d{7}[-.\s]\d{2}[.\-\s]\d{4}[.\-\s]\d[.\-\s]\d{2}[.\-\s]\d{4}\b/g) ?? []).map(digits).filter((number) => number.length === 20);
           const currentSignature = [...new Set(currentNumbers)].sort().join(',');
           if (currentSignature && currentSignature !== signature) { pageChanged = true; break; }
         }
-        if (!pageChanged) { paginationIssue = 'O eproc recebeu o avanço, mas manteve os mesmos 50 processos após 5 segundos.'; break; }
+        if (!pageChanged) { paginationIssue = 'O eproc recebeu o avanço, mas manteve os mesmos processos após 15 segundos.'; break; }
       }
       if (pagesRead === 0) {
         return { status: 'unsupported_page', message: 'O eproc abriu a rota da Relação de Processos, mas não exibiu números CNJ. Confirme que a conta tem acesso à relação e tente novamente.' };
@@ -356,6 +410,9 @@ export class EprocBrowserSession {
       }
 
       stage = 'ler os eventos e anexos do processo';
+      // A capa aparece antes do fim da página: sem esperar, processo grande era lido sem a tabela (ou pela metade).
+      await this.page.waitForLoadState('domcontentloaded', { timeout: 30_000 }).catch(() => {});
+      await this.page.waitForSelector('#tblEventos tr td', { state: 'attached', timeout: 15_000 }).catch(() => {});
       const extracted = await this.page.evaluate((allowedHostname) => {
         const cover = document.querySelector('#fldCapa')?.innerText ?? '';
         const rows = [...(document.querySelectorAll('#tblEventos tr'))].map((row) => {
@@ -373,10 +430,11 @@ export class EprocBrowserSession {
               if (!remoteDocumentId) return [];
               const labelText = [anchor.innerText, anchor.getAttribute('aria-label'), anchor.title]
                 .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-              const typeMatch = labelText.match(/\b(?:do tipo|tipo)\s+(pdf|html)\b/i);
+              const typeMatch = labelText.match(/\b(?:do tipo|tipo)\s+([a-z0-9]{2,5})\b/i);
               const nameMatch = labelText.match(/documento\s+(.+?)\s+do tipo/i);
-              const extensionMatch = remoteDocumentId.match(/\.(pdf|html?)$/i);
-              const type = (typeMatch?.[1] ?? extensionMatch?.[1] ?? 'pdf').toLowerCase().replace(/^htm$/, 'html');
+              const extensionMatch = remoteDocumentId.match(/\.([a-z0-9]{2,5})$/i);
+              const type = (typeMatch?.[1] ?? anchor.getAttribute('data-mimetype')?.match(/^[a-z0-9]{2,5}$/i)?.[0] ?? extensionMatch?.[1] ?? 'pdf')
+                .toLowerCase().replace(/^htm$/, 'html').replace(/^jpeg$/, 'jpg').replace(/^tiff$/, 'tif');
               return [{
                 remoteDocumentId,
                 remoteEventId,
@@ -395,7 +453,7 @@ export class EprocBrowserSession {
             documents,
           };
         }).filter(Boolean);
-        return { cover, rows };
+        return { cover, rows, rowCount: document.querySelector('#tblEventos') ? document.querySelectorAll('#tblEventos tr').length : null };
       }, this.hostname);
 
       stage = 'validar o número retornado pelo eproc';
@@ -409,7 +467,7 @@ export class EprocBrowserSession {
 
       const allEvents = extracted.rows;
       if (!allEvents.length) {
-        return { status: 'failed', reason: 'EPROC_EVENTS_NOT_FOUND', message: 'O processo abriu, mas a lista de eventos não foi reconhecida.' };
+        return { status: 'failed', reason: 'EPROC_EVENTS_NOT_FOUND', message: `O processo abriu, mas a lista de eventos não foi reconhecida (${extracted.rowCount === null ? 'a tabela de eventos não apareceu na página' : `${extracted.rowCount} linha(s) sem número e data de evento`}).` };
       }
       const eventNumbers = [...new Set(allEvents.map((event) => Number(event.number)))].sort((a, b) => a - b);
       const highestEventNumber = eventNumbers.at(-1) ?? 0;
@@ -493,7 +551,7 @@ export class EprocBrowserSession {
           eventRecord.documents.push(documentKey);
           const existingDocument = syncState.documents[documentKey];
           if (!existingDocument) {
-            const extension = remoteDocument.type === 'pdf' ? 'pdf' : 'html';
+            const extension = remoteDocument.type;
             syncState.documents[documentKey] = {
               documentKey,
               processNumber: displayCnj(processNumber),
@@ -511,8 +569,9 @@ export class EprocBrowserSession {
           } else if (existingDocument.expectedType !== remoteDocument.type) {
             const previousType = existingDocument.expectedType;
             existingDocument.expectedType = remoteDocument.type;
-            const extension = remoteDocument.type === 'pdf' ? 'pdf' : 'html';
-            existingDocument.fileName = existingDocument.fileName.replace(/\.(?:pdf|html?)$/i, `.${extension}`);
+            if (existingDocument.status !== 'saved' || previousType === 'html') {
+              existingDocument.fileName = existingDocument.fileName.replace(/\.[a-z0-9]{1,5}$/i, `.${remoteDocument.type}`);
+            }
             if (previousType === 'html' && remoteDocument.type === 'pdf'
               && ['saved', 'failed'].includes(existingDocument.status)) {
               existingDocument.status = 'pending';
@@ -554,12 +613,37 @@ export class EprocBrowserSession {
         }
       }
 
+      for (const document of Object.values(syncState.documents)) {
+        // Recusados pelo limite de tamanho antigo voltam uma vez; "salvo" que o LegalOS não tem é baixado de novo.
+        const oversized = document.status === 'skipped' && !document.requeuedAfterLimit && /limite/i.test(document.lastError ?? '');
+        const lost = document.status === 'saved' && this.isStored && currentDocumentLinks.has(document.documentKey)
+          && !await this.isStored(document.documentKey);
+        if (!oversized && !lost) continue;
+        if (oversized) document.requeuedAfterLimit = true;
+        Object.assign(document, { status: 'pending', attempts: 0, lastAttemptAt: null, lastError: null });
+      }
+
       const allPendingEntries = Object.values(syncState.documents)
         .filter((document) => document.status === 'pending' || document.status === 'failed')
         .sort((a, b) => Number(a.attempts ?? 0) - Number(b.attempts ?? 0)
           || Date.parse(a.lastAttemptAt ?? a.discoveredAt ?? 0) - Date.parse(b.lastAttemptAt ?? b.discoveredAt ?? 0)
           || Number(b.eventNumber) - Number(a.eventNumber));
-      const pendingEntries = allPendingEntries.slice(0, documentCaptureBatchSize);
+      // Anexo que sumiu da lista não ocupa vaga do lote: senão a fila não anda.
+      const listed = allPendingEntries.filter((document) => currentDocumentLinks.has(document.documentKey));
+      const pendingEntries = listed.slice(0, documentCaptureBatchSize);
+      for (const document of listed) delete document.unlisted;
+      for (const document of allPendingEntries.filter((item) => !currentDocumentLinks.has(item.documentKey))) {
+        document.unlisted = true; // a retomada automática de anexos não volta ao processo só por causa dele
+        incremental.pendingDocuments.push({
+          documentKey: document.documentKey,
+          eventNumber: document.eventNumber,
+          fileName: document.fileName,
+          status: document.status,
+          message: 'O anexo não apareceu na lista atual do eproc; será verificado de novo na próxima consulta.',
+        });
+      }
+      const captureStartedAt = Date.now();
+      let capturedBytes = 0;
       let completedDocumentAttempts = 0;
       const reportDocumentProgress = async (document) => {
         completedDocumentAttempts += 1;
@@ -567,37 +651,25 @@ export class EprocBrowserSession {
         try { await onProgress?.(message); } catch { /* Progress reporting must not interrupt document capture. */ }
       };
       for (const document of pendingEntries) {
+        if (Date.now() - captureStartedAt > captureBudgetMs || capturedBytes > captureBudgetBytes) break;
         document.attempts += 1;
         document.lastAttemptAt = new Date().toISOString();
         const remoteDocument = currentDocumentLinks.get(document.documentKey);
-        if (!remoteDocument) {
-          incremental.pendingDocuments.push({
-            documentKey: document.documentKey,
-            eventNumber: document.eventNumber,
-            fileName: document.fileName,
-            status: document.status,
-            message: 'O anexo não apareceu na lista atual do eproc; será verificado de novo na próxima consulta.',
-          });
-          await reportDocumentProgress(document);
-          continue;
-        }
 
         try {
           const fetched = await this.fetchEventDocument(remoteDocument.href, remoteDocument.type);
-        if (fetched.bytes.length > maxDocumentBytes) throw Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
-          const bytes = fetched.bytes;
+          const { bytes, contentType } = fetched;
+          if (bytes.length > maxDocumentBytes) throw tooLargeError();
           if (!bytes.length) throw new Error('O eproc retornou um documento vazio.');
-          const contentType = fetched.contentType;
-          if (remoteDocument.type === 'pdf' && !hasPdfSignature(bytes)) {
-            throw new Error('A resposta do eproc não parece ser um PDF válido.');
-          }
+          capturedBytes += bytes.length;
+          if (fetched.extension) document.fileName = document.fileName.replace(/\.[a-z0-9]{1,5}$/i, `.${fetched.extension}`);
 
           await this.saveDocument(document.documentKey, bytes);
           document.status = 'saved';
           document.savedAt = new Date().toISOString();
           document.sizeBytes = bytes.length;
           document.sha256 = createHash('sha256').update(bytes).digest('hex');
-          document.contentType = contentType || (remoteDocument.type === 'pdf' ? 'application/pdf' : 'text/html');
+          document.contentType = contentType || MIME_BY_EXTENSION[remoteDocument.type] || 'application/octet-stream';
           document.downloadPath = `/api/v1/box/documents/${document.documentKey}`;
           document.lastError = null;
           incremental.documentsSaved.push({
@@ -647,10 +719,10 @@ export class EprocBrowserSession {
           await reportDocumentProgress(document);
         }
       }
-      if (allPendingEntries.length > pendingEntries.length) {
+      if (listed.length > completedDocumentAttempts) {
         incremental.pendingDocuments.push({
           status: 'pending',
-          message: `${allPendingEntries.length - pendingEntries.length} anexo(s) aguardam os próximos lotes de captura.`,
+          message: `${listed.length - completedDocumentAttempts} anexo(s) aguardam os próximos lotes de captura.`,
         });
       }
 
@@ -665,6 +737,7 @@ export class EprocBrowserSession {
             label: doc.label,
             fileName: doc.fileName,
             status: doc.status,
+            contentType: doc.contentType ?? null,
             sizeBytes: doc.sizeBytes ?? null,
             sha256: doc.sha256 ?? null,
             downloadPath: doc.downloadPath ?? null,
@@ -688,6 +761,7 @@ export class EprocBrowserSession {
             type: remoteDocument.type,
             fileName: document?.fileName ?? null,
             status: document?.status ?? 'pending',
+            contentType: document?.contentType ?? null,
             sizeBytes: document?.sizeBytes ?? null,
             sha256: document?.sha256 ?? null,
             downloadPath: document?.downloadPath ?? null,
@@ -710,7 +784,7 @@ export class EprocBrowserSession {
         ? 'A varredura dos eventos históricos terminou.'
         : `A retrocarga continua pelos eventos anteriores a ${syncState.historicalEventCursor + 1}.`;
       const documentBatchSummary = allPendingEntries.length
-        ? `Lote de anexos tentado: ${pendingEntries.length}/${allPendingEntries.length}.`
+        ? `Lote de anexos tentado: ${completedDocumentAttempts}/${allPendingEntries.length}.`
         : '';
       if (mode === 'baseline') {
         incremental.message = `Histórico completo: ${allEvents.length} evento(s); ${incremental.documentsSaved.length} documento(s) salvo(s) nesta consulta; ${pendingTotal} anexo(s) pendente(s). ${documentBatchSummary} ${backfillProgress}`;
@@ -760,61 +834,82 @@ export class EprocBrowserSession {
   }
 
   async fetchEventDocument(href, expectedType) {
-    const deadline = Date.now() + documentCaptureTimeoutMs;
-    const remainingMs = () => Math.max(0, deadline - Date.now());
-    const directTimeoutMs = Math.min(documentRequestTimeoutMs, remainingMs());
-    if (directTimeoutMs <= 0) throw new Error('Tempo limite de 15 segundos para capturar o documento atingido.');
     const target = new URL(href);
     if (target.hostname !== this.hostname || target.searchParams.get('acao') !== 'acessar_documento') {
       throw new Error('O link do documento não pertence ao endpoint esperado do eproc.');
     }
 
     const referer = this.page?.url()?.startsWith(this.eprocHome) ? this.page.url() : this.eprocHome;
-    const directResponse = await this.context.request.get(target.href, {
-      timeout: directTimeoutMs,
-      headers: { Referer: referer },
-    });
-    if (!directResponse.ok()) throw new Error(`O eproc respondeu HTTP ${directResponse.status()} ao abrir o documento.`);
-    const directHeaders = directResponse.headers();
-    const directLength = Number(directHeaders['content-length'] ?? 0);
-    if (directLength > maxDocumentBytes) throw Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
-    const directBytes = await directResponse.body();
-    if (directBytes.length > maxDocumentBytes) throw Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
-    const directContentType = (directHeaders['content-type'] ?? 'application/octet-stream').split(';')[0].trim().toLowerCase();
-    if (expectedType !== 'pdf') {
-      if (new URL(directResponse.url()).hostname !== this.hostname || isCourtSystemPage(directBytes)) {
-        throw new Error(`O eproc devolveu uma tela de login ou de erro no lugar do documento (${summarizeNonPdfResponse(directBytes)}).`);
-      }
-      return { bytes: directBytes, contentType: directContentType };
-    }
-    if (hasPdfSignature(directBytes)) return { bytes: directBytes, contentType: 'application/pdf' };
+    const request = async (url, from) => {
+      const response = await this.context.request.get(url, { timeout: documentRequestTimeoutMs, headers: { Referer: from } });
+      if (!response.ok()) throw new Error(`O eproc respondeu HTTP ${response.status()} ao abrir o documento.`);
+      const headers = response.headers();
+      if (Number(headers['content-length'] ?? 0) > maxDocumentBytes) throw tooLargeError();
+      const bytes = await response.body();
+      if (bytes.length > maxDocumentBytes) throw tooLargeError();
+      const contentType = (headers['content-type'] ?? 'application/octet-stream').split(';')[0].trim().toLowerCase();
+      return { bytes, contentType, url: response.url(), onHost: new URL(response.url()).hostname === this.hostname };
+    };
+    const asFile = ({ bytes, contentType, onHost }) => {
+      if (!onHost) return null;
+      const extension = sniffExtension(bytes, expectedType);
+      if (extension) return { bytes, contentType: MIME_BY_EXTENSION[extension], extension };
+      // Formato sem assinatura conhecida: vale quando o eproc anunciou o anexo como outra coisa e não veio uma página.
+      return !['pdf', 'html'].includes(expectedType) && !looksLikeHtml(bytes) && !contentType.includes('html')
+        ? { bytes, contentType }
+        : null;
+    };
 
-    return this.fetchPdfByProcessLink(target, referer, directContentType, directBytes, deadline);
+    const direct = await request(target.href, referer);
+    let current = direct;
+    for (let depth = 0; depth < 3; depth += 1) {
+      const file = asFile(current);
+      if (file) return file;
+      const next = current.onHost ? wrappedDocumentUrl(current.bytes, current.url) : null;
+      if (!next || next.hostname !== this.hostname) break;
+      try {
+        current = await request(next.href, current.url);
+      } catch (error) {
+        if (error.permanent) throw error;
+        current = direct;
+        break;
+      }
+    }
+
+    if (expectedType === 'pdf') return this.fetchPdfByProcessLink(target, referer, direct.contentType, direct.bytes);
+    if (expectedType !== 'html' || !current.onHost || !looksLikeHtml(current.bytes) || isCourtSystemPage(current.bytes)) {
+      throw new Error(`O eproc devolveu uma tela de login ou de erro no lugar do documento (${summarizeNonPdfResponse(current.bytes)}).`);
+    }
+    return { bytes: current.bytes, contentType: current.contentType, extension: 'html' };
   }
 
-  async fetchPdfByProcessLink(target, referer, directContentType, directBytes, deadline) {
+  async fetchPdfByProcessLink(target, referer, directContentType, directBytes) {
     const expectedDocumentId = target.searchParams.get('doc');
+    const deadline = Date.now() + documentCaptureTimeoutMs;
+    const transferDeadline = Date.now() + documentRequestTimeoutMs;
+    const expired = () => new Error(`Tempo limite de ${documentCaptureTimeoutMs / 1000} segundos para capturar o documento atingido.`);
     const remainingMs = () => Math.max(0, deadline - Date.now());
+    const transferMs = () => Math.max(1, transferDeadline - Date.now());
     const withinDeadline = (maxMs) => {
       const remaining = remainingMs();
-      if (remaining <= 0) throw new Error('Tempo limite de 20 segundos para capturar o documento atingido.');
+      if (remaining <= 0) throw expired();
       return Math.min(maxMs, remaining);
     };
     const withRemainingTime = async (promise) => {
-      const timeoutMs = remainingMs();
-      if (timeoutMs <= 0) throw new Error('Tempo limite de 15 segundos para capturar o documento atingido.');
       let timer;
       try {
         return await Promise.race([
           promise,
           new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('Tempo limite de 15 segundos para capturar o documento atingido.')), timeoutMs);
+            timer = setTimeout(() => reject(expired()), transferMs());
           }),
         ]);
       } finally {
         clearTimeout(timer);
       }
     };
+    // Downloads em andamento: enquanto houver um, a espera vai até o prazo de transferência.
+    let transfers = 0;
     const page = await this.context.newPage();
     const monitoredPages = new Set();
     const openedPages = [];
@@ -847,14 +942,14 @@ export class EprocBrowserSession {
             responseNotes.push(`${response.status()} ${contentType || 'sem content-type'} acao=${action}`.slice(0, 120));
           }
           if (!looksLikePdf || !response.ok()) return;
-          const length = Number(headers['content-length'] ?? 0);
-          if (length > maxDocumentBytes) {
-            rejectDocument(Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true }));
+          if (Number(headers['content-length'] ?? 0) > maxDocumentBytes) {
+            rejectDocument(tooLargeError());
             return;
           }
-          const bytes = await response.body();
+          transfers += 1;
+          const bytes = await response.body().finally(() => { transfers -= 1; });
           if (bytes.length > maxDocumentBytes) {
-            rejectDocument(Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true }));
+            rejectDocument(tooLargeError());
             return;
           }
           if (hasPdfSignature(bytes)) resolveDocument({ bytes, contentType: 'application/pdf' });
@@ -867,6 +962,7 @@ export class EprocBrowserSession {
         });
       });
       candidatePage.on('download', (download) => {
+        transfers += 1;
         void (async () => {
           const failure = await download.failure();
           if (failure) throw new Error(`O navegador não concluiu o download: ${failure}.`);
@@ -878,17 +974,18 @@ export class EprocBrowserSession {
             total += chunk.length;
             if (total > maxDocumentBytes) {
               stream.destroy();
-              throw Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
+              throw tooLargeError();
             }
             chunks.push(chunk);
           }
           const bytes = Buffer.concat(chunks);
+          await download.delete?.().catch(() => {});
           if (!hasPdfSignature(bytes)) throw new Error('O arquivo baixado pelo navegador não contém um PDF válido.');
           resolveDocument({ bytes, contentType: 'application/pdf' });
         })().catch((error) => {
           if (error.permanent) rejectDocument(error);
           else if (responseNotes.length < 8) responseNotes.push(String(error?.message ?? error).slice(0, 160));
-        });
+        }).finally(() => { transfers -= 1; });
       });
     };
 
@@ -971,7 +1068,7 @@ export class EprocBrowserSession {
               const parsedCandidate = new URL(candidateUrl);
               if (parsedCandidate.hostname !== target.hostname) continue;
               const candidateResponse = await this.context.request.get(candidateUrl, {
-                timeout: withinDeadline(documentRequestTimeoutMs),
+                timeout: transferMs(),
                 headers: { Referer: target.href },
               });
               const finalResponseUrl = new URL(candidateResponse.url());
@@ -984,7 +1081,7 @@ export class EprocBrowserSession {
               if (!candidateResponse.ok()) continue;
               const bytes = await candidateResponse.body();
               if (bytes.length > maxDocumentBytes) {
-                throw Object.assign(new Error(`O documento excede o limite local de ${Math.floor(maxDocumentBytes / 1024 / 1024)} MiB.`), { permanent: true });
+                throw tooLargeError();
               }
               if (hasPdfSignature(bytes)) return { bytes, contentType: 'application/pdf' };
 
@@ -1019,7 +1116,7 @@ export class EprocBrowserSession {
               }
               responseNotes.push(`fetch na sessão: ${browserFetch.status ?? 'erro'} ${browserFetch.contentType ?? ''} ${browserFetch.sizeBytes ?? 0} bytes início=${browserFetch.prefixHex ?? browserFetch.error ?? 'indisponível'}`);
 
-              const html = bytes.toString('utf8');
+              const html = bytes.subarray(0, 200_000).toString('utf8');
               for (const match of html.matchAll(/(?:src|data|href)\s*=\s*["']([^"']+)["']/gi)) {
                 try {
                   const nestedUrl = new URL(match[1].replaceAll('&amp;', '&'), candidateUrl);
@@ -1039,7 +1136,9 @@ export class EprocBrowserSession {
       try {
         return await Promise.race([
           documentPromise,
-          page.waitForTimeout(remainingMs()).then(() => {
+          (async () => {
+            while (remainingMs() > 0 || (transfers > 0 && Date.now() < transferDeadline)) await page.waitForTimeout(250);
+          })().then(() => {
             const pages = [page, ...openedPages].flatMap((candidate) => candidate.frames().map((frame) => {
               try {
                 const currentUrl = new URL(frame.url());

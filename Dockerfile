@@ -17,20 +17,8 @@ RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma gene
 FROM build AS migrate
 CMD ["npx", "tsx", "scripts/migrate.ts"]
 
-# Robô dos portais dos tribunais (worker + Chromium). Imagem separada: o app não carrega navegador.
-#   docker compose --profile robot build robot && docker compose --profile robot up -d robot
-FROM deps AS robot
-WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright HOME=/tmp
-RUN npx playwright-core install --with-deps chromium && rm -rf /var/lib/apt/lists/*
-RUN groupadd -r robot && useradd -r -g robot -d /tmp robot && chmod -R a+rX /ms-playwright
-COPY --chown=robot:robot . .
-RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate
-USER robot
-# node direto (sem o processo do tsx no meio): o SIGTERM do deploy chega ao worker e ele devolve os trabalhos à fila
-CMD ["node", "--import", "tsx", "scripts/robot-worker.ts"]
-
-FROM node:22-bookworm-slim AS runner
+# Base do app (pacotes e usuário `legalos`). Fica antes do robô, que copia daqui o uid/gid do dono dos arquivos.
+FROM node:22-bookworm-slim AS runner-base
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 STORAGE_DIR=/data/storage
 # OCR e leitura de PDF (Fase 8b): tesseract + poppler. Sem eles a extração de texto de PDF/imagem fica indisponível.
@@ -38,6 +26,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
   && rm -rf /var/lib/apt/lists/* \
   && groupadd -r legalos && useradd -r -g legalos -d /app legalos \
   && mkdir -p /data/storage && chown -R legalos:legalos /data
+
+# Robô dos portais dos tribunais (worker + Chromium). Imagem separada: o app não carrega navegador.
+#   docker compose --profile robot build robot && docker compose --profile robot up -d robot
+FROM deps AS robot
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright HOME=/tmp STORAGE_DIR=/data/storage
+RUN npx playwright-core install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+# O robô grava anexos no mesmo volume do app, que cria arquivos 0600 e pastas 0700: precisa do MESMO uid/gid do `legalos`.
+# O uid do app não muda (os arquivos do volume já são dele); -o aceita um número que já exista nesta imagem.
+COPY --from=runner-base /etc/passwd /tmp/app-passwd
+RUN uid="$(awk -F: '$1=="legalos"{print $3}' /tmp/app-passwd)" && gid="$(awk -F: '$1=="legalos"{print $4}' /tmp/app-passwd)" \
+  && test -n "$uid" && test -n "$gid" && rm /tmp/app-passwd \
+  && groupadd -r -o -g "$gid" robot && useradd -r -o -u "$uid" -g "$gid" -M -d /tmp robot \
+  && mkdir -p /data/storage && chown -R robot:robot /data && chmod -R a+rX /ms-playwright
+COPY --chown=robot:robot . .
+RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate
+USER robot
+# node direto (sem o processo do tsx no meio): o SIGTERM do deploy chega ao worker e ele devolve os trabalhos à fila
+CMD ["node", "--import", "tsx", "scripts/robot-worker.ts"]
+
+FROM runner-base AS runner
 COPY --from=build --chown=legalos:legalos /app/.next/standalone ./
 COPY --from=build --chown=legalos:legalos /app/.next/static ./.next/static
 COPY --from=build --chown=legalos:legalos /app/public ./public

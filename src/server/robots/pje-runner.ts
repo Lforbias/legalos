@@ -38,7 +38,7 @@ import { discoverEprocPortfolio, type EprocPortfolioDiscovery } from "@/lib/robo
 import { isValidCnj } from "@/lib/validation/br-documents";
 import { ConflictError, ValidationError } from "@/lib/permissions/check";
 import { syncEprocCase, type CaseSyncSummary } from "@/server/robots/eproc-case-sync";
-import { eprocCaseIds, recentEprocMisses } from "@/server/services/eproc-case-sync.service";
+import { eprocCaseIds, eprocPendingCaseIds, recentEprocResults, isExpectedAbsence } from "@/server/services/eproc-case-sync.service";
 import { syncPjeKzAcervo, type KzAcervoSummary } from "@/server/robots/pje-kz-sync";
 import { isKzTarget, kzClientFor, KzApiError } from "@/lib/robots/pje/kz-api";
 import { proxyAppliesTo } from "@/lib/robots/proxy";
@@ -540,6 +540,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
       const coverageComplete = discovery.complete && numbers.length === uniqueDiscovered.length;
       let imported = 0;
       let alreadyPresent = 0;
+      let removed = 0;
       await db.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-processes:${access.organizationId}`}, 0))`;
         // Casa pelo NÚMERO CNJ (só dígitos): processos vindos de backup/Astrea com outra máscara não são duplicados.
@@ -567,7 +568,13 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
             createdById: access.userId,
           }], skipDuplicates: true });
         }
-        const newNumbers = numbers.filter((number) => !existingDigits.has(number.replace(/\D/g, "")));
+        // Processo que o escritório excluiu não volta a ser cadastrado pela varredura do acervo.
+        const removedDigits = new Set((await tx.$queryRaw<{ digits: string }[]>`
+          SELECT DISTINCT regexp_replace(number, '\\D', '', 'g') AS digits FROM cases
+          WHERE organization_id = ${access.organizationId}::uuid AND deleted_at IS NOT NULL AND number IS NOT NULL
+            AND regexp_replace(number, '\\D', '', 'g') = ANY(${wantedDigits}::text[])`).map((row) => row.digits).filter((d) => !existingDigits.has(d)));
+        removed = removedDigits.size;
+        const newNumbers = numbers.filter((number) => !existingDigits.has(number.replace(/\D/g, "")) && !removedDigits.has(number.replace(/\D/g, "")));
         const [subscription, currentCount] = await Promise.all([
           tx.subscription.findUnique({ where: { organizationId: access.organizationId }, select: { plan: { select: { name: true, maxProcesses: true } } } }),
           tx.case.count({ where: { organizationId: access.organizationId, deletedAt: null } }),
@@ -603,7 +610,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
         }
       }, { timeout: 120_000 });
       portfolio = { ...discovery, complete: coverageComplete, message: coverageComplete ? discovery.message : discovery.message ?? "Alguns números foram descartados por validação ou pelo limite de segurança.", imported, alreadyPresent };
-      await recordProgress(`Acervo lido: ${imported} processo(s) novo(s), ${alreadyPresent} já existente(s); lista ${coverageComplete ? "completa" : "parcial"}.`, coverageComplete ? "SUCCESS" : "WARN");
+      await recordProgress(`Acervo lido: ${imported} processo(s) novo(s), ${alreadyPresent} já existente(s)${removed ? `, ${removed} excluído(s) no escritório (não recadastrados)` : ""}; lista ${coverageComplete ? "completa" : "parcial"}.`, coverageComplete ? "SUCCESS" : "WARN");
       } catch (error) {
         portfolioFailure = error instanceof Error ? error.message.replace(/[\r\n]+/g, " ").slice(0, 240) : "Não foi possível concluir a importação do acervo.";
         logger.warn("robot.eproc_portfolio_sync_failed", { jobId, error: sanitizeError(error) });
@@ -617,8 +624,8 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
       const requestedBy = typeof savedSummary.requestedBy === "string" ? savedSummary.requestedBy : access.userId;
       const requester = (await resolveTenantContext(requestedBy, access.organizationId, {})) ?? (await resolveTenantContext(access.userId, access.organizationId, {}));
       // o lote pode rodar em várias fatias: os contadores continuam de onde pararam
-      const saved = (savedSummary.batchTotals && typeof savedSummary.batchTotals === "object" ? savedSummary.batchTotals : {}) as Partial<Record<"complete" | "partial" | "failed" | "events" | "documents", number>>;
-      const totals = { total: ids.length, done: done.size, complete: saved.complete ?? 0, partial: saved.partial ?? 0, failed: saved.failed ?? 0, events: saved.events ?? 0, documents: saved.documents ?? 0 };
+      const saved = (savedSummary.batchTotals && typeof savedSummary.batchTotals === "object" ? savedSummary.batchTotals : {}) as Partial<Record<"complete" | "partial" | "failed" | "absent" | "events" | "documents", number>>;
+      const totals = { total: ids.length, done: done.size, complete: saved.complete ?? 0, partial: saved.partial ?? 0, failed: saved.failed ?? 0, absent: saved.absent ?? 0, events: saved.events ?? 0, documents: saved.documents ?? 0 };
       const sliceSize = Math.max(1, Number(process.env.EPROC_BATCH_SLICE ?? 25) || 25);
       const sliceStarted = Date.now();
       let handled = 0;
@@ -685,17 +692,20 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
         if (result) batchResults[caseId] = { ok: result.status !== "failed", message: result.message.slice(0, 240), at: now().toISOString() };
         done.add(caseId);
         totals.done = done.size;
-        if (!result || result.status === "failed") firstFailure ||= batchResults[caseId]?.message ?? "";
-        if (!result || result.status === "failed") totals.failed += 1;
+        // "não encontrado" num grau onde o processo não precisa estar (ex.: sem recurso) não é falha
+        const absent = Boolean(result && result.status === "failed" && isExpectedAbsence(accessEprocTarget!.degree, result.processNumber, result.message));
+        if (!absent && (!result || result.status === "failed")) firstFailure ||= batchResults[caseId]?.message ?? "";
+        if (absent) totals.absent += 1;
+        else if (!result || result.status === "failed") totals.failed += 1;
         else { totals[result.status] += 1; totals.events += result.insertedEvents; totals.documents += result.transferredDocuments; }
-        await recordProgress(`[${totals.done}/${totals.total}] ${result?.processNumber ?? caseId}: ${result ? result.message : "falhou"}`, !result || result.status === "failed" ? "WARN" : "SUCCESS");
+        await recordProgress(`[${totals.done}/${totals.total}] ${result?.processNumber ?? caseId}: ${result ? result.message : "falhou"}`, !absent && (!result || result.status === "failed") ? "WARN" : "SUCCESS");
         // Ponto de retomada + "batimento" (evita que o trabalho seja tratado como travado durante lotes longos).
         jobSummary = { ...jobSummary, batchDone: [...done], batchTotals: totals, batchResults };
         await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now(), message: `Sincronizando: ${totals.done}/${totals.total} processo(s).`, summary: { ...jobSummary, terminalEvents } as never } }).catch(() => undefined);
       }
       if (batchBrowserDied) caseSyncFailure = `o navegador do robô caiu em ${totals.done}/${totals.total} processo(s)`;
       else if (batchSessionLost) caseSyncFailure = `a sessão do eproc caiu em ${totals.done}/${totals.total} processo(s); os demais não foram marcados como feitos`;
-      else if (!batchSliced && !batchInterrupted && totals.done > 0 && totals.failed === totals.done) caseSyncFailure = `nenhum dos ${totals.done} processo(s) pôde ser lido${firstFailure ? ` (${firstFailure.slice(0, 160)})` : ""}`;
+      else if (!batchSliced && !batchInterrupted && totals.failed > 0 && totals.failed + totals.absent === totals.done) caseSyncFailure = `nenhum dos ${totals.done} processo(s) pôde ser lido${firstFailure ? ` (${firstFailure.slice(0, 160)})` : ""}`;
       caseSync = {
         caseId: "", processNumber: null, status: totals.failed === 0 && totals.partial === 0 ? "complete" : "partial",
         events: totals.events, insertedEvents: totals.events, documents: totals.documents, transferredDocuments: totals.documents,
@@ -703,7 +713,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
         message: batchInterrupted
           ? `Lote pausado em ${totals.done}/${totals.total} processo(s) porque o robô reiniciou; ele volta para a fila e continua deste ponto.`
           : batchSliced ? `Sincronizando em partes: ${totals.done}/${totals.total} processo(s); o restante continua em instantes.`
-          : `Lote concluído: ${totals.done}/${totals.total} processo(s) — ${totals.complete} completo(s), ${totals.partial} parcial(is), ${totals.failed} com falha; ${totals.events} evento(s) novo(s) e ${totals.documents} documento(s) salvos. Rode de novo para continuar a retrocarga de anexos.`,
+          : `Lote concluído: ${totals.done}/${totals.total} processo(s) — ${totals.complete} completo(s), ${totals.partial} parcial(is), ${totals.failed} com falha${totals.absent ? `, ${totals.absent} que não estão neste grau` : ""}; ${totals.events} evento(s) novo(s) e ${totals.documents} documento(s) salvos. Rode de novo para continuar a retrocarga de anexos.`,
       };
     } else if (outcome.ok && isEvolutionEproc && job.kind === "SYNC_CASE") {
       try {
@@ -713,7 +723,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
         const requester = caseId ? (await resolveTenantContext(requestedBy, access.organizationId, {})) ?? (await resolveTenantContext(access.userId, access.organizationId, {})) : null;
         if (!caseId || !requester) throw new Error("Processo ou pessoa solicitante indisponível para esta sincronização.");
         caseSync = await (deps.syncCase ?? syncEprocCase)({ page: rp.page, target: accessEprocTarget!, ctx: requester, caseId, jobId: job.id, onProgress: recordProgress });
-        if (caseSync.status === "failed") caseSyncFailure = caseSync.message;
+        if (caseSync.status === "failed" && !isExpectedAbsence(accessEprocTarget!.degree, caseSync.processNumber, caseSync.message)) caseSyncFailure = caseSync.message;
       } catch (error) {
         caseSyncFailure = error instanceof Error ? error.message.replace(/[\r\n]+/g, " ").slice(0, 240) : "Não foi possível sincronizar o processo.";
         logger.warn("robot.eproc_case_sync_failed", { jobId, error: sanitizeError(error) });
@@ -1068,7 +1078,11 @@ async function enqueueDueEprocSyncs(now: Date): Promise<number> {
 
 /** Intervalo da busca automática dos processos de cada tribunal eproc ligado (padrão: 1 vez por dia). */
 export const EPROC_CASE_SYNC_INTERVAL_MS = Math.max(0, Number(process.env.EPROC_CASE_SYNC_INTERVAL_HOURS ?? 24) || 0) * 3600_000;
-const EPROC_AUTO_BATCH_MAX = Math.max(1, Number(process.env.EPROC_AUTO_BATCH_MAX ?? 150) || 150);
+/** O lote roda em fatias (EPROC_BATCH_SLICE), então pode levar todos os processos de uma vez. */
+const EPROC_AUTO_BATCH_MAX = Math.max(1, Number(process.env.EPROC_AUTO_BATCH_MAX ?? 2000) || 2000);
+
+/** Enquanto houver anexo por baixar, uma rodada extra só desses processos a cada EPROC_BACKFILL_INTERVAL_MIN (0 desliga). */
+const EPROC_BACKFILL_INTERVAL_MS = Math.max(0, Number(process.env.EPROC_BACKFILL_INTERVAL_MIN ?? 120) || 0) * 60_000;
 
 /**
  * Vinculação automática: sem ninguém clicar em "Sincronizar todos", cada acesso eproc conectado busca seus processos
@@ -1078,25 +1092,32 @@ async function enqueueDueEprocCaseBatches(now: Date): Promise<number> {
   if (!EPROC_CASE_SYNC_INTERVAL_MS) return 0;
   const keys = EPROC_PORTAL_TARGETS.map((t) => t.key);
   const accesses = await db.portalAccess.findMany({
-    where: { system: EVOLUTION_EPROC_SYSTEM, target: { in: keys }, enabled: true, status: "CONNECTED", organization: { deletedAt: null, suspendedAt: null }, AND: [{ OR: [{ failureCount: 0 }, waitOver(now)] }], jobs: { none: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    where: { system: EVOLUTION_EPROC_SYSTEM, target: { in: keys }, enabled: true, status: "CONNECTED", organization: { deletedAt: null, suspendedAt: null }, AND: [{ OR: [{ failureCount: 0 }, waitOver(now)] }], jobs: { none: { kind: "SYNC_CASE", status: { in: ["QUEUED", "RUNNING"] } } } },
     select: { id: true, organizationId: true, userId: true, target: true },
     take: 200,
   });
   let created = 0;
   for (const a of accesses) {
-    const last = await db.robotJob.findFirst({ where: { accessId: a.id, kind: "SYNC_CASE", summary: { path: ["batch"], equals: true } }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
-    if (last && last.createdAt.getTime() > now.getTime() - EPROC_CASE_SYNC_INTERVAL_MS) continue;
+    const recent = await db.robotJob.findMany({ where: { accessId: a.id, kind: "SYNC_CASE", summary: { path: ["batch"], equals: true } }, orderBy: { createdAt: "desc" }, take: 100, select: { createdAt: true, summary: true } });
+    // o lote do dia leva todos; entre um e outro, só quem tem anexo por baixar (essas rodadas não adiam o lote do dia)
+    const lastFull = recent.find((j) => !(j.summary as { backfill?: boolean } | null)?.backfill);
+    const full = !lastFull || lastFull.createdAt.getTime() <= now.getTime() - EPROC_CASE_SYNC_INTERVAL_MS;
+    if (!full && (!EPROC_BACKFILL_INTERVAL_MS || recent[0]!.createdAt.getTime() > now.getTime() - EPROC_BACKFILL_INTERVAL_MS)) continue;
     const target = EPROC_PORTAL_TARGETS.find((t) => t.key === a.target);
     if (!target || !EPROC_CASE_SYNC_COURTS.has(target.courtCode)) continue;
     const all = await eprocCaseIds(a.organizationId, target.courtCode, target.key, target.degree);
-    // Quem falhou no último lote (ex.: processo ainda no e-SAJ) vai para o fim: o lote começa pelos que respondem no eproc.
-    const misses = await recentEprocMisses(a.id, new Date(now.getTime() - 7 * 86_400_000));
-    const caseIds = [...all.filter((id) => !misses.has(id)), ...all.filter((id) => misses.has(id))].slice(0, EPROC_AUTO_BATCH_MAX);
+    // Nunca tentados primeiro (no início da lista, os do acervo); quem falhou no último lote vai para o fim.
+    const results = await recentEprocResults(a.id, new Date(now.getTime() - 7 * 86_400_000));
+    const rank = (id: string) => (!results.has(id) ? 0 : results.get(id) ? 1 : 2);
+    const pending = full ? null : await eprocPendingCaseIds(a.organizationId, target.key);
+    // na rodada extra, quem falhou no último lote espera o lote do dia
+    const wanted = pending ? all.filter((id) => pending.has(id) && results.get(id) !== false) : all;
+    const caseIds = [...wanted].sort((x, y) => rank(x) - rank(y)).slice(0, EPROC_AUTO_BATCH_MAX);
     if (!caseIds.length) continue;
     await db.robotJob.create({ data: {
       organizationId: a.organizationId, accessId: a.id, kind: "SYNC_CASE",
-      message: `Na fila: busca automática de ${caseIds.length} processo(s) com um único login.`,
-      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, batch: true, scheduled: true, caseIds, requestedBy: a.userId, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: `Busca automática agendada: ${caseIds.length} processo(s) (primeiro os do acervo do eproc).` }] },
+      message: `Na fila: ${full ? "busca automática" : "retomada dos anexos"} de ${caseIds.length} processo(s) com um único login.`,
+      summary: { origin: EVOLUTION_EPROC_JOB_ORIGIN, batch: true, scheduled: true, ...(full ? {} : { backfill: true }), caseIds, requestedBy: a.userId, terminalEvents: [{ at: now.toISOString(), level: "INFO", message: full ? `Busca automática agendada: ${caseIds.length} processo(s) (primeiro os do acervo do eproc).` : `Retomada dos anexos pendentes: ${caseIds.length} processo(s).` }] },
     } });
     created++;
   }
