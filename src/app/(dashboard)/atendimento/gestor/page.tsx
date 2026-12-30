@@ -3,6 +3,7 @@ import { AccessDenied } from "@/components/layout/access-denied";
 import { PageHeader } from "@/components/layout/page-header";
 import { TabsNav } from "@/components/ui/tabs-nav";
 import { formatDateTime } from "@/lib/dates/format";
+import { GuruAssigneesImport } from "@/modules/daily-manager/manager/guru-import";
 import { OverviewTab } from "@/modules/daily-manager/manager/overview";
 import { RoutineTab } from "@/modules/daily-manager/manager/routine";
 import { TeamTab } from "@/modules/daily-manager/manager/team";
@@ -31,7 +32,7 @@ export default async function DailyManagerPage({ searchParams }: { searchParams:
     <div className="mx-auto max-w-4xl space-y-5 pb-12">
       <PageHeader title="Gestor diário" description="Lê as conversas, cria as tarefas e sugere a resposta. Não envia mensagem a ninguém." actions={<Link className="text-sm underline" href="/atendimento">Voltar ao WhatsApp</Link>} />
       {manage && <TabsNav base="/atendimento/gestor" current={tab} tabs={[{ key: "hoje", label: "Pendências" }, { key: "visao", label: "Visão geral" }, { key: "equipe", label: "Equipe" }, { key: "rotina", label: "Rotina" }, { key: "config", label: "Configuração" }]} />}
-      {tab === "visao" ? <OverviewTab ctx={ctx} /> : tab === "equipe" ? <TeamTab ctx={ctx} /> : tab === "rotina" ? <RoutineTab ctx={ctx} /> : settings ? (
+      {tab === "visao" ? <OverviewTab ctx={ctx} /> : tab === "equipe" ? <>{can(ctx, "whatsapp:write") && <GuruAssigneesImport />}<TeamTab ctx={ctx} /></> : tab === "rotina" ? <RoutineTab ctx={ctx} /> : settings ? (
         <>
           <DailyManagerSettingsForm settings={settings} members={members} />
           {report && report.answered.length > 0 && <Answered pairs={report.answered} />}
