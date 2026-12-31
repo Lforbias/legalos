@@ -152,6 +152,11 @@ describe.skipIf(!browser)("eproc: acervo lido pelo robô", () => {
     expect(await discover(list("Lista de Processos (1.200 registros - 1 a 50):"))).toMatchObject({ complete: false });
   }, 30_000);
 
+  it("link 'próximo' que leva a outra ação não é paginação", async () => {
+    expect(await discover(`${list("Lista de Processos (2 registros):")}<a href="controlador.php?acao=outra_coisa" title="Próxima Página">›</a>`))
+      .toMatchObject({ complete: false, pagesRead: 1, message: expect.stringContaining("informa 2") });
+  }, 30_000);
+
   it("espera a próxima página que demora mais de 5 segundos", async () => {
     const slow = `<table><tr><td id="n">${CNJ}</td></tr></table><a href="#" title="Próxima Página" onclick="this.className='disabled';setTimeout(()=>document.getElementById('n').textContent='${second}',7000);return false">›</a>`;
     expect(await discover(slow)).toMatchObject({ complete: true, pagesRead: 2, numbers: [CNJ, second] });

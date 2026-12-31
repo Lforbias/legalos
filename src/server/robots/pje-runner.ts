@@ -45,7 +45,7 @@ import { proxyAppliesTo } from "@/lib/robots/proxy";
 import { readEprocNotices } from "@/lib/robots/eproc/notices";
 import { runEsajJob } from "@/server/robots/esaj-runner";
 import { inboxEprocNotices } from "@/server/robots/eproc-notices";
-import { dropPjeSession, dropPjeSso, loadPjeSession, loadPjeSso, openPjeHttpSession, savePjeSession, savePjeSso } from "@/server/robots/pje-session";
+import { dropPjeSso, expirePjeSession, loadPjeSession, loadPjeSso, openPjeHttpSession, savePjeSession, savePjeSso } from "@/server/robots/pje-session";
 
 /**
  * Executor da fila do robô. Pega UM trabalho por vez (FOR UPDATE SKIP LOCKED), abre o navegador, faz o login no portal e
@@ -515,7 +515,9 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
       // Caixa única: a lista "Citações/Intimações" (só a lista; nenhuma intimação é aberta) vai para a Central Judicial.
       // Vem primeiro, ainda no painel: a leitura do acervo navega para outra tela.
       try {
-        const list = await (deps.readEprocNotices ?? readEprocNotices)(rp.page, accessEprocTarget!);
+        const screen: string[] = [];
+        const list = await (deps.readEprocNotices ?? readEprocNotices)(rp.page, accessEprocTarget!, (line) => screen.push(line));
+        for (const line of screen) await recordProgress(`Diagnóstico das intimações: ${line}.`);
         const owner = list?.recognized ? await resolveTenantContext(access.userId, access.organizationId, {}) : null;
         if (!list) partial = "lista de citações/intimações não encontrada no painel deste tribunal; nada foi aberto";
         else if (!list.recognized) partial = "a lista de citações/intimações abriu, mas a tabela não foi reconhecida; nada foi registrado";
@@ -610,6 +612,7 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
         }
       }, { timeout: 120_000 });
       portfolio = { ...discovery, complete: coverageComplete, message: coverageComplete ? discovery.message : discovery.message ?? "Alguns números foram descartados por validação ou pelo limite de segurança.", imported, alreadyPresent };
+      if (!coverageComplete) await recordProgress(`Acervo parcial: ${portfolio.message}`, "WARN");
       await recordProgress(`Acervo lido: ${imported} processo(s) novo(s), ${alreadyPresent} já existente(s)${removed ? `, ${removed} excluído(s) no escritório (não recadastrados)` : ""}; lista ${coverageComplete ? "completa" : "parcial"}.`, coverageComplete ? "SUCCESS" : "WARN");
       } catch (error) {
         portfolioFailure = error instanceof Error ? error.message.replace(/[\r\n]+/g, " ").slice(0, 240) : "Não foi possível concluir a importação do acervo.";
@@ -767,7 +770,8 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
         const owner = await resolveTenantContext(access.userId, access.organizationId, {});
         if (!owner) throw new Error("a pessoa dona deste acesso não tem mais acesso ao escritório");
         pjeAcervo = await (deps.syncPjeAcervo ?? syncPjeKzAcervo)({
-          page: rp.page, target, access, ctx: owner, jobId: job.id, onProgress: recordProgress, slowNetwork: Boolean(rp.proxyHint),
+          page: rp.page, target, access, ctx: owner, jobId: job.id, onProgress: recordProgress, slowNetwork: Boolean(rp.proxyHint), names,
+          fallbackPainelUserId: (await db.portalSession.findUnique({ where: { accessId: access.id }, select: { painelUserId: true } }))?.painelUserId,
           heartbeat: async () => { await db.robotJob.update({ where: { id: job.id }, data: { startedAt: now() } }).catch(() => undefined); },
         });
         noticesRead = pjeAcervo.noticesComplete === true;
@@ -862,6 +866,8 @@ async function runJobOnce(jobId: string, deps: RobotDeps, timedOut: () => boolea
   const failureCount = m.transient ? access.failureCount + 1 : access.failureCount;
   const pjeProgress = pjeAcervo?.status === "partial" && noticesRead;
   const waitMs = retryWaitMs(m, failureCount, pjeProgress ? PARTIAL_MAX_WAIT_MS : Infinity);
+  // Espera longa: diz a hora em vez de "em instantes" (a tela mostra que está aguardando, não testando).
+  if (m.retry && waitMs > 5 * 60_000) m = { ...m, message: m.message.replace("em instantes", `a partir de ${new Date(now().getTime() + waitMs).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" })}`) };
   // Acervo do eproc incompleto não vale como sincronização em dia; volta no intervalo normal (sem contar como falha).
   const acervoIncomplete = Boolean(portfolio && !portfolio.complete);
   // Credencial trocada durante o trabalho: o resultado é da antiga e não pode sobrescrever o que a pessoa acabou de salvar.
@@ -1169,7 +1175,7 @@ async function runPjeCheck(args: {
 }): Promise<{ status: string }> {
   const { job, access, target, deps, now, recordProgress, finishJob } = args;
   const relogin = async (reason: string) => {
-    await dropPjeSession(access.id);
+    await expirePjeSession(access.id, now());
     const open = await db.robotJob.findFirst({ where: { accessId: access.id, kind: "SYNC_PORTFOLIO", status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
     if (!open) await db.robotJob.create({ data: { organizationId: access.organizationId, accessId: access.id, kind: "SYNC_PORTFOLIO", summary: { origin: EVOLUTION_PJE_JOB_ORIGIN, scheduled: true, relogin: true, terminalEvents: [{ at: now().toISOString(), level: "INFO", message: `Novo login agendado: ${reason}` }] } } });
     await finishJob("DONE", `${reason} Novo login com navegador agendado.`, { code: "SESSION_EXPIRED" });
@@ -1212,6 +1218,11 @@ async function runPjeCheck(args: {
     await finishJob("DONE", result.message, { pjeAcervo: result, code: "OK" });
     return { status: "DONE" };
   } catch (error) {
+    // Bloqueio do firewall não é sessão vencida: mantém a sessão e espera (espera crescente), sem abrir um login novo na hora.
+    if (error instanceof KzApiError && error.firewall) {
+      await recordProgress(error.message, "WARN");
+      return failed(`${error.message} A sessão guardada foi mantida; nova tentativa mais tarde. Se persistir, peça à TI do tribunal a liberação do IP do servidor.`, { code: "FIREWALL_BLOCKED" });
+    }
     if (error instanceof KzApiError && (error.status === 401 || error.status === 403)) return relogin("O PJe não aceitou mais a sessão guardada.");
     logger.warn("robot.pje_check_failed", { jobId: job.id, error: sanitizeError(error) });
     return failed(`Checagem não concluída: ${(error instanceof Error ? error.message : "erro").replace(/[\r\n]+/g, " ").slice(0, 200)}. Nova tentativa automática mais tarde.`, { code: "CHECK_FAILED" });

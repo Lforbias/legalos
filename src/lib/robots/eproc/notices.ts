@@ -15,6 +15,8 @@ export type EprocNoticeList = { rows: EprocNoticeRow[]; truncated: boolean; reco
 
 /** Link da lista de citações/intimações emitido na sessão atual (mesmo host, origem oficial do destino). */
 export function findEprocNoticesLink(): string | null {
+  // Só o rótulo no plural. O singular ("Processos pendentes de citação/intimação") fica de fora até um advogado
+  // confirmar, na tela real, que abrir essa lista não registra ciência; o diagnóstico abaixo mostra o link.
   const LABEL = /cita[cç][õo]es\s*\/\s*intima[cç][õo]es/i;
   for (const link of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
     if (!link.getClientRects().length) continue;
@@ -28,6 +30,32 @@ export function findEprocNoticesLink(): string | null {
     } catch { /* link malformado */ }
   }
   return null;
+}
+
+/**
+ * Estrutura da tela quando a lista não é achada ou reconhecida (roda no navegador): só rótulos de citação/intimação/prazo,
+ * contagens, nomes de `acao` e cabeçalhos de tabelas com coluna de processo. Nunca conteúdo de linhas.
+ */
+export function describeEprocNoticesScreen(): string[] {
+  const clean = (v: string) => v.replace(/\s+/g, " ").replace(/\d{5,}/g, ":n").trim().slice(0, 60);
+  const out: string[] = [`tela: acao=${new URL(location.href).searchParams.get("acao") ?? "-"}`];
+  for (const row of Array.from(document.querySelectorAll("tr"))) {
+    const cells = Array.from(row.cells).map((c) => (c.textContent ?? "").replace(/\s+/g, " ").trim());
+    const label = cells.find((c) => c.length <= 80 && /cita[cç]|intima[cç]|prazo/i.test(c));
+    const counts = cells.filter((c) => /^\d{1,7}$/.test(c));
+    if (!label || !counts.length || out.length > 6) continue;
+    const actions = Array.from(row.querySelectorAll<HTMLAnchorElement>("a[href]")).map((a) => new URL(a.href, location.href).searchParams.get("acao") ?? "-");
+    out.push(`linha "${clean(label)}": ${counts.join("/")}; links: ${actions.join(", ").slice(0, 160) || "nenhum"}`);
+  }
+  for (const table of Array.from(document.querySelectorAll("table"))) {
+    // só cabeçalho declarado (thead ou células th): a primeira linha de uma tabela sem cabeçalho pode ser dado de parte
+    const first = table.rows[0];
+    const head = table.tHead?.rows[0] ?? (first && Array.from(first.cells).every((c) => c.tagName === "TH") ? first : null);
+    const header = Array.from(head?.cells ?? []).map((c) => clean(c.textContent ?? ""));
+    if (out.length > 9 || header.length < 2 || !header.some((h) => h.length <= 30 && /processo/i.test(h)) || header.some((h) => h.length > 40 || /:n/.test(h))) continue;
+    out.push(`cabeçalho: ${header.join(" | ")}`);
+  }
+  return out;
 }
 
 /** Lê as linhas visíveis da tabela de intimações. Executa no navegador. */
@@ -162,26 +190,45 @@ async function readAllPages(tab: Page, allowed: string[]): Promise<EprocNoticeLi
 
 /**
  * Volta ao painel numa aba à parte (a página do robô continua onde estava), abre a lista e lê todas as páginas.
- * `null` = lista não encontrada no painel.
+ * `null` = lista não encontrada no painel. `onDiagnostic` recebe só a estrutura da tela quando algo não é reconhecido.
  */
-export async function readEprocNotices(page: Page, target: EprocPortalTarget): Promise<EprocNoticeList | null> {
+export async function readEprocNotices(page: Page, target: EprocPortalTarget, onDiagnostic?: (line: string) => void): Promise<EprocNoticeList | null> {
   const allowed = eprocAllowedOrigins(target);
   if (!allowed.includes(new URL(page.url()).origin)) return null;
   const panelLink = await page.evaluate(pageSerializable(findEprocPanelLink));
+  // a tela em que o login parou costuma já ser o painel
+  const here = await page.evaluate(pageSerializable(findEprocNoticesLink));
   const tab = await page.context().newPage();
+  const describe = async (from: Page, reason: string) => {
+    if (!onDiagnostic) return;
+    onDiagnostic(reason);
+    for (const line of await from.evaluate(pageSerializable(describeEprocNoticesScreen)).catch(() => [])) onDiagnostic(line);
+  };
   const open = async (url: string) => {
     const response = await tab.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
     return Boolean(response?.ok()) && allowed.includes(new URL(tab.url()).origin);
   };
   try {
-    let href: string | null = null;
+    let href: string | null = here;
+    let panelOpened = false;
     for (const panel of [panelLink, target.loginUrl]) {
-      if (!panel || !allowed.includes(new URL(panel).origin) || !(await open(panel))) continue;
-      href = await tab.evaluate(pageSerializable(findEprocNoticesLink));
       if (href) break;
+      if (!panel || !allowed.includes(new URL(panel).origin) || !(await open(panel))) continue;
+      panelOpened = true;
+      href = await tab.evaluate(pageSerializable(findEprocNoticesLink));
     }
-    if (!href || !allowed.includes(new URL(href).origin) || !(await open(href))) return null;
-    return await readAllPages(tab, allowed);
+    if (!href || !allowed.includes(new URL(href).origin)) {
+      await describe(page, panelOpened ? "o painel abriu, mas o link de citações/intimações não foi reconhecido" : "o painel não abriu em outra aba");
+      if (panelOpened) await describe(tab, "tela do painel aberta em outra aba");
+      return null;
+    }
+    if (!(await open(href))) {
+      await describe(tab, "o link foi achado, mas a lista não abriu");
+      return null;
+    }
+    const list = await readAllPages(tab, allowed);
+    if (!list.recognized) await describe(tab, "a lista abriu, mas a tabela não foi reconhecida");
+    return list;
   } finally {
     await tab.close().catch(() => undefined);
   }

@@ -84,6 +84,14 @@ export async function dropPjeSession(accessId: string) {
   await db.portalSession.deleteMany({ where: { accessId } });
 }
 
+/**
+ * Sessão recusada ou vencida: apaga os cookies e marca como expirada, mas guarda o id do painel, que o próximo login usa
+ * se a tela do painel não responder. Troca de credencial continua apagando tudo (`portal-access.service`).
+ */
+export async function expirePjeSession(accessId: string, now: Date = new Date()) {
+  await db.portalSession.updateMany({ where: { accessId }, data: { cookiesEnc: sealBytes(Buffer.from("[]", "utf8"), requireKey()), expiresAt: now } });
+}
+
 /** Contexto só de rede (sem Chromium) com a sessão guardada; sai pelo mesmo proxy do login, quando houver. */
 export async function openPjeHttpSession(session: LivePjeSession, targetKey?: string): Promise<{ request: APIRequestContext; close: () => Promise<void> }> {
   const proxy = !session.direct && proxyAppliesTo(targetKey) ? parseProxyUrl(process.env.ROBOT_PJE_PROXY) : null;

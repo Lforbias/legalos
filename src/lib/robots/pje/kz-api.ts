@@ -1,5 +1,8 @@
-import type { APIRequestContext, APIResponse, Page } from "playwright-core";
+import type { APIRequestContext, APIResponse, Page, Response } from "playwright-core";
+import { logger } from "@/lib/logging/logger";
 import { slowStepTimeoutMs } from "../proxy";
+import { collectSignature } from "./login";
+import { describeSignature, hostAndPath, sanitizeSignature } from "./signature";
 
 /**
  * Leitura do PJe da Justiça do Trabalho (PJe-JT 2.x, interface "pjekz") pela API interna que as próprias telas usam
@@ -65,7 +68,26 @@ export type KzTimelineItem = {
 };
 
 export class KzApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  /** `firewall`: a recusa veio do firewall do tribunal, não do PJe; a sessão guardada continua valendo. */
+  constructor(message: string, readonly status: number, readonly firewall = false) { super(message); }
+}
+
+export class KzPainelError extends KzApiError {
+  constructor(message: string, readonly refused: boolean) { super(message, 0); }
+}
+
+const FIREWALL_PAGE = /request blocked|the request could not be satisfied|access denied/i;
+
+/** 401/403: sessão encerrada, salvo quando o 403 é a página de bloqueio do firewall. */
+async function refused(res: APIResponse): Promise<KzApiError> {
+  if (res.status() === 403) {
+    const headers = res.headers();
+    const body = await res.text().catch(() => "");
+    if (headers["x-amzn-waf-action"] || (!(headers["content-type"] ?? "").includes("json") && FIREWALL_PAGE.test(body.slice(0, 2_000)))) {
+      return new KzApiError("O firewall do tribunal bloqueou o acesso (HTTP 403).", 403, true);
+    }
+  }
+  return new KzApiError("O PJe encerrou a sessão do robô.", res.status());
 }
 
 const API = "/pje-comum-api/api";
@@ -101,7 +123,7 @@ export function kzClientFor(request: APIRequestContext, origin: string, opts: Kz
     origin,
     async json<T>(path: string): Promise<T> {
       const res = await send(path, "application/json", slowMs || 45_000);
-      if (res.status() === 401 || res.status() === 403) throw new KzApiError("O PJe encerrou a sessão do robô.", res.status());
+      if (res.status() === 401 || res.status() === 403) throw await refused(res);
       if (!res.ok()) throw new KzApiError(`O PJe respondeu HTTP ${res.status()}.`, res.status());
       const type = res.headers()["content-type"] ?? "";
       if (!type.includes("json")) throw new KzApiError("O PJe respondeu uma página em vez de dados (sessão expirada?).", res.status());
@@ -110,7 +132,7 @@ export function kzClientFor(request: APIRequestContext, origin: string, opts: Kz
     /** Baixa um binário; recusa sem guardar se passar de `maxBytes`. */
     async binary(path: string, maxBytes: number): Promise<{ ok: true; bytes: Buffer; contentType: string } | { ok: false; reason: "TOO_LARGE" | "HTTP"; detail: string }> {
       const res = await send(path, "*/*", slowMs || 90_000);
-      if (res.status() === 401 || res.status() === 403) throw new KzApiError("O PJe encerrou a sessão do robô.", res.status());
+      if (res.status() === 401 || res.status() === 403) throw await refused(res);
       if (!res.ok()) return { ok: false, reason: "HTTP", detail: `HTTP ${res.status()}` };
       const declared = Number(res.headers()["content-length"] ?? NaN);
       if (Number.isFinite(declared) && declared > maxBytes) { await res.dispose(); return { ok: false, reason: "TOO_LARGE", detail: `${declared} bytes` }; }
@@ -122,15 +144,58 @@ export function kzClientFor(request: APIRequestContext, origin: string, opts: Kz
 }
 export type KzClient = ReturnType<typeof kzClientFor>;
 
+export type KzPainelOptions = KzNetOptions & {
+  /** Palavras do nome da pessoa, removidas do diagnóstico. */
+  names?: readonly string[];
+  /** Linhas de diagnóstico (só estrutura) quando o painel não abre. */
+  onDiagnostic?: (line: string) => Promise<void>;
+};
+
+/** Endereço de uma chamada sem parâmetros nem números (ids, números de processo). */
+const maskedPath = (url: string) => hostAndPath(url).path.replace(/\d+/g, "#").slice(0, 120);
+
 /** Id do usuário no painel do advogado: a própria tela inicial chama `paineladvogado/{id}/totalizadores`. */
-export async function kzPainelUserId(page: Page, origin: string, opts: KzNetOptions = {}): Promise<number> {
+export async function kzPainelUserId(page: Page, origin: string, opts: KzPainelOptions = {}): Promise<number> {
   const slowMs = opts.slowNetwork ? slowStepTimeoutMs() : 0;
   const re = /\/paineladvogado\/(\d+)\/totalizadores/;
-  // A tela do painel é pesada (Angular): mesmo direto ela já passou de 45 s no TRT15; pelo proxy espera o que for preciso.
-  const waiting = page.waitForResponse((r) => re.test(r.url()) && r.ok(), { timeout: slowMs || 120_000 });
-  await page.goto(`${origin}/pjekz/painel/usuario-externo`, { waitUntil: slowMs ? "commit" : "domcontentloaded", timeout: slowMs || 90_000 });
-  const res = await waiting;
-  return Number(re.exec(res.url())![1]);
+  // Chamadas internas do PJe durante a espera: status e caminho, para dizer por que o painel não respondeu.
+  const calls: string[] = [];
+  let refusedStatus = 0;
+  const watch = (r: Response) => {
+    const url = r.url();
+    if (!/\/(pje-comum-api|pje-seguranca)\//.test(url)) return;
+    const status = r.status();
+    if (status === 401 || status === 403) refusedStatus = status;
+    if (calls.length < 12) calls.push(`HTTP ${status} ${maskedPath(url)}`);
+  };
+  page.on?.("response", watch);
+  try {
+    // A tela do painel é pesada (Angular): mesmo direto ela já passou de 45 s no TRT15; pelo proxy espera o que for preciso.
+    const waiting = page.waitForResponse((r) => re.test(r.url()) && r.ok(), { timeout: slowMs || 120_000 });
+    waiting.catch(() => undefined); // se a abertura falhar antes, a espera não pode ficar rejeitada sem tratamento
+    await page.goto(`${origin}/pjekz/painel/usuario-externo`, { waitUntil: slowMs ? "commit" : "domcontentloaded", timeout: slowMs || 90_000 });
+    const res = await waiting;
+    return Number(re.exec(res.url())![1]);
+  } catch (error) {
+    const where = hostAndPath(page.url?.() ?? "");
+    const atLogin = /login\.seam|\/auth\/realms\//i.test(where.path);
+    logger.warn("robot.pje_kz_painel_failed", { error: error instanceof Error ? error.name : "erro", host: where.host, path: maskedPath(page.url?.() ?? ""), calls });
+    const say = async (line: string) => { await opts.onDiagnostic?.(line); };
+    await say(`O painel não abriu; a tela parou em ${where.host || "(sem endereço)"}${where.path.replace(/\d+/g, "#")}.`);
+    await say(calls.length ? `Chamadas internas do PJe: ${calls.join("; ")}.` : "A tela não fez nenhuma chamada interna do PJe.");
+    const signature = await Promise.race([
+      Promise.resolve().then(() => page.evaluate(collectSignature)).then((raw) => sanitizeSignature(raw, opts.names ?? []), () => null),
+      new Promise<null>((r) => setTimeout(() => r(null), 3_000).unref?.()),
+    ]);
+    for (const line of describeSignature(signature)) await say(line);
+    const cause = refusedStatus ? `o PJe recusou a leitura (HTTP ${refusedStatus})`
+      : atLogin ? "o tribunal voltou para a tela de entrada, então o painel não foi aberto"
+      : "a tela do painel não respondeu a tempo";
+    // status 0: não é sessão a renovar; `refused` impede usar o id guardado como alternativa.
+    throw new KzPainelError(`O painel do advogado no PJe não abriu: ${cause}.`, Boolean(refusedStatus) || atLogin);
+  } finally {
+    page.off?.("response", watch);
+  }
 }
 
 /** Lista completa de um painel (acervo ou arquivados), página a página. */

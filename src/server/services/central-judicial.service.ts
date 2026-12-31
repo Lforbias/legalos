@@ -4,6 +4,7 @@ import { addDays, isYmd, todayYmd, ymdToDate } from "@/lib/dates/ymd";
 import { zonedToUtc } from "@/lib/dates/zoned";
 import { dayStatus } from "@/lib/deadlines/calculator";
 import { CLIENT_MONITOR_INTERVAL_MS } from "@/lib/djen/client";
+import { EVOLUTION_EPROC_SYSTEM } from "@/lib/evolution-judicial-login";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import { assertCan, type TenantContext } from "@/server/context";
 import { caseVisibility, logCaseEvent } from "./case.service";
@@ -195,6 +196,29 @@ export function plainRobotMessage(message: string | null | undefined): string {
     .slice(0, 220);
 }
 
+/** Sem leitura completa das citações/intimações do eproc há mais que isto, alguém precisa saber. */
+const EPROC_NOTICES_STALE_MS = 24 * 3600_000;
+
+/**
+ * Acessos do eproc em que o login funciona, mas as citações/intimações não estão sendo lidas (rodada parcial mantém o acesso
+ * "conectado"). Os acessos com falha já têm aviso próprio.
+ */
+export function staleEprocNotices(organizationId: string, now: Date) {
+  return db.portalAccess.findMany({
+    where: {
+      organizationId, enabled: true, system: EVOLUTION_EPROC_SYSTEM, status: { in: ["CONNECTED", "CONNECTING", "QUEUED", "PENDING"] }, lastLoginAt: { not: null },
+      OR: [{ lastNoticesAt: { lt: new Date(now.getTime() - EPROC_NOTICES_STALE_MS) } }, { lastNoticesAt: null, jobs: { some: { kind: "SYNC_PORTFOLIO", status: { in: ["DONE", "FAILED"] } } } }],
+    },
+    orderBy: { label: "asc" },
+    select: { id: true, label: true, lastNoticesAt: true },
+  });
+}
+
+export function staleNoticesDetail(lastNoticesAt: Date | null, tz: string): string {
+  const last = lastNoticesAt ? `Última leitura completa em ${lastNoticesAt.toLocaleString("pt-BR", { timeZone: tz, dateStyle: "short", timeStyle: "short" })}.` : "O robô ainda não conseguiu ler a lista.";
+  return `${last} Confira as citações/intimações direto no eproc.`;
+}
+
 /** Problemas de captura que a equipe precisa ver (no lugar de uma caixa vazia que parece "tudo em dia"). */
 export async function centralCaptureAlerts(ctx: TenantContext, now = new Date()) {
   assertCan(ctx, "cases:read");
@@ -212,6 +236,7 @@ export async function centralCaptureAlerts(ctx: TenantContext, now = new Date())
   const accesses = await db.portalAccess.findMany({ where: { organizationId: ctx.organizationId, enabled: true, status: { notIn: ["CONNECTED", "CONNECTING", "PENDING", "QUEUED"] } }, select: { label: true, statusMessage: true } });
   for (const a of accesses.slice(0, 5)) alerts.push({ kind: "robot", title: `${a.label}: andamentos e expedientes não estão chegando`, detail: plainRobotMessage(a.statusMessage) || "Verifique em Fontes e conexões." });
   if (accesses.length > 5) alerts.push({ kind: "robot", title: `Mais ${accesses.length - 5} tribunal(is) com problema de captura`, detail: "Veja todos em Fontes e conexões." });
+  for (const a of await staleEprocNotices(ctx.organizationId, now)) alerts.push({ kind: "robot", title: `${a.label}: citações/intimações não estão sendo lidas`, detail: staleNoticesDetail(a.lastNoticesAt, ctx.timezone || "America/Sao_Paulo") });
   return alerts;
 }
 

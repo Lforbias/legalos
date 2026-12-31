@@ -15,9 +15,15 @@ import { ConnectAdapterForm } from "./connect-form";
 import { PortalCertificateUpload } from "./portal-certificate-upload";
 import { RevokeCertificateButton } from "@/modules/certificates/certificate-ui";
 import { plural } from "@/lib/format/plural";
+import { MAX_ATTEMPTS } from "@/lib/robots/pje/outcome";
+import { isWaitingRetry } from "./court-status";
 
-function statusBadge(status: string | null, enabled: boolean) {
+function statusBadge(status: string | null, enabled: boolean, failureCount = 0, message: string | null = null) {
   if (!enabled) return <Badge tone="neutral">Desligado</Badge>;
+  // rodada parcial também soma tentativas, mas parte foi lida: não é falha total
+  if (status === "CONNECTED" && failureCount >= MAX_ATTEMPTS && /rodada ficou parcial|^Checagem parcial/.test(message ?? "")) return <Badge tone="warning">Leitura incompleta</Badge>;
+  if (status === "CONNECTED" && failureCount >= MAX_ATTEMPTS) return <Badge tone="warning">Últimas tentativas falharam</Badge>;
+  if (status === "CONNECTING" && isWaitingRetry(message)) return <Badge tone="info">Aguardando nova tentativa</Badge>;
   switch (status) {
     case "CONNECTED": return <Badge tone="success">Acesso funcionando</Badge>;
     case "PENDING":
@@ -75,7 +81,7 @@ function ConnectionRow({ target, conn, pilotEnabled, timezone, onUpdate, onChang
             <p className="text-xs text-muted">{target.courtName} · {target.adapterLabel}</p>
           </div>
         </div>
-        {statusBadge(conn.status, conn.enabled)}
+        {statusBadge(conn.status, conn.enabled, conn.failureCount, conn.statusMessage)}
       </div>
       {error ? <Alert tone="error">{error}</Alert> : null}
       {conn.statusMessage && <p className="max-w-3xl text-xs text-muted">{conn.statusMessage}</p>}

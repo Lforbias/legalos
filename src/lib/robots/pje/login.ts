@@ -1,7 +1,7 @@
 import type { Page, Request } from "playwright-core";
 import { totpCode, totpStep, TOTP_PERIOD } from "@/lib/security/totp";
 import { onlyDigits } from "@/lib/validation/br-documents";
-import { pageSerializable, redactText, sanitizeSignature, type PageSignature } from "./signature";
+import { describeSignature, pageSerializable, redactText, sanitizeSignature, type PageSignature } from "./signature";
 import { submitCertificateLogin, type PjeOfficeSigner } from "./pjeoffice";
 import { PJE_SSO_ORIGIN, pjeLoginUrl, type PjeTarget } from "./targets";
 import { chromiumNetError, isServiceMessage, isTransientStatus, watchDocuments } from "../net-error";
@@ -205,6 +205,13 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       return "";
     }
   };
+  /** Onde a tela parou (endereço sem query, status HTTP, campos, botões e texto sem dados pessoais), para a próxima rodada mostrar a causa. */
+  const logScreen = async (text: string) => {
+    const status = docs.status(page);
+    for (const line of describeSignature(await sig())) await opts.onProgress?.(line, "WARN");
+    if (status) await opts.onProgress?.(`Resposta da página: HTTP ${status}.`, "WARN");
+    if (text) await opts.onProgress?.(`Texto da tela: "${text}"`, "WARN");
+  };
   const failOpen = async (message: string, retryable: boolean, detail?: string): Promise<LoginOutcome> => {
     const out = await failWithLog("NETWORK", message, retryable, detail);
     return out.ok ? out : { ...out, atOpen: true };
@@ -213,7 +220,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     const text = await screenText();
     const blank = !text && !(await bounded(page.evaluate(() => Boolean(document.querySelector("input,select,textarea,button,iframe")))).catch(() => false));
     if (blank) return failWithLog("TIMEOUT", "O PJe demorou demais e não mostrou a tela. O sistema tentará de novo.", true);
-    if (text) await opts.onProgress?.(`Texto da tela: "${text}"`, "WARN");
+    await logScreen(text);
     return failWithLog("UNKNOWN_PAGE", message, false, text ? `texto: ${text}`.slice(0, 240) : undefined);
   };
 
@@ -236,7 +243,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
         const body = await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120)).catch(() => "");
         const detail = [`HTTP 403`, headers["server"] ? `server=${headers["server"]}` : "", headers["x-amzn-waf-action"] || headers["x-amz-cf-id"] ? "AWS" : "", headers["cf-ray"] ? "Cloudflare" : "", title ? `título "${redactText(title, names).slice(0, 60)}"` : "", body ? `texto "${redactText(body, names)}"` : "página vazia"].filter(Boolean).join(" · ");
         await opts.onProgress?.(`Diagnóstico do bloqueio: ${detail}.`, "WARN");
-        return failOpen("O firewall do PJe deste tribunal recusou o acesso do robô (HTTP 403), em geral pelo endereço do servidor. O suporte do LegalOS pode fazer este tribunal sair pelo proxy brasileiro.", true, detail.slice(0, 240));
+        return failOpen("O firewall do PJe deste tribunal recusou o acesso do robô (HTTP 403), em geral pelo endereço do servidor. O caminho é pedir à TI do tribunal a liberação do IP do servidor; enquanto isso, acompanhe pelo Diário.", true, detail.slice(0, 240));
       }
       await opts.onProgress?.("O desafio do firewall foi resolvido pelo navegador; seguindo para o login.");
     }
@@ -257,7 +264,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       await opts.onProgress?.(`Teste da saída: ${where ? `a página parou em ${where} · ` : "a página não chegou a carregar · "}${probe || "sem resultado"}.`, "WARN");
     }
     if (blocked) {
-      return failOpen("O PJe deste tribunal derrubou a conexão do robô antes de mostrar a página: é como o firewall desse tribunal recusa um acesso. O suporte do LegalOS pode fazer este tribunal sair pelo proxy brasileiro.", true, detail);
+      return failOpen("O PJe deste tribunal derrubou a conexão do robô antes de mostrar a página: é como o firewall desse tribunal recusa um acesso. O caminho é pedir à TI do tribunal a liberação do IP do servidor; enquanto isso, acompanhe pelo Diário.", true, detail);
     }
     return failOpen("Não foi possível abrir o PJe do tribunal agora. O sistema tentará de novo.", true, detail);
   }
@@ -267,7 +274,10 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
   const authenticate = async (): Promise<LoginOutcome> => {
   await opts.onProgress?.("Portal respondeu; identificando a etapa de autenticação.");
   let s = await waitFor(read, (x) => x.kind !== "UNKNOWN" || Boolean(x.errorText), slow ? openTimeout : 30_000, sleep);
-  if (!s) return failWithLog("TIMEOUT", "A tela de login do PJe não carregou a tempo.", true);
+  if (!s) {
+    await logScreen(await screenText());
+    return failWithLog("TIMEOUT", "A tela de login do PJe não carregou a tempo.", true);
+  }
   await opts.onProgress?.(`Tela identificada: ${s.kind === "PJE_HOME" ? "entrada do PJe" : s.kind === "LOGIN_FORM" ? "autenticação por certificado ou credenciais" : s.kind === "OTP" ? "código do autenticador" : s.kind === "OTP_SETUP" ? "configuração do autenticador necessária" : s.kind === "CAPTCHA" ? "verificação humana" : s.kind === "APP" ? "área autenticada" : "tela inesperada"}.`);
   if (s.kind === "CAPTCHA") return failWithLog("NEEDS_PERSON", "O PJe pediu uma verificação de segurança (captcha). O LegalOS não resolve captcha: entre uma vez pelo navegador e tente de novo mais tarde.", false);
   if (s.kind === "PJE_HOME") {
@@ -310,6 +320,7 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
       if (BLOCKED.test(error)) return failWithLog("ACCOUNT_BLOCKED", "O PJe informou bloqueio ou excesso de tentativas. O LegalOS parou para não agravar. Aguarde e confira o acesso direto no portal.", false);
       return failWithLog("CERTIFICATE_REJECTED", `O PJe recusou o certificado digital. Mensagem do portal: ${redactText(error, names).slice(0, 160)}`, false);
     }
+    if (s.kind === "CAPTCHA") return failWithLog("NEEDS_PERSON", "O PJe pediu uma verificação de segurança (captcha). O LegalOS não resolve captcha: entre uma vez pelo navegador e tente de novo mais tarde.", false);
     if (s.kind === "UNKNOWN") return failUnknown("Depois do certificado o PJe mostrou uma tela que o robô não reconhece. Ele parou para não errar.");
   }
   if (creds.certificateAuth && s.kind === "APP") {
@@ -318,7 +329,8 @@ export async function loginPje(page: Page, target: PjeTarget, creds: PjeCredenti
     await opts.onProgress?.("Login confirmado pelo portal; área autenticada detectada.", "SUCCESS");
     return { ok: true, signature: final ?? { host: s.host, path: "", title: "", headings: [], fields: [], buttons: [] } };
   }
-  if (s.kind !== "LOGIN_FORM" && !(creds.certificateAuth && (s.kind === "OTP" || s.kind === "OTP_SETUP"))) return failUnknown("A tela de login do PJe está diferente do esperado. O robô parou para não errar.");
+  // Com certificado, o SSO pode devolver a página de entrada do PJe sem pedir o autenticador: tratada mais abaixo.
+  if (s.kind !== "LOGIN_FORM" && !(creds.certificateAuth && (s.kind === "OTP" || s.kind === "OTP_SETUP" || s.kind === "PJE_HOME"))) return failUnknown("A tela de login do PJe está diferente do esperado. O robô parou para não errar.");
 
   const beforeSubmit = s.errorText;
   const documentsBeforeSubmit = docs.count();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isKzTarget, KZ_PAINEL, KzApiError, kzCourtCode, kzDate, kzDocumentBlock, kzListPainel, type KzClient, type KzTimelineItem } from "@/lib/robots/pje/kz-api";
+import { isKzTarget, KZ_PAINEL, KzApiError, KzPainelError, kzClientFor, kzCourtCode, kzDate, kzDocumentBlock, kzListPainel, kzPainelUserId, type KzClient, type KzTimelineItem } from "@/lib/robots/pje/kz-api";
 import { hasNewClockInfo } from "@/server/judicial/communication-ingest";
 import { buildKzContract, kzFileExtension, kzLooksLikeErrorPage } from "@/server/robots/pje-kz-sync";
 
@@ -80,6 +80,15 @@ describe("na dúvida, não abre e não finge sucesso", () => {
     expect(kzLooksLikeErrorPage(Buffer.from("<html><title>Erro material - retificação</title><body>Retifico.</body></html>"))).toBe(false);
   });
 
+  it("página de erro ou de entrada com o tipo errado continua sendo reconhecida", () => {
+    const octet = "application/octet-stream";
+    expect(kzFileExtension(Buffer.from('\ufeff\n<!DOCTYPE html><title>Login</title>'), octet)).toBe("html");
+    expect(kzFileExtension(Buffer.from("<peticao>texto</peticao>"), octet)).toBeNull();
+    expect(kzLooksLikeErrorPage(Buffer.from('<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>'))).toBe(true);
+    expect(kzLooksLikeErrorPage(Buffer.from('<form><input type="password"></form>'))).toBe(true);
+    expect(kzLooksLikeErrorPage(Buffer.from('<?xml version="1.0"?><nfeProc><valor>1</valor></nfeProc>'))).toBe(false);
+  });
+
   it("painel sem a lista na resposta é erro, não painel vazio", async () => {
     const client = (body: unknown) => ({ json: async () => body }) as unknown as KzClient;
     await expect(kzListPainel(client({ mensagem: "x" }), 1, KZ_PAINEL.EXPEDIENTES)).rejects.toBeInstanceOf(KzApiError);
@@ -92,5 +101,55 @@ describe("na dúvida, não abre e não finge sucesso", () => {
     expect(hasNewClockInfo(before, after)).toBe(true);
     expect(hasNewClockInfo(after, after)).toBe(false);
     expect(hasNewClockInfo(after, before)).toBe(false);
+  });
+});
+
+describe("403: sessão encerrada ou bloqueio do firewall", () => {
+  const refusal = async (headers: Record<string, string>, body: string) => {
+    const res = { status: () => 403, ok: () => false, headers: () => headers, text: async () => body, dispose: async () => {} };
+    const client = kzClientFor({ get: async () => res } as never, "https://pje.example.invalid");
+    return client.json("/x").catch((e: unknown) => e as KzApiError);
+  };
+  it("página de bloqueio do firewall não é sessão vencida", async () => {
+    expect(await refusal({ "content-type": "text/html" }, "<html>403 ERROR Request blocked.</html>")).toMatchObject({ status: 403, firewall: true });
+  });
+  it("403 do próprio PJe continua sendo tratado como sessão", async () => {
+    expect(await refusal({ "content-type": "application/json" }, '{"mensagem":"Acesso negado"}')).toMatchObject({ status: 403, firewall: false });
+  });
+});
+
+describe("painel do advogado que não responde", () => {
+  const page = (opts: { url: string; calls?: [string, number][]; gotoFails?: boolean }) => {
+    let listener: ((r: unknown) => void) | undefined;
+    return {
+      on: (_: string, fn: (r: unknown) => void) => { listener = fn; },
+      off: () => {},
+      url: () => opts.url,
+      waitForResponse: () => Promise.reject(new Error("page.waitForResponse: Timeout 120000ms exceeded")),
+      goto: async () => {
+        for (const [url, status] of opts.calls ?? []) listener?.({ url: () => url, status: () => status });
+        if (opts.gotoFails) throw new Error("net::ERR_TIMED_OUT");
+      },
+      evaluate: async () => ({ host: "pje.example.invalid", path: "/pjekz/x", title: "Aviso", headings: [], fields: [], buttons: ["Li e concordo"] }),
+    } as never;
+  };
+  const run = async (p: never) => {
+    const lines: string[] = [];
+    const error = await kzPainelUserId(p, "https://pje.example.invalid", { onDiagnostic: async (l) => { lines.push(l); } }).catch((e: unknown) => e);
+    return { error: error as KzPainelError, lines: lines.join("\n") };
+  };
+
+  it("diz o motivo e registra só a estrutura", async () => {
+    const r = await run(page({ url: "https://pje.example.invalid/pjekz/aviso?token=abc", calls: [["https://pje.example.invalid/pje-comum-api/api/usuarios/12345?x=1", 200]] }));
+    expect(r.error).toMatchObject({ refused: false, status: 0, message: "O painel do advogado no PJe não abriu: a tela do painel não respondeu a tempo." });
+    expect(r.lines).toContain("HTTP 200 /pje-comum-api/api/usuarios/#");
+    expect(r.lines).toContain("Li e concordo");
+    expect(r.lines).not.toMatch(/12345|token/);
+  });
+
+  it("recusa do PJe ou volta à entrada não é só lentidão, e falha na abertura não deixa espera solta", async () => {
+    expect((await run(page({ url: "https://pje.example.invalid/pjekz/x", calls: [["https://pje.example.invalid/pje-seguranca/api/token", 403]] }))).error).toMatchObject({ refused: true });
+    expect((await run(page({ url: "https://pje.example.invalid/primeirograu/login.seam" }))).error).toMatchObject({ refused: true });
+    expect((await run(page({ url: "about:blank", gotoFails: true }))).error).toBeInstanceOf(KzPainelError);
   });
 });
