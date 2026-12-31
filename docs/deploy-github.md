@@ -1,6 +1,6 @@
 # Publicação automática (GitHub → servidor)
 
-Fluxo: alguém (ou o Claude) envia a versão para um **ramo** do repositório e abre um *pull request* → o **CI** roda typecheck, lint, testes e E2E → você **aprova e faz o merge** no `main` → o workflow **"Publicar no servidor"** envia o código ao servidor → o servidor faz **backup, build, migração, sobe o app e confere `/api/ready`**. Se o app não subir, volta sozinho para a versão anterior.
+Fluxo: alguém (ou o Claude) envia a versão para um **ramo** do repositório e abre um *pull request* → o **CI** roda typecheck, lint, testes e E2E → você **aprova e faz o merge** no `main` → o workflow **"Publicar no servidor"** envia o código ao servidor → o servidor faz **cópia só do banco, build, migração, sobe o app e confere `/api/ready`** (o backup completo, com documentos, é o diário das 3h; as cópias da publicação ficam em `/var/backups/legalos/pre-deploy`, as 3 últimas). Se o app não subir, volta sozinho para a versão anterior.
 
 Segurança do desenho:
 - O servidor **não guarda nenhuma credencial do GitHub**. Quem envia é o GitHub, com uma chave própria de deploy.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Backup do LegalOS rodando em Docker: banco (pg_dump) + documentos (volume do app), criptografado, com checksum e retenção.
 # Uso (como root, no servidor):  /opt/legalos/scripts/server/backup-docker.sh
+#   --so-banco: usado na publicação. Guarda só o banco (dezenas de MB) em $BACKUP_DIR/pre-deploy, os 3 últimos.
+#   Publicar não mexe nos documentos; o backup completo continua sendo o diário do cron.
 # Lê do .env.production: BACKUP_PASSPHRASE (OBRIGATÓRIA), BACKUP_DIR (padrão /var/backups/legalos), BACKUP_KEEP_DAYS (14 dias, 1 por dia),
 # BACKUP_KEEP_RECENT_DAYS (3: guarda todos) e BACKUP_KEEP_WEEKS (8: 1 por semana) — veja backup-retention.sh,
 # BACKUP_RCLONE_REMOTE (opcional, ex.: gdrive:legalos-backups; veja backup-offsite-rclone.sh), BACKUP_OFFSITE (opcional, destino rsync por SSH, ex.: usuario@outro-servidor:/backups/legalos).
@@ -16,6 +18,18 @@ mkdir -p "$DIR"
 # Impede dois dumps simultâneos e só publica o manifesto quando o conjunto está completo.
 exec 9>"$DIR/.backup.lock"
 flock -n 9 || die "outro backup está em execução"
+if [ "${1:-}" = "--so-banco" ]; then
+  PRE="$DIR/pre-deploy"; mkdir -p "$PRE"
+  OUT="$PRE/legalos-predeploy-$(date -u +%Y%m%d-%H%M%S).dump.enc"
+  export BACKUP_PASSPHRASE="$PASS"
+  log "banco → $OUT"
+  compose exec -T db pg_dump -U legalos --format=custom --no-owner legalos | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE -out "$OUT.part" || { rm -f "$OUT.part"; die "falha no dump do banco"; }
+  [ "$(wc -c < "$OUT.part")" -gt 32 ] || { rm -f "$OUT.part"; die "pg_dump gerou arquivo vazio"; }
+  mv "$OUT.part" "$OUT"
+  ls -1 "$PRE"/legalos-predeploy-*.dump.enc | sort -r | tail -n +4 | xargs -r rm -f
+  log "cópia do banco antes da publicação concluída"
+  exit 0
+fi
 RETENTION="$(dirname "$0")/backup-retention.sh"
 export BACKUP_KEEP_DAYS="$KEEP" BACKUP_KEEP_RECENT_DAYS="$(env_get BACKUP_KEEP_RECENT_DAYS)" BACKUP_KEEP_WEEKS="$(env_get BACKUP_KEEP_WEEKS)"
 [ -n "$BACKUP_KEEP_RECENT_DAYS" ] || unset BACKUP_KEEP_RECENT_DAYS; [ -n "$BACKUP_KEEP_WEEKS" ] || unset BACKUP_KEEP_WEEKS

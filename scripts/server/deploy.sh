@@ -103,8 +103,8 @@ set_env_value() {
 }
 
 # 1) backup antes de mexer (se falhar, não publica)
-log "backup antes da publicação"
-"$APP_DIR/scripts/server/backup-docker.sh" || die "backup falhou; nada foi alterado"
+log "cópia do banco antes da publicação"
+"$APP_DIR/scripts/server/backup-docker.sh" --so-banco || die "backup falhou; nada foi alterado"
 
 # 2) cópia da versão atual, para voltar se algo der errado
 mkdir -p "$REL_DIR"
