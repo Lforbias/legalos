@@ -14,7 +14,7 @@ const managerOnly = (cx: ComCtx) => {
 const orgTag = (id: string) => `org:${id}`;
 
 async function trialsOutOfFunnel() {
-  const subs = await db.subscription.findMany({ where: { status: "TRIALING", trialEndsAt: { gt: new Date() }, organization: { deletedAt: null, suspendedAt: null, isTestAccount: false } }, select: { trialEndsAt: true, organization: { select: { id: true, name: true } } }, take: 200 });
+  const subs = await db.subscription.findMany({ where: { status: "TRIALING", trialEndsAt: { gt: new Date() }, organization: { deletedAt: null, suspendedAt: null, isTestAccount: false } }, select: { trialEndsAt: true, organization: { select: { id: true, name: true } } }, orderBy: { trialEndsAt: "asc" }, take: 5000 });
   const have = await db.comProspect.findMany({ where: { tags: { hasSome: subs.map((s) => orgTag(s.organization.id)) } }, select: { tags: true } });
   const done = new Set(have.flatMap((h) => h.tags));
   return subs.filter((s) => !done.has(orgTag(s.organization.id)));
