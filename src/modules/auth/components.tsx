@@ -164,6 +164,7 @@ export function RegisterForm({ inviteToken, inviteEmail, needsCode = false }: { 
           <Input id="accessCode" autoComplete="off" aria-invalid={!!form.formState.errors.accessCode} {...form.register("accessCode")} />
         </Field>
       ) : null}
+      <input type="text" tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute -left-[9999px] h-px w-px opacity-0" {...form.register("website")} />
       <Button type="submit" className="w-full" loading={pending}>
         Criar conta
       </Button>

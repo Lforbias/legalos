@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { z } from "zod";
 import { ValidationError } from "@/lib/permissions/check";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
@@ -9,6 +10,7 @@ import { requirePlatform } from "@/server/platform";
 import { requireTenant } from "@/server/session";
 import { createFeedbackReport, setFeedbackReportStatus } from "@/server/services/feedback.service";
 import { FEEDBACK_ATTACHMENT_MAX_BYTES, FEEDBACK_STATUSES } from "./constants";
+import { ERROR_REF_COOKIE } from "./error-ref";
 
 /** Botão flutuante: grava o reporte do usuário no escritório ativo. */
 export async function sendFeedbackAction(formData: FormData): Promise<ActionState<{ id: string }>> {
@@ -35,6 +37,7 @@ export async function sendFeedbackAction(formData: FormData): Promise<ActionStat
         client: client && typeof client === "object" && !Array.isArray(client) ? client : {},
       },
       upload,
+      (await cookies()).get(ERROR_REF_COOKIE)?.value,
     );
     return { id: r.id };
   });

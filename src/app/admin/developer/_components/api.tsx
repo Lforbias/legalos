@@ -1,7 +1,13 @@
+import { SunsetForm } from "@/modules/platform/wave10-controls";
+import { sunsetCallers } from "@/server/services/platform-wave10.service";
+import { ApiLimitForm } from "@/modules/platform/wave9-controls";
+import { listApiLimits } from "@/server/services/platform-wave9.service";
+import { recentApiCalls } from "@/server/services/platform-wave8.service";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/dates/format";
 import { plural } from "@/lib/format/plural";
+import { KeyLeakForm } from "@/modules/platform/key-leak-form";
 import { RetryButton } from "@/modules/platform/developer-controls";
 import { Kpi } from "@/modules/platform/admin-ui";
 import { apiOverview } from "@/server/services/developer.service";
@@ -10,6 +16,9 @@ import { Empty, Table } from "./ui";
 
 export async function Api({ pc }: { pc: PC }) {
   const a = await apiOverview(pc);
+  const calls = await recentApiCalls(pc);
+  const limits = await listApiLimits(pc);
+  const sunsets = await sunsetCallers(pc);
   return (
     <>
       <Card>
@@ -24,6 +33,31 @@ export async function Api({ pc }: { pc: PC }) {
           {a.keys.byOrg.length ? (
             <ul className="grid gap-1 sm:grid-cols-2">{a.keys.byOrg.map((o, i) => <li key={i}>{o.organization}: <strong>{o.active}</strong> ativa(s) · último uso {when(o.lastUsedAt)}</li>)}</ul>
           ) : <p className="text-muted">Nenhum escritório com chave ativa.</p>}
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader title="Limite por escritório" description="Padrão: 120 chamadas por minuto em cada chave. Aqui dá para apertar o total de um escritório." />
+        <CardBody><ApiLimitForm offices={limits.offices} limits={limits.limits} /></CardBody>
+      </Card>
+      <Card>
+        <CardHeader title="Partes da API que vão sair" description="Quem chamar passa a receber o aviso nos cabeçalhos Deprecation e Sunset. Nada é desligado sozinho." />
+        <CardBody><SunsetForm items={sunsets} /></CardBody>
+      </Card>
+      <Card>
+        <CardHeader title="Chamadas recentes da API" description="Só método, caminho e resposta. Guardadas por 14 dias; o corpo nunca é registrado." />
+        <CardBody className="text-sm">
+          {calls.length === 0 ? <p className="text-muted">Nenhuma chamada registrada.</p> : (
+            <ul className="max-h-80 divide-y divide-border overflow-y-auto">
+              {calls.map((c) => <li key={c.id} className="flex flex-wrap justify-between gap-2 py-1"><span><Badge tone={c.status < 400 ? "success" : "danger"}>{c.status}</Badge> {c.method} <span className="break-all">{c.path}</span></span><span className="text-muted">{c.organization} · {formatDateTime(c.createdAt)}</span></li>)}
+            </ul>
+          )}
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader title="Chave vazada" description="Apareceu uma chave em código, mensagem ou planilha? Desative aqui: os donos do escritório e quem criou a chave são avisados." />
+        <CardBody className="text-sm">
+          <KeyLeakForm />
+          <p className="mt-2 text-xs text-muted">Quem encontrar a chave também pode desativá-la enviando-a para /api/security/leaked-key. Não há busca automática em sites de terceiros.</p>
         </CardBody>
       </Card>
       <Card>

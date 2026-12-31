@@ -119,9 +119,16 @@ type Envelope = { id: string; type: string; createdAt: string; data: Record<stri
 
 type DeliveryRow = { id: string; organizationId: string; endpointId: string; payload: unknown; attempts: number; eventType: string; eventId: string };
 
+/** Durante a troca, o segredo antigo vai primeiro: quem só lê o primeiro v1 continua funcionando. */
+function signature(ep: { previousSecretEnc: string | null; previousSecretUntil: Date | null }, secret: string, body: string, t: number): string {
+  const current = signPayload(secret, body, t);
+  if (!ep.previousSecretEnc || !ep.previousSecretUntil || ep.previousSecretUntil <= new Date()) return current;
+  return `${signPayload(decryptSecret(ep.previousSecretEnc, key()), body, t)},${current.slice(current.indexOf("v1="))}`;
+}
+
 async function attempt(d: DeliveryRow): Promise<"SUCCEEDED" | "PENDING" | "FAILED"> {
   if (!BOX_AVAILABLE && isBoxEvent(d.eventType)) return "PENDING";
-  const ep = await db.webhookEndpoint.findFirst({ where: { id: d.endpointId, organizationId: d.organizationId, deletedAt: null }, select: { url: true, secretEnc: true, enabled: true } });
+  const ep = await db.webhookEndpoint.findFirst({ where: { id: d.endpointId, organizationId: d.organizationId, deletedAt: null }, select: { url: true, secretEnc: true, previousSecretEnc: true, previousSecretUntil: true, enabled: true } });
   if (!ep || !ep.enabled) {
     await db.webhookDelivery.update({ where: { id: d.id }, data: { status: "FAILED", lastError: "Webhook removido ou desligado." } });
     return "FAILED";
@@ -138,7 +145,7 @@ async function attempt(d: DeliveryRow): Promise<"SUCCEEDED" | "PENDING" | "FAILE
   const r = await postWebhook(ep.url, body, {
     "x-legalos-event": d.eventType,
     "x-legalos-delivery": d.id,
-    "x-legalos-signature": signPayload(secret, body, t),
+    "x-legalos-signature": signature(ep, secret, body, t),
   });
   const attempts = d.attempts + 1;
   if (r.ok) {
@@ -156,6 +163,22 @@ async function attempt(d: DeliveryRow): Promise<"SUCCEEDED" | "PENDING" | "FAILE
     await db.webhookEndpoint.updateMany({ where: { id: d.endpointId, enabled: true }, data: { enabled: false, disabledReason: `Desligado automaticamente após ${DISABLE_AFTER_FAILURES} falhas seguidas.` } });
   }
   return final ? "FAILED" : "PENDING";
+}
+
+/** Gera um segredo novo; por 24 h cada entrega leva a assinatura do antigo e a do novo. */
+export async function rotateWebhookSecret(ctx: TenantContext, id: string) {
+  assertCan(ctx, "integrations:manage");
+  const k = key();
+  await requireMfa(ctx.userId);
+  const ep = await db.webhookEndpoint.findFirst({ where: { id, organizationId: ctx.organizationId, deletedAt: null }, select: { secretEnc: true, previousSecretUntil: true } });
+  if (!ep) throw new NotFoundError("Webhook não encontrado.");
+  if (ep.previousSecretUntil && ep.previousSecretUntil > new Date()) throw new ConflictError("Este webhook já está em troca. Espere as 24 horas terminarem.");
+  const secret = `whsec_${randomBytes(32).toString("base64url")}`;
+  await db.$transaction(async (tx) => {
+    await tx.webhookEndpoint.update({ where: { id }, data: { secretEnc: encryptSecret(secret, k), previousSecretEnc: ep.secretEnc, previousSecretUntil: new Date(Date.now() + 86_400_000) } });
+    await audit({ action: "webhook.rotate_secret", organizationId: ctx.organizationId, userId: ctx.userId, resourceType: "webhook", resourceId: id, meta: ctx.meta }, tx);
+  });
+  return { secret };
 }
 
 /** Evento de teste: envia na hora e mostra o resultado (fica no histórico). */

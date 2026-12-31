@@ -1,4 +1,5 @@
 "use client";
+import { RedactImage } from "./redact";
 
 import { MessageSquareWarning, Paperclip, X } from "lucide-react";
 import { usePathname } from "next/navigation";
@@ -6,6 +7,7 @@ import * as React from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Textarea } from "@/components/ui/form";
+import { KnownIssues } from "./known-issues";
 import { cn } from "@/lib/utils";
 import { sendFeedbackAction } from "./actions";
 import {
@@ -238,6 +240,8 @@ export function FeedbackButton({ organizationName, userName, variant = "floating
               </div>
             </fieldset>
 
+            <KnownIssues />
+
             <Field
               label={kind === "PROBLEM" ? "O que aconteceu?" : "O que podemos melhorar?"}
               htmlFor="feedback-description"
@@ -272,6 +276,7 @@ export function FeedbackButton({ organizationName, userName, variant = "floating
                   className="sr-only"
                   onChange={(e) => void pick(e.target.files?.[0] ?? null)}
                 />
+                {file && file.type.startsWith("image/") ? <RedactImage key={file.name + file.size} file={file} onDone={(f) => void pick(f)} /> : null}
                 {file ? (
                   <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted">
                     <span className="max-w-52 truncate" data-testid="feedback-file-name">{file.name}</span> ({Math.max(1, Math.round(file.size / 1024))} KB)

@@ -10,6 +10,7 @@ import { clearSessionCookie, getRequestMeta, getSessionToken, requireSession, se
 import * as auth from "@/server/services/auth.service";
 import { decideRegistration, registrationMode } from "@/lib/security/registration";
 import { acceptInvitation, previewInvitation } from "@/server/services/invitation.service";
+import { audit } from "@/server/services/audit.service";
 import { forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema } from "./schemas";
 
 type Redirect = { redirectTo: string };
@@ -24,6 +25,10 @@ export async function registerAction(input: unknown): Promise<ActionState<Redire
     const data = parse(registerSchema, input);
     const meta = await getRequestMeta();
     if (!limiters.register.check(`ip:${meta.ipAddress ?? "?"}`)) tooMany();
+    if (data.website?.trim()) {
+      await audit({ action: "auth.register_robot", meta });
+      throw new ValidationError("Não foi possível criar a conta.");
+    }
     const invite = data.inviteToken ? await previewInvitation(data.inviteToken) : null;
     const decision = decideRegistration({ mode: registrationMode(), hasValidInvite: Boolean(invite && invite.email.toLowerCase() === data.email.trim().toLowerCase()), accessCode: data.accessCode, expectedCode: process.env.REGISTRATION_CODE });
     if (!decision.allowed) throw new ValidationError(decision.reason, { accessCode: [decision.reason] });

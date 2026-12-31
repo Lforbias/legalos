@@ -26,9 +26,11 @@ export const JOBS = {
   bpo: { label: "Assistente de BPO financeiro (rotina diária, semanal e mensal)", everyMin: 1440, manual: false },
   "judicial-alerts": { label: "Avisos judiciais (intimações, captura e resumo diário)", everyMin: 15, manual: false },
   audience: { label: "Conteúdo público (captura de fontes e campanhas)", everyMin: 60, manual: false },
+  "admin-digest": { label: "Resumo do dia por e-mail ao dono da plataforma", everyMin: 60, manual: false },
   "ops-alerts": { label: "Aviso ao dono (rotina parada ou baixa com falha)", everyMin: 5, manual: false },
   assinaai: { label: "Conferência das assinaturas no Assina AI (se o aviso automático falhar)", everyMin: 30, manual: false },
   "assinatura-propria": { label: "Assinatura LegalOS: expirar pedidos vencidos e refazer PDFs selados que falharam", everyMin: 30, manual: false },
+  "audit-chain": { label: "Conferência diária da trilha de auditoria", everyMin: 1440, manual: false },
 } as const;
 export type JobKey = keyof typeof JOBS;
 

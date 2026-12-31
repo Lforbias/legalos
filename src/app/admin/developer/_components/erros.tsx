@@ -1,16 +1,24 @@
+import { affectedByError } from "@/server/services/platform-wave12.service";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/dates/format";
 import { Kpi } from "@/modules/platform/admin-ui";
+import { ErrorIssueControl } from "@/modules/platform/people-controls";
+import { errorFingerprint, errorIssues } from "@/server/services/platform-errors.service";
 import { errorsOverview } from "@/server/services/developer.service";
 import { when, type PC } from "./shared";
 import { Empty, Table } from "./ui";
 
 export async function Erros({ pc }: { pc: PC }) {
-  const e = await errorsOverview(pc);
+  const [e, issues] = await Promise.all([errorsOverview(pc), errorIssues(pc)]);
+  const affected = await affectedByError(pc);
   return (
     <>
+      <Card>
+        <CardHeader title="Quem foi afetado" description="Erros dos últimos 30 dias pelo número de escritórios ligados a eles (pela trilha ou por um reporte). Zero quer dizer que não deu para ligar." />
+        <CardBody className="text-sm">{affected.length === 0 ? <p className="text-muted">Nenhum erro no período.</p> : <ul className="divide-y divide-border">{affected.map((a) => <li key={a.source + a.message} className="flex flex-wrap justify-between gap-2 py-1"><span className="min-w-0 break-words">{a.source}: {a.message}</span><span className="text-muted">{a.offices} escritórios · {a.times} vezes</span></li>)}</ul>}</CardBody>
+      </Card>
       <Card>
         <CardHeader title="Erros inesperados" description="Falhas que o sistema não soube tratar (ações e rotinas). A mensagem é mascarada; não há pilha nem dados do escritório. O código de referência (ref.) é o mesmo que o usuário vê na tela." />
         <CardBody className="text-sm">
@@ -21,13 +29,17 @@ export async function Erros({ pc }: { pc: PC }) {
           {e.groups.length ? null : <p className="mt-4 text-muted">Nenhum erro nos últimos 7 dias.</p>}
         </CardBody>
         {e.groups.length ? (
-          <Table caption="Erros mais frequentes" head={["Vezes", "Origem", "Mensagem", "Última"]}>
+          <Table caption="Erros mais frequentes" head={["Vezes", "Origem", "Mensagem", "Última", "Situação e responsável"]}>
             {e.groups.map((g, i) => (
               <tr key={i}>
                 <td className="font-medium">{g.count}</td>
                 <td>{g.source}</td>
                 <td className="text-xs">{g.message}</td>
                 <td className="text-muted">{when(g.lastAt)}</td>
+                <td>
+                  {issues.get(errorFingerprint(g.source, g.message))?.reopenedAt ? <Badge tone="danger" className="mb-1">voltou</Badge> : null}
+                  <ErrorIssueControl key={issues.get(errorFingerprint(g.source, g.message))?.status ?? "OPEN"} source={g.source} message={g.message} status={issues.get(errorFingerprint(g.source, g.message))?.status ?? "OPEN"} ownerName={issues.get(errorFingerprint(g.source, g.message))?.ownerName ?? ""} />
+                </td>
               </tr>
             ))}
           </Table>

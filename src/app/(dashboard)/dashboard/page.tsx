@@ -1,3 +1,5 @@
+import { SampleButtons, Tour } from "@/modules/platform/wave12-controls";
+import { hasSample, tourEnabled, tourFinished } from "@/server/services/platform-wave12.service";
 import type { Metadata } from "next";
 import { plural } from "@/lib/format/plural";
 import { firstName, greetingFor } from "@/modules/auth/login-intro";
@@ -14,6 +16,7 @@ import { formatMoneyBR } from "@/lib/validation/money";
 import { cashLeft } from "@/lib/finance/money";
 import { incomeStatement } from "@/server/services/ledger.service";
 import { getWelcomeActivationState } from "@/server/services/welcome-onboarding.service";
+import { checklistText } from "@/server/services/platform-wave10.service";
 import { ActivationChecklist } from "@/modules/welcome/activation-checklist";
 import { shouldOfferOab } from "@/server/services/oab-preview.service";
 import { PendingHearings } from "@/modules/agenda/pending-hearings";
@@ -51,7 +54,9 @@ export default async function OverviewPage() {
   return <div className="mx-auto max-w-7xl space-y-8">
     <PageHeader title={`${greetingFor(hour)}, ${firstName(session.user.name)}`} description={`${organization.name} · ${formatYmd(d.today)}. Aqui está o que merece atenção hoje e como está o escritório.`} />
 
-    {activation.available && !activation.dismissed ? <ActivationChecklist completed={activation.completed} dismissed={activation.dismissed} showTeam={activation.showTeam} /> : null}
+    {activation.available && !activation.dismissed ? <SampleButtons has={await hasSample(ctx.organizationId)} /> : null}
+    {activation.available && (await tourEnabled()) && !(await tourFinished(session.user.id)) ? <Tour /> : null}
+    {activation.available && !activation.dismissed ? <ActivationChecklist completed={activation.completed} dismissed={activation.dismissed} showTeam={activation.showTeam} texts={await checklistText()} /> : null}
 
     {offerOab ? <Card data-testid="oab-offer">
       <CardHeader title="Digite a OAB e veja seus processos" description="Busca no Diário os processos com publicação nos últimos 30 dias, para você escolher quais cadastrar." action={<Link href="/escritorio/juridico/publicacoes/minha-oab" className={buttonVariants({ size: "sm" })}>Buscar pela OAB</Link>} />

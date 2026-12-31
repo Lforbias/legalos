@@ -5,7 +5,7 @@ import { z } from "zod";
 import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { isValidSubscription } from "@/lib/webhooks/events";
-import { createWebhook, deleteWebhook, retryDelivery, setWebhookEnabled, testWebhook } from "@/server/services/webhook.service";
+import { createWebhook, deleteWebhook, retryDelivery, rotateWebhookSecret, setWebhookEnabled, testWebhook } from "@/server/services/webhook.service";
 import { requireTenant } from "@/server/session";
 
 const schema = z.object({
@@ -46,6 +46,15 @@ export async function testWebhookAction(id: string): Promise<ActionState<{ ok: b
   return runAction(async () => {
     const { ctx } = await requireTenant();
     const r = await testWebhook(ctx, parse(uuidSchema, id));
+    revalidatePath("/integracoes");
+    return r;
+  });
+}
+
+export async function rotateWebhookSecretAction(id: string): Promise<ActionState<{ secret: string }>> {
+  return runAction(async () => {
+    const { ctx } = await requireTenant();
+    const r = await rotateWebhookSecret(ctx, parse(uuidSchema, id));
     revalidatePath("/integracoes");
     return r;
   });

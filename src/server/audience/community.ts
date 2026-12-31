@@ -1,3 +1,4 @@
+import { isTrustedMember } from "@/server/services/platform-wave11.service";
 import { z } from "zod";
 import {
   questionSchema,
@@ -19,6 +20,10 @@ export async function createQuestion(member: Member, input: unknown) {
     i.category,
     i.tribunal,
   );
+  if (await isTrustedMember(member.id)) {
+    await sql(`UPDATE audience_questions SET status='approved' WHERE id=$1::uuid`, id);
+    return { message: "Pergunta publicada." };
+  }
   return {
     message:
       "Pergunta enviada para moderação. Você poderá acompanhá-la em Minha conta.",
@@ -27,6 +32,8 @@ export async function createQuestion(member: Member, input: unknown) {
 export async function createReply(member: Member, input: unknown) {
   const i = replySchema.parse(input);
   safePublicText(i.body + " " + i.source_url);
+  const trusted = await isTrustedMember(member.id);
+  const replyId = uid();
   await db.$transaction(async (t) => {
     const q = await t.$queryRawUnsafe<{ id: string }[]>(
       `SELECT id FROM audience_questions WHERE id=$1::uuid AND status='approved' FOR SHARE`,
@@ -35,13 +42,17 @@ export async function createReply(member: Member, input: unknown) {
     if (!q.length) throw new PublicError("Pergunta não disponível.");
     await t.$executeRawUnsafe(
       `INSERT INTO audience_replies(id,question_id,member_id,body,source_url) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5)`,
-      uid(),
+      replyId,
       i.id,
       member.id,
       i.body,
       i.source_url,
     );
   });
+  if (trusted) {
+    await sql(`UPDATE audience_replies SET status='approved' WHERE id=$1::uuid`, replyId);
+    return { message: "Resposta publicada." };
+  }
   return {
     message:
       "Resposta enviada para revisão. A pessoa que perguntou será avisada após a aprovação.",

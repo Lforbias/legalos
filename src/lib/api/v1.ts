@@ -4,6 +4,9 @@ import { logger } from "@/lib/logging/logger";
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/lib/permissions/check";
 import { limiters } from "@/lib/security/rate-limit";
 import { toFieldErrors } from "@/lib/validation/common";
+import { logApiCall } from "@/server/services/api-call-log";
+import { sunsetHeaders } from "@/server/services/api-guard";
+import { officeLimitAllows, replayOrReserve, storeResult } from "@/server/services/api-guard";
 import { authenticateApiKey, type ApiPrincipal, type ApiScope } from "@/server/services/apikey.service";
 
 const MAX_BODY = 256 * 1024;
@@ -48,6 +51,7 @@ export function v1Route<P = Record<string, never>>(scope: ApiScope | null, handl
         return jsonError(401, "unauthorized", "Chave de API ausente, inválida, expirada ou revogada.", undefined, { "WWW-Authenticate": "Bearer" });
       }
       if (!limiters.apiKey.check(`key:${principal.keyId}`)) return jsonError(429, "rate_limited", "Limite de requisições excedido (120 por minuto).", undefined, { "Retry-After": "60" });
+      if (!(await officeLimitAllows(principal.ctx.organizationId))) return jsonError(429, "rate_limited", "Limite de requisições do escritório excedido.", undefined, { "Retry-After": "60" });
       if (scope && !principal.scopes.has(scope)) return jsonError(403, "insufficient_scope", `Esta chave não tem o acesso necessário: ${scope}.`);
       const params = await routeCtx.params;
       const url = new URL(req.url);
@@ -67,7 +71,19 @@ export function v1Route<P = Record<string, never>>(scope: ApiScope | null, handl
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ValidationError("O corpo deve ser um objeto JSON.");
         return parsed as Record<string, unknown>;
       };
-      return await handler({ principal, req, params, url, body });
+      const idem = req.method === "POST" ? req.headers.get("idempotency-key") : null;
+      let reserved = false;
+      if (idem !== null) {
+        const r = await replayOrReserve(principal.keyId, idem, `${url.pathname}\n${await req.clone().text()}`);
+        if (r.kind === "replay") return new NextResponse(r.body, { status: r.status, headers: { ...BASE_HEADERS, "Content-Type": "application/json", "Idempotency-Replayed": "true" } });
+        if (r.kind === "error") return jsonError(r.status, r.code, r.message);
+        reserved = true;
+      }
+      const res = await handler({ principal, req, params, url, body }).catch((e) => mapError(e, correlationId));
+      if (reserved) await storeResult(principal.keyId, idem!, res.status, await res.clone().text());
+      for (const [k, v] of Object.entries(await sunsetHeaders(url.pathname))) res.headers.set(k, v);
+      void logApiCall(principal.ctx.organizationId, req.method, req.url, res.status);
+      return res;
     } catch (e) {
       return mapError(e, correlationId);
     }

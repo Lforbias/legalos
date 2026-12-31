@@ -14,6 +14,7 @@ import { smtpConfigFromEnv } from "@/lib/mail/mailer";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/permissions/check";
 import type { RequestMeta } from "@/server/context";
 import { audit } from "./audit.service";
+import { testScope } from "./test-accounts";
 
 export type PlatformCtx = { userId: string; meta: RequestMeta };
 
@@ -39,22 +40,26 @@ const days = (n: number) => new Date(Date.now() - n * 86_400_000);
 export async function platformOverview(pc: PlatformCtx) {
   await assertPlatform(pc);
   const now = new Date();
+  const test = await testScope();
+  // contas de teste ficam fora de todos os números
+  const org = { notIn: test.orgIds };
+  const user = { notIn: test.userIds };
   const [orgs, suspended, newOrgs30, users, disabledUsers, lockedUsers, mfaUsers, cases, openNotices, openDeadlines, documents, logins7, failed24, ai30, activeOrgs7] = await Promise.all([
-    db.organization.count({ where: { deletedAt: null } }),
-    db.organization.count({ where: { deletedAt: null, suspendedAt: { not: null } } }),
-    db.organization.count({ where: { deletedAt: null, createdAt: { gte: days(30) } } }),
-    db.user.count({ where: { disabledAt: null } }),
-    db.user.count({ where: { disabledAt: { not: null } } }),
-    db.user.count({ where: { lockedUntil: { gt: now } } }),
-    db.userMfa.count({ where: { enabledAt: { not: null }, user: { disabledAt: null } } }),
-    db.case.count({ where: { deletedAt: null } }),
-    db.courtNotice.count({ where: { deletedAt: null, status: { in: ["NEW", "DISTRIBUTED"] } } }),
-    db.deadline.count({ where: { status: { in: ["DRAFT", "VALIDATED"] } } }),
-    db.document.count({ where: { deletedAt: null } }),
-    db.auditLog.count({ where: { action: "auth.login", result: "SUCCESS", createdAt: { gte: days(7) } } }),
-    db.auditLog.count({ where: { action: "auth.login", result: { not: "SUCCESS" }, createdAt: { gte: days(1) } } }),
-    db.aiUsage.aggregate({ where: { createdAt: { gte: days(30) } }, _sum: { inputTokens: true, outputTokens: true }, _count: { _all: true } }),
-    db.auditLog.findMany({ where: { createdAt: { gte: days(7) }, organizationId: { not: null } }, distinct: ["organizationId"], select: { organizationId: true } }),
+    db.organization.count({ where: { deletedAt: null, isTestAccount: false } }),
+    db.organization.count({ where: { deletedAt: null, isTestAccount: false, suspendedAt: { not: null } } }),
+    db.organization.count({ where: { deletedAt: null, isTestAccount: false, createdAt: { gte: days(30) } } }),
+    db.user.count({ where: { id: user, disabledAt: null } }),
+    db.user.count({ where: { id: user, disabledAt: { not: null } } }),
+    db.user.count({ where: { id: user, lockedUntil: { gt: now } } }),
+    db.userMfa.count({ where: { userId: user, enabledAt: { not: null }, user: { disabledAt: null } } }),
+    db.case.count({ where: { organizationId: org, deletedAt: null } }),
+    db.courtNotice.count({ where: { organizationId: org, deletedAt: null, status: { in: ["NEW", "DISTRIBUTED"] } } }),
+    db.deadline.count({ where: { organizationId: org, status: { in: ["DRAFT", "VALIDATED"] } } }),
+    db.document.count({ where: { organizationId: org, deletedAt: null } }),
+    db.auditLog.count({ where: { action: "auth.login", result: "SUCCESS", createdAt: { gte: days(7) }, OR: [{ userId: null }, { userId: user }] } }),
+    db.auditLog.count({ where: { action: "auth.login", result: { not: "SUCCESS" }, createdAt: { gte: days(1) }, OR: [{ userId: null }, { userId: user }] } }),
+    db.aiUsage.aggregate({ where: { organizationId: org, createdAt: { gte: days(30) } }, _sum: { inputTokens: true, outputTokens: true }, _count: { _all: true } }),
+    db.auditLog.findMany({ where: { createdAt: { gte: days(7) }, AND: [{ organizationId: { not: null } }, { organizationId: org }] }, distinct: ["organizationId"], select: { organizationId: true } }),
   ]);
   return {
     organizations: { total: orgs, suspended, active: orgs - suspended, new30: newOrgs30, activeLast7: activeOrgs7.length },
@@ -66,23 +71,27 @@ export async function platformOverview(pc: PlatformCtx) {
 }
 
 export type OrgRow = {
-  id: string; name: string; slug: string; createdAt: Date; suspendedAt: Date | null; suspendedReason: string | null;
+  id: string; name: string; slug: string; createdAt: Date; suspendedAt: Date | null; suspendedReason: string | null; isTestAccount: boolean; adminTags: string[];
   members: number; mfaMembers: number; cases: number; openNotices: number; ai30Tokens: number; lastActivity: Date | null;
   aiEnabled: boolean; datajudEnabled: boolean; djenMonitors: number; courtConnections: number;
   plan: { key: string; name: string; status: string; trialEndsAt: Date | null; currentPeriodEnd: Date | null } | null; storageBytes: number;
 };
 
-export async function listOrganizations(pc: PlatformCtx, f: { q?: string; status?: "active" | "suspended" } = {}): Promise<{ total: number; items: OrgRow[] }> {
+export async function listOrganizations(pc: PlatformCtx, f: { q?: string; status?: "active" | "suspended" | "test"; tag?: string; team?: string } = {}): Promise<{ total: number; testTotal: number; items: OrgRow[] }> {
   await assertPlatform(pc);
   const and: Prisma.OrganizationWhereInput[] = [{ deletedAt: null }];
   if (f.status === "suspended") and.push({ suspendedAt: { not: null } });
   if (f.status === "active") and.push({ suspendedAt: null });
+  if (f.status === "test") and.push({ isTestAccount: true });
+  if (f.tag) and.push({ adminTags: { has: f.tag.slice(0, 24) } });
+  // tamanho da equipe respondido no cadastro
+  if (f.team) and.push({ id: { in: (await db.welcomeOnboarding.findMany({ where: { completedOrganizationId: { not: null }, data: { path: ["teamSize"], equals: f.team } }, select: { completedOrganizationId: true } })).map((w) => w.completedOrganizationId!) } });
   const q = f.q?.trim().slice(0, 80);
   if (q) and.push({ OR: [{ name: { contains: q, mode: "insensitive" } }, { slug: { contains: q, mode: "insensitive" } }] });
   const where = { AND: and };
-  const [total, orgs] = await Promise.all([db.organization.count({ where }), db.organization.findMany({ where, orderBy: { createdAt: "desc" }, take: 200, select: { id: true, name: true, slug: true, createdAt: true, suspendedAt: true, suspendedReason: true, aiEnabled: true, datajudEnabled: true } })]);
+  const [total, testTotal, orgs] = await Promise.all([db.organization.count({ where }), db.organization.count({ where: { AND: [...and, { isTestAccount: true }] } }), db.organization.findMany({ where, orderBy: { createdAt: "desc" }, take: 200, select: { id: true, name: true, slug: true, createdAt: true, suspendedAt: true, suspendedReason: true, isTestAccount: true, adminTags: true, aiEnabled: true, datajudEnabled: true } })]);
   const ids = orgs.map((o) => o.id);
-  if (!ids.length) return { total, items: [] };
+  if (!ids.length) return { total, testTotal, items: [] };
   const [members, cases, notices, ai, last, mfa, djen, conns, subs, stor] = await Promise.all([
     db.membership.groupBy({ by: ["organizationId"], where: { organizationId: { in: ids }, status: "ACTIVE" }, _count: { _all: true } }),
     db.case.groupBy({ by: ["organizationId"], where: { organizationId: { in: ids }, deletedAt: null }, _count: { _all: true } }),
@@ -102,6 +111,7 @@ export async function listOrganizations(pc: PlatformCtx, f: { q?: string; status
   const mfaMap = new Map(mfa.map((r) => [r.organization_id, Number(r.n)]));
   return {
     total,
+    testTotal,
     items: orgs.map((o) => ({
       ...o,
       members: mm.get(o.id)?._count._all ?? 0,
@@ -135,7 +145,7 @@ export async function setOrganizationSuspended(pc: PlatformCtx, orgId: string, r
 }
 
 /** Suspende e exclui logicamente um escritório em uma operação; conserva os registros e grava evidência de auditoria. */
-export async function archiveOrganization(pc: PlatformCtx, orgId: string, confirmationName: string) {
+export async function archiveOrganization(pc: PlatformCtx, orgId: string, confirmationName: string, reason?: string) {
   await assertPlatform(pc);
   await db.$transaction(async (tx) => {
     const org = await tx.organization.findFirst({ where: { id: orgId, deletedAt: null }, select: { id: true, name: true, suspendedAt: true } });
@@ -149,7 +159,7 @@ export async function archiveOrganization(pc: PlatformCtx, orgId: string, confir
     const archivedAt = new Date();
     const updated = await tx.organization.updateMany({ where: { id: orgId, name: org.name, deletedAt: null, suspendedAt: org.suspendedAt }, data: { deletedAt: archivedAt, suspendedAt: org.suspendedAt ?? archivedAt, suspendedReason: org.suspendedAt ? undefined : "Exclusão lógica solicitada pela administração" } });
     if (updated.count !== 1) throw new ConflictError("O escritório mudou durante a exclusão. Atualize a página e tente novamente.");
-    await audit({ action: "platform.org_archive", organizationId: orgId, userId: pc.userId, resourceType: "organization", resourceId: orgId, metadata: { name: org.name, members, cases, openNotices, recordsRetained: true }, meta: pc.meta }, tx);
+    await audit({ action: "platform.org_archive", organizationId: orgId, userId: pc.userId, resourceType: "organization", resourceId: orgId, metadata: { name: org.name, members, cases, openNotices, recordsRetained: true, reason: reason ?? null }, meta: pc.meta }, tx);
   });
 }
 
@@ -204,12 +214,15 @@ export async function unlockUser(pc: PlatformCtx, userId: string) {
 export type AuditRow = { id: string; createdAt: Date; action: string; result: string; resourceType: string | null; ipAddress: string | null; organizationName: string | null; userEmail: string | null };
 
 /** Trilha de auditoria da plataforma. Sem `metadata`: ela pode citar dados dos escritórios. */
-export async function listPlatformAudit(pc: PlatformCtx, f: { organizationId?: string; action?: string; result?: "SUCCESS" | "FAILURE" | "DENIED"; platformOnly?: boolean; take?: number } = {}): Promise<AuditRow[]> {
+export async function listPlatformAudit(pc: PlatformCtx, f: { organizationId?: string; action?: string; result?: "SUCCESS" | "FAILURE" | "DENIED"; platformOnly?: boolean; userEmail?: string; ip?: string; organizationName?: string; take?: number } = {}): Promise<AuditRow[]> {
   await assertPlatform(pc);
   const and: Prisma.AuditLogWhereInput[] = [];
   if (f.organizationId) and.push({ organizationId: f.organizationId });
   if (f.action) and.push({ action: { startsWith: f.action.trim().slice(0, 40) } });
   if (f.result) and.push({ result: f.result });
+  if (f.userEmail) and.push({ user: { email: f.userEmail.slice(0, 200) } });
+  if (f.ip) and.push({ ipAddress: f.ip.slice(0, 80) });
+  if (f.organizationName) and.push({ organization: { name: f.organizationName.slice(0, 120) } });
   if (f.platformOnly) and.push({ action: { startsWith: "platform." } });
   const rows = await db.auditLog.findMany({
     where: { AND: and }, orderBy: { createdAt: "desc" }, take: Math.min(f.take ?? 100, 300),

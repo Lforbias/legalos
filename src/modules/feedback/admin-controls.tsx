@@ -41,6 +41,7 @@ export function FeedbackStatusControl({ id, status, note }: { id: string; status
       </Select>
       <label htmlFor={`fb-note-${id}`} className="block text-xs text-muted">Anotação interna (o escritório não vê)</label>
       <Textarea id={`fb-note-${id}`} rows={2} maxLength={2000} value={text} onChange={(e) => { setText(e.target.value); setSaved(false); }} />
+      {value === "RESOLVED" && base.status !== "RESOLVED" ? <p className="text-xs text-muted">Ao salvar, quem reportou é avisado (uma vez só).</p> : null}
       <div className="flex items-center gap-2">
         <Button size="sm" variant="secondary" loading={pending} disabled={!dirty} onClick={save} data-testid="feedback-status-save">Salvar</Button>
         {saved && !dirty ? <span role="status" className="text-xs text-success">Salvo.</span> : null}

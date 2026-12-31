@@ -82,9 +82,10 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
   if (input.mfa) {
     const pair = input.mfa;
     const re = resealer(pair, "MFA");
-    const [mfas, hooks, datajud, rute, asaas, legalMail, emails, invites] = await Promise.all([
+    const [mfas, hooks, streams, datajud, rute, asaas, legalMail, emails, invites] = await Promise.all([
       db.userMfa.findMany({ select: { userId: true, secretEnc: true, user: { select: { email: true } } } }),
-      db.webhookEndpoint.findMany({ select: { id: true, secretEnc: true } }),
+      db.webhookEndpoint.findMany({ select: { id: true, secretEnc: true, previousSecretEnc: true } }),
+      db.auditStream.findMany({ select: { id: true, secretEnc: true } }),
       db.organization.findMany({ where: { datajudApiKeyEnc: { not: null } }, select: { id: true, datajudApiKeyEnc: true } }),
       db.ruteSettings.findMany({ where: { apiKeyEnc: { not: null } }, select: { id: true, apiKeyEnc: true } }),
       db.feeAsaasConfig.findMany({ select: { organizationId: true, apiKeyEnc: true } }),
@@ -97,8 +98,12 @@ export async function rotateKeys(db: PrismaClient, input: RotateInput, opts: { a
       if (data) work.push((tx) => tx.userMfa.update({ where: { userId: m.userId }, data }));
     }
     for (const h of hooks) {
-      const data = re(`webhook ${h.id}`, { secretEnc: h.secretEnc });
+      const data = re(`webhook ${h.id}`, { secretEnc: h.secretEnc, previousSecretEnc: h.previousSecretEnc });
       if (data) work.push((tx) => tx.webhookEndpoint.update({ where: { id: h.id }, data }));
+    }
+    for (const s of streams) {
+      const data = re("cópia da auditoria", { secretEnc: s.secretEnc });
+      if (data) work.push((tx) => tx.auditStream.update({ where: { id: s.id }, data }));
     }
     for (const org of datajud) {
       const data = re(`DataJud do escritório ${org.id}`, { datajudApiKeyEnc: org.datajudApiKeyEnc });

@@ -60,6 +60,7 @@ export function OrgArchiveControl({ orgId, name, suspended }: { orgId: string; n
   const { run, pending, error } = useRun();
   const [asking, setAsking] = React.useState(false);
   const [typedName, setTypedName] = React.useState("");
+  const [why, setWhy] = React.useState("");
   return (
     <div className="mt-2 space-y-2">
       {error ? <Alert tone="error">{error}</Alert> : null}
@@ -68,8 +69,10 @@ export function OrgArchiveControl({ orgId, name, suspended }: { orgId: string; n
           <p className="text-xs text-muted">{suspended ? "O escritório sairá do sistema e seus membros perderão o acesso." : "O escritório será suspenso e sairá do sistema; seus membros perderão o acesso."} O histórico e os dados serão mantidos no banco, registrados como excluídos. Digite o nome exato para confirmar.</p>
           <label htmlFor={`archive-office-${orgId}`} className="block text-xs text-muted">Nome do escritório</label>
           <Input id={`archive-office-${orgId}`} value={typedName} onChange={(e) => setTypedName(e.target.value)} autoComplete="off" />
+          <label htmlFor={`archive-why-${orgId}`} className="block text-xs text-muted">Motivo (fica registrado)</label>
+          <Input id={`archive-why-${orgId}`} value={why} onChange={(e) => setWhy(e.target.value)} maxLength={300} />
           <div className="flex gap-2">
-            <Button size="sm" variant="danger" loading={pending} disabled={typedName.trim() !== name} onClick={() => run(() => archiveOrganizationAction(orgId, typedName), () => { setAsking(false); setTypedName(""); })}>Excluir escritório</Button>
+            <Button size="sm" variant="danger" loading={pending} disabled={typedName.trim() !== name || why.trim().length < 3} onClick={() => run(() => archiveOrganizationAction(orgId, typedName, why), () => { setAsking(false); setTypedName(""); })}>Excluir escritório</Button>
             <Button size="sm" variant="ghost" disabled={pending} onClick={() => { setAsking(false); setTypedName(""); }}>Cancelar</Button>
           </div>
         </div>

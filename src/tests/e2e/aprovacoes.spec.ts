@@ -44,6 +44,7 @@ test("aprovações: o administrador aprova e recusa em /admin/aprovacoes", async
   if (process.env.SHOT_DIR) await page.screenshot({ path: process.env.SHOT_DIR + "/aprovacoes-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 375, height: 812 });
   if (process.env.SHOT_DIR) await page.screenshot({ path: process.env.SHOT_DIR + "/aprovacoes-celular.png", fullPage: true });
+  await um.getByLabel("Como desfazer se der errado (obrigatório para aprovar)").fill("Voltar a versão anterior.");
   await um.getByTestId("proposal-approve").click();
   await expect(um).toHaveCount(0);
   await dois.getByTestId("proposal-reject").click();

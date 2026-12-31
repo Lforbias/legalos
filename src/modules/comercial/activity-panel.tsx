@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { addActivityAction, addContactAction, removeContactAction } from "./actions";
 import { useRun } from "./use-run";
+import { followUpAction } from "@/modules/platform/wave8-actions";
+
+const NO_SHOW = "Faltou";
 
 export function ActivityForm({ prospectId }: { prospectId: string }) {
   const { run, pending, error } = useRun();
@@ -22,7 +25,11 @@ export function ActivityForm({ prospectId }: { prospectId: string }) {
       </div>
       <Field label="O que aconteceu" htmlFor="ac-sum"><Textarea id="ac-sum" value={summary} onChange={(e) => setSummary(e.target.value)} className="min-h-16" /></Field>
       <Field label="Marcar próximo retorno (opcional)" htmlFor="ac-next"><Input id="ac-next" type="datetime-local" value={next} onChange={(e) => setNext(e.target.value)} /></Field>
-      <Button type="submit" loading={pending} disabled={summary.trim().length < 2}>Registrar</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" loading={pending} disabled={summary.trim().length < 2}>Registrar</Button>
+        <Button type="button" variant="ghost" loading={pending} onClick={() => run(() => addActivityAction(prospectId, { kind: "DEMONSTRACAO", summary: "Não compareceu à demonstração. Remarcar.", outcome: NO_SHOW, nextActionAt: new Date(Date.now() + 2 * 86_400_000).toISOString() }))}>Faltou na demonstração</Button>
+        <Button type="button" variant="ghost" loading={pending} onClick={() => run(() => followUpAction(prospectId))}>Marcar passo do roteiro</Button>
+      </div>
     </form>
   );
 }

@@ -1,13 +1,22 @@
+import { DemoSlots } from "@/modules/platform/wave10-controls";
+import { listDemoSlots } from "@/server/services/platform-wave10.service";
+import { BringTrialsButton, Objections } from "@/modules/comercial/wave6-controls";
+import { countTrialsOutOfFunnel, forecastByDeals, listObjections } from "@/server/services/platform-wave6.service";
+import { Duplicates } from "@/modules/platform/wave7-controls";
+import { duplicateProspects } from "@/server/services/platform-wave7.service";
+import { lossReasons } from "@/server/services/platform-ops.service";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { brl } from "@/lib/comercial/format";
 import { OPEN_STAGES, STAGE_INFO, STAGE_KEYS } from "@/lib/comercial/stages";
+import { StaleDaysForm } from "@/modules/comercial/stale-days-form";
+import { staleReason } from "@/lib/comercial/stale";
 import { ProjectionChart } from "@/modules/comercial/projection-chart";
 import { requireComercial } from "@/server/comercial";
 import { acquisitionSummary } from "@/server/audience/store";
-import { dashboard } from "@/server/services/comercial.service";
+import { dashboard, ownersForSelect, stalledDeals } from "@/server/services/comercial.service";
 
 export const metadata: Metadata = { title: "LegalOS Comercial — painel" };
 export const dynamic = "force-dynamic";
@@ -27,6 +36,11 @@ export default async function ComercialHome() {
   const { cx } = await requireComercial();
   const d = await dashboard(cx);
   const acquisition=await acquisitionSummary();
+  const [stalled, owners] = await Promise.all([stalledDeals(cx), ownersForSelect(cx)]);
+  const losses = await lossReasons();
+  const duplicates = await duplicateProspects(cx);
+  const [trials, forecast, objections] = await Promise.all([countTrialsOutOfFunnel(cx), forecastByDeals(), listObjections()]);
+  const ownerName = new Map(owners.map((o) => [o.id, o.name]));
   const maxCount = Math.max(1, ...STAGE_KEYS.map((k) => d.byStage[k].count));
   const real = d.projection.series.find((s) => s.key === "realista")!;
   return (
@@ -38,6 +52,55 @@ export default async function ComercialHome() {
           <p className="text-sm">Ainda não há escritórios. Comece por <Link className="underline" href="/comercial/importar">Importar</Link> (planilha com nome e CNPJ) ou <Link className="underline" href="/comercial/escritorios">adicione um escritório pelo CNPJ</Link>.</p>
         </CardBody></Card>
       ) : null}
+      <Card>
+        <CardHeader title="Por que ganha e perde" description={`${losses.won} ${losses.won === 1 ? "ganho" : "ganhos"} e ${losses.lost} ${losses.lost === 1 ? "perdido" : "perdidos"}. Os motivos são os anotados ao marcar como perdido. Faltas em demonstração: ${losses.noShows}.`} />
+        <CardBody className="space-y-1 text-sm">{losses.reasons.length ? losses.reasons.map((r) => <div key={r.label} className="flex justify-between gap-3"><span className="min-w-0 break-words">{r.label}</span><strong className="tabular-nums">{r.count}</strong></div>) : <p className="text-muted">Nenhuma perda anotada ainda.</p>}</CardBody>
+      </Card>
+      {trials ? (
+        <Card>
+          <CardHeader title="Testes grátis fora do funil" description="Cria o registro de quem está testando, com retorno marcado dois dias antes de acabar. O retorno fica no seu nome." />
+          <CardBody><BringTrialsButton count={trials} /></CardBody>
+        </Card>
+      ) : null}
+      <Card>
+        <CardHeader title="Previsão pelos negócios" description="Soma dos negócios em aberto pelo mês previsto de fechamento. “Provável” pesa cada um pela chance." />
+        <CardBody className="space-y-1 text-sm">
+          {forecast.months.length === 0 ? <p className="text-muted">Nenhum negócio em aberto com data e valor.</p> : forecast.months.map((m) => (
+            <div key={m.month} className="flex flex-wrap justify-between gap-3"><span>{m.month.slice(5)}/{m.month.slice(0, 4)} · {m.count}</span><span className="tabular-nums">provável {brl(m.weightedCents)} · cheio {brl(m.fullCents)}</span></div>
+          ))}
+          {forecast.undated ? <p className="text-xs text-muted">{forecast.undated} em aberto sem data ou valor ficaram de fora.</p> : null}
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader title="Guia de objeções" description="O que os escritórios dizem e como responder." />
+        <CardBody><Objections items={objections} canEdit={cx.role === "GERENTE"} /></CardBody>
+      </Card>
+      {duplicates.length ? (
+        <Card>
+          <CardHeader title={`Cadastros repetidos (${duplicates.length})`} description="Mesmo nome ou telefone. Juntar leva contatos, histórico e propostas para o que fica." />
+          <CardBody><Duplicates groups={duplicates.map((g) => g.map((r) => ({ id: r.id, name: r.name, stage: STAGE_INFO[r.stage].label })))} /></CardBody>
+        </Card>
+      ) : null}
+      <Card>
+        <CardHeader title="Demonstração por link" description="Abra horários e mande o endereço /agendar-demonstracao. Quem marca entra no funil, em Demonstração." />
+        <div className="px-5 pb-4"><DemoSlots slots={await listDemoSlots(true)} /></div>
+      </Card>
+      <Card id="parados" className="scroll-mt-24">
+        <CardHeader title={`Negócios parados (${stalled.rows.length})`} description={`Em andamento há ${stalled.limit} dias ou mais sem contato, ou sem próximo retorno marcado. Não entram: “Identificado” e “não contatar”.`} />
+        <CardBody className="space-y-3">
+          {cx.role === "GERENTE" ? <StaleDaysForm key={stalled.limit} days={stalled.limit} /> : null}
+          {stalled.rows.length === 0 ? <p className="text-sm text-muted">Nenhum negócio parado. Tudo com contato recente e retorno marcado.</p> : (
+            <ul className="max-h-96 divide-y divide-border overflow-y-auto text-sm">
+              {stalled.rows.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
+                  <span><Link href={`/comercial/escritorios/${r.id}`} className="font-medium hover:underline">{r.name}</Link> <span className="text-xs text-muted">{STAGE_INFO[r.stage].label} · {r.ownerId ? ownerName.get(r.ownerId) ?? "—" : "Sem responsável"}</span></span>
+                  <span className="text-xs font-medium text-danger">{staleReason(r)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardBody>
+      </Card>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi label="Receita mensal já fechada (MRR)" value={brl(d.wonMrrCents)} hint={`${brl(d.wonArrCents)} por ano`} />
         <Kpi label="Funil aberto (por mês)" value={brl(d.openValueCents)} hint={`${d.openCount} escritórios em andamento`} href="/comercial/funil" />

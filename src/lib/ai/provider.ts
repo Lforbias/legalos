@@ -1,3 +1,4 @@
+import { recordQuota } from "./quota";
 
 export type AiMessage = { role: "user" | "assistant"; content: string };
 export type AiCompletion = { text: string; inputTokens: number; outputTokens: number; model: string };
@@ -31,6 +32,7 @@ export class AnthropicProvider implements AiProvider {
     } catch {
       throw new AiProviderError("Não foi possível falar com o serviço de IA agora. Tente novamente em instantes.");
     }
+    recordQuota("anthropic", res);
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) throw new AiProviderError("A chave de IA configurada foi recusada pelo provedor. Peça ao administrador para conferi-la.");
       if (res.status === 429) throw new AiProviderError("O provedor de IA está com limite de uso no momento. Tente novamente em alguns minutos.");

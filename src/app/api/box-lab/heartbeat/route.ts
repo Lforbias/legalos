@@ -12,6 +12,9 @@ const schema = z.object({
   adapters: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/)).max(20),
   sessionState: z.enum(["authenticated", "reauth_required", "closed", "disabled", "unknown"]),
   automaticTransfer: z.boolean(),
+  checks: z.array(z.object({ id: z.enum(["disco", "node", "relogio", "memoria"]), ok: z.boolean() })).max(10).optional(),
+  diagnostic: z.object({ node: z.string().max(20), platform: z.string().max(40), uptimeHours: z.number(), freeMemoryMb: z.number(), freeDiskGb: z.number().nullable(), lastError: z.string().max(200).nullable() }).strict().optional(),
+  version: z.string().regex(/^\d{1,4}(\.\d{1,4}){0,3}$/).optional(),
   lastSyncAt: z.string().datetime({ offset: true }).nullable(),
 }).strict();
 
@@ -38,15 +41,20 @@ export async function POST(req: NextRequest) {
       label: data.label, status: "online", sessionState: data.sessionState,
       adapters: data.adapters, automaticTransfer: data.automaticTransfer,
       lastSyncAt: data.lastSyncAt ? new Date(data.lastSyncAt) : null,
-      lastHeartbeatAt: new Date(), apiKeyId: principal.keyId, updatedById: principal.ctx.userId,
+      lastHeartbeatAt: new Date(), apiKeyId: principal.keyId, updatedById: principal.ctx.userId, agentVersion: data.version ?? null, checks: data.checks ?? [],
     },
     update: {
       label: data.label, status: "online", sessionState: data.sessionState,
       adapters: data.adapters, automaticTransfer: data.automaticTransfer,
       lastSyncAt: data.lastSyncAt ? new Date(data.lastSyncAt) : null,
-      lastHeartbeatAt: new Date(), apiKeyId: principal.keyId, updatedById: principal.ctx.userId,
+      lastHeartbeatAt: new Date(), apiKeyId: principal.keyId, updatedById: principal.ctx.userId, agentVersion: data.version ?? null, checks: data.checks ?? [],
     },
-    select: { id: true, lastHeartbeatAt: true },
+    select: { id: true, lastHeartbeatAt: true, diagnoseRequested: true },
   });
-  return NextResponse.json({ ok: true, runtimeId: runtime.id, receivedAt: runtime.lastHeartbeatAt }, { status: 200 });
+  if (data.diagnostic && runtime.diagnoseRequested) {
+    // e-mails e números longos são mascarados de novo aqui, sem confiar no computador
+    const lastError = data.diagnostic.lastError?.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[e-mail]").replace(/\d[\d.\-/]{8,}\d/g, "[número]") ?? null;
+    await db.boxLabRuntime.update({ where: { id: runtime.id }, data: { diagnoseRequested: false, diagnostic: { ...data.diagnostic, lastError, at: new Date().toISOString() } } });
+  }
+  return NextResponse.json({ ok: true, runtimeId: runtime.id, receivedAt: runtime.lastHeartbeatAt, collect: runtime.diagnoseRequested && !data.diagnostic }, { status: 200 });
 }

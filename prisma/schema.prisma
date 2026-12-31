@@ -67,6 +67,7 @@ model User {
   lockedUntil             DateTime?               @map("locked_until") @db.Timestamptz(3)
   createdAt               DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt               DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tourViews TourView[]
 
   sessions          Session[]
   emailTokens       EmailToken[]
@@ -188,6 +189,9 @@ model Organization {
   datajudEnabled            Boolean                    @default(true) @map("datajud_enabled")
   /// 3.0-F5: permite agendar o protocolo de petições aprovadas (nasce desligado).
   petitionScheduleEnabled   Boolean                    @default(false) @map("petition_schedule_enabled")
+  /// Admin do SaaS: conta de teste fica fora dos números da plataforma.
+  isTestAccount             Boolean                    @default(false) @map("is_test_account")
+  adminTags                 String[]                   @default([]) @map("admin_tags")
   /// 3.0-F10: cobra créditos por ação (nasce desligado). `creditsLowThreshold` = aviso de saldo baixo (0 = sem aviso).
   creditsEnabled            Boolean                    @default(false) @map("credits_enabled")
   creditsLowThreshold       Int                        @default(0) @map("credits_low_threshold")
@@ -210,6 +214,8 @@ model Organization {
   createdAt                 DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                 DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt                 DateTime?                  @map("deleted_at") @db.Timestamptz(3)
+  apiLimit ApiLimit?
+  onboardingSends OnboardingSend[]
 
   roles                   Role[]
   memberships             Membership[]
@@ -357,6 +363,8 @@ model GiftCode {
   startsAt    DateTime            @default(now()) @map("starts_at") @db.Timestamptz(3)
   expiresAt   DateTime?           @map("expires_at") @db.Timestamptz(3)
   stackable   Boolean             @default(false)
+  onlyEmail   String?             @map("only_email")
+  newOnly     Boolean             @default(false) @map("new_only")
   active      Boolean             @default(true)
   revokedAt   DateTime?           @map("revoked_at") @db.Timestamptz(3)
   createdById String              @map("created_by_id") @db.Uuid
@@ -496,11 +504,57 @@ model Subscription {
   billingEmail           String?            @map("billing_email")
   createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  billingPausedUntil DateTime? @map("billing_paused_until") @db.Date
+  pauseReason        String?   @map("pause_reason")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   plan         Plan         @relation(fields: [planId], references: [id], onDelete: Restrict)
 
   @@map("subscriptions")
+}
+
+/// Selo encadeado da auditoria (migration audit_chain). Preenchido por gatilho no banco; acesso só por SQL.
+model AuditChain {
+  seq            BigInt  @id
+  auditId        String  @map("audit_id") @db.Uuid
+  organizationId String? @map("organization_id") @db.Uuid
+  userId         String? @map("user_id") @db.Uuid
+  digest         String
+  prevHash       String  @map("prev_hash")
+  hash           String
+
+  @@index([auditId])
+  @@map("audit_chain")
+}
+
+model AuditChainPending {
+  id             BigInt  @id @default(autoincrement())
+  auditId        String  @map("audit_id") @db.Uuid
+  organizationId String? @map("organization_id") @db.Uuid
+  userId         String? @map("user_id") @db.Uuid
+  digest         String
+
+  @@map("audit_chain_pending")
+}
+
+model AuditChainHead {
+  id          Int      @id
+  seq         BigInt
+  hash        String
+  installedAt DateTime @default(now()) @map("installed_at") @db.Timestamptz(3)
+
+  @@map("audit_chain_head")
+}
+
+model AuditChainCheck {
+  id        BigInt   @id @default(autoincrement())
+  checkedAt DateTime @default(now()) @map("checked_at") @db.Timestamptz(3)
+  ok        Boolean
+  total     BigInt
+  headHash  String?  @map("head_hash")
+  problems  Json     @default("[]")
+
+  @@map("audit_chain_check")
 }
 
 model AuditLog {
@@ -893,6 +947,11 @@ model BoxLabRuntime {
   updatedById       String?   @map("updated_by_id") @db.Uuid
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  agentVersion      String?   @map("agent_version")
+  ring   String @default("todos")
+  checks Json?
+  diagnoseRequested Boolean @default(false) @map("diagnose_requested")
+  diagnostic        Json?
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   jobs         BoxJob[]
@@ -2219,6 +2278,7 @@ model PlatformAdmin {
   grantedAt   DateTime @default(now()) @map("granted_at") @db.Timestamptz(3)
   grantedNote String?  @map("granted_note")
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        String   @default("dono")
 
   @@map("platform_admins")
 }
@@ -2257,6 +2317,8 @@ model WebhookEndpoint {
   createdById         String?   @map("created_by_id") @db.Uuid
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(3)
+  previousSecretEnc   String?   @map("previous_secret_enc")
+  previousSecretUntil DateTime? @map("previous_secret_until") @db.Timestamptz(3)
 
   organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   deliveries   WebhookDelivery[]
@@ -4712,6 +4774,7 @@ model ComSettings {
   stageProbabilities Json     @default("{}") @map("stage_probabilities")
   cycleDays          Json     @default("{}") @map("cycle_days")
   churnMonthlyPct    Float    @default(2) @map("churn_monthly_pct")
+  staleDays          Int      @default(7) @map("stale_days")
   updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("com_settings")
@@ -5527,6 +5590,11 @@ model FeedbackReport {
   platformNote       String?              @map("platform_note")
   handledById        String?              @map("handled_by_id") @db.Uuid
   resolvedAt         DateTime?            @map("resolved_at") @db.Timestamptz(3)
+  /// Referência do erro do servidor que a pessoa viu pouco antes de reportar (liga a app_errors.correlation_id).
+  errorRef           String?              @map("error_ref")
+  /// Quando quem reportou foi avisado da correção (uma vez só).
+  notifiedAt         DateTime?            @map("notified_at") @db.Timestamptz(3)
+  notifiedEmail      Boolean              @default(false) @map("notified_email")
   createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -5754,11 +5822,23 @@ model ChangeProposal {
   status      ChangeProposalStatus @default(PENDING)
   adminNote   String?              @map("admin_note")
   resultNote  String?              @map("result_note")
+  /// como desfazer a mudança; obrigatório para aprovar
+  rollbackPlan String?             @map("rollback_plan")
+  snoozedUntil DateTime?           @map("snoozed_until") @db.Timestamptz(3)
+  changeRequest String?            @map("change_request")
+  impact       Int?
+  effort       Int?
+  reviewedAt   DateTime?           @map("reviewed_at") @db.Timestamptz(3)
+  reviewNote   String?             @map("review_note")
+  publishAfter DateTime?           @map("publish_after") @db.Timestamptz(3)
   decidedById String?              @map("decided_by_id") @db.Uuid
   decidedAt   DateTime?            @map("decided_at") @db.Timestamptz(3)
   doneAt      DateTime?            @map("done_at") @db.Timestamptz(3)
   createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  previewUrl  String?  @map("preview_url")
+  beforeNote  String?  @map("before_note")
+  afterNote   String?  @map("after_note")
 
   @@index([status, createdAt])
   @@map("change_proposals")
@@ -5771,6 +5851,8 @@ model OpsAlert {
   openedAt   DateTime  @default(now()) @map("opened_at") @db.Timestamptz(3)
   lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
   notifiedAt DateTime? @map("notified_at") @db.Timestamptz(3)
+  ackedAt    DateTime? @map("acked_at") @db.Timestamptz(3)
+  escalatedAt DateTime? @map("escalated_at") @db.Timestamptz(3)
 
   @@map("ops_alerts")
 }
@@ -6573,4 +6655,234 @@ model FinanceRequest {
 
   @@index([organizationId, status, createdAt], map: "finance_requests_org_status_idx")
   @@map("finance_requests")
+}
+
+/// Prazo da própria plataforma (token, domínio, certificado) cadastrado pelo dono. Só nome e data, nunca o segredo.
+model PlatformExpiry {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  kind      String
+  expiresOn DateTime @map("expires_on") @db.Date
+  warnDays  Int      @default(30) @map("warn_days")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("platform_expiries")
+}
+
+/// Admin do SaaS: preferências dos números (linha única, id "default").
+model PlatformMetricsSettings {
+  id                  String   @id @default("default")
+  activationMilestone String?  @map("activation_milestone")
+  dailyDigestEnabled  Boolean  @default(false) @map("daily_digest_enabled")
+  /// Dia (AAAA-MM-DD, São Paulo) do último resumo enviado: impede envio repetido.
+  dailyDigestSentOn   String?  @map("daily_digest_sent_on")
+  maintenanceUntil    DateTime? @map("maintenance_until") @db.Timestamptz(3)
+  accessReviewedAt    DateTime? @map("access_reviewed_at") @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("platform_metrics_settings")
+}
+
+/// Situação de um erro do servidor (agrupado por origem + mensagem mascarada).
+model AppErrorIssue {
+  fingerprint String    @id
+  source      String
+  message     String
+  status      String    @default("OPEN")
+  ownerName   String?   @map("owner_name")
+  resolvedAt  DateTime? @map("resolved_at") @db.Timestamptz(3)
+  reopenedAt  DateTime? @map("reopened_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("app_error_issues")
+}
+
+model BlockedEmail {
+  value     String   @id
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("blocked_emails")
+}
+
+model CannedReply {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title     String
+  body      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("canned_replies")
+}
+
+model OpsRunbook {
+  key       String   @id
+  steps     String
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("ops_runbooks")
+}
+
+model PostVote {
+  slug String @id
+  yes  Int    @default(0)
+  no   Int    @default(0)
+
+  @@map("post_votes")
+}
+
+model AdminSavedView {
+  name      String   @id
+  query     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("admin_saved_views")
+}
+
+model ComObjection {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  objection String
+  answer    String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("com_objections")
+}
+
+model KnownIssue {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title     String
+  note      String   @default("")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("known_issues")
+}
+
+model AdminNote {
+  id     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  noteOn DateTime @map("note_on") @db.Date
+  text   String
+
+  @@map("admin_notes")
+}
+
+model OabCheck {
+  userId    String   @id @map("user_id") @db.Uuid
+  checkedAt DateTime @default(now()) @map("checked_at") @db.Timestamptz(3)
+
+  @@map("oab_checks")
+}
+
+model ApiCall {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  method         String
+  path           String
+  status         Int
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt(sort: Desc)])
+  @@map("api_calls")
+}
+
+model CertificateRenewal {
+  certificateId String   @id @map("certificate_id") @db.Uuid
+  stage         String
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("certificate_renewals")
+}
+
+model EditorialIdea {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title     String
+  plannedOn DateTime @map("planned_on") @db.Date
+
+  @@map("editorial_ideas")
+}
+
+model ApiIdempotency {
+  apiKeyId    String   @map("api_key_id") @db.Uuid
+  idemKey     String   @map("idem_key")
+  requestHash String   @map("request_hash")
+  status      Int      @default(0)
+  body        String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([apiKeyId, idemKey])
+  @@index([createdAt])
+  @@map("api_idempotency")
+}
+
+model ApiLimit {
+  organizationId String       @id @map("organization_id") @db.Uuid
+  perMinute      Int          @map("per_minute")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("api_limits")
+}
+
+model AdminSetting {
+  key   String @id
+  value String
+
+  @@map("admin_settings")
+}
+
+model PriceAnswer {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tooCheap     Int      @map("too_cheap")
+  cheap        Int
+  expensive    Int
+  tooExpensive Int      @map("too_expensive")
+  teamSize     String   @map("team_size")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("price_answers")
+}
+
+model DemoSlot {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  startsAt   DateTime @unique @map("starts_at") @db.Timestamptz(3)
+  prospectId String?  @map("prospect_id") @db.Uuid
+
+  @@map("demo_slots")
+}
+
+model AuditStream {
+  id        String   @id
+  url       String
+  secretEnc String   @map("secret_enc")
+  sentAt    DateTime @map("sent_at") @db.Timestamptz(3)
+  sentId    String?  @map("sent_id") @db.Uuid
+  lastError String?  @map("last_error")
+
+  @@map("audit_streams")
+}
+
+model ScheduledPrice {
+  planKey     String   @id @map("plan_key")
+  priceCents  Int      @map("price_cents")
+  applyOn     DateTime @map("apply_on") @db.Date
+  createdById String   @map("created_by_id") @db.Uuid
+
+  @@map("scheduled_prices")
+}
+
+model OnboardingSend {
+  organizationId String       @map("organization_id") @db.Uuid
+  step           String
+  sentAt         DateTime     @default(now()) @map("sent_at") @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, step])
+  @@map("onboarding_sends")
+}
+
+model TourView {
+  userId String @map("user_id") @db.Uuid
+  step   Int
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, step])
+  @@map("tour_views")
 }

@@ -7,6 +7,7 @@ import { viewer } from "@/server/audience/auth";
 import { publicUrl } from "@/lib/audience/policy";
 import { date, PostCard } from "../../_parts";
 import { Compose, Report, Action } from "../../_forms";
+import { WasItUseful } from "./useful";
 type Props = { params: Promise<{ slug: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const p = await post((await params).slug);
@@ -118,6 +119,7 @@ export default async function BlogPost({ params }: Props) {
               Perguntar na comunidade
             </Link>
           </div>
+          <WasItUseful slug={p.slug} />
           <h2>Comentários</h2>
           {comments.map((c) => (
             <div className="aud-card" key={c.id}>

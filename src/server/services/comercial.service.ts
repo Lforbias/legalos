@@ -76,6 +76,40 @@ export async function saveSettings(cx: ComCtx, input: { probabilities: Partial<R
   await audit({ action: "comercial.settings_save", userId: cx.userId, meta: cx.meta });
 }
 
+// ───────────────────────── Negócio parado ─────────────────────────
+export const DEFAULT_STALE_DAYS = 7;
+/** "Identificado" é só a lista (ainda não é negócio); ganho e perdido já acabaram. */
+const STALE_STAGES: StageKey[] = OPEN_STAGES.filter((k) => k !== "IDENTIFICADO");
+/** Anotação interna e mudança de etapa não contam como contato. */
+const CONTACT_KINDS = ["LIGACAO", "WHATSAPP", "EMAIL", "REUNIAO", "DEMONSTRACAO"] as const;
+
+export async function saveStaleDays(cx: ComCtx, days: number) {
+  assertManager(cx);
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new ValidationError("Informe um número de dias entre 1 e 365.");
+  await db.comSettings.upsert({ where: { id: "default" }, create: { id: "default", staleDays: days }, update: { staleDays: days } });
+  await audit({ action: "comercial.stale_days_save", userId: cx.userId, meta: cx.meta, metadata: { days } });
+}
+
+export type StalledDeal = { id: string; name: string; stage: StageKey; ownerId: string | null; idleDays: number; neverContacted: boolean; idle: boolean; noNextStep: boolean };
+
+/** Negócios em andamento há `limit` dias ou mais sem contato, ou sem retorno marcado. Os mais parados vêm primeiro. */
+export async function stalledDeals(_cx: ComCtx, now = new Date()): Promise<{ limit: number; rows: StalledDeal[] }> {
+  const limit = (await db.comSettings.findUnique({ where: { id: "default" }, select: { staleDays: true } }))?.staleDays ?? DEFAULT_STALE_DAYS;
+  const list = await db.comProspect.findMany({
+    where: { deletedAt: null, doNotContact: false, stage: { in: STALE_STAGES } },
+    select: { id: true, name: true, stage: true, ownerId: true, createdAt: true, nextActionAt: true, activities: { where: { kind: { in: [...CONTACT_KINDS] } }, orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true } } },
+  });
+  const rows = list.flatMap((p) => {
+    const last = p.activities[0]?.createdAt;
+    const idleDays = Math.max(0, Math.floor((now.getTime() - (last ?? p.createdAt).getTime()) / DAY));
+    const idle = idleDays >= limit;
+    const noNextStep = !p.nextActionAt;
+    return idle || noNextStep ? [{ id: p.id, name: p.name, stage: p.stage as StageKey, ownerId: p.ownerId, idleDays, neverContacted: !last, idle, noNextStep }] : [];
+  });
+  rows.sort((a, b) => b.idleDays - a.idleDays || a.name.localeCompare(b.name, "pt-BR"));
+  return { limit, rows };
+}
+
 // ───────────────────────── Prospects ─────────────────────────
 export type ProspectFilters = { q?: string; stage?: StageKey; ownerId?: string; top?: boolean; noCoords?: boolean; overdue?: boolean; interest?: boolean; page?: number; pageSize?: number };
 

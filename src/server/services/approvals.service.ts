@@ -4,6 +4,7 @@
  * administrador da plataforma, pela tela /admin/aprovacoes.
  */
 import { z } from "zod";
+import { isRiskyChange } from "@/lib/admin/insights";
 import { db } from "@/lib/db/client";
 import { sendMailSafe } from "@/lib/mail/mailer";
 import { NotFoundError, ValidationError } from "@/lib/permissions/check";
@@ -35,8 +36,12 @@ export async function createProposal(input: ProposalInput) {
 }
 
 /** Aprovadas e ainda não feitas, da mais antiga para a mais nova. */
+export function listChangeRequests() {
+  return db.changeProposal.findMany({ where: { status: "PENDING", changeRequest: { not: null } }, orderBy: { updatedAt: "asc" } });
+}
+
 export function listApprovedProposals() {
-  return db.changeProposal.findMany({ where: { status: "APPROVED" }, orderBy: { decidedAt: "asc" } });
+  return db.changeProposal.findMany({ where: { status: "APPROVED", OR: [{ publishAfter: null }, { publishAfter: { lte: new Date() } }] }, orderBy: { decidedAt: "asc" } });
 }
 
 /** Só conclui o que foi aprovado. */
@@ -48,23 +53,34 @@ export async function completeProposal(id: string, resultNote: string) {
   if (!r.count) throw new ValidationError("Só é possível concluir uma proposta aprovada.");
 }
 
-export async function listProposals(pc: PlatformCtx) {
+export async function listProposals(pc: PlatformCtx, search?: string) {
   await assertPlatform(pc);
-  const [pending, others] = await Promise.all([
-    db.changeProposal.findMany({ where: { status: "PENDING" }, orderBy: { createdAt: "asc" }, take: 100 }),
-    db.changeProposal.findMany({ where: { status: { not: "PENDING" } }, orderBy: { updatedAt: "desc" }, take: 50 }),
+  const q = search?.trim().slice(0, 80);
+  const found = q ? { OR: (["title", "summary", "area", "adminNote", "resultNote"] as const).map((f) => ({ [f]: { contains: q, mode: "insensitive" as const } })) } : {};
+  const back = { OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: new Date() } }] };
+  const [pending, others, snoozed, adjusting] = await Promise.all([
+    db.changeProposal.findMany({ where: { status: "PENDING", changeRequest: null, ...back }, orderBy: { createdAt: "asc" }, take: 100 }),
+    db.changeProposal.findMany({ where: { status: { not: "PENDING" }, ...found }, orderBy: { updatedAt: "desc" }, take: 50 }),
+    db.changeProposal.findMany({ where: { status: "PENDING", snoozedUntil: { gt: new Date() } }, orderBy: { snoozedUntil: "asc" }, take: 50 }),
+    db.changeProposal.findMany({ where: { status: "PENDING", changeRequest: { not: null } }, orderBy: { updatedAt: "asc" }, take: 50 }),
   ]);
-  return { pending, others };
+  return { pending, others, snoozed, adjusting };
 }
 
-export async function decideProposal(pc: PlatformCtx, id: string, decision: "APPROVED" | "REJECTED", note?: string | null) {
+export async function decideProposal(pc: PlatformCtx, id: string, decision: "APPROVED" | "REJECTED", note?: string | null, rollback?: string | null, confirmedRisk = false, publishAfter: Date | null = null) {
   await assertPlatform(pc);
+  const rollbackPlan = rollback?.trim().slice(0, 2000) || null;
+  if (decision === "APPROVED" && (!rollbackPlan || rollbackPlan.length < 10)) throw new ValidationError("Escreva como desfazer a mudança (pelo menos 10 letras) antes de aprovar.");
+  if (decision === "APPROVED" && !confirmedRisk) {
+    const p = await db.changeProposal.findUnique({ where: { id }, select: { title: true, summary: true, area: true } });
+    if (p && isRiskyChange(p)) throw new ValidationError("Essa mudança mexe em dinheiro, acesso ou dados. Marque que conferiu antes de aprovar.");
+  }
   const adminNote = note?.trim().slice(0, 2000) || null;
   await db.$transaction(async (tx) => {
     // condicional no status: duas abas decidindo ao mesmo tempo não se sobrescrevem
     const r = await tx.changeProposal.updateMany({
       where: { id, status: "PENDING" },
-      data: { status: decision, adminNote, decidedById: pc.userId, decidedAt: new Date() },
+      data: { status: decision, adminNote, rollbackPlan, publishAfter: decision === "APPROVED" ? publishAfter : null, decidedById: pc.userId, decidedAt: new Date() },
     });
     if (!r.count) throw new NotFoundError("Essa proposta já foi decidida ou não existe.");
     await audit({ action: "platform.proposal.decide", userId: pc.userId, resourceType: "change_proposal", resourceId: id, metadata: { decision }, meta: pc.meta }, tx);

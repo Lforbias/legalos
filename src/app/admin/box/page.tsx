@@ -1,3 +1,11 @@
+import { DiagnosticButton } from "@/modules/platform/wave12-controls";
+import { diagnostics } from "@/server/services/platform-wave12.service";
+import { RingSelect, RingVersions } from "@/modules/platform/wave11-controls";
+import { agentFleet } from "@/server/services/platform-wave11.service";
+import { MinimumVersionForm } from "@/modules/platform/wave9-controls";
+import { agentVersions } from "@/server/services/platform-wave9.service";
+import { RenewalStage, RetireButton } from "@/modules/platform/wave8-controls";
+import { agentInstalls, expiringCertificates, PAIRING_DAYS, RENEWAL_STAGES } from "@/server/services/platform-wave8.service";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHeader } from "@/components/layout/page-header";
@@ -9,6 +17,7 @@ import { formatDate, formatDateTime } from "@/lib/dates/format";
 import { AdminSection, Kpi } from "@/modules/platform/admin-ui";
 import { requirePlatform } from "@/server/platform";
 import { platformBoxOverview } from "@/server/services/platform.service";
+import { certificateDiary } from "@/server/services/platform-wave7.service";
 import { plural } from "@/lib/format/plural";
 
 export const metadata: Metadata = { title: "Administração — Box Lab C" };
@@ -38,8 +47,13 @@ const runtimeState = (runtime: { status: string; sessionState: string }) => {
 
 export default async function BoxLabAdminPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const { pc } = await requirePlatform();
+  const diag = await diagnostics(pc);
+  const fleet = await agentFleet(pc);
+  const versions = await agentVersions(pc);
   const q = (await searchParams).q?.trim() ?? "";
   const overview = await platformBoxOverview(pc);
+  const diary = await certificateDiary(pc);
+  const [renewals, installs] = await Promise.all([expiringCertificates(pc), agentInstalls(pc)]);
   const activeSyncOffices = overview.offices.filter((office) => office.latestSyncs.length > 0).length;
   const term = q.toLocaleLowerCase("pt-BR");
   const offices = term ? overview.offices.filter((office) => `${office.name} ${office.slug}`.toLocaleLowerCase("pt-BR").includes(term)) : overview.offices;
@@ -54,6 +68,76 @@ export default async function BoxLabAdminPage({ searchParams }: { searchParams: 
       </section>
       {overview.totals.expiringCertificates > 0 ? <Card className="border-warning/40 p-4 text-sm">{overview.totals.expiringCertificates} {plural(overview.totals.expiringCertificates, "certificado válido vence", "certificados válidos vencem")} nos próximos 30 dias.</Card> : null}
 
+      <AdminSection title="Renovação de certificados">
+        <Card className="p-4 text-sm">
+          {renewals.length === 0 ? <p className="text-muted">Nenhum certificado vencendo nos próximos 45 dias.</p> : (
+            <ul className="divide-y divide-border">
+              {renewals.map((c) => <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-1"><span>{c.office} <span className="text-muted">· vence em {formatDate(c.notAfter)}</span></span><RenewalStage id={c.id} stage={c.stage} stages={RENEWAL_STAGES} /></li>)}
+            </ul>
+          )}
+        </Card>
+      </AdminSection>
+      <AdminSection title="Instalações do agente">
+        <Card className="p-4 text-sm">
+          {installs.length === 0 ? <p className="text-muted">Nenhum computador pareado.</p> : (
+            <ul className="divide-y divide-border">
+              {installs.map((i) => <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-1"><span>{i.office} · {i.label} {i.old ? <Badge tone="warning">pareado há mais de {PAIRING_DAYS} dias</Badge> : null}<span className="block text-xs text-muted">último sinal {formatDateTime(i.seenAt)}{i.pairedAt ? ` · pareado em ${formatDate(i.pairedAt)}` : ""}</span></span><RetireButton id={i.id} label={i.label} /></li>)}
+            </ul>
+          )}
+        </Card>
+      </AdminSection>
+      <AdminSection title="Versão mínima do agente">
+        <Card className="space-y-3 p-4 text-sm">
+          <p className="text-muted">Quem estiver abaixo aparece marcado. Nada é bloqueado. Agentes antigos ainda não informam a versão.</p>
+          <MinimumVersionForm minimum={versions.minimum} />
+          <ul className="divide-y divide-border">
+            {versions.rows.map((r) => <li key={r.id} className="flex flex-wrap justify-between gap-2 py-1"><span>{r.office} · {r.label}</span><span className="text-muted">{r.version ?? "versão não informada"} {r.old ? <Badge tone="warning">desatualizado</Badge> : null}</span></li>)}
+          </ul>
+        </Card>
+      </AdminSection>
+
+      <AdminSection title="Atualização em ondas e exame dos computadores">
+        <Card className="space-y-3 p-4 text-sm">
+          <p className="text-muted">Cada onda pode ter a própria versão mínima (vazio usa a geral). Comece pelo Teste, depois Pioneiros, depois Todos.</p>
+          <RingVersions perRing={fleet.perRing} />
+          <ul className="divide-y divide-border">
+            {fleet.rows.map((r) => (
+              <li key={r.id} className="space-y-1 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{r.office} · {r.label} <span className="text-muted">{r.version ?? "sem versão"}</span> {r.old ? <Badge tone="warning">desatualizado</Badge> : null} {r.checked === 0 ? <Badge tone="neutral">sem exame</Badge> : r.failed.length ? <Badge tone="danger">{r.failed.length} com problema</Badge> : <Badge tone="success">passou</Badge>}</span>
+                  <RingSelect id={r.id} ring={r.ring} />
+                </div>
+                {r.failed.map((f) => <p key={f.label} className="text-muted"><strong>{f.label}:</strong> {f.fix}</p>)}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </AdminSection>
+
+      <AdminSection title="Diagnóstico do computador">
+        <Card className="p-4 text-sm">
+          {diag.length === 0 ? <p className="text-muted">Nenhuma instalação.</p> : (
+            <ul className="divide-y divide-border">
+              {diag.map((d) => (
+                <li key={d.id} className="space-y-1 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2"><span>{d.office} · {d.label}</span><DiagnosticButton id={d.id} waiting={d.waiting} /></div>
+                  {d.data ? <p className="break-words text-muted">{Object.entries(d.data).filter(([, v]) => v !== null).map(([k, v]) => `${k}: ${v}`).join(" · ")}</p> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </AdminSection>
+
+      <AdminSection title="Diário do certificado">
+        <Card className="p-4 text-sm">
+          {diary.length === 0 ? <p className="text-muted">Nenhum uso de certificado registrado.</p> : (
+            <ul className="max-h-80 divide-y divide-border overflow-y-auto">
+              {diary.map((d) => <li key={d.id} className="flex flex-wrap justify-between gap-2 py-1"><span>{d.office} · certificado {d.certificate} · {d.purpose}</span><span className="text-muted">{formatDateTime(d.at)}</span></li>)}
+            </ul>
+          )}
+        </Card>
+      </AdminSection>
       <AdminSection title="Operação por escritório">
         <form method="get" className="mb-3 flex flex-wrap gap-2" role="search" aria-label="Buscar escritório no Box">
           <Input name="q" defaultValue={q} aria-label="Buscar" placeholder="Nome ou identificador" className="w-full sm:w-64" />

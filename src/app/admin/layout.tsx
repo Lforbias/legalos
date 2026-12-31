@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import { Source_Serif_4 } from "next/font/google";
 import Link from "next/link";
 import { Brand } from "@/components/layout/brand";
+import { AdminSearchBox } from "@/modules/platform/ops-controls";
 import { AdminCrumb, AdminNav } from "@/modules/platform/nav";
 import { requirePlatform } from "@/server/platform";
 import "./admin.css";
@@ -32,6 +33,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <div className="min-w-0 flex-1">
         <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 lg:px-8">
           <AdminCrumb />
+          <AdminSearchBox />
           <Link href="/dashboard" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-2">
             <ArrowLeft className="h-4 w-4" aria-hidden />
             Voltar ao sistema

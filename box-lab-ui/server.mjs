@@ -1,3 +1,5 @@
+import { statfs } from 'node:fs/promises';
+import { freemem, homedir } from 'node:os';
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -38,6 +40,7 @@ const legalOSHeartbeatHealth = {
   sessionState: null,
 };
 let legalOSHeartbeatLastErrorKey = null;
+let diagnosticRequested = false;
 const autoSyncLegalOS = process.env.BOX_LAB_AUTO_SYNC_LEGALOS === '1';
 const legalOSJobWorkerEnabled = process.env.BOX_LAB_JOB_WORKER === '1';
 let queueIsProcessing = false;
@@ -502,6 +505,23 @@ const lastSyncAt = () => {
 };
 async function sendLegalOSHeartbeat() {
   const legalosUrl = process.env.LEGALOS_API_URL?.trim();
+  const AGENT_VERSION = '2.1.0';
+  // exames fixos, só passa/não passa: nenhum dado do computador sai daqui
+  const machineChecks = async (server) => {
+    const checks = [{ id: 'node', ok: Number(process.versions.node.split('.')[0]) >= 20 }, { id: 'memoria', ok: freemem() > 500 * 1024 * 1024 }];
+    try { const disk = await statfs(homedir()); checks.push({ id: 'disco', ok: disk.bavail * disk.bsize > 2 * 1024 ** 3 }); } catch { /* sem a informação, o exame não aparece */ }
+    try {
+      const date = (await fetch(new URL('/api/health', server), { signal: AbortSignal.timeout(5_000) })).headers.get('date');
+      if (date) checks.push({ id: 'relogio', ok: Math.abs(Date.parse(date) - Date.now()) < 2 * 60_000 });
+    } catch { /* idem */ }
+    return checks;
+  };
+  // coleta fixa, sem caminhos, nomes de arquivo ou conteúdo
+  const machineDiagnostic = async () => {
+    let freeDiskGb = null;
+    try { const d = await statfs(homedir()); freeDiskGb = Math.round((d.bavail * d.bsize) / 1024 ** 3); } catch { /* sem a informação */ }
+    return { node: process.versions.node, platform: `${process.platform} ${process.arch}`, uptimeHours: Math.round(process.uptime() / 3600), freeMemoryMb: Math.round(freemem() / 1024 ** 2), freeDiskGb, lastError: legalOSHeartbeatLastErrorKey?.slice(0, 200) ?? null };
+  };
   const legalosKey = process.env.LEGALOS_API_KEY?.trim();
   legalOSHeartbeatHealth.lastAttemptAt = new Date().toISOString();
   if (!legalosUrl || !legalosKey) {
@@ -524,7 +544,7 @@ async function sendLegalOSHeartbeat() {
       method: 'POST', headers: { authorization: `Bearer ${legalosKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         installationId, label: process.env.BOX_LAB_INSTANCE_LABEL?.trim().slice(0, 80) || `Box Lab · ${hostname()}`,
-        adapters: [...configuredAdapters].sort(), sessionState, automaticTransfer: autoSyncLegalOS, lastSyncAt: lastSyncAt(),
+        adapters: [...configuredAdapters].sort(), sessionState, version: AGENT_VERSION, checks: await machineChecks(base), ...(diagnosticRequested ? { diagnostic: await machineDiagnostic() } : {}), automaticTransfer: autoSyncLegalOS, lastSyncAt: lastSyncAt(),
       }), redirect: 'error', signal: AbortSignal.timeout(10_000),
     });
     legalOSHeartbeatHealth.lastHttpStatus = response.status;
@@ -538,6 +558,7 @@ async function sendLegalOSHeartbeat() {
       legalOSHeartbeatLastErrorKey = errorKey;
       return;
     }
+    diagnosticRequested = (await response.json().catch(() => ({}))).collect === true;
     if (legalOSHeartbeatLastErrorKey) console.info('Heartbeat do Box Lab restabelecido.');
     legalOSHeartbeatLastErrorKey = null;
     legalOSHeartbeatHealth.lastSuccessAt = new Date().toISOString();

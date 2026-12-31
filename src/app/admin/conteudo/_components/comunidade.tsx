@@ -1,3 +1,4 @@
+import { moderationSignals } from "@/lib/admin/wave11";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/form";
@@ -13,9 +14,9 @@ export function ModerationQueue({ queue }: { queue: QueueItem[] }) {
     <Section id="moderacao" title="Fila de moderação">
       {!queue.length ? <p className="text-center text-muted">Nenhum conteúdo aguardando.</p> : (
         <ul className="divide-y divide-border">
-          {queue.map((item) => (
+          {[...queue].sort((a, b) => moderationSignals(b.title + " " + b.body).length - moderationSignals(a.title + " " + a.body).length).map((item) => (
             <li key={item.id} className="space-y-2 py-4 first:pt-0 last:pb-0">
-              <h3 className="font-semibold">{item.title}</h3>
+              <h3 className="font-semibold">{item.title} {moderationSignals(item.title + " " + item.body).map((s) => <Badge key={s} tone="warning">{s}</Badge>)}</h3>
               <p className="whitespace-pre-wrap break-words leading-6">{item.body}</p>
               <form action={manage} className="flex flex-wrap gap-2">
                 <input type="hidden" name="action" value="moderate" />

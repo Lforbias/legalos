@@ -4,6 +4,7 @@
 #   a cada 2 min   → envio automático de documentos ao Google Drive
 #   a cada 5 min   → fila de e-mails e SLA de resposta do Chat
 #   a cada 5 min   → aviso por e-mail ao dono (rotina parada, baixa com falha, item preso)
+#   de hora em hora → resumo do dia ao dono da plataforma (um por dia, a partir das 8h; só se ligado no painel)
 #   a cada 10 min  → assinatura própria (expira pedidos vencidos, refaz PDF selado) e, a cada 15, conferência da Assina AI
 #   a cada 15 min  → avisos judiciais (intimação nova ao responsável, falha de captura, resumo das 8h)
 #   a cada 30 min  → publicações do DJEN (fonte pública, não é Box)
@@ -11,6 +12,7 @@
 #   Box retirado: sem captura judicial, peticionamento, autos ou robôs
 #   09:00 (diário)  → assistente de BPO financeiro (domingo roda a semanal; dia 1, a mensal)
 #   de hora em hora → conteúdo público: captura de fontes e campanhas (só se ligados no ambiente)
+#   02:30 (diário) → conferência da trilha de auditoria
 #   03:00 (diário) → backup criptografado
 #   domingo 04:00  → verificação (restauração de teste) do último backup
 set -euo pipefail
@@ -41,7 +43,9 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 1-59/5 * * * * root $S/cron-call.sh datajud
 0 9 * * *    root $S/cron-call.sh bpo
 41 * * * *   root $S/cron-call.sh audience
+12 * * * *   root $S/cron-call.sh admin-digest
 2-59/5 * * * * root $S/cron-call.sh ops-alerts
+30 2 * * *   root $S/cron-call.sh audit-chain
 0 3 * * *    root $S/backup-docker.sh >> /var/log/legalos-backup.log 2>&1
 0 4 * * 0    root $S/verify-backup-docker.sh >> /var/log/legalos-backup.log 2>&1
 CRON

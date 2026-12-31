@@ -9,6 +9,8 @@ export const registerSchema = z.object({
   inviteToken: z.string().max(200).optional(),
   /** Só exigido quando o cadastro é por código (REGISTRATION_MODE=code) e não há convite. */
   accessCode: z.string().max(100).optional(),
+  /** Armadilha para robôs: campo que uma pessoa não vê. */
+  website: z.string().max(200).optional(),
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
