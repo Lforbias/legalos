@@ -6,6 +6,7 @@ import { uuidSchema, type ActionState } from "@/lib/validation/common";
 import { parse, runAction } from "@/server/action-helpers";
 import { requirePlatform } from "@/server/platform";
 import { previewAnnouncement, sendAnnouncement, type AnnouncementPreview } from "@/server/services/announcement.service";
+import { revokeLeakedKeyAsPlatform } from "@/server/services/platform-key-leak.service";
 import { retryDeliveryAsPlatform, retryMailAsPlatform, runJobManually, switchOffForOrganization, testIntegration, type TestResult } from "@/server/services/developer.service";
 
 const key = z.string().min(1).max(40);
@@ -70,5 +71,14 @@ export async function sendAnnouncementAction(input: unknown, confirmRecipients: 
     const r = await sendAnnouncement(pc, input, parse(z.number().int().min(0), confirmRecipients));
     revalidatePath("/admin/developer");
     return r;
+  });
+}
+
+export async function revokeLeakedKeyAction(text: string): Promise<ActionState<{ message: string }>> {
+  return runAction(async () => {
+    const { pc } = await requirePlatform();
+    const r = await revokeLeakedKeyAsPlatform(pc, parse(z.string().max(2000), text));
+    revalidatePath("/admin/developer");
+    return { message: r.alreadyRevoked ? `Essa chave do escritório ${r.organizationName} já estava desativada.` : `Chave do escritório ${r.organizationName} desativada. Avisos na fila: ${r.notified}.` };
   });
 }

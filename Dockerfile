@@ -11,7 +11,7 @@ FROM deps AS build
 COPY . .
 ENV BUILD_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1
 # DATABASE_URL de mentira só para o build (nenhuma conexão é feita); o real vem do compose em tempo de execução.
-RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate && DATABASE_URL="postgresql://build:build@localhost:5432/build" npx next build
+RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate && DATABASE_URL="postgresql://build:build@localhost:5432/build" NODE_OPTIONS=--max-old-space-size=6144 npx next build
 
 # Estágio para aplicar migrações (precisa de tsx e do código): docker compose run --rm migrate
 FROM build AS migrate

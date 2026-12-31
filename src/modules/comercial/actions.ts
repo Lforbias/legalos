@@ -1,5 +1,6 @@
 "use server";
 
+import { assertStageReady } from "@/server/services/platform-wave9.service";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { parseImport } from "@/lib/comercial/import-rows";
@@ -60,6 +61,7 @@ export async function moveStageAction(id: string, input: unknown): Promise<Actio
   return runAction(async () => {
     const { cx } = await requireComercial();
     const i = parse(stageSchema, input);
+    await assertStageReady(parse(uuidSchema, id), i.stage);
     await svc.moveStage(cx, parse(uuidSchema, id), i.stage, { lostReason: i.lostReason, wonMonthlyCents: i.wonMonthlyCents ?? null });
     touch(id);
     return undefined;
@@ -192,5 +194,13 @@ export async function addBaseSampleAction(): Promise<ActionState<{ created: numb
     const result = await svc.addBaseSample(cx);
     touch();
     return result;
+  });
+}
+export async function saveStaleDaysAction(days: number): Promise<ActionState> {
+  return runAction(async () => {
+    const { cx } = await requireComercial();
+    await svc.saveStaleDays(cx, parse(z.number().int("Use um número inteiro de dias.").min(1, "Mínimo de 1 dia.").max(365, "Máximo de 365 dias."), days));
+    touch();
+    return undefined;
   });
 }

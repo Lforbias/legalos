@@ -15,12 +15,13 @@ const BASE_ITEMS = [
 ] as const;
 const TEAM_ITEM = { id: "team", title: "Convide alguém da equipe", href: "/configuracoes/equipe", detail: "Convites usam o fluxo existente e não contratam um novo plano." } as const;
 
-export function ActivationChecklist({ completed: initialCompleted, dismissed: initiallyDismissed, showTeam }: { completed: string[]; dismissed: boolean; showTeam: boolean }) {
+export function ActivationChecklist({ completed: initialCompleted, dismissed: initiallyDismissed, showTeam, texts = {} }: { completed: string[]; dismissed: boolean; showTeam: boolean; texts?: Partial<Record<string, { title?: string; detail?: string; href?: string }>> }) {
   const router = useRouter();
   const [dismissed, setDismissed] = React.useState(initiallyDismissed);
   const [pending, startTransition] = React.useTransition();
   const completed = initialCompleted;
-  const items = showTeam ? [BASE_ITEMS[0], BASE_ITEMS[1], TEAM_ITEM, BASE_ITEMS[2], BASE_ITEMS[3]] : [...BASE_ITEMS];
+  const base: readonly { id: string; title: string; href: string; detail: string }[] = showTeam ? [BASE_ITEMS[0], BASE_ITEMS[1], TEAM_ITEM, BASE_ITEMS[2], BASE_ITEMS[3]] : [...BASE_ITEMS];
+  const items = base.map((item) => ({ ...item, ...texts[item.id] }));
   if (dismissed) return null;
   const count = items.filter((item) => completed.includes(item.id)).length;
 

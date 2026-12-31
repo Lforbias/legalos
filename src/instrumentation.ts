@@ -26,5 +26,10 @@ export const onRequestError: Instrumentation.onRequestError = async (err, reques
   const message = err instanceof Error ? err.message : String(err);
   const digest = typeof err === "object" && err !== null && "digest" in err ? String((err as { digest?: unknown }).digest) : undefined;
   const { sendErrorAlert } = await import("@/lib/observability/alert");
+  // Erro de tela entra em app_errors com o mesmo código que a pessoa vê (ações e rotinas já gravam os seus).
+  if (process.env.NEXT_RUNTIME === "nodejs" && context.routeType === "render" && digest) {
+    const { recordScreenError } = await import("@/server/screen-errors");
+    await recordScreenError(err, digest);
+  }
   await sendErrorAlert({ message, digest, path: request.path, method: request.method, routeType: context.routeType });
 };

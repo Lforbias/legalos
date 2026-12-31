@@ -1,3 +1,4 @@
+import { assertGiftPolicy } from "./platform-wave10.service";
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { GiftCodeBenefitType, GiftCodeRedemptionStatus } from "@prisma/client";
@@ -31,6 +32,9 @@ async function inspectCode(userId: string, rawCode: string) {
     where: { giftCodeId: code.id, status: { in: [GiftCodeRedemptionStatus.APPLIED, GiftCodeRedemptionStatus.RESERVED] }, OR: [{ status: GiftCodeRedemptionStatus.APPLIED }, { reservationExpiresAt: { gt: now } }] },
   });
   if (activeUses >= code.usageLimit) throw new ValidationError("Código inválido ou indisponível.");
+  // código de uma pessoa só: a resposta é a mesma de código inexistente
+  if (code.onlyEmail && (await db.user.findUnique({ where: { id: userId }, select: { email: true } }))?.email.toLowerCase() !== code.onlyEmail) throw new ValidationError("Código inválido ou indisponível.");
+  if (code.newOnly && (await db.billingInvoice.count({ where: { paidAt: { not: null }, organizationId: { in: (await db.membership.findMany({ where: { userId }, select: { organizationId: true } })).map((m) => m.organizationId) } } }))) throw new ValidationError("Código inválido ou indisponível.");
   const existing = code.redemptions[0];
   if (existing?.status === GiftCodeRedemptionStatus.APPLIED) throw new ConflictError("Este código já foi resgatado nesta conta.");
   const other = await db.giftCodeRedemption.findFirst({ where: { userId, giftCodeId: { not: code.id }, OR: [{ status: GiftCodeRedemptionStatus.APPLIED }, { status: GiftCodeRedemptionStatus.RESERVED, reservationExpiresAt: { gt: now } }] }, include: { giftCode: { select: { stackable: true } } } });
@@ -99,8 +103,9 @@ export async function getReservedGiftCode(userId: string): Promise<GiftCodePrevi
   return { label: redemption.giftCode.label, benefitType: redemption.giftCode.benefitType, planName, accessDays: redemption.giftCode.accessDays, expiresAt: redemption.giftCode.expiresAt?.toISOString() ?? null, alreadyReserved: true };
 }
 
-export async function createGiftCode(pc: PlatformCtx, input: { label: string; benefitType: "TRIAL_EXTENSION" | "PLAN_ACCESS"; planKey?: string | null; accessDays: number; usageLimit: number; startsAt?: Date | null; expiresAt?: Date | null; stackable: boolean }) {
+export async function createGiftCode(pc: PlatformCtx, input: { label: string; benefitType: "TRIAL_EXTENSION" | "PLAN_ACCESS"; planKey?: string | null; accessDays: number; usageLimit: number; startsAt?: Date | null; expiresAt?: Date | null; stackable: boolean; onlyEmail?: string | null; newOnly?: boolean }) {
   await assertPlatform(pc);
+  await assertGiftPolicy(input);
   const label = input.label.trim();
   if (label.length < 3 || label.length > 100) throw new ValidationError("Informe um nome de campanha de 3 a 100 caracteres.");
   if (!Number.isInteger(input.accessDays) || input.accessDays < 1 || input.accessDays > 3650) throw new ValidationError("A duração precisa ser de 1 a 3.650 dias.");
@@ -114,9 +119,19 @@ export async function createGiftCode(pc: PlatformCtx, input: { label: string; be
     if (!plan) throw new ConflictError("O plano selecionado ainda não está disponível para benefício.");
   }
   const code = `LOS-${randomBytes(12).toString("hex").toUpperCase()}`;
-  const row = await db.giftCode.create({ data: { codeHash: hashCode(code), codePrefix: code.slice(0, 8), label, benefitType: input.benefitType, planKey: input.benefitType === "PLAN_ACCESS" ? input.planKey : null, accessDays: input.accessDays, usageLimit: input.usageLimit, startsAt: input.startsAt ?? new Date(), expiresAt: input.expiresAt ?? null, stackable: input.stackable, createdById: pc.userId } });
+  const row = await db.giftCode.create({ data: { codeHash: hashCode(code), codePrefix: code.slice(0, 8), label, benefitType: input.benefitType, planKey: input.benefitType === "PLAN_ACCESS" ? input.planKey : null, accessDays: input.accessDays, usageLimit: input.usageLimit, startsAt: input.startsAt ?? new Date(), expiresAt: input.expiresAt ?? null, stackable: input.stackable, onlyEmail: input.onlyEmail?.trim().toLowerCase() || null, newOnly: input.newOnly ?? false, createdById: pc.userId } });
   await audit({ action: "gift_code.create", userId: pc.userId, resourceType: "gift_code", resourceId: row.id, metadata: { benefitType: row.benefitType, planKey: row.planKey, accessDays: row.accessDays, usageLimit: row.usageLimit, stackable: row.stackable }, meta: pc.meta });
   return { code, id: row.id };
+}
+
+/** Vários códigos de uso único da mesma campanha. */
+export async function createGiftCodeBatch(pc: PlatformCtx, input: Parameters<typeof createGiftCode>[1], quantity: number) {
+  await assertPlatform(pc);
+  if (!Number.isInteger(quantity) || quantity < 2 || quantity > 200) throw new ValidationError("O lote vai de 2 a 200 códigos.");
+  if (input.onlyEmail) throw new ValidationError("Código de um e-mail só não é gerado em lote.");
+  const codes: string[] = [];
+  for (let i = 0; i < quantity; i++) codes.push((await createGiftCode(pc, { ...input, usageLimit: 1 })).code);
+  return codes;
 }
 
 export async function revokeGiftCode(pc: PlatformCtx, id: string) {

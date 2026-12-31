@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import { WILDCARD_ALL, type WebhookCatalogGroup } from "@/lib/webhooks/events";
-import { createWebhookAction, deleteWebhookAction, retryDeliveryAction, setWebhookEnabledAction, testWebhookAction } from "./actions";
+import { createWebhookAction, deleteWebhookAction, retryDeliveryAction, rotateWebhookSecretAction, setWebhookEnabledAction, testWebhookAction } from "./actions";
 
 export type WebhookView = { id: string; name: string; url: string; events: string[]; enabled: boolean; disabledReason: string | null; lastSuccessAt: string | null };
 export type DeliveryView = { id: string; endpoint: string; eventType: string; status: "PENDING" | "SUCCEEDED" | "FAILED"; attempts: number; lastStatusCode: number | null; lastError: string | null; createdAt: string };
@@ -20,9 +20,17 @@ export function WebhookList({ items, deliveries, eventLabels }: { items: Webhook
   const router = useRouter();
   const [msg, setMsg] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [pending, start] = React.useTransition();
+  const [rotated, setRotated] = React.useState<string | null>(null);
   return (
     <div className="space-y-3">
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+      {rotated ? (
+        <Alert tone="success">
+          <p className="font-medium">Segredo novo. Copie agora: ele não será mostrado de novo.</p>
+          <p className="text-xs">Por 24 horas cada entrega leva duas assinaturas (antiga e nova). Aceite se qualquer uma conferir.</p>
+          <code className="mt-2 block break-all rounded bg-white p-2 text-xs text-slate-900">{rotated}</code>
+        </Alert>
+      ) : null}
       {items.length === 0 ? <p className="text-sm text-muted">Nenhum webhook cadastrado.</p> : null}
       {items.map((w) => (
         <div key={w.id} className="rounded-md border border-slate-200 p-3 text-sm">
@@ -50,6 +58,21 @@ export function WebhookList({ items, deliveries, eventLabels }: { items: Webhook
               }
             >
               Enviar teste
+            </Button>
+            <Button
+              variant="secondary"
+              loading={pending}
+              onClick={async () => {
+                if (!(await confirm.ask("Trocar o segredo deste webhook?", "Trocar segredo", "O antigo continua valendo por 24 horas."))) return;
+                start(async () => {
+                  const r = await rotateWebhookSecretAction(w.id);
+                  if (!r.ok || !r.data) setMsg({ tone: "error", text: r.message ?? "Não foi possível trocar (exige 2FA ativo)." });
+                  else { setMsg(null); setRotated(r.data.secret); }
+                  router.refresh();
+                });
+              }}
+            >
+              Trocar segredo
             </Button>
             <Button
               variant="secondary"

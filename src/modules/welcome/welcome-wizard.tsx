@@ -34,6 +34,7 @@ import { TIMEZONE_OPTIONS, timezoneLabel } from "@/lib/validation/timezone";
 import { ResendVerificationButton } from "@/modules/auth/components";
 import { LEGALOS_PLANS, formatBRL } from "@/config/pricing";
 import { completeWelcomeOrganizationAction, previewWelcomeGiftCodeAction, releaseWelcomeGiftCodeAction, reserveWelcomeGiftCodeAction, saveWelcomeProgressAction } from "./actions";
+import { clearStoredGiftCode, readStoredGiftCode } from "./gift-code-link";
 import type { GiftCodePreview } from "@/server/services/gift-code.service";
 import { BRAZIL_UFS, type WelcomeOfficeDraft, type WelcomeProfile } from "./schemas";
 import { plural } from "@/lib/format/plural";
@@ -178,6 +179,18 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
   const [activationPath, setActivationPath] = React.useState<"TRIAL" | "GIFT" | "SUBSCRIPTION">(initialGift?.alreadyReserved ? "GIFT" : initialActivationPath);
   const [selectedPlanKey, setSelectedPlanKey] = React.useState<string>(LEGALOS_PLANS.some((plan) => plan.id === initialPlanKey) ? initialPlanKey : LEGALOS_PLANS[0].id);
   const firstName = userName.trim().split(/\s+/)[0] ?? "";
+  // código que veio no link do cadastro (guardado no aparelho por GiftCodeLink)
+  React.useEffect(() => {
+    if (initialGift) return;
+    // adiado: o armazenamento do aparelho só existe depois de a tela montar
+    const timer = setTimeout(() => {
+      const fromLink = readStoredGiftCode();
+      if (!fromLink) return;
+      setGiftCode(fromLink);
+      setGiftOpen(true);
+    });
+    return () => clearTimeout(timer);
+  }, [initialGift]);
 
   function goTo(nextStep: number) {
     setDirection(nextStep < step ? "back" : "forward");
@@ -195,6 +208,7 @@ export function WelcomeWizard({ userName, emailVerified, initialStep, initialDat
       }
       setGiftPreview(result.data ?? null);
       if (reserve) {
+        clearStoredGiftCode();
         setGiftCode("");
         setActivationPath("GIFT");
       }

@@ -2,6 +2,9 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from "@/lib/permissions/check";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "@/lib/security/password";
+import { warnIfNewDevice } from "./new-device";
+import { assertEmailAllowed } from "./signup-guard";
+import { assertPasswordNotPwned } from "@/lib/security/pwned";
 import { generateToken, hashToken } from "@/lib/security/tokens";
 import { renderMail } from "@/lib/mail/layout";
 import { sendMailSafe } from "@/lib/mail/mailer";
@@ -56,6 +59,8 @@ async function issueEmailToken(userId: string, type: "VERIFY_EMAIL" | "PASSWORD_
 }
 
 export async function registerUser(input: { name: string; email: string; password: string }, meta: RequestMeta) {
+  await assertEmailAllowed(input.email);
+  await assertPasswordNotPwned(input.password, "password");
   const passwordHash = await hashPassword(input.password);
   let user;
   try {
@@ -93,6 +98,7 @@ export async function createSession(userId: string, meta: RequestMeta, activeOrg
       activeOrganizationId: activeOrganizationId ?? null,
     },
   });
+  await warnIfNewDevice(userId, session.id, meta.userAgent, meta.ipAddress);
   return { token, expiresAt, sessionId: session.id };
 }
 
@@ -281,6 +287,7 @@ export async function isResetTokenValid(token: string): Promise<boolean> {
 }
 
 export async function resetPassword(token: string, newPassword: string, meta: RequestMeta) {
+  if (await isResetTokenValid(token)) await assertPasswordNotPwned(newPassword, "password");
   const userId = await consumeEmailToken(token, "PASSWORD_RESET");
   if (!userId) throw new ValidationError("Link de redefinição inválido ou expirado.");
   const passwordHash = await hashPassword(newPassword);
@@ -321,6 +328,7 @@ export async function changePassword(
     await audit({ action: "auth.password_change", userId, result: "FAILURE", meta });
     throw new ValidationError("Senha atual incorreta.", { currentPassword: ["Senha atual incorreta."] });
   }
+  await assertPasswordNotPwned(input.newPassword, "newPassword");
   await db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(input.newPassword) } });
   await db.session.updateMany({ where: { userId, revokedAt: null, id: { not: currentSessionId } }, data: { revokedAt: new Date() } });
   await audit({ action: "auth.password_change", userId, meta });

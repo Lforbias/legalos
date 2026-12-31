@@ -31,7 +31,7 @@ describe("fila de aprovação de mudanças", () => {
   it("só conclui depois de aprovada e não decide duas vezes", async () => {
     const p = await createProposal(input);
     await expect(completeProposal(p.id, "feito")).rejects.toThrow(ValidationError);
-    await decideProposal(pc, p.id, "APPROVED", "  pode fazer ");
+    await decideProposal(pc, p.id, "APPROVED", "  pode fazer ", "voltar a versão anterior");
     await expect(decideProposal(pc, p.id, "REJECTED")).rejects.toThrow(NotFoundError);
     expect((await listApprovedProposals()).find((x) => x.id === p.id)?.adminNote).toBe("pode fazer");
     await completeProposal(p.id, "feito");

@@ -84,7 +84,7 @@ Corpo (carga mínima: só identificadores — busque os detalhes pela API com um
   "data": { "noticeId": "…", "caseId": "…|null", "source": "MANUAL" } }
 ```
 
-Cabeçalhos: `X-LegalOS-Event`, `X-LegalOS-Delivery` (id da entrega; use para deduplicar) e `X-LegalOS-Signature: t=<unix>,v1=<hex>`, onde `v1 = HMAC-SHA256(segredo, "<t>.<corpo bruto>")`. O segredo (`whsec_…`) aparece **uma vez**, na criação. O receptor deve (1) recalcular o HMAC sobre o corpo bruto, comparando em tempo constante; (2) recusar `t` com mais de 5 minutos; (3) responder `2xx` em até 10 s.
+Cabeçalhos: `X-LegalOS-Event`, `X-LegalOS-Delivery` (id da entrega; use para deduplicar) e `X-LegalOS-Signature: t=<unix>,v1=<hex>`, onde `v1 = HMAC-SHA256(segredo, "<t>.<corpo bruto>")`. O segredo (`whsec_…`) aparece **uma vez**, na criação. O receptor deve (1) recalcular o HMAC sobre o corpo bruto, comparando em tempo constante; (2) recusar `t` com mais de 5 minutos; (3) responder `2xx` em até 10 s. Depois de trocar o segredo, por 24 h o cabeçalho traz dois `v1` (antigo e novo): aceite a entrega se **qualquer um** conferir.
 
 ```js
 const crypto = require("crypto");
@@ -128,3 +128,7 @@ O catálogo de ferramentas é compartilhado por RUTE, MCP e REST. Além das cons
 ### Chave obrigatória nas ferramentas externas de escrita
 
 Ferramentas de proposta e execução exigem `Idempotency-Key` na REST e `arguments.idempotencyKey` no MCP. Reenvie a mesma chave com os mesmos argumentos; uma nova chave representa uma nova operação. Consultas dispensam chave. Consulte os contratos atualizados e a seção de idempotência em [rute-function-calling.md](./rute-function-calling.md).
+
+## Repetir com segurança
+
+Em qualquer `POST`, envie `Idempotency-Key: <até 100 caracteres, única por operação>`. Se o mesmo pedido for repetido com a mesma chave em até 24 h, a resposta guardada volta com `Idempotency-Replayed: true` e nada é criado de novo. A mesma chave com pedido diferente responde `422`; pedido ainda em andamento, `409`.

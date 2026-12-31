@@ -1,3 +1,4 @@
+import { recordQuota } from "./quota";
 import { AiProviderError } from "./provider";
 
 /** Cliente mínimo da API Gemini (generateContent) para transcrever áudio. Nunca registra o conteúdo enviado nem recebido. */
@@ -21,6 +22,7 @@ export class GeminiTranscriber implements AudioTranscriber {
     } catch {
       throw new AiProviderError("Não foi possível falar com o serviço de transcrição agora. Tente novamente em instantes.");
     }
+    recordQuota("gemini", res);
     if (!res.ok) {
       if (res.status === 400 || res.status === 415) throw new AiProviderError("O serviço de transcrição não aceitou este formato de áudio.");
       if (res.status === 401 || res.status === 403) throw new AiProviderError("A chave do Gemini foi recusada pelo provedor. Peça ao administrador para conferi-la.");

@@ -1,46 +1,46 @@
+import { ArrowLeft } from "lucide-react";
+import { Source_Serif_4 } from "next/font/google";
 import Link from "next/link";
 import { Brand } from "@/components/layout/brand";
+import { AdminSearchBox } from "@/modules/platform/ops-controls";
+import { AdminCrumb, AdminNav } from "@/modules/platform/nav";
 import { requirePlatform } from "@/server/platform";
+import "./admin.css";
 
-const LINKS = [
-  { href: "/admin", label: "Visão geral" },
-  { href: "/admin/aprovacoes", label: "Aprovações" },
-  { href: "/admin/conteudo", label: "Conteúdo e audiência" },
-  { href: "/admin/comercial", label: "Comercial" },
-  { href: "/admin/escritorios", label: "Escritórios" },
-  { href: "/admin/box", label: "Box Lab C" },
-  { href: "/admin/planos", label: "Planos e preços" },
-  { href: "/admin/onboarding", label: "Ativação Welcome" },
-  { href: "/admin/codigos", label: "Códigos-presente" },
-  { href: "/admin/usuarios", label: "Usuários" },
-  { href: "/admin/reportes", label: "Reportes" },
-  { href: "/admin/auditoria", label: "Auditoria" },
-  { href: "/admin/saude", label: "Saúde e integrações" },
-  { href: "/admin/developer", label: "Developer" },
-];
+// Baixada no build e servida pelo próprio app, como a fonte principal.
+const serif = Source_Serif_4({ subsets: ["latin"], variable: "--font-admin-serif", display: "swap" });
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user } = await requirePlatform();
+  const initials = user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("");
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <Brand />
-            <span className="rounded-full bg-danger-bg px-2 py-0.5 text-xs font-medium text-danger">Administração da plataforma</span>
-          </div>
-          <div className="flex items-center gap-4 text-sm">
-            <span className="text-muted">{user.email}</span>
-            <Link href="/dashboard" className="underline">Voltar ao sistema</Link>
+    <div className={`admin-theme ${serif.variable} min-h-screen lg:flex`}>
+      <aside className="flex flex-col gap-4 border-b border-border bg-surface px-3 py-4 lg:sticky lg:top-0 lg:h-screen lg:w-60 lg:shrink-0 lg:border-b-0 lg:border-r">
+        <div className="px-3">
+          <Brand />
+        </div>
+        <div className="min-h-0 lg:flex-1 lg:overflow-y-auto">
+          <AdminNav />
+        </div>
+        <div className="hidden items-center gap-2.5 border-t border-border px-2 pt-3 lg:flex">
+          <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-success-bg text-xs font-semibold text-success">{initials}</span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">{user.name}</p>
+            <p className="truncate text-xs text-muted" title={user.email}>{user.email}</p>
           </div>
         </div>
-        <nav aria-label="Administração" className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4">
-          {LINKS.map((l) => (
-            <Link key={l.href} href={l.href} className="whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-muted hover:text-fg">{l.label}</Link>
-          ))}
-        </nav>
-      </header>
-      <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+      </aside>
+      <div className="min-w-0 flex-1">
+        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 lg:px-8">
+          <AdminCrumb />
+          <AdminSearchBox />
+          <Link href="/dashboard" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-2">
+            <ArrowLeft className="h-4 w-4" aria-hidden />
+            Voltar ao sistema
+          </Link>
+        </header>
+        <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">{children}</main>
+      </div>
     </div>
   );
 }

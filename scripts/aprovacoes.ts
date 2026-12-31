@@ -5,7 +5,7 @@
  *   npm run aprovacoes -- concluir <id> "<o que foi feito>"
  */
 import "./load-env";
-import { completeProposal, createProposal, listApprovedProposals } from "../src/server/services/approvals.service";
+import { completeProposal, createProposal, listApprovedProposals, listChangeRequests } from "../src/server/services/approvals.service";
 
 async function main() {
   const [cmd, a, b, c] = process.argv.slice(2);
@@ -16,6 +16,7 @@ async function main() {
   } else if (cmd === "aprovadas") {
     const list = await listApprovedProposals();
     console.log(list.length ? list.map((p) => `${p.id} | ${p.area} | ${p.title}${p.adminNote ? ` | obs: ${p.adminNote}` : ""}`).join("\n") : "Nenhuma proposta aprovada na fila.");
+    for (const p of await listChangeRequests()) console.log(`AJUSTE PEDIDO | ${p.id} | ${p.title} | ${p.changeRequest}`);
   } else if (cmd === "concluir" && a && b) {
     await completeProposal(a, b);
     console.log("Concluída.");

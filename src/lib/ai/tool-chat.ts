@@ -1,3 +1,4 @@
+import { recordQuota } from "./quota";
 import { AiProviderError } from "./provider";
 
 /**
@@ -27,6 +28,7 @@ async function post(url: string, headers: Record<string, string>, body: unknown,
   } catch {
     throw new AiProviderError("Não foi possível falar com o serviço de IA agora. Tente novamente em instantes.");
   }
+  recordQuota(url.includes("anthropic") ? "anthropic" : url.includes("openai") ? "openai" : "gemini", res);
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) throw new AiProviderError(`A chave de IA (${label}) foi recusada pelo provedor. Peça a quem administra para conferi-la.`);
     if (res.status === 429) throw new AiProviderError(`O provedor de IA (${label}) está com limite de uso no momento. Tente novamente em alguns minutos.`);

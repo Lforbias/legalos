@@ -1,3 +1,4 @@
+import { WhichPlan } from "@/modules/platform/wave8-controls";
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -23,6 +24,7 @@ export default async function PricesPage() {
           <tbody>{plans.map((p) => <tr key={p.key} className="border-t border-border"><td className="py-1.5 pr-3 font-medium">{p.name}</td><td className="py-1.5 pr-3 tabular-nums">{p.priceCents == null ? "sem preço" : brl2(p.priceCents)}</td><td className="py-1.5 pr-3">{p.maxUsers ?? "ilimitado"}</td><td className="py-1.5 text-muted">{p.description ?? ""}</td></tr>)}</tbody>
         </table></div>
       </CardBody></Card>
+      <Card><CardHeader title="Qual plano serve" description="O plano mais barato que comporta a equipe." /><CardBody><WhichPlan plans={plans.map((p) => ({ name: p.name, priceCents: p.priceCents, maxUsers: p.maxUsers }))} /></CardBody></Card>
       <Card><CardHeader title="Aditivos" description="Aparecem nas propostas. Sem preço definido, a proposta não pode ser salva." /><CardBody className="space-y-5">
         {addons.map((a) => <div key={a.key} className="border-b border-border pb-4 last:border-0"><AddonForm addon={a} canEdit={canEdit} /></div>)}
         {canEdit ? <div><h3 className="mb-2 text-sm font-medium">Novo aditivo</h3><AddonForm canEdit /></div> : null}

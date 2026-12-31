@@ -23,8 +23,10 @@ import {
   FEEDBACK_STATUSES,
   type FeedbackStatus,
 } from "@/modules/feedback/constants";
+import { validErrorRef, ERROR_REF_TTL_SECONDS } from "@/modules/feedback/error-ref";
 import { audit } from "./audit.service";
 import { classifyFile } from "./document.service";
+import { notify } from "./notification.service";
 import { assertPlatform, type PlatformCtx } from "./platform.service";
 
 const short = (max: number) => z.string().trim().max(max).optional().nullable();
@@ -65,7 +67,7 @@ export function normalizePagePath(raw: string): string {
 }
 
 /** `input` vem do formulário e é validado aqui (veja `feedbackInputSchema`). */
-export async function createFeedbackReport(ctx: TenantContext, input: FeedbackInput | Record<string, unknown>, file?: { name: string; buffer: Buffer } | null) {
+export async function createFeedbackReport(ctx: TenantContext, input: FeedbackInput | Record<string, unknown>, file?: { name: string; buffer: Buffer } | null, lastErrorRef?: string | null) {
   const data = feedbackInputSchema.parse(input);
   if (!limiters.feedbackReport.check(`${ctx.organizationId}:${ctx.userId}`)) {
     throw new ValidationError("Você enviou muitos reportes em pouco tempo. Tente de novo mais tarde.");
@@ -89,6 +91,10 @@ export async function createFeedbackReport(ctx: TenantContext, input: FeedbackIn
     correlationId: ctx.meta.correlationId ?? null,
   };
 
+  // Só liga se o erro existe mesmo e é recente: o código vem do navegador.
+  const ref = validErrorRef(lastErrorRef);
+  const errorRef = ref && (await db.appError.findFirst({ where: { correlationId: ref, createdAt: { gte: new Date(Date.now() - ERROR_REF_TTL_SECONDS * 1000) } }, select: { id: true } })) ? ref : null;
+
   try {
     const report = await db.$transaction(async (tx) => {
       const r = await tx.feedbackReport.create({
@@ -103,6 +109,7 @@ export async function createFeedbackReport(ctx: TenantContext, input: FeedbackIn
           attachmentMimeType: attachment?.mime ?? null,
           attachmentSize: attachment?.size ?? null,
           attachmentKey: attachment?.key ?? null,
+          errorRef,
         },
         select: { id: true, kind: true, pageUrl: true, createdAt: true },
       });
@@ -164,7 +171,7 @@ export async function listFeedbackReports(pc: PlatformCtx, f: FeedbackFilters = 
       take,
       select: {
         id: true, kind: true, status: true, description: true, pageUrl: true, metadata: true, createdAt: true, updatedAt: true, resolvedAt: true, platformNote: true,
-        attachmentName: true, attachmentSize: true, attachmentMimeType: true,
+        attachmentName: true, attachmentSize: true, attachmentMimeType: true, errorRef: true, notifiedAt: true, notifiedEmail: true,
         organization: { select: { id: true, name: true } },
         user: { select: { id: true, name: true, email: true } },
       },
@@ -172,7 +179,21 @@ export async function listFeedbackReports(pc: PlatformCtx, f: FeedbackFilters = 
     db.feedbackReport.groupBy({ by: ["status"], _count: { _all: true } }),
   ]);
   const byStatus = Object.fromEntries(FEEDBACK_STATUSES.map((s) => [s, counts.find((c) => c.status === s)?._count._all ?? 0])) as Record<FeedbackStatus, number>;
-  return { total, items, byStatus };
+  const refs = items.flatMap((i) => (i.errorRef ? [i.errorRef] : []));
+  const errors = refs.length
+    ? await db.appError.findMany({ where: { correlationId: { in: refs } }, orderBy: { createdAt: "desc" }, select: { correlationId: true, source: true, message: true, createdAt: true } })
+    : [];
+  const same = errors.length
+    ? await db.appError.groupBy({ by: ["source", "message"], where: { message: { in: errors.map((e) => e.message) }, createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } }, _count: { _all: true } })
+    : [];
+  return {
+    total,
+    byStatus,
+    items: items.map((i) => {
+      const e = i.errorRef ? errors.find((x) => x.correlationId === i.errorRef) : undefined;
+      return { ...i, error: e ? { source: e.source, message: e.message, createdAt: e.createdAt, last7Days: same.find((s) => s.source === e.source && s.message === e.message)?._count._all ?? 0 } : null };
+    }),
+  };
 }
 
 /** Escritórios que já enviaram reportes (para o filtro da tela). */
@@ -186,9 +207,9 @@ export async function feedbackOrganizations(pc: PlatformCtx) {
 
 export async function setFeedbackReportStatus(pc: PlatformCtx, id: string, status: FeedbackStatus, note?: string | null) {
   await assertPlatform(pc);
-  const current = await db.feedbackReport.findUnique({ where: { id }, select: { id: true, status: true, organizationId: true } });
+  const current = await db.feedbackReport.findUnique({ where: { id }, select: { id: true, status: true, organizationId: true, userId: true, kind: true, description: true, pageUrl: true } });
   if (!current) throw new NotFoundError("Reporte não encontrado.");
-  await db.$transaction(async (tx) => {
+  const emailTo = await db.$transaction(async (tx) => {
     await tx.feedbackReport.update({
       where: { id },
       data: {
@@ -202,7 +223,34 @@ export async function setFeedbackReportStatus(pc: PlatformCtx, id: string, statu
       { action: "platform.feedback.status", organizationId: current.organizationId, userId: pc.userId, resourceType: "feedback_report", resourceId: id, metadata: { from: current.status, to: status }, meta: pc.meta },
       tx,
     );
+    if (status !== "RESOLVED" || current.status === "RESOLVED" || !current.userId) return null;
+    // Quem saiu do escritório (ou foi desativado) não recebe.
+    const member = await tx.membership.findFirst({ where: { organizationId: current.organizationId, userId: current.userId, status: "ACTIVE" }, select: { user: { select: { email: true } } } });
+    if (!member) return null;
+    // Marca antes de avisar: reabrir e resolver de novo (ou dois cliques) não avisa outra vez.
+    const claimed = await tx.feedbackReport.updateMany({ where: { id, notifiedAt: null }, data: { notifiedAt: new Date() } });
+    if (!claimed.count) return null;
+    const { title, body } = resolvedNotice(current.kind, current.description);
+    await notify({ organizationId: current.organizationId, userId: current.userId, kind: "feedback.resolved", title, body, link: current.pageUrl, dedupeKey: `feedback:${id}:resolved` }, tx);
+    return { address: member.user.email, title, body };
   });
+  if (!emailTo) return;
+  const base = (process.env.APP_URL ?? "").replace(/\/$/, "");
+  const { delivered } = await sendMailSafe({
+    to: emailTo.address,
+    subject: `[LegalOS] ${emailTo.title}`,
+    text: [emailTo.title + ".", "", emailTo.body, "", `Conferir: ${base}${current.pageUrl}`].join("\n"),
+  });
+  if (delivered) await db.feedbackReport.update({ where: { id }, data: { notifiedEmail: true } });
+}
+
+/** Texto do aviso: só o que a própria pessoa escreveu; a anotação interna nunca vai. */
+function resolvedNotice(kind: (typeof FEEDBACK_KINDS)[number], description: string) {
+  const quote = description.length > 200 ? `${description.slice(0, 200)}…` : description;
+  return {
+    title: kind === "PROBLEM" ? "O problema que você reportou foi corrigido" : "A melhoria que você sugeriu está no ar",
+    body: `Você escreveu: “${quote}”`,
+  };
 }
 
 export async function getFeedbackAttachmentForDownload(pc: PlatformCtx, id: string) {

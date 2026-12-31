@@ -3,12 +3,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { registrationMode } from "@/lib/security/registration";
 import { RegisterForm } from "@/modules/auth/components";
+import { GiftCodeLink } from "@/modules/welcome/gift-code-link";
 import { previewInvitation } from "@/server/services/invitation.service";
 import { getSession } from "@/server/session";
 
 export const metadata: Metadata = { title: "Criar conta" };
 
-export default async function RegisterPage({ searchParams }: { searchParams: Promise<{ invite?: string }> }) {
+export default async function RegisterPage({ searchParams }: { searchParams: Promise<{ invite?: string; codigo?: string }> }) {
   const sp = await searchParams;
   if (await getSession()) redirect(sp.invite ? `/accept-invite?token=${encodeURIComponent(sp.invite)}` : "/");
   const invite = sp.invite ? await previewInvitation(sp.invite) : null;
@@ -22,5 +23,10 @@ export default async function RegisterPage({ searchParams }: { searchParams: Pro
       </div>
     );
   }
-  return <RegisterForm inviteToken={invite ? sp.invite : undefined} inviteEmail={invite?.email} needsCode={mode === "code" && !invite} />;
+  return (
+    <>
+      {sp.codigo && !invite ? <GiftCodeLink code={sp.codigo} /> : null}
+      <RegisterForm inviteToken={invite ? sp.invite : undefined} inviteEmail={invite?.email} needsCode={mode === "code" && !invite} />
+    </>
+  );
 }

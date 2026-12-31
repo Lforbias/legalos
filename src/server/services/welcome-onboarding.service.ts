@@ -1,4 +1,5 @@
 import "server-only";
+import { testScope } from "./test-accounts";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db/client";
 import { z } from "zod";
@@ -71,7 +72,9 @@ export async function dismissWelcomeActivationChecklist(userId: string, organiza
 
 export async function getWelcomeFunnelMetrics(pc: PlatformCtx) {
   await assertPlatform(pc);
-  const records = await db.welcomeOnboarding.findMany({ select: { currentStep: true, data: true, completedAt: true, completedOrganizationId: true, updatedAt: true } });
+  const test = await testScope();
+  const all = await db.welcomeOnboarding.findMany({ select: { userId: true, currentStep: true, data: true, completedAt: true, completedOrganizationId: true, updatedAt: true } });
+  const records = all.filter((r) => !test.userIds.includes(r.userId) && !(r.completedOrganizationId && test.orgIds.includes(r.completedOrganizationId)));
   const staleBefore = new Date(Date.now() - 7 * 86_400_000);
   const unfinished = records.filter((record) => !record.completedAt && record.updatedAt <= staleBefore);
   const planSelections: Record<string, number> = {};

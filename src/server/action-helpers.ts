@@ -1,10 +1,23 @@
 import "server-only";
+import { cookies } from "next/headers";
 import { ZodError, type ZodType } from "zod";
 import { logger } from "@/lib/logging/logger";
 import { toFieldErrors, type ActionState } from "@/lib/validation/common";
+import { ERROR_REF_COOKIE, ERROR_REF_TTL_SECONDS, validErrorRef } from "@/modules/feedback/error-ref";
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/lib/permissions/check";
 import { recordAppError } from "@/server/job-runs";
 import { getRequestMeta } from "@/server/session";
+
+/** Guarda só o código do erro, para um reporte feito em seguida apontar para ele. */
+async function keepErrorRef(ref: string | null | undefined) {
+  const value = validErrorRef(ref);
+  if (!value) return;
+  try {
+    (await cookies()).set(ERROR_REF_COOKIE, value, { maxAge: ERROR_REF_TTL_SECONDS, path: "/", sameSite: "lax", secure: process.env.NODE_ENV === "production" });
+  } catch {
+    // fora de uma requisição (rotina, teste) não há cookie para gravar
+  }
+}
 
 /** Converte exceções de domínio em respostas de formulário; erros inesperados são logados e mascarados. */
 export async function runAction<T>(fn: () => Promise<T>): Promise<ActionState<T>> {
@@ -29,6 +42,7 @@ export async function runAction<T>(fn: () => Promise<T>): Promise<ActionState<T>
       stack: err instanceof Error ? err.stack?.split("\n").slice(0, 6).join("\n") : undefined,
     });
     await recordAppError("ação", err, meta.correlationId);
+    await keepErrorRef(meta.correlationId);
     // Fora de produção, exibe a causa real para acelerar o diagnóstico (nunca em produção).
     const devDetail = process.env.NODE_ENV !== "production" && err instanceof Error ? ` [dev: ${err.name}: ${err.message.slice(0, 300)}]` : "";
     return {
