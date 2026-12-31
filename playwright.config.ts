@@ -51,14 +51,14 @@ export default defineConfig({
       url: `http://localhost:${PORT}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,
-      env: { DATAJUD_BASE_URL: "http://127.0.0.1:3198", REGISTRATION_MODE: "open", PUBLIC_PRICING: "1", DATABASE_URL: TEST_DB, LEGALOS_PROTOTYPES: "1", LOG_LEVEL: "warn", RATE_LIMIT_MULTIPLIER: "100", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString("base64"), STORAGE_DIR: path.join(os.tmpdir(), "legalos-e2e-storage"), APP_URL: `http://localhost:${PORT}` },
+      env: { PWNED_PASSWORDS_CHECK: "0", DATAJUD_BASE_URL: "http://127.0.0.1:3198", REGISTRATION_MODE: "open", PUBLIC_PRICING: "1", DATABASE_URL: TEST_DB, LEGALOS_PROTOTYPES: "1", LOG_LEVEL: "warn", RATE_LIMIT_MULTIPLIER: "100", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString("base64"), STORAGE_DIR: path.join(os.tmpdir(), "legalos-e2e-storage"), APP_URL: `http://localhost:${PORT}` },
     },
     {
       command: `npx next start -p ${WA_PORT}`,
       url: `http://localhost:${WA_PORT}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,
-      env: { REGISTRATION_MODE: "open", DATABASE_URL: TEST_DB, LOG_LEVEL: "warn", RATE_LIMIT_MULTIPLIER: "100", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString("base64"), STORAGE_DIR: path.join(os.tmpdir(), "legalos-e2e-storage"), APP_URL: `http://localhost:${WA_PORT}`, CERT_ENCRYPTION_KEY: Buffer.alloc(32, 6).toString("base64"), WHATSAPP_APP_SECRET: "segredo-do-app-de-teste", WHATSAPP_VERIFY_TOKEN: "verifica-e2e-0123456789", WHATSAPP_API_URL: "http://127.0.0.1:3199", ASSINAAI_API_URL: "http://127.0.0.1:3197/api", WHATSAPP_ALLOW_LOCAL: "1", WHATSAPP_QR_FAKE: "1", WHATSAPP_QR_CAMPAIGNS: "1", WHATSAPP_QR_FAKE_SCAN_MS: "1500", WHATSAPP_QR_MIN_GAP_MS: "0", WHATSAPP_QR_DISABLE_RESUME: "1", MAIL_DRIVER: "smtp", SMTP_HOST: "127.0.0.1", SMTP_PORT: "3196", SMTP_ALLOW_PLAIN: "1", MAIL_FROM: "LegalOS <teste@legalos.test>" },
+      env: { PWNED_PASSWORDS_CHECK: "0", REGISTRATION_MODE: "open", DATABASE_URL: TEST_DB, LOG_LEVEL: "warn", RATE_LIMIT_MULTIPLIER: "100", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString("base64"), STORAGE_DIR: path.join(os.tmpdir(), "legalos-e2e-storage"), APP_URL: `http://localhost:${WA_PORT}`, CERT_ENCRYPTION_KEY: Buffer.alloc(32, 6).toString("base64"), WHATSAPP_APP_SECRET: "segredo-do-app-de-teste", WHATSAPP_VERIFY_TOKEN: "verifica-e2e-0123456789", WHATSAPP_API_URL: "http://127.0.0.1:3199", ASSINAAI_API_URL: "http://127.0.0.1:3197/api", WHATSAPP_ALLOW_LOCAL: "1", WHATSAPP_QR_FAKE: "1", WHATSAPP_QR_CAMPAIGNS: "1", WHATSAPP_QR_FAKE_SCAN_MS: "1500", WHATSAPP_QR_MIN_GAP_MS: "0", WHATSAPP_QR_DISABLE_RESUME: "1", MAIL_DRIVER: "smtp", SMTP_HOST: "127.0.0.1", SMTP_PORT: "3196", SMTP_ALLOW_PLAIN: "1", MAIL_FROM: "LegalOS <teste@legalos.test>" },
     },
     {
       command: `npx next start -p ${VIDEO_PORT}`,
@@ -67,7 +67,7 @@ export default defineConfig({
       timeout: 60_000,
       // Servidor local: livekit-server --dev --bind 127.0.0.1 --keys "devkey: legalos-e2e-livekit-secret-0123456789abc". Sem servidor de mídia rodando, o teste
       // confere a configuração e o erro de conexão; com ele (LIVEKIT_E2E_REAL=1), a chamada real entre navegadores.
-      env: { REGISTRATION_MODE: "open", DATABASE_URL: TEST_DB, LOG_LEVEL: "warn", RATE_LIMIT_MULTIPLIER: "100", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString("base64"), STORAGE_DIR: path.join(os.tmpdir(), "legalos-e2e-storage"), APP_URL: `http://localhost:${VIDEO_PORT}`, LIVEKIT_URL: LIVEKIT_E2E_URL, LIVEKIT_API_KEY: process.env.LIVEKIT_E2E_KEY ?? "devkey", LIVEKIT_API_SECRET: process.env.LIVEKIT_E2E_SECRET ?? "legalos-e2e-livekit-secret-0123456789abc", COWORK_VIDEO_ENABLED: "1" },
+      env: { PWNED_PASSWORDS_CHECK: "0", REGISTRATION_MODE: "open", DATABASE_URL: TEST_DB, LOG_LEVEL: "warn", RATE_LIMIT_MULTIPLIER: "100", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString("base64"), STORAGE_DIR: path.join(os.tmpdir(), "legalos-e2e-storage"), APP_URL: `http://localhost:${VIDEO_PORT}`, LIVEKIT_URL: LIVEKIT_E2E_URL, LIVEKIT_API_KEY: process.env.LIVEKIT_E2E_KEY ?? "devkey", LIVEKIT_API_SECRET: process.env.LIVEKIT_E2E_SECRET ?? "legalos-e2e-livekit-secret-0123456789abc", COWORK_VIDEO_ENABLED: "1" },
     },
   ],
 });
