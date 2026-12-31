@@ -71,7 +71,8 @@ export function v1Route<P = Record<string, never>>(scope: ApiScope | null, handl
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ValidationError("O corpo deve ser um objeto JSON.");
         return parsed as Record<string, unknown>;
       };
-      const idem = req.method === "POST" ? req.headers.get("idempotency-key") : null;
+      // /api/v1/tools já tem a própria trava de repetição (vale para REST e MCP); não duplicar aqui
+      const idem = req.method === "POST" && !url.pathname.startsWith("/api/v1/tools/") ? req.headers.get("idempotency-key") : null;
       let reserved = false;
       if (idem !== null) {
         const r = await replayOrReserve(principal.keyId, idem, `${url.pathname}\n${await req.clone().text()}`);

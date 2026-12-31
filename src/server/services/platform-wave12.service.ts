@@ -99,8 +99,10 @@ export async function runNudges(now = new Date(), send = sendMailSafe): Promise<
   const since = await setting("nudges");
   if (!since || (send === sendMailSafe && !getMailer().delivers)) return 0;
   const orgs = await db.organization.findMany({
-    where: { createdAt: { gte: new Date(since) }, deletedAt: null, suspendedAt: null, isTestAccount: false },
-    take: 200,
+    // só o primeiro mês: depois disso não há mais aviso, e a fila não cresce para sempre
+    where: { createdAt: { gte: new Date(Math.max(Date.parse(since), now.getTime() - 30 * DAY)) }, deletedAt: null, suspendedAt: null, isTestAccount: false },
+    orderBy: { createdAt: "desc" },
+    take: 2000,
     select: { id: true, createdAt: true, onboardingSends: { select: { step: true, sentAt: true } }, memberships: { where: { status: "ACTIVE" }, select: { role: { select: { key: true } }, user: { select: { email: true } } } } },
   });
   let sent = 0;
