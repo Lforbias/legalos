@@ -18,12 +18,12 @@ export type PageSignature = {
 
 /**
  * tsx/esbuild adds a Node-only `__name` helper around named functions. Playwright serializes a function into the
- * browser, where that helper does not exist. Strip those name markers before passing self-contained classifiers to
+ * browser, where that helper does not exist. Wrap self-contained classifiers with a local stand-in before passing them to
  * `page.evaluate`.
  */
 export function pageSerializable<F extends (...args: never[]) => unknown>(fn: F): F {
-  const source = fn.toString().replace(/\b__name\(([A-Za-z_$][\w$]*),\s*(['"])[^'"]*\2\);?/g, "");
-  return new Function(`return (${source})`)() as F;
+  // O tsx envolve funções internas em __name(...), que não existe no navegador: define um substituto dentro da própria função.
+  return new Function(`return function (...args) { const __name = (f) => f; return (${fn.toString()}).apply(this, args); }`)() as F;
 }
 
 const clip = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
