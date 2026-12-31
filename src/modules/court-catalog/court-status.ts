@@ -72,6 +72,9 @@ export function courtStatus(row: LinkCourtRow, env: CourtEnv): CourtStatus {
   };
 }
 
+/** O robô está parado de propósito até a hora marcada (a mensagem vem do robô). */
+export const isWaitingRetry = (message: string | null | undefined) => /Nova tentativa automática a partir de/.test(message ?? "");
+
 /** Estado pela ligação direta; o grupo "djen" quer dizer que ela não traz os processos. */
 function directStatus(row: LinkCourtRow, env: CourtEnv): CourtStatus {
   const s = (group: CourtGroup, tone: CourtStatus["tone"], badge: string, text: string, action: CourtAction | null = null): CourtStatus => ({ group, tone, badge, text: plainText(text), action });
@@ -115,6 +118,7 @@ function directStatus(row: LinkCourtRow, env: CourtEnv): CourtStatus {
 
   const busy = on.filter((a) => BUSY.includes(a.status));
   if (busy.length) {
+    if (busy.every((a) => isWaitingRetry(a.statusMessage))) return s("progress", "info", "Aguardando nova tentativa", busy[0]!.statusMessage!);
     return busy.some((a) => a.status === "SYNCING")
       ? s("progress", "info", "Buscando processos", "Estamos trazendo os processos. Pode sair desta tela.")
       : s("progress", "info", "Testando o acesso", "Leva alguns minutos. Pode sair desta tela.");

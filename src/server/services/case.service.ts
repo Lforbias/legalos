@@ -803,7 +803,7 @@ export async function listCaseEvents(ctx: TenantContext, caseId: string, source?
     const saveErrors = new Map<string, string>();
     for (const row of syncStates) {
       for (const [externalId, document] of Object.entries(row.state?.documents ?? {})) {
-        if ((document?.status === "failed" || document?.status === "skipped") && document.lastError?.startsWith("LegalOS:")) saveErrors.set(externalId, document.lastError);
+        if ((document?.status === "failed" || document?.status === "skipped" || document?.status === "retry") && document.lastError?.startsWith("LegalOS:")) saveErrors.set(externalId, document.lastError);
       }
     }
     const linkedIds = new Set(attachedDocuments.map((linked) => linked.document.id));

@@ -16,7 +16,7 @@ const T0 = Date.UTC(2027, 0, 1, 12, 0, 5); // 5 s depois do início de uma janel
 const browser = await chromium.launch({ args: ["--no-sandbox"] }).catch(() => null);
 afterAll(async () => { await browser?.close(); });
 
-type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; homeAfterLogin?: boolean; wafChallenge?: boolean; dropConnection?: boolean; reauthOnce?: boolean; reauthAlways?: boolean };
+type Scenario = { password: string; otp?: boolean; block?: boolean; captcha?: boolean; certificate?: boolean; pdpjHome?: boolean; geoBlock?: boolean; blankAfterLogin?: boolean; homeAfterLogin?: boolean; wafChallenge?: boolean; dropConnection?: boolean; reauthOnce?: boolean; reauthAlways?: boolean; homeAfterCertificate?: boolean };
 const page = (body: string) => `<!doctype html><html><head><title>Entrar</title></head><body>${body}</body></html>`;
 const loginPage = (err = "", certificate = false) => page(`<h1>Acesse sua conta</h1>${err ? `<span id="input-error" class="kc-feedback-text">${err}</span>` : ""}<form id="loginForm" method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=login"><input id="username" name="username" type="text"><input id="password" name="password" type="password"><input id="kc-login" type="submit" value="Entrar"></form>${certificate ? `<a href="${SSO}/certificate">Seu certificado digital</a>` : ""}`);
 const otpPage = (err = "") => page(`<h1>Código de verificação</h1>${err ? `<span class="kc-feedback-text">${err}</span>` : ""}<form method="post" action="${SSO}/auth/realms/pje/login-actions/authenticate?step=otp"><input id="otp" name="otp" type="text"><input id="kc-login" type="submit" value="Entrar"></form>`);
@@ -43,6 +43,10 @@ async function withFixture<T>(sc: Scenario, fn: (page: Page, log: { posts: strin
     }
     if (url.origin === appOrigin) return html(page("<h1>Painel do usuário</h1>"));
     if (url.origin !== SSO) return route.abort();
+    if (url.pathname === "/certificate" && sc.homeAfterCertificate) {
+      ssoAuthed = true;
+      return redirect(`${appOrigin}${portalTarget.loginPath}`);
+    }
     if (url.pathname === "/certificate") return sc.otp ? html(otpPage()) : redirect(`${appOrigin}/pje/home.seam`);
     if (req.method() === "GET" && ssoAuthed && url.pathname.endsWith("/openid-connect/auth")) return redirect(`${appOrigin}/pje/home.seam`);
     if (req.method() === "GET") return html(sc.captcha ? page(`<h1>Verificação</h1><div class="g-recaptcha" data-sitekey="x" style="width:300px;height:80px">captcha</div>`) : loginPage("", Boolean(sc.certificate)));
@@ -136,6 +140,34 @@ describe.skipIf(!browser)("robô de login do PJe (réplica do SSO)", () => {
       expect(events.some((m) => m.includes("voltou à página de entrada"))).toBe(true);
       expect(events.at(-1)).toContain("Login confirmado pelo portal");
     }, trt2);
+  });
+
+  it("certificado sem pedir o autenticador e volta à página de entrada: entra pela PDPJ com a sessão aberta", { timeout: 30_000 }, async () => {
+    const trt2 = getPjeTarget("trt2-1g")!;
+    await withFixture({ password: "", certificate: true, pdpjHome: true, homeAfterCertificate: true }, async (p, log) => {
+      const events: string[] = [];
+      clock.now = T0;
+      const r = await loginPje(p, trt2, creds({ document: "", password: "", certificateAuth: true }), { names: ["Fulana"], now: () => clock.now, sleep, stepTimeoutMs: 8_000, onProgress: (m) => { events.push(m); } });
+      expect(r.ok).toBe(true);
+      expect(log.posts).toEqual([]);
+      expect(events.some((m) => m.includes("voltou à página de entrada"))).toBe(true);
+    }, trt2);
+  });
+
+  it("tela de login que não carrega registra onde parou, sem dados pessoais", { timeout: 45_000 }, async () => {
+    const ctx = await browser!.newContext();
+    await ctx.route("**/*", (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: page("<p>Aguarde Fulana 12345678909</p>") }));
+    // página pública fora do PJe e do SSO reconhecido: a tela fica "desconhecida" até o tempo acabar
+    await ctx.route(`${target.origin}/**`, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: `<!doctype html><script>location.replace("https://outro.invalid/espera?token=abc")</script>` }));
+    try {
+      const events: string[] = [];
+      const r = await loginPje(await ctx.newPage(), target, creds(), { names: ["Fulana"], sleep: () => new Promise((done) => setTimeout(done, 100)), onProgress: (m) => { events.push(m); } });
+      expect(r).toMatchObject({ ok: false, code: "TIMEOUT", retryable: true });
+      expect(events.some((m) => m.includes("outro.invalid/espera"))).toBe(true);
+      expect(events.join(" ")).not.toMatch(/Fulana|12345678909|token=abc/);
+    } finally {
+      await ctx.close();
+    }
   });
 
   it("TRT3 2º grau: o PJe pede a entrada de novo; refaz UMA vez com certificado e um código novo", { timeout: 30_000 }, async () => {

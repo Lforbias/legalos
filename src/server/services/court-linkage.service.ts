@@ -84,13 +84,15 @@ export function explainRobotMessage(message: string | null | undefined): string 
   // o prefixo do robô ("Login validado; a ... falhou:") não é motivo: sem tirá-lo, toda falha vira "login recusado"
   const m = (message ?? "").trim().replace(/^Login validado; a [^:]{0,80}falhou:\s*/i, "");
   if (!m) return "Sem detalhe registrado.";
-  if (/aguardar o resultado do processo|waitForFunction|Timeout \d+ms/i.test(m)) return "O processo não apareceu no tribunal no tempo de espera. Provavelmente não está neste sistema (ex.: ainda no e-SAJ ou físico) ou o número está diferente.";
+  if (/conta bloquead|bloqueou a conta|bloqueio ou excesso/i.test(m)) return "O tribunal informou bloqueio da conta ou excesso de tentativas. Confira o acesso direto no portal antes de testar de novo.";
+  if (/aguardar o resultado do processo|waitForFunction/i.test(m)) return "O processo não apareceu no tribunal no tempo de espera. Provavelmente não está neste sistema (ex.: ainda no e-SAJ ou físico) ou o número está diferente.";
   if (/n[aã]o (foi )?encontrad|nenhum processo|inexistente/i.test(m)) return "O tribunal informou que o processo não foi encontrado neste sistema.";
   if (/sigilo|segredo de justi/i.test(m)) return "Processo sigiloso: o tribunal não mostra para esta credencial.";
   if (/login|autentica|credencial|senha|certificado|2fa|dois fatores|c[oó]digo/i.test(m) && /recus|inv[aá]lid|falh|expir|negad/i.test(m)) return "O tribunal recusou o login (certificado, senha ou autenticador). Atualize a credencial e valide de novo.";
   if (/sess[aã]o/i.test(m) && /expir|caiu/i.test(m)) return "A sessão no tribunal expirou durante o trabalho; a próxima rodada faz login de novo.";
-  if (/captcha|rob[oô]|bloque|firewall|403|access denied/i.test(m)) return "O tribunal bloqueou o acesso automatizado nesta rodada.";
-  if (/net::|ECONN|ENOTFOUND|ETIMEDOUT|indispon/i.test(m)) return "O portal do tribunal não respondeu (fora do ar ou lento).";
+  // só sinais reais de bloqueio: a palavra "robô" aparece em quase toda mensagem do próprio LegalOS
+  if (/captcha|anti-?rob[oô]|firewall|\b403\b|access denied|request blocked|bloqueou o acesso/i.test(m)) return "O tribunal bloqueou o acesso automatizado nesta rodada.";
+  if (/net::|ECONN|ENOTFOUND|ETIMEDOUT|indispon|Timeout \d+ms/i.test(m)) return "O portal do tribunal não respondeu (fora do ar ou lento).";
   return m.length > 220 ? `${m.slice(0, 220)}…` : m;
 }
 

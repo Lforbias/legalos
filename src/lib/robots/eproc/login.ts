@@ -250,7 +250,11 @@ export async function loginEprocPortal(page: Page, target: EprocPortalTarget, cr
   const failUnknown = async (outcome: Outcome | null, phase: "initial" | "certificate" | "login" | "otp") => {
     const foreignHost = outcome?.scan.foreignHosts[0];
     const navigationFailure = outcome?.scan.browserNavigationFailures.at(-1);
-    const message = navigationFailure
+    // portal fora do ar ou lento não tem nada a ver com a autorização do certificado
+    const unreachable = navigationFailure && /^ERR_(TIMED_OUT|CONNECTION_|SOCKS_|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE|EMPTY_RESPONSE|NETWORK_)/.test(navigationFailure.code);
+    const message = unreachable
+      ? `O portal ${navigationFailure.host} não respondeu (${navigationFailure.code}). O LegalOS parou e tentará de novo; se repetir em outros horários, confirme no navegador se o portal está no ar.`
+      : navigationFailure
       ? `A conexão segura do navegador com ${navigationFailure.host} falhou depois da autenticação por certificado (${navigationFailure.code}). O LegalOS parou sem enviar código ou senha; confira se o certificado está autorizado nesse portal.`
       : foreignHost
       ? `O eproc levou para o endereço ${foreignHost}, que não está na lista oficial do LegalOS. O robô parou e nada foi enviado a esse endereço.`

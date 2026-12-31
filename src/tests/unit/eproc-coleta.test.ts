@@ -75,6 +75,31 @@ describe.skipIf(!browser)("eproc: lista de citações/intimações", () => {
     });
   }, 30_000);
 
+  const panel = (acao: string) => (url: URL) => {
+    const current = url.searchParams.get("acao");
+    if (current === "relatorio") return `<table><tr><td>Processos pendentes de citação/intimação</td><td><a href="controlador.php?acao=${acao}">1</a></td></tr></table>`;
+    return current === acao ? table(HEAD, [row(1)], "Intimações (1 registro)") : "";
+  };
+
+  it("rótulo no singular: não abre a lista, só registra o link no diagnóstico", async () => {
+    await fixture(panel("citacao_intimacao_listar"), async (page) => {
+      const lines: string[] = [];
+      await page.goto(`${ORIGIN}/eproc/controlador.php?acao=relatorio`);
+      expect(await readEprocNotices(page, target, (l) => lines.push(l))).toBeNull();
+      expect(lines.join("\n")).toContain("citacao_intimacao_listar");
+    });
+  }, 30_000);
+
+  it("diagnóstico só registra cabeçalho declarado, nunca a primeira linha de dados", async () => {
+    await fixture(() => `<table><tr><td>Processo</td><td>Pessoa Exemplo</td></tr></table><table><tr><th>Processo</th><th>Órgão</th></tr></table>`, async (page) => {
+      const lines: string[] = [];
+      await page.goto(`${ORIGIN}/eproc/controlador.php?acao=relatorio`);
+      expect(await readEprocNotices(page, target, (l) => lines.push(l))).toBeNull();
+      expect(lines.join("\n")).toContain("cabeçalho: Processo | Órgão");
+      expect(lines.join("\n")).not.toContain("Pessoa Exemplo");
+    });
+  }, 30_000);
+
   it("colunas não reconhecidas: recognized=false; sem link no painel: null", async () => {
     await fixture(site(() => table(["Processo", "Coisa"], [[CNJ(1), "x"]])), async (page) => {
       expect(await read(page)).toMatchObject({ recognized: false, rows: [] });

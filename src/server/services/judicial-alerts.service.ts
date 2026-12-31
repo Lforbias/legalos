@@ -1,5 +1,5 @@
 import { db } from "@/lib/db/client";
-import { plainRobotMessage } from "./central-judicial.service";
+import { plainRobotMessage, staleEprocNotices, staleNoticesDetail } from "./central-judicial.service";
 import { logger } from "@/lib/logging/logger";
 import { dateToYmd, diffDays, formatYmd, todayYmd } from "@/lib/dates/ymd";
 import { renderMail } from "@/lib/mail/layout";
@@ -43,6 +43,8 @@ const STALL_MS = 20 * 60_000;
 const DIGEST_HOUR = 8;
 const CLOSING_HOUR = 18;
 const PROBLEM_STATUSES = ["FAILED", "ERROR", "NEEDS_ACTION"];
+/** Bloqueio do firewall mantém o acesso "conectado" (a sessão guardada ainda vale): avisa a partir da 2ª tentativa seguida. */
+const FIREWALL_ALERT_AFTER = 2;
 
 const appUrl = () => (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
 const localHour = (tz: string, now: Date) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hour12: false }).format(now)) % 24;
@@ -212,7 +214,7 @@ export async function captureProblems(organizationId: string, now: Date) {
   const select = { id: true, label: true, status: true, statusMessage: true, statusAt: true, lastLoginAt: true, failureCount: true, nextAttemptAt: true } as const;
   const [stalled, problems, disabled, djen, enabledAccesses] = await Promise.all([
     db.robotJob.findFirst({ where: { organizationId, status: "QUEUED", runAfter: { lt: new Date(now.getTime() - STALL_MS) } }, orderBy: { runAfter: "asc" }, select: { id: true, runAfter: true } }),
-    db.portalAccess.findMany({ where: { organizationId, enabled: true, status: { in: PROBLEM_STATUSES } }, select }),
+    db.portalAccess.findMany({ where: { organizationId, enabled: true, OR: [{ status: { in: PROBLEM_STATUSES } }, { status: "CONNECTED", failureCount: { gte: FIREWALL_ALERT_AFTER }, statusMessage: { contains: "firewall do tribunal" } }] }, select }),
     db.portalAccess.findMany({ where: { organizationId, enabled: false, status: "NEEDS_ACTION" }, select: { ...select, jobs: { orderBy: { createdAt: "desc" }, take: 1, select: { summary: true } } } }),
     db.djenMonitor.findMany({ where: { organizationId, enabled: true }, orderBy: { createdAt: "asc" }, select: { id: true, label: true, clientId: true, lastSuccessAt: true, createdAt: true } }),
     db.portalAccess.count({ where: { organizationId, enabled: true } }),
@@ -223,12 +225,13 @@ export async function captureProblems(organizationId: string, now: Date) {
   const beat = enabledAccesses && evolutionJudicialLoginEnabled(organizationId) ? await lastRobotHeartbeat() : null;
   const robotDeadSince = beat && now.getTime() - beat.getTime() > ROBOT_DEAD_MS ? beat : null;
   const djenStalled = djen.filter((m) => now.getTime() - (m.lastSuccessAt ?? m.createdAt).getTime() > (m.clientId ? DJEN_CLIENT_STALLED_MS : DJEN_STALLED_MS));
-  return { stalled, robotDeadSince, accesses, blocked, djen: djenStalled };
+  const notices = await staleEprocNotices(organizationId, now);
+  return { stalled, robotDeadSince, accesses, blocked, djen: djenStalled, notices };
 }
 
 async function adminAlerts(org: { id: string; timezone: string }, now: Date, out: JudicialAlertsResult) {
-  const { stalled, robotDeadSince, accesses, blocked, djen } = await captureProblems(org.id, now);
-  if (!stalled && !robotDeadSince && !accesses.length && !blocked.length && !djen.length) return;
+  const { stalled, robotDeadSince, accesses, blocked, djen, notices } = await captureProblems(org.id, now);
+  if (!stalled && !robotDeadSince && !accesses.length && !blocked.length && !djen.length && !notices.length) return;
   const admins = await integrationAdmins(org.id);
   const prefs = await prefsFor(org.id, admins.map((a) => a.userId));
   const today = todayYmd(org.timezone, now);
@@ -239,6 +242,7 @@ async function adminAlerts(org: { id: string; timezone: string }, now: Date, out
   // uma vez por dia (o horário do status muda a cada nova tentativa); volta a avisar se o acesso funcionar e cair de novo
   for (const a of accesses) items.push({ key: `access-problem:${a.id}:${a.lastLoginAt?.toISOString() ?? "never"}:${today}`, title: `Tribunal com problema: ${a.label}`, body: plainRobotMessage(a.statusMessage) || "O login no tribunal precisa de atenção.", effect: tribunal });
   for (const a of blocked) items.push({ key: `access-disabled:${a.id}:${a.statusAt?.toISOString() ?? today}`, title: `Acesso desligado pelo robô: ${a.label}`, body: `${plainRobotMessage(a.statusMessage) || "O tribunal informou bloqueio da conta."} Confira o acesso direto no portal e depois ligue de novo em Fontes e conexões.`, effect: tribunal });
+  for (const a of notices) items.push({ key: `eproc-notices:${a.id}:${today}`, title: `Intimações não lidas: ${a.label}`, body: staleNoticesDetail(a.lastNoticesAt, org.timezone), effect: tribunal });
   // um aviso por escritório e por dia, com todos os monitoramentos parados (podem ser centenas)
   if (djen.length) items.push({ key: `djen-stalled:${org.id}:${today}`, title: `Diário sem busca com sucesso em ${djen.length} ${plural(djen.length, "monitoramento", "monitoramentos")}`, body: `Sem busca completa recente: ${djen.slice(0, 5).map((m) => m.label).join(", ")}${djen.length > 5 ? ` e mais ${djen.length - 5}` : ""}.`, effect: "Enquanto isso, publicações podem não chegar ao LegalOS. Confira também direto no Diário." });
   for (const it of items) {
@@ -366,10 +370,11 @@ export async function digestFor(organizationId: string, userId: string, tz: stri
     }
   }
   if (tasks) lines.push(`Tarefas para hoje ou atrasadas: ${tasks}.`);
-  if (problems && (problems.stalled || problems.robotDeadSince || problems.accesses.length || problems.blocked.length || problems.djen.length)) {
+  if (problems && (problems.stalled || problems.robotDeadSince || problems.accesses.length || problems.blocked.length || problems.djen.length || problems.notices.length)) {
     lines.push("Captura dos tribunais com problema:");
     if (problems.robotDeadSince) lines.push("• O robô dos tribunais está parado (sem sinal de vida).");
     else if (problems.stalled) lines.push("• O robô dos tribunais está parado (trabalho na fila sem começar).");
+    for (const a of problems.notices) lines.push(`• ${a.label}: citações/intimações não estão sendo lidas; confira no eproc.`);
     for (const a of problems.blocked) lines.push(`• ${a.label}: desligado pelo robô (conta bloqueada no tribunal).`);
     if (problems.djen.length) lines.push(`• Diário: ${problems.djen.length} ${plural(problems.djen.length, "monitoramento", "monitoramentos")} sem busca com sucesso recente.`);
     for (const a of problems.accesses) lines.push(`• ${a.label}: ${(plainRobotMessage(a.statusMessage) || "precisa de atenção").slice(0, 160)}`);

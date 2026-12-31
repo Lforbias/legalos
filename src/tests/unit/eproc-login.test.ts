@@ -315,7 +315,7 @@ describe.skipIf(!browser)("login eproc TJMG", () => {
         const { outcome, events } = await runCertificate(page);
         expect(outcome).toMatchObject({ ok: false, code: "NETWORK", retryable: true, detail: "ERR_CONNECTION_FAILED" });
         expect(outcome.ok ? "" : outcome.message).toMatch(/eproc1g\.tjmg\.jus\.br.*ERR_CONNECTION_FAILED/i);
-        expect(outcome.ok ? "" : outcome.message).not.toMatch(/não está na lista oficial/i);
+        expect(outcome.ok ? "" : outcome.message).not.toMatch(/não está na lista oficial|certificado está autorizado/i);
         expect(events.join("\n")).toContain("Diagnóstico da tela");
       }, { abort: (url, method) => method === "POST" && url.searchParams.get("acao") === "login_cert" });
     }, 20_000);

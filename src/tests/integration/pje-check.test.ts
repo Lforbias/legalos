@@ -102,7 +102,9 @@ describe("checagem leve do PJe (sessão guardada, sem navegador)", () => {
     };
     const c = (await claimNextJob(new Date(), { organizationId: a.org.id }))!;
     expect(await runJob(c.id, deps)).toEqual({ status: "DONE" });
-    expect(await db.portalSession.count({ where: { accessId } })).toBe(0);
+    expect(await loadPjeSession(accessId)).toBeNull();
+    const row = await db.portalSession.findUniqueOrThrow({ where: { accessId } });
+    expect(row.painelUserId).toBe(777); // alternativa do próximo login se a tela do painel não responder
     const next = await db.robotJob.findFirstOrThrow({ where: { accessId, status: "QUEUED" } });
     expect(next.kind).toBe("SYNC_PORTFOLIO");
     expect((await db.robotJob.findUniqueOrThrow({ where: { id: c.id } })).summary).toMatchObject({ code: "SESSION_EXPIRED" });

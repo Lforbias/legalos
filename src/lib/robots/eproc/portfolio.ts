@@ -83,11 +83,16 @@ export async function discoverEprocPortfolio(
           const aria = element.getAttribute("aria-label") ?? "";
           const title = element.getAttribute("title") ?? "";
           const rel = element.getAttribute("rel") ?? "";
+          const img = element.querySelector("img");
+          const imgHint = `${img?.getAttribute("title") ?? ""} ${img?.getAttribute("alt") ?? ""}`;
+          // link que abre outra ação do eproc não é paginação
+          const href = element.getAttribute("href") ?? "";
+          const elsewhere = Boolean(href) && !/^(#|javascript:)/i.test(href) && new URL(href, location.href).searchParams.get("acao") !== new URL(location.href).searchParams.get("acao");
           const classes = typeof html.className === "string" ? html.className : "";
           const container = element.closest(".dataTables_paginate,.pagination,[role='navigation'],nav,ul");
-          const next = /(^|\s)next(\s|$)/i.test(classes) || /next/i.test(rel)
-            || /pr[oó]xim|next|seguinte|avanç/i.test(`${aria} ${title}`)
-            || Boolean(container && /^(pr[oó]xim[oa]?(\s+p[aá]gina)?|next(\s+page)?|seguinte|›|»|>+)$/i.test(text));
+          const next = !elsewhere && (/(^|\s)next(\s|$)/i.test(classes) || /next/i.test(rel)
+            || /pr[oó]xim|next|seguinte|avanç/i.test(`${aria} ${title}`) || /pr[oó]xima p[aá]gina|next page/i.test(imgHint)
+            || Boolean(container && /^(pr[oó]xim[oa]?(\s+p[aá]gina)?|next(\s+page)?|seguinte|›|»|>+)$/i.test(text)));
           const disabled = element.matches("[disabled],[aria-disabled='true']") || /(^|\s)disabled(\s|$)/i.test(classes) || Boolean(element.closest(".disabled,[aria-disabled='true']"));
           return { index, text, next, disabled, visible: isVisible };
         }).filter((item) => item.next && item.visible));
@@ -105,7 +110,9 @@ export async function discoverEprocPortfolio(
       const captionTotals = [...captions.matchAll(/\(\s*([\d.]+)\s+registros?/gi)].map((match) => Number(match[1]!.replaceAll(".", "")));
       const reported = captionTotals.length ? Math.max(...captionTotals) : total ? Number(total[1]) : null;
       if (reported !== null && found.size >= reported) complete = true;
-      else message = "Não consegui confirmar se todos os processos foram lidos.";
+      else message = reported !== null
+        ? `O eproc informa ${reported} processo(s) e li ${found.size}; não achei como avançar de página.`
+        : "Não consegui confirmar se todos os processos foram lidos: a tela não mostrou próxima página nem o total de registros.";
       break;
     }
     const next = nextControls[0]!;

@@ -83,6 +83,8 @@ export type ConnectionInfo = {
   hasConnection: boolean;
   status: string | null;
   statusMessage: string | null;
+  /** Falhas seguidas: "conectado" com várias delas não está funcionando agora. */
+  failureCount?: number;
   enabled: boolean;
   terminalEvents: { at: string; level: "INFO" | "SUCCESS" | "WARN" | "ERROR"; message: string }[];
   lastJobStatus: string | null;
@@ -142,6 +144,7 @@ export async function listConnectionsAction() {
         hasConnection: true,
         status: a.status,
         statusMessage: redact(a.statusMessage),
+        failureCount: a.failureCount,
         enabled: a.enabled,
         terminalEvents: terminalEventsFrom(a.jobs[0]?.summary).map((e) => ({ ...e, message: redact(e.message) })),
         lastJobStatus: a.jobs[0]?.status ?? null,

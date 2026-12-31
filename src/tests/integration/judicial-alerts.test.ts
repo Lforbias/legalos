@@ -52,6 +52,28 @@ describe("avisos judiciais: intimação ao responsável, falha de captura ao adm
     expect(alerts[0]!.title).toMatch(/TRT2/);
   });
 
+  it("eproc conectado sem ler as intimações há mais de um dia avisa quem administra", async () => {
+    const hAgo = (h: number) => new Date(Date.now() - h * 3600_000);
+    const mk = (target: string, lastNoticesAt: Date) => db.portalAccess.create({ data: { organizationId: A.org.id, userId: A.ctx.userId, system: "eproc-portal", target, label: `Eproc ${target}`, authMethod: "PASSWORD_OTP", secretEnc: "x", status: "CONNECTED", statusAt: new Date(), enabled: true, lastLoginAt: new Date(), lastNoticesAt } });
+    await mk("tjsp-2g", hAgo(30));
+    await mk("tjsp-1g", hAgo(1));
+    await runJudicialAlerts(new Date());
+    const titles = (await db.notification.findMany({ where: { organizationId: A.org.id, dedupeKey: { startsWith: "eproc-notices:" } } })).map((a) => a.title);
+    expect(titles).toEqual(["Intimações não lidas: Eproc tjsp-2g"]);
+    await db.portalAccess.deleteMany({ where: { organizationId: A.org.id, system: "eproc-portal" } });
+  });
+
+  it("bloqueio do firewall repetido avisa quem administra mesmo com o acesso conectado", async () => {
+    const mk = (target: string, failureCount: number) => db.portalAccess.create({ data: { organizationId: A.org.id, userId: A.ctx.userId, system: "pje", target, label: `PJe ${target}`, authMethod: "PASSWORD_OTP", secretEnc: "x", status: "CONNECTED", statusAt: new Date(), enabled: true, lastLoginAt: new Date(), failureCount, statusMessage: "O firewall do tribunal bloqueou o acesso (HTTP 403). A sessão guardada foi mantida." } });
+    await mk("trt9-1g", 2);
+    await mk("trt9-2g", 1);
+    const { captureProblems } = await import("@/server/services/judicial-alerts.service");
+    const labels = (await captureProblems(A.org.id, new Date())).accesses.map((a) => a.label);
+    expect(labels).toContain("PJe trt9-1g");
+    expect(labels).not.toContain("PJe trt9-2g");
+    await db.portalAccess.deleteMany({ where: { organizationId: A.org.id, target: { startsWith: "trt9-" } } });
+  });
+
   it("rotina parada por um dia ainda avisa o que ficou para trás, sem repetir", async () => {
     const before = await db.notification.count({ where: { organizationId: A.org.id, kind: "judicial.notice" } });
     await db.courtNotice.create({ data: { organizationId: A.org.id, caseId, title: "Antiga", content: "y", receivedAt: new Date(), createdAt: new Date(Date.now() - 30 * 3600_000), contentHash: `h3-${Date.now()}`, sourceSystem: "pje" } });

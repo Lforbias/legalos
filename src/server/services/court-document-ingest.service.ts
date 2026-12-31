@@ -26,7 +26,7 @@ const manifestEntrySchema = z.object({
 const COURT_ONLY_MIME: Record<string, string> = { tif: "image/tiff", heic: "image/heic", webm: "video/webm", avi: "video/x-msvideo", zip: "application/zip", rtf: "application/rtf" };
 
 /** Sem limite de tamanho nem recusa de formato: a peça é a do tribunal. O tipo MIME continua sendo definido por nós. */
-function classifyCourtFile(fileName: string, bytes: Buffer): { name: string; mime: string } {
+export function classifyCourtFile(fileName: string, bytes: Buffer): { name: string; mime: string } {
   const name = sanitizeFileName(fileName);
   const ext = name.split(".").pop()!.toLowerCase();
   if (!ALLOWED_TYPES[ext] && bytes.length) return { name, mime: COURT_ONLY_MIME[ext] ?? "application/octet-stream" };
