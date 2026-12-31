@@ -60,7 +60,11 @@ test("painel de admin: super-admin sem 2FA vai ativar o 2FA; com 2FA vê as tela
   await expect(menu.getByRole("link", { name: "Visão geral" })).not.toHaveAttribute("aria-current", "page");
 
   await page.goto(`/admin/escritorios?q=${encodeURIComponent(`Banca adm-alvo ${target.id}`)}`);
-  await expect(page.getByText(`Banca adm-alvo ${target.id}`)).toBeVisible();
+  await expect(page.getByRole("heading", { name: `Banca adm-alvo ${target.id}` })).toBeVisible();
+  // ações sensíveis pedem o código de novo (o da ativação já foi usado, então vai o do próximo intervalo)
+  await page.getByLabel("Código de dois fatores").fill(totpCode(secret, totpStep() + 1));
+  await page.getByRole("button", { name: "Liberar", exact: true }).click();
+  await expect(page.getByText(/Ações sensíveis liberadas até/)).toBeVisible();
   await page.getByRole("button", { name: "Suspender…" }).click();
   await page.getByLabel("Motivo (fica registrado)").fill("inadimplência (teste)");
   await page.getByRole("button", { name: "Confirmar suspensão" }).click();
